@@ -101,6 +101,9 @@ class SphericalHarmonicWaveformBase(
             sum_module, kwargs=sum_kwargs
         )
         self.ylm_gen = self.build_with_same_backend(GetYlms, kwargs=Ylm_kwargs)
+        
+        mode_selector_kwargs_copy = mode_selector_kwargs.copy()
+        mode_selector_kwargs_copy.update(dict(ylm_generator=self.ylm_gen))
 
         # selecting modes that contribute at threshold to the waveform
         self.mode_selector = self.build_with_same_backend(
