@@ -16,7 +16,7 @@ from ..utils.mappings.pn import Y_to_xI
 
 # Python imports
 from .base import TrajectoryBase
-from .integrate import get_integrator
+from .integrate import Integrate
 from .ode.base import ODEBase
 
 
@@ -74,11 +74,10 @@ class EMRIInspiral(TrajectoryBase):
         TrajectoryBase.__init__(self, *args, **kwargs)
 
         self.enforce_schwarz_sep = enforce_schwarz_sep
-        self.inspiral_generator = get_integrator(
+        self.inspiral_generator = Integrate(
             func,
             integrate_constants_of_motion=integrate_constants_of_motion,
             enforce_schwarz_sep=enforce_schwarz_sep,
-            rootfind_separatrix=rootfind_separatrix,
             **kwargs,
         )
         """class: Integrator class for the trajectory."""
@@ -264,8 +263,7 @@ class EMRIInspiral(TrajectoryBase):
                 out[:, 3] = out_ELQ[:, 2] / np.sqrt(out_ELQ[:, 2] ** 2 + out_ELQ[:, 3])
             else:
                 out[:, 3] = pex[2]
-
-        t, p, e, x, Phi_phi, Phi_theta, Phi_r = out.T.copy()
+        t, p, e, x, Phi_phi, Phi_theta, Phi_r = out
         return t, p, e, x, Phi_phi, Phi_theta, Phi_r
 
     def get_rhs_ode(

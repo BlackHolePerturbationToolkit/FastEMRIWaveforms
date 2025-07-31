@@ -24,21 +24,6 @@ PERCENT_STEP = 0.25
 MAX_ITER = 1000
 
 
-def get_integrator(func, integrate_constants_of_motion=False, **kwargs):
-    if integrate_constants_of_motion:
-        return AELQIntegrate(
-            func=func,
-            integrate_constants_of_motion=integrate_constants_of_motion,
-            **kwargs,
-        )
-    else:
-        return APEXIntegrate(
-            func=func,
-            integrate_constants_of_motion=integrate_constants_of_motion,
-            **kwargs,
-        )
-
-
 def digest_func(func):
     if isinstance(func, str):
         try:
@@ -46,7 +31,6 @@ def digest_func(func):
         except KeyError:
             raise ValueError(f"The trajectory function {func} could not be found.")
     return func
-
 
 class Integrate:
     """Custom integrator class.
@@ -272,7 +256,6 @@ class Integrate:
 
         # add the first point
         self.save_point(t0, y)
-        self._integrator_t_cache[0] = t0
 
         # run
         niter = 0
@@ -297,31 +280,11 @@ class Integrate:
                 self.log_failed_step(e)
                 continue
 
-            if np.isnan(h):
-                t = t_prev
-                y[:] = y_prev[:]
-                h = h_old / 2
-
-                self.log_failed_step(ValueError)
-                continue
-
             if h > self.max_step_size:
                 # if the step size is larger than the maximum, reduce the initial guess
                 t = t_prev
                 y[:] = y_prev[:]
                 h = h_old / 2
-                self.log_failed_step(ValueError)
-                continue
-
-            # or if any quantity is nan, step back and take a smaller step.
-            if np.any(
-                np.isnan(y)
-            ):  # an Elliptic function returned a nan and it raised an exception
-                # self.integrator.reset_solver()
-                t = t_prev
-                y[:] = y_prev[:]
-                h /= 2
-
                 self.log_failed_step(ValueError)
                 continue
 
@@ -360,8 +323,8 @@ class Integrate:
 
             if stop_check:
                 if not self.dopr.fix_step:
-                    self.dopr_spline_output[self.traj_step - 1, :] = spline_info
-                    self._integrator_t_cache[self.traj_step] = t * self.Msec
+                    self.spline_cache[self.integrator_step - 1, :, 1:] = spline_info.T
+                    self.t_cache[self.integrator_step] = t * self.Msec
 
                 # go back to last values
                 y[:] = y_prev[:]
@@ -371,8 +334,8 @@ class Integrate:
             # for adaptive stepping, the last point in the trajectory will be at t = tmax
             if t > self.tmax_dimensionless:
                 if not self.dopr.fix_step:
-                    self.dopr_spline_output[self.traj_step - 1, :] = spline_info
-                    self._integrator_t_cache[self.traj_step] = t * self.Msec
+                    self.spline_cache[self.integrator_step - 1, :, 1:] = spline_info.T
+                    self.t_cache[self.integrator_step] = t * self.Msec
                 break
 
             # We did not stop or cross tmax, so save the point
@@ -425,12 +388,12 @@ class Integrate:
         else:
             self.max_step_size = max_step_size
 
-        self.trajectory_arr = np.zeros((self.buffer_length, self.nparams + 1))
-        self._integrator_t_cache = np.zeros((self.buffer_length,))
-        self.dopr_spline_output = np.zeros(
-            (self.buffer_length, 6, 8)
-        )  # 3 parameters + 3 phases, 8 coefficients
-        self.traj_step = 0
+        self.dopr.previous_step_rejected = np.zeros(1, dtype=bool)
+
+        self.t_cache = np.zeros((self.buffer_length,))
+        self.spline_cache = np.zeros((self.buffer_length, self.nparams, 8))
+
+        self.integrator_step = 0
 
     @property
     def tolerance(self) -> float:
@@ -445,22 +408,27 @@ class Integrate:
     @property
     def npoints(self) -> int:
         """Number of points in the trajectory."""
-        return self.traj_step
+        return self.integrator_step
+
+    # @property
+    # def trajectory(self) -> np.ndarray:
+    #     """Trajectory array."""
+    #     return self.trajectory_arr[: self.integrator_step]
 
     @property
-    def trajectory(self) -> np.ndarray:
-        """Trajectory array."""
-        return self.trajectory_arr[: self.traj_step]
+    def spline_coeffs(self) -> np.ndarray:
+        """Dense output spline coefficients."""
+        return self.spline_cache[: self.integrator_step - 1]
 
     @property
-    def integrator_t_cache(self) -> np.ndarray:
-        """Spline coefficient time array."""
-        return self._integrator_t_cache[: self.traj_step]
+    def y(self) -> np.ndarray:
+        """ODE solution values."""
+        return self.spline_cache[: self.integrator_step, :, 0].T
 
     @property
-    def integrator_spline_coeff(self) -> np.ndarray:
-        """Spline coefficients from dopr backend."""
-        return self.dopr_spline_output[: self.traj_step - 1]
+    def t(self) -> np.ndarray:
+        """ODE solution times."""
+        return self.t_cache[: self.integrator_step]
 
     def save_point(
         self, t: float, y: np.ndarray, spline_output: Optional[np.ndarray] = None
@@ -473,16 +441,15 @@ class Integrate:
             spline_output: Spline coefficients from the backend.
 
         """
-        self.trajectory_arr[self.traj_step, 0] = t
-        self.trajectory_arr[self.traj_step, 1:] = y
+        self.t_cache[self.integrator_step] = t
+        self.spline_cache[self.integrator_step, :, 0] = y
 
         if spline_output is not None:
-            assert self.traj_step >= 0
-            self._integrator_t_cache[self.traj_step] = t
-            self.dopr_spline_output[self.traj_step - 1, :] = spline_output
+            assert self.integrator_step >= 0
+            self.spline_cache[self.integrator_step - 1, :, 1:] = spline_output.T
 
-        self.traj_step += 1
-        if self.traj_step >= self.buffer_length:
+        self.integrator_step += 1
+        if self.integrator_step >= self.buffer_length:
             # increase by 100
             buffer_increment = 100
             get_logger().debug(
@@ -491,26 +458,14 @@ class Integrate:
                 buffer_increment,
             )
 
-            self.trajectory_arr = np.concatenate(
-                [self.trajectory_arr, np.zeros((buffer_increment, self.nparams + 1))],
+            self.t_cache = np.concatenate(
+                [self.t_cache, np.zeros(buffer_increment)], axis=0
+            )
+            self.spline_cache = np.concatenate(
+                [self.spline_cache, np.zeros((buffer_increment, self.spline_cache.shape[1], 8))],
                 axis=0,
             )
-            if not self.dopr.fix_step:
-                self.dopr_spline_output = np.concatenate(
-                    [
-                        self.dopr_spline_output,
-                        np.zeros((buffer_increment, self.nparams, 8)),
-                    ],
-                    axis=0,
-                )
-                self._integrator_t_cache = np.concatenate(
-                    [
-                        self._integrator_t_cache,
-                        np.zeros(
-                            buffer_increment,
-                        ),
-                    ]
-                )
+
             self.buffer_length += buffer_increment
 
     def eval_integrator_spline(self, t_new: np.ndarray) -> np.ndarray:
@@ -523,21 +478,12 @@ class Integrate:
             New trajectory.
 
         """
-        t_old = self.integrator_t_cache
-
+        t_old = self.t
         result = np.zeros((t_new.size, 6))
         t_in_mask = (t_new >= 0.0) & (t_new <= t_old.max())
-
         result[t_in_mask, :] = self.dopr.eval(
-            t_new[t_in_mask], t_old, self.integrator_spline_coeff
+            t_new[t_in_mask], t_old, self.spline_coeffs
         )
-
-        if not self.generating_trajectory:
-            result[:, 3:6] /= self.massratio
-
-        # backwards integration requires an additional adjustment to match forwards phase conventions
-        if self.integrate_backwards and not self.generating_trajectory:
-            result[:, 3:6] += self.trajectory[0, 4:7] + self.trajectory[-1, 4:7]
         return result
 
     def eval_integrator_derivative_spline(self, t_new: np.ndarray, order: int = 1):
@@ -585,9 +531,6 @@ class Integrate:
 
 
         """
-        # Indicate we are generating a trajectory (alters behaviour of integrator spline)
-        self.generating_trajectory = True
-
         self.moves_check = 0
         self.initialize_integrator(**kwargs)
         mu = m1 * m2 / (m1 + m2)
@@ -620,19 +563,17 @@ class Integrate:
                     f"p_f is too close to separatrix. It must start above p_sep + {self.separatrix_buffer_dist}. Started at {orb_params[0]}, separatrix {p_sep}, starting p {orb_params[0]} should be larger than {p_sep + self.separatrix_buffer_dist - INNER_THRESHOLD}."
                 )
 
-        # scale phases here by the mass ratio so the cache is accurate
-        self.trajectory_arr[:, 4:7] /= self.massratio
+        # # scale phases here by the mass ratio so the cache is accurate
+        # self.trajectory_arr[:, 4:7] /= self.massratio
 
         # backwards integration requires an additional manipulation to match forwards phase convention
-        if self.integrate_backwards:
-            self.trajectory_arr[:, 4:7] -= (
-                self.trajectory_arr[0, 4:7]
-                + self.trajectory_arr[self.traj_step - 1, 4:7]
-            )
+        # if self.integrate_backwards:
+        #     self.trajectory_arr[:, 4:7] -= (
+        #         self.trajectory_arr[0, 4:7]
+        #         + self.trajectory_arr[self.integrator_step - 1, 4:7]
+        #     )
 
-        # Restore normal spline behaviour
-        self.generating_trajectory = False
-        return self.trajectory
+        return (self.t, *self.y)
 
     def stop_integrate_check(self, t: float, y: np.ndarray) -> bool:
         """Stop the inspiral when close to the separatrix (forwards integration)
@@ -653,7 +594,7 @@ class Integrate:
             if distance_to_grid_boundary < 0:
                 return True
         else:
-            p, e, x = self.get_pex(y)
+            p, e, x = y[:3]
             if not self.enforce_schwarz_sep:
                 p_sep = get_separatrix(self.a, e, x)
             else:
@@ -675,7 +616,7 @@ class Integrate:
             )
         )[0]
 
-        p, e, x = self.get_pex(self._y_inner_cache)
+        p, e, x = self._y_inner_cache[:3]
         # get the separatrix value at this new step
         if not self.enforce_schwarz_sep:
             p_sep = get_separatrix(self.a, e, x)
@@ -709,7 +650,7 @@ class Integrate:
             return
 
         # advance the step counter by one temporarily to read the last spline value
-        self.traj_step += 1
+        self.integrator_step += 1
 
         if (
             t < self.tmax_dimensionless
@@ -731,14 +672,14 @@ class Integrate:
         # if tmax occurs before the last point, we need to determine if the crossing is before t=tmax
         # essentially, both stopping conditions may have occured in the same step, and we need to check
         # which of them happened first.
-        if self.integrator_t_cache[-1] > self.tmax_dimensionless * self.Msec:
+        if self.t[-1] > self.tmax_dimensionless * self.Msec:
             # first, check if the crossing has happened by t=tmax (this is unlikely but can happen)
             distance_at_tmax = distance_func(self.tmax_dimensionless * self.Msec)
             if distance_at_tmax > 0:
                 # the trajectory didnt cross the boundary before t=tmax, so stop at t=tmax.
                 # just place the point at y_at_tmax above.
                 # we do not pass any spline information here as it has already been computed in the main integrator loop
-                self.traj_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
+                self.integrator_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
                 self.save_point(
                     self.tmax_dimensionless * self.Msec,
                     self._y_inner_cache,
@@ -751,7 +692,7 @@ class Integrate:
         result = brentq(
             distance_func,
             t * self.Msec,  # lower bound: the current point
-            self.integrator_t_cache[
+            self.t[
                 -1
             ],  # upper bound: the knot that passed the boundary
             maxiter=MAX_ITER,
@@ -770,7 +711,7 @@ class Integrate:
                 )
             )[0]
 
-            self.traj_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
+            self.integrator_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
             self.save_point(t_out, y_out, spline_output=None)
         else:
             raise RuntimeError(
@@ -789,32 +730,9 @@ class Integrate:
             )
         )[0]
 
-        self.traj_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
+        self.integrator_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
         # we do not pass any spline information here as it has already been computed in the main integrator loop
         self.save_point(
             self.tmax_dimensionless * self.Msec, y_finish, spline_output=None
         )  # adds time in seconds
 
-    @classmethod
-    def get_pex(self, y: np.ndarray) -> np.ndarray:
-        """Handles integrator-specific conversion from y to pex and returns the result."""
-        raise NotImplementedError
-
-
-class APEXIntegrate(Integrate):
-    """
-    An subclass of Integrate for integrating in pex coordinates.
-    """
-
-    def get_pex(self, y):
-        return y[:3]
-
-
-class AELQIntegrate(Integrate):
-    """
-    An subclass of Integrate for integrating in ELQ coordinates.
-    """
-
-    def get_pex(self, y):
-        p, e, x = ELQ_to_pex(self.a, y[0], y[1], y[2])
-        return p, e, x
