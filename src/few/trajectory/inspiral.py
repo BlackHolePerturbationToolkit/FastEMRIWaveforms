@@ -1,6 +1,6 @@
 # Pn5-based Generic Kerr trajectory module for Fast EMRI Waveforms
 
-from typing import Type, Union
+from typing import Type, Union, Optional
 
 import numpy as np
 
@@ -20,8 +20,8 @@ from .integrate import Integrate
 from .ode.base import ODEBase
 
 
-class EMRIInspiral(TrajectoryBase):
-    """EMRI trajectory module.
+class EvolveTrajectory(TrajectoryBase):
+    """Trajectory module.
 
     This module implements generic trajectories by integrating with a
     DOP853 Runge-Kutta integrator (see :mod:`few.trajectory.integrate`).
@@ -68,7 +68,6 @@ class EMRIInspiral(TrajectoryBase):
         integrate_constants_of_motion: bool = False,
         enforce_schwarz_sep: bool = False,
         convert_to_pex: bool = True,
-        rootfind_separatrix: bool = True,
         **kwargs,
     ):
         TrajectoryBase.__init__(self, *args, **kwargs)
@@ -85,13 +84,14 @@ class EMRIInspiral(TrajectoryBase):
         self.func = self.inspiral_generator.func
 
         self.specific_kwarg_keys = [
+            "t0",
             "T",
             "dt",
             "err",
             "DENSE_STEPPING",
             "buffer_length",
             "integrate_backwards",
-            "max_step_size",
+            "in_coordinate_time",
         ]
         """dict: Specific keywords that need to transferred to the inspiral function that can be adjusted with each call."""
 
@@ -112,11 +112,6 @@ class EMRIInspiral(TrajectoryBase):
         return self.inspiral_generator.npoints
 
     @property
-    def tolerance(self) -> float:
-        """Absolute tolerance of the integrator."""
-        return self.inspiral_generator.npoints
-
-    @property
     def dense_stepping(self) -> bool:
         """If ``True``, trajectory is using fixed stepping."""
         return self.inspiral_generator.dense_stepping
@@ -127,98 +122,129 @@ class EMRIInspiral(TrajectoryBase):
         return self.inspiral_generator.integrate_backwards
 
     @property
+    def t(self):
+        return self.inspiral_generator.t * self.t_conversion_factor
+
+    @property
     def trajectory(self):
-        return self.inspiral_generator.trajectory
+        temp = self.inspiral_generator.y.copy()
+        temp[3:6] *= self.phase_conversion_factor
+        if self.integrate_backwards:
+            temp[3:6,:] -= (temp[3:6,-1] + temp[3:6,0])[:,None]
+        return temp
 
     @property
-    def integrator_spline_t(self):
-        return self.inspiral_generator.integrator_t_cache
+    def spline_coeffs(self):
+        temp = self.inspiral_generator.spline_coeffs.copy()
+        temp[:,3:6] *= self.phase_conversion_factor
+        if self.integrate_backwards:
+            y = self.trajectory
+            temp[:,3:6,0] += (y[3:6,-1] + y[3:6,0])[None,:]
+        return temp
 
     @property
-    def integrator_spline_coeff(self):
-        return self.inspiral_generator.integrator_spline_coeff
-
-    @property
-    def integrator_spline_phase_coeff(self):
-        return (
-            self.inspiral_generator.integrator_spline_coeff[:, 3:6]
-            / self.inspiral_generator.massratio
+    def spline_phase_coeffs(self):
+        temp = (
+            self.inspiral_generator.spline_coeffs[:, 3:6].copy()
+            * self.phase_conversion_factor
         )
-
-    def get_inspiral(
+        if self.integrate_backwards:
+            y = self.trajectory
+            temp[:,:,0] += (y[3:6,-1] + y[3:6,-1])[None,:]
+        return temp
+    
+    def eval_integrator_spline(
         self,
-        m1: float,
-        m2: float,
-        a: float,
-        y1: float,
-        y2: float,
-        y3: float,
-        *args,
-        Phi_phi0: float = 0.0,
-        Phi_theta0: float = 0.0,
-        Phi_r0: float = 0.0,
+        t_new: np.ndarray,
+        order: int = 0,
+    ) -> np.ndarray:
+        """Evaluate the integrator spline at new time points.
+
+        args:
+            t_new: New time points to evaluate the spline at.
+            order: Derivative order of the spline to evaluate. Defaults to 0.
+
+        returns:
+            Evaluated spline at new time points.
+        """
+        result = self.inspiral_generator.eval_integrator_spline(t_new / self.t_conversion_factor, order=order)
+        result[:,3:6] *= self.phase_conversion_factor
+
+        if self.integrate_backwards:
+            # modify the phases
+            y = self.trajectory
+            result[:,3:6] += (y[3:6,-1] + y[3:6,0])
+        return result
+
+    def get_trajectory(
+        self,
+        y0: np.ndarray,
+        const_args: dict[float],
         **kwargs,
     ) -> tuple[np.ndarray]:
         r"""Generate the inspiral.
 
         This is the function for calling the creation of the trajectory.
-        Inputs define the output time spacing.
 
         args:
-            m1: Mass of massive black hole in solar masses.
-            m2: Mass of compact object in solar masses.
-            a: Dimensionless spin of massive black hole.
-            p0: Initial semi-latus rectum in terms units of M (p/M).
-            e0: Initial eccentricity (dimensionless).
-            x0: Initial :math:`\cos{\iota}`. **Note**: This value is different from :math:`x_I`
-            used in the relativistic waveforms.
-            *args: Added for flexibility.
-            Phi_phi0: Initial phase for :math:`\Phi_\phi`.
-                Default is 0.0.
-            Phi_theta0: Initial phase for :math:`\Phi_\Theta`.
-                Default is 0.0.
-            Phi_r0: Initial phase for :math:`\Phi_r`.
-                Default is 0.0.
-            **kwargs: kwargs passed from parent.
-
+            y0: Initial conditions for the trajectory.
+                This should be an array of the form [y1, y2, y3, Phi_phi, Phi_theta, Phi_r, ...].
+            const_args: Dictionary of constant arguments for the trajectory.
+                This should contain the following keys:
+                - 'm1': Mass of the massive black hole in solar masses.
+                - 'm2': Mass of the secondary body in solar masses.
+                - 'a': Dimensionless spin of the massive black hole.
         Returns:
-            Tuple of (t, p, e, x, Phi_phi, Phi_theta, Phi_r).
+            Tuple of (t, y) output by integrator.
 
         """
-
         # transfer kwargs from parent class
         temp_kwargs = {key: kwargs[key] for key in self.specific_kwarg_keys}
-        args_in = np.asarray(args)
 
-        # correct for issue in Cython pass
-        if len(args_in) == 0:
-            args_in = np.array([0.0])
+        m1 = const_args['m1']
+        m2 = const_args['m2']
+        
+        mu = m1 * m2 / (m1 + m2)
+        M = m1 + m2
 
-        fill_value = 1e-6
+        const_args['nu'] = mu / M
+        const_args['mu'] = mu
+        const_args['M'] = M
+
+        if temp_kwargs["in_coordinate_time"]:
+            self.t_conversion_factor = M * MTSUN_SI / const_args['nu']
+        else:
+            self.t_conversion_factor = 1 / const_args['nu']
+
+        self.phase_conversion_factor = 1 / const_args['nu']
+
+        # convert inputs according to whether they are in coordinate time
+        temp_kwargs['T'] = temp_kwargs['T'] / self.t_conversion_factor
+        temp_kwargs['dt'] = temp_kwargs['dt'] / self.t_conversion_factor
+
+        t0 = temp_kwargs.pop('t0')
+        t0 /= self.t_conversion_factor
 
         # fix for specific requirements of different odes
-        background = self.inspiral_generator.background
-        equatorial = self.inspiral_generator.equatorial
-        circular = self.inspiral_generator.circular
+        background = self.func.background
+        equatorial = self.func.equatorial
+        circular = self.func.circular
 
-        p0 = y1
-        e0 = y2
-        x0 = y3
+        p0, e0, x0, Phi_phi0, Phi_theta0, Phi_r0 = y0[:6]
 
-        if temp_kwargs["integrate_backwards"]:
-            self.func.isvalid_pex(p=p0, e=e0, x=x0, a=a, p_buffer=[-1e-6, 0])
-        else:
-            self.func.isvalid_pex(p=p0, e=e0, x=x0, a=a)
-
-        if background == "Schwarzschild":
-            a = 0.0
-        elif a < fill_value:
-            if background == "Kerr" and not equatorial:
-                get_logger().warning(
-                    "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
-                )
-                a = fill_value
-
+        fill_value = 1e-6
+        try:
+            if background == "Schwarzschild":
+                const_args['a'] = 0.0
+            elif const_args['a'] < fill_value:
+                if background == "Kerr" and not equatorial:
+                    get_logger().warning(
+                        "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
+                    )
+                    const_args['a'] = fill_value
+        except KeyError:
+            raise ValueError("The 'a' parameter is required for the inspiral if background is not Schwarzschild.")
+        
         if equatorial:
             if abs(x0) != 1:
                 raise RuntimeError(
@@ -231,11 +257,20 @@ class EMRIInspiral(TrajectoryBase):
         if circular:
             e0 = 0.0
 
+        a = const_args['a']
+
+        if temp_kwargs["integrate_backwards"]:
+            self.func.isvalid_pex(p=p0, e=e0, x=x0, a=a, p_buffer=[-1e-6, 0])
+        else:
+            self.func.isvalid_pex(p=p0, e=e0, x=x0, a=a)
+
         # if integrating constants of motion, convert from pex to ELQ now
         if self.integrate_constants_of_motion:
             if self.inspiral_generator.convert_Y:
                 x0 = Y_to_xI(a, p0, e0, x0)
             y1, y2, y3 = get_kerr_geo_constants_of_motion(a, p0, e0, x0)
+        else:
+            y1, y2, y3 = p0, e0, x0
 
         # flip initial phases if integrating backwards
         if temp_kwargs["integrate_backwards"]:
@@ -243,116 +278,40 @@ class EMRIInspiral(TrajectoryBase):
             Phi_theta0 = -1 * Phi_theta0
             Phi_r0 = -1 * Phi_r0
 
-        mu = m1 * m2 / (m1 + m2)
-        M = m1 + m2
 
         y0 = np.array(
-            [y1, y2, y3, Phi_phi0 * (mu / M), Phi_theta0 * (mu / M), Phi_r0 * (mu / M)]
+            [
+                y1, 
+                y2, 
+                y3, 
+                Phi_phi0 / self.phase_conversion_factor, 
+                Phi_theta0 / self.phase_conversion_factor, 
+                Phi_r0 / self.phase_conversion_factor
+            ]
         )
 
-        # this will return in coordinate time
-        out = self.inspiral_generator.run_inspiral(
-            m1, m2, a, y0, args_in, **temp_kwargs
+        t_out, y_out = self.inspiral_generator(
+            t0, y0, const_args, **temp_kwargs
         )
+
         if self.integrate_constants_of_motion and self.convert_to_pex:
-            out_ELQ = out.copy()
-            pex = ELQ_to_pex(a, out[:, 1].copy(), out[:, 2].copy(), out[:, 3].copy())
-            out[:, 1] = pex[0]
-            out[:, 2] = pex[1]
-            if self.inspiral_generator.convert_Y:
-                out[:, 3] = out_ELQ[:, 2] / np.sqrt(out_ELQ[:, 2] ** 2 + out_ELQ[:, 3])
+            out_ELQ = y_out.copy()
+            pex = ELQ_to_pex(const_args['a'], *y_out[:3])
+            y_out[0] = pex[0]
+            y_out[1] = pex[1]
+            if self.func.convert_Y:
+                y_out[2] = out_ELQ[:, 2] / np.sqrt(out_ELQ[:, 2] ** 2 + out_ELQ[:, 3])
             else:
-                out[:, 3] = pex[2]
-        t, p, e, x, Phi_phi, Phi_theta, Phi_r = out
-        return t, p, e, x, Phi_phi, Phi_theta, Phi_r
+                y_out[2] = pex[2]
 
-    def get_rhs_ode(
-        self,
-        m1: float,
-        m2: float,
-        a: float,
-        y1: float,
-        y2: float,
-        y3: float,
-        *args,
-        Phi_phi0: float = 0.0,
-        Phi_theta0: float = 0.0,
-        Phi_r0: float = 0.0,
-        **kwargs,
-    ) -> tuple[np.ndarray]:
-        r"""Compute the right hand side of the ordinary differential equation.
+        t_out = t_out * self.t_conversion_factor
+        y_out[3:6] *= self.phase_conversion_factor
 
-        This is a convenience function for interfacing with the call method of the ODE class.
+        if self.integrate_backwards:
+            # modify the phases
+            y_out[3:6] -= (y_out[3:6,-1] + y_out[3:6,0])[:,None]
 
-        args:
-            m1: Mass of massive black hole in solar masses.
-            m2: Mass of compact object in solar masses.
-            a: Dimensionless spin of massive black hole.
-            p0: Initial semi-latus rectum in terms units of M (p/M).
-            e0: Initial eccentricity (dimensionless).
-            x0: Initial :math:`\cos{\iota}`. **Note**: This value is different from :math:`x_I`
-            used in the relativistic waveforms.
-            *args: Added for flexibility.
-            Phi_phi0: Initial phase for :math:`\Phi_\phi`.
-                Default is 0.0.
-            Phi_theta0: Initial phase for :math:`\Phi_\Theta`.
-                Default is 0.0.
-            Phi_r0: Initial phase for :math:`\Phi_r`.
-                Default is 0.0.
-            **kwargs: kwargs passed from parent.
-
-        Returns:
-            Tuple of (t, p, e, x, Phi_phi, Phi_theta, Phi_r).
-        """
-
-        fill_value = 1e-6
-
-        # fix for specific requirements of different odes
-        background = self.inspiral_generator.background
-        equatorial = self.inspiral_generator.equatorial
-        circular = self.inspiral_generator.circular
-
-        self.inspiral_generator.func.add_fixed_parameters(m1, m2, a, False)
-
-        p0 = y1
-        e0 = y2
-        x0 = y3
-
-        if background == "Schwarzschild":
-            a = 0.0
-        elif a < fill_value:
-            if background == "Kerr" and not equatorial:
-                get_logger().warning(
-                    "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
-                )
-                a = fill_value
-
-        if equatorial:
-            if abs(x0) != 1:
-                raise RuntimeError(
-                    "Magnitude of orbital inclination cosine x0 needs to be one for equatorial inspiral."
-                )
-
-        if x0 == -1:
-            Phi_phi0 = -1 * Phi_phi0  # flip initial azimuthal phase for retrograde
-
-        if circular:
-            e0 = 0.0
-
-        # if integrating constants of motion, convert from pex to ELQ now
-        if self.integrate_constants_of_motion:
-            if self.inspiral_generator.convert_Y:
-                x0 = Y_to_xI(a, p0, e0, x0)
-            y1, y2, y3 = get_kerr_geo_constants_of_motion(a, p0, e0, x0)
-
-        y0 = np.array([y1, y2, y3, Phi_phi0, Phi_theta0, Phi_r0])
-
-        y0_and_args = np.concatenate(([y0], args))
-        out = self.inspiral_generator.func(y0_and_args)
-        # out = self.inspiral_generator.func(np.r_[y0, *args])
-
-        return out
-
+        return (t_out, y_out)
 
 def get_0PA_frequencies(
     m1: float,

@@ -11,7 +11,7 @@ from ..summation.aakwave import AAKSummation
 from ..summation.directmodesum import DirectModeSum
 from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.interpolatedmodesum import InterpolatedModeSum
-from ..trajectory.inspiral import EMRIInspiral
+from ..trajectory.inspiral import EvolveTrajectory
 from ..trajectory.ode import PN5, KerrEccEqFlux, SchwarzEccFlux
 from ..utils.baseclasses import (
     BackendLike,
@@ -444,7 +444,7 @@ class FastKerrEccentricEquatorialFlux(
         )
         SphericalHarmonicWaveformBase.__init__(
             self,
-            inspiral_module=EMRIInspiral,
+            trajectory_module=EvolveTrajectory,
             amplitude_module=AmpInterpKerrEccEq,
             sum_module=mode_summation_module,
             mode_selector_module=mode_selection_module,
@@ -585,7 +585,7 @@ class FastSchwarzschildEccentricFlux(
         )
         SphericalHarmonicWaveformBase.__init__(
             self,
-            inspiral_module=EMRIInspiral,
+            trajectory_module=EvolveTrajectory,
             amplitude_module=RomanAmplitude,
             sum_module=mode_summation_module,
             mode_selector_module=mode_selection_module,
@@ -722,7 +722,7 @@ class FastSchwarzschildEccentricFluxBicubic(
         )
         SphericalHarmonicWaveformBase.__init__(
             self,
-            inspiral_module=EMRIInspiral,
+            trajectory_module=EvolveTrajectory,
             amplitude_module=AmpInterpSchwarzEcc,
             sum_module=mode_summation_module,
             mode_selector_module=mode_selection_module,
@@ -866,7 +866,7 @@ class SlowSchwarzschildEccentricFlux(
         mode_selector_kwargs.update(dict(mode_selection="all"))
         SphericalHarmonicWaveformBase.__init__(
             self,
-            inspiral_module=EMRIInspiral,
+            trajectory_module=EvolveTrajectory,
             amplitude_module=AmpInterpSchwarzEcc,
             sum_module=DirectModeSum,
             mode_selector_module=ModeSelector,
@@ -990,7 +990,7 @@ class Pn5AAKWaveform(AAKWaveformBase):
 
         AAKWaveformBase.__init__(
             self,
-            inspiral_module=EMRIInspiral,
+            trajectory_module=EvolveTrajectory,
             sum_module=AAKSummation,
             inspiral_kwargs=inspiral_kwargs,
             sum_kwargs=sum_kwargs,

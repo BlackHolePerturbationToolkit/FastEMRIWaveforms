@@ -15,7 +15,7 @@ from ..utils.geodesic import (
     get_separatrix,
 )
 from ..utils.globals import get_logger
-from .dopr853 import DOPR853
+from .dopr853 import DOPR853, rescale_spline_coefficients_to_new_interval
 from .ode import _STOCK_TRAJECTORY_OPTIONS
 from .ode.base import ODEBase, get_ode_properties
 
@@ -52,7 +52,6 @@ class Integrate:
         self,
         func: Type[ODEBase],
         integrate_constants_of_motion: bool = False,
-        downsample=None,
         buffer_length: int = 10000,
         enforce_schwarz_sep: bool = False,
         max_iter: Optional[int] = None,
@@ -61,7 +60,6 @@ class Integrate:
         get_logger().debug(
             "Initializing integrator with func=%s, downsample=%s, buffer_length=%s",
             func,
-            downsample,
             buffer_length,
         )
         self.buffer_length = buffer_length
@@ -72,7 +70,7 @@ class Integrate:
 
         # load func
         self.func = func(
-            use_ELQ=integrate_constants_of_motion, downsample=downsample, **kwargs
+            use_ELQ=integrate_constants_of_motion, **kwargs
         )
 
         self.ode_info = get_ode_properties(self.func)
@@ -91,10 +89,6 @@ class Integrate:
         else:
             self.max_iter = max_iter
 
-        # assert np.all(self.backgrounds == self.backgrounds[0])
-        # assert np.all(self.equatorial == self.equatorial[0])
-        # assert np.all(self.circular == self.circular[0])
-
     @property
     def nparams(self) -> int:
         """Dimensionality of ODE"""
@@ -109,21 +103,6 @@ class Integrate:
     def convert_Y(self):
         """Convert to Y if needed."""
         return self.func.convert_Y
-
-    @property
-    def background(self):
-        """Spacetime background (spin or no spin)"""
-        return self.func.background
-
-    @property
-    def equatorial(self):
-        """Orbit limited to equatorial plane."""
-        return self.func.equatorial
-
-    @property
-    def circular(self):
-        """Circular orbit."""
-        return self.func.circular
 
     @property
     def integrate_constants_of_motion(self):
@@ -157,7 +136,7 @@ class Integrate:
             (new time, new step size, new position)
 
         """
-        return self.dopr.take_step_single(t, h, y, self.tmax_dimensionless, None)
+        return self.dopr.take_step_single(t, h, y, self.tmax, None)
 
     def log_failed_step(self, lastError: Exception):
         """Add to and check failed step count.
@@ -192,7 +171,7 @@ class Integrate:
         scale = self.dopr.abstol
 
         f0 = self.func(y0)
-        interval_length = self.tmax_dimensionless - t0
+        interval_length = self.tmax - t0
 
         d0 = np.linalg.norm(y0 / scale) / self.nparams**0.5
         d1 = np.linalg.norm(f0 / scale) / self.nparams**0.5
@@ -237,13 +216,13 @@ class Integrate:
 
         # store initial values
         t = t0
-        h = self.dt_dimensionless
+        h = self.dt
 
         if not self.dopr.fix_step:
             # we do not allow an initial step larger than ~10% of the interval to ensure there are a few steps taken
             # this is necessary for later in waveform generation (computing cubic splines).
             h = self.tune_initial_step_size(
-                t0, y0, min(self.max_step_size, self.tmax_dimensionless / 10)
+                t0, y0, min(self.max_step_size, self.tmax / 10)
             )
 
         t_prev = t0
@@ -259,7 +238,7 @@ class Integrate:
 
         # run
         niter = 0
-        while t < self.tmax_dimensionless:
+        while t < self.tmax:
             if not self.dopr.fix_step:
                 if niter >= self.max_iter:
                     raise ValueError("Integration did not converge within max_iter.")
@@ -270,7 +249,7 @@ class Integrate:
                 h_old = h
                 y_old = y.copy()
                 status, t, h = self.dopr.take_step_single(
-                    t_old, h_old, y, self.tmax_dimensionless, None
+                    t_old, h_old, y, self.tmax, None
                 )
 
             except ValueError as e:
@@ -324,7 +303,8 @@ class Integrate:
             if stop_check:
                 if not self.dopr.fix_step:
                     self.spline_cache[self.integrator_step - 1, :, 1:] = spline_info.T
-                    self.t_cache[self.integrator_step] = t * self.Msec
+                    self.t_cache[self.integrator_step] = t
+
 
                 # go back to last values
                 y[:] = y_prev[:]
@@ -332,15 +312,15 @@ class Integrate:
                 break
 
             # for adaptive stepping, the last point in the trajectory will be at t = tmax
-            if t > self.tmax_dimensionless:
+            if t > self.tmax:
                 if not self.dopr.fix_step:
                     self.spline_cache[self.integrator_step - 1, :, 1:] = spline_info.T
-                    self.t_cache[self.integrator_step] = t * self.Msec
+                    self.t_cache[self.integrator_step] = t
                 break
 
             # We did not stop or cross tmax, so save the point
             self.save_point(
-                t * self.Msec, y, spline_output=spline_info
+                t, y, spline_output=spline_info
             )  # adds time in seconds
 
             t_prev = t
@@ -410,11 +390,6 @@ class Integrate:
         """Number of points in the trajectory."""
         return self.integrator_step
 
-    # @property
-    # def trajectory(self) -> np.ndarray:
-    #     """Trajectory array."""
-    #     return self.trajectory_arr[: self.integrator_step]
-
     @property
     def spline_coeffs(self) -> np.ndarray:
         """Dense output spline coefficients."""
@@ -468,112 +443,27 @@ class Integrate:
 
             self.buffer_length += buffer_increment
 
-    def eval_integrator_spline(self, t_new: np.ndarray) -> np.ndarray:
+    def eval_integrator_spline(self, t_new: np.ndarray, order: int = 0) -> np.ndarray:
         """Evaluate integration at new time array.
 
         Args:
             t_new: New time array.
+            order: Order of derivative to evaluate. Defaults to 0.
 
         Returns:
             New trajectory.
 
         """
         t_old = self.t
-        result = np.zeros((t_new.size, 6))
+        t_new = np.asarray(t_new)
         t_in_mask = (t_new >= 0.0) & (t_new <= t_old.max())
-        result[t_in_mask, :] = self.dopr.eval(
-            t_new[t_in_mask], t_old, self.spline_coeffs
-        )
+
+        result = np.zeros((t_new.size, self.nparams)) + np.nan
+        if np.any(t_in_mask):
+            result[t_in_mask, :] = self.dopr.eval(
+                t_new[t_in_mask], t_old, self.spline_coeffs, order=order
+            )
         return result
-
-    def eval_integrator_derivative_spline(self, t_new: np.ndarray, order: int = 1):
-        """Evaluate integration derivatives at new time array.
-
-        Args:
-            t_new: New time array.
-            order: Order of derivative to evaluate. Defaults to 1.
-
-        Returns:
-            New trajectory derivatives.
-
-        """
-        t_old = self.integrator_t_cache
-        result = self.dopr.eval_derivative(
-            t_new, t_old, self.integrator_spline_coeff, order=order
-        )
-
-        if not self.generating_trajectory:
-            result[:, 3:6] /= self.massratio
-
-        return result
-
-    def run_inspiral(
-        self,
-        m1: float,
-        m2: float,
-        a: float,
-        y0: np.ndarray,
-        additional_args: list | np.ndarray,
-        T: float = 1.0,
-        dt: float = 10.0,
-        **kwargs,
-    ) -> np.ndarray:
-        """Run inspiral integration.
-
-        Args:
-            m1: Larger mass in solar masses.
-            m2: Small mass in solar masses.
-            a: Dimensionless spin of central black hole.
-            y0: Initial set of coordinates for integration.
-
-        Returns:
-            Trajectory array for integrated coefficients.
-
-
-        """
-        self.moves_check = 0
-        self.initialize_integrator(**kwargs)
-        mu = m1 * m2 / (m1 + m2)
-        M = m1 + m2
-        self.massratio = mu / M
-        # Compute the adimensionalized time steps and max time
-        self.tmax_dimensionless = T * YRSID_SI / (M * MTSUN_SI) * self.massratio
-        self.dt_dimensionless = dt / (M * MTSUN_SI) * self.massratio
-        self.Msec = MTSUN_SI * M / self.massratio
-        self.a = a
-        assert self.nparams == len(y0)
-
-        self.func.add_fixed_parameters(m1, m2, a, additional_args=additional_args)
-
-        self.integrate(0.0, y0)
-
-        orb_params = [y0[0], y0[1], y0[2]]
-        if self.integrate_constants_of_motion:
-            orb_params = ELQ_to_pex(self.a, y0[0], y0[1], y0[2])
-
-        # Error if we start too close to separatrix.
-        if self.integrate_backwards:
-            if not self.enforce_schwarz_sep:
-                p_sep = get_separatrix(self.a, orb_params[1], orb_params[2])
-            else:
-                p_sep = 6 + 2 * orb_params[1]
-            if (orb_params[0] - p_sep) < self.separatrix_buffer_dist - 1e-6:
-                # Raise a warning
-                raise ValueError(
-                    f"p_f is too close to separatrix. It must start above p_sep + {self.separatrix_buffer_dist}. Started at {orb_params[0]}, separatrix {p_sep}, starting p {orb_params[0]} should be larger than {p_sep + self.separatrix_buffer_dist - INNER_THRESHOLD}."
-                )
-
-        # # scale phases here by the mass ratio so the cache is accurate
-        # self.trajectory_arr[:, 4:7] /= self.massratio
-
-        # backwards integration requires an additional manipulation to match forwards phase convention
-        # if self.integrate_backwards:
-        #     self.trajectory_arr[:, 4:7] -= (
-        #         self.trajectory_arr[0, 4:7]
-        #         + self.trajectory_arr[self.integrator_step - 1, 4:7]
-        #     )
-
-        return (self.t, *self.y)
 
     def stop_integrate_check(self, t: float, y: np.ndarray) -> bool:
         """Stop the inspiral when close to the separatrix (forwards integration)
@@ -596,7 +486,7 @@ class Integrate:
         else:
             p, e, x = y[:3]
             if not self.enforce_schwarz_sep:
-                p_sep = get_separatrix(self.a, e, x)
+                p_sep = get_separatrix(self.func.a, e, x)
             else:
                 p_sep = 6 + 2 * e
 
@@ -619,7 +509,7 @@ class Integrate:
         p, e, x = self._y_inner_cache[:3]
         # get the separatrix value at this new step
         if not self.enforce_schwarz_sep:
-            p_sep = get_separatrix(self.a, e, x)
+            p_sep = get_separatrix(self.func.a, e, x)
         else:
             p_sep = 6 + 2 * e
 
@@ -652,14 +542,25 @@ class Integrate:
         # advance the step counter by one temporarily to read the last spline value
         self.integrator_step += 1
 
+        max_t = self.t[-1].copy()
+
         if (
-            t < self.tmax_dimensionless
+            t < self.tmax
         ):  # don't step to the separatrix if we already hit the time window
-            self._finishing_function_stop(t)
+            self._finishing_function_stop()
         else:
             self._finishing_function_at_tmax()
 
-    def _finishing_function_stop(self, t: float):
+        # rescale the last trajectory spline knot coefficients according to trajectory endpoint
+        # max_t (finish time) is the original end-point of the knot
+        # self.t contains the two last trajectory node points
+        s_new = np.diff(self.t[-2:]) / (max_t - self.t[-2])
+        self.spline_cache[self.integrator_step - 2] = rescale_spline_coefficients_to_new_interval(
+            self.spline_cache[self.integrator_step-2], 
+            s_new
+        )
+
+    def _finishing_function_stop(self):
         """
         If the integrator stops due to the separatrix stopping condition, place a point at the inner
         boundary and finish integration.
@@ -672,16 +573,16 @@ class Integrate:
         # if tmax occurs before the last point, we need to determine if the crossing is before t=tmax
         # essentially, both stopping conditions may have occured in the same step, and we need to check
         # which of them happened first.
-        if self.t[-1] > self.tmax_dimensionless * self.Msec:
+        if self.t[-1] > self.tmax:
             # first, check if the crossing has happened by t=tmax (this is unlikely but can happen)
-            distance_at_tmax = distance_func(self.tmax_dimensionless * self.Msec)
+            distance_at_tmax = distance_func(self.tmax)
             if distance_at_tmax > 0:
                 # the trajectory didnt cross the boundary before t=tmax, so stop at t=tmax.
                 # just place the point at y_at_tmax above.
                 # we do not pass any spline information here as it has already been computed in the main integrator loop
                 self.integrator_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
                 self.save_point(
-                    self.tmax_dimensionless * self.Msec,
+                    self.tmax,
                     self._y_inner_cache,
                     spline_output=None,
                 )
@@ -691,7 +592,9 @@ class Integrate:
         # the trajectory crosses the boundary before t=tmax. Root-find to get the crossing time.
         result = brentq(
             distance_func,
-            t * self.Msec,  # lower bound: the current point
+            self.t[
+                -2
+            ],  # lower bound: the current point
             self.t[
                 -1
             ],  # upper bound: the knot that passed the boundary
@@ -725,7 +628,7 @@ class Integrate:
         y_finish = self.eval_integrator_spline(
             np.array(
                 [
-                    self.tmax_dimensionless * self.Msec,
+                    self.tmax,
                 ]
             )
         )[0]
@@ -733,6 +636,27 @@ class Integrate:
         self.integrator_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
         # we do not pass any spline information here as it has already been computed in the main integrator loop
         self.save_point(
-            self.tmax_dimensionless * self.Msec, y_finish, spline_output=None
+            self.tmax, y_finish, spline_output=None
         )  # adds time in seconds
 
+    def __call__(self,
+                t0: float,
+                y0: np.ndarray,
+                const_args: Optional[dict] = None,
+                dt: Optional[float] = None,
+                T: Optional[float] = np.inf, 
+                **kwargs
+        ) -> Tuple[np.ndarray, ...]:
+        
+        self.initialize_integrator(**kwargs)
+
+        self.tmax = T
+        self.dt = dt
+
+        assert self.nparams == len(y0)
+
+        self.func.add_fixed_parameters(const_args['m1'], const_args['m2'], const_args['a'], additional_args=const_args)
+
+        self.integrate(t0, y0)
+
+        return (self.t.copy(), self.y.copy())

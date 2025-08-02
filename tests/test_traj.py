@@ -5,7 +5,7 @@ import numpy as np
 from scipy.integrate import solve_ivp
 
 from few.tests.base import FewTest, tagged_test
-from few.trajectory.inspiral import EMRIInspiral
+from few.trajectory.inspiral import EvolveTrajectory
 from few.trajectory.ode import PN5, KerrEccEqFlux, SchwarzEccFlux
 from few.utils.constants import MTSUN_SI, YRSID_SI
 from few.utils.geodesic import get_separatrix
@@ -30,12 +30,11 @@ def compute_traj_1_2(traj_1, traj_2, m1, m2, a, p0, e0, xI0, T=0.01):
     """
 
     # Compute trajectories for ELQ and pex
-    out_1 = traj_1(m1, m2, a, p0, e0, 1.0, T=T)  # trajectory module 1
+    out_1 = traj_1([p0, e0, 1., 0., 0., 0.], dict(m1=m1, m2=m2, a=a), T=T)  # trajectory module 1
     out_2 = traj_2(
-        m1, m2, a, p0, e0, 1.0, T=T, new_t=out_1[0], upsample=True
+        [p0, e0, 1., 0., 0., 0.], dict(m1=m1, m2=m2, a=a), T=T, new_t=out_1[0], upsample=True
     )  # trajectory module 2
     # NOTE: using out_1 time array.
-
     return out_1, out_2
 
 
@@ -44,18 +43,18 @@ def run_forward_back(traj_module, m1, m2, a, p0, e0, xI0, forwards_kwargs):
     Run a trajectory forward, then run a trajectory backward from the finish point and return both result sets.
     """
 
-    forwards_result = traj_module(m1, m2, a, p0, e0, xI0, **forwards_kwargs)
+    forwards_result = traj_module([p0, e0, xI0, 0, 0, 0], dict(a=a, m1=m1, m2=m2), **forwards_kwargs)
 
     # Now test backwards integration
-    final_p = forwards_result[1][-1]
-    final_e = forwards_result[2][-1]
-    final_x = forwards_result[3][-1]
+    final_p = forwards_result[1][0,-1]
+    final_e = forwards_result[1][1,-1]
+    final_x = forwards_result[1][2,-1]
 
     insp_kw_back = forwards_kwargs.copy()
     insp_kw_back.update({"integrate_backwards": True})
     insp_kw_back.update({"T": forwards_result[0][-1] / YRSID_SI})
 
-    backwards_result = traj_module(m1, m2, a, final_p, final_e, final_x, **insp_kw_back)
+    backwards_result = traj_module([final_p, final_e, final_x, 0, 0, 0], dict(a=a, m1=m1, m2=m2), **insp_kw_back)
 
     return forwards_result, backwards_result
 
@@ -71,7 +70,7 @@ class ModuleTest(FewTest):
     def test_trajectory_pn5(self):
         self.logger.info("Testing pn5")
         # initialize trajectory class
-        traj = EMRIInspiral(func=PN5)
+        traj = EvolveTrajectory(func=PN5)
 
         # set initial parameters
         m1 = 1e5
@@ -89,10 +88,10 @@ class ModuleTest(FewTest):
             forwards, backwards = run_forward_back(
                 traj, m1, m2, a, p0, e0, x0, forwards_kwargs=insp_kw
             )
-            for i in range(1, 3):
+            for i in range(0, 2):
                 self.assertAlmostEqual(
-                    backwards[i][-1],
-                    forwards[i][0],
+                    backwards[1][i,-1],
+                    forwards[1][i,0],
                     places=3,
                     msg=f"Failed for {p0=}, {e0=}, {a=}, {x0=}",
                 )
@@ -100,7 +99,7 @@ class ModuleTest(FewTest):
     def test_trajectory_kerr(self):
         self.logger.info("Testing kerr")
         # initialize trajectory class
-        traj = EMRIInspiral(func=KerrEccEqFlux)
+        traj = EvolveTrajectory(func=KerrEccEqFlux)
 
         # set initial parameters
         m1 = 1e5
@@ -115,10 +114,11 @@ class ModuleTest(FewTest):
             forwards, backwards = run_forward_back(
                 traj, m1, m2, a, p0, e0, x0, forwards_kwargs=insp_kw
             )
-            for i in range(1, 6):
+
+            for i in range(0, 5):
                 self.assertAlmostEqual(
-                    backwards[i][-1],
-                    forwards[i][0],
+                    backwards[1][i,-1],
+                    forwards[1][i,0],
                     places=3,
                     msg=f"Failed for {p0=}, {e0=}, {a=}, {x0=}",
                 )
@@ -126,7 +126,7 @@ class ModuleTest(FewTest):
     def test_trajectory_schwarz(self):
         self.logger.info("Testing schwarz")
         # initialize trajectory class
-        traj = EMRIInspiral(func=SchwarzEccFlux)
+        traj = EvolveTrajectory(func=SchwarzEccFlux)
 
         # set initial parameters
         m1 = 1e5
@@ -141,10 +141,10 @@ class ModuleTest(FewTest):
             forwards, backwards = run_forward_back(
                 traj, m1, m2, a, p0, e0, x0, forwards_kwargs=insp_kw
             )
-            for i in range(1, 6):
+            for i in range(0, 5):
                 self.assertAlmostEqual(
-                    backwards[i][-1],
-                    forwards[i][0],
+                    backwards[1][i,-1],
+                    forwards[1][i,0],
                     places=3,
                     msg=f"Failed for {p0=}, {e0=}, {a=}, {x0=}",
                 )
@@ -153,7 +153,7 @@ class ModuleTest(FewTest):
         self.logger.info("Testing kerr backward termination at grid boundaries")
         
         # Initialize trajectory class
-        traj = EMRIInspiral(func=KerrEccEqFlux)
+        traj = EvolveTrajectory(func=KerrEccEqFlux)
         
         # Test parameters
         m1 = 1e6
@@ -178,12 +178,12 @@ class ModuleTest(FewTest):
             "dt": 10.
         })
         
-        result = traj(m1, m2, a, p0, e0, x0, **backwards_kwargs)
-        final_e = result[2][-1]
-        
+        result = traj([p0, e0, x0, 0, 0, 0], dict(a=a, m1=m1, m2=m2), **backwards_kwargs)
+        final_e = result[1][1,-1]
+
         # Check that we're near the maximum eccentricity
         flux_obj.a = a
-        e_max_final = flux_obj._max_e(result[1][-1], x0, a)
+        e_max_final = flux_obj._max_e(result[1][0,-1], x0, a)
         
         self.assertAlmostEqual(
             final_e, e_max_final, 
@@ -207,8 +207,8 @@ class ModuleTest(FewTest):
             "dt": 10_000.  # Larger time step for slow evolution
         })
         
-        result = traj(m1, m2, a, p0, e0, x0, **backwards_kwargs)
-        final_p = result[1][-1]
+        result = traj([p0, e0, x0, 0, 0, 0], dict(a=a,m1=m1,m2=m2), **backwards_kwargs)
+        final_p = result[1][0,-1]
                 
         self.assertAlmostEqual(
             final_p, PMAX,
@@ -230,8 +230,8 @@ class ModuleTest(FewTest):
 
         labels = ["t", "p", "e", "x_I0", "Phi_phi", "Phi_theta", "Phi_r"]
         # initialise classes for ELQ and pex evolution
-        traj_ELQ = EMRIInspiral(func=KerrEccEqFlux, **inspiral_kwargs_ELQ)
-        traj_pex = EMRIInspiral(func=KerrEccEqFlux, **inspiral_kwargs_pex)
+        traj_ELQ = EvolveTrajectory(func=KerrEccEqFlux, **inspiral_kwargs_ELQ)
+        traj_pex = EvolveTrajectory(func=KerrEccEqFlux, **inspiral_kwargs_pex)
 
         for i in range(N_TESTS):
             T_obs = np.random.uniform(0.01, 1.0)  # Observation time
@@ -255,26 +255,27 @@ class ModuleTest(FewTest):
 
             # Test trajectories
             nu = m1 * m2 / (m1 + m2) ** 2
-            for j in range(1, 4):
+            for j in range(0, 3):
                 # Test (p, e, xI0) <-- orbital parameters
                 self.assertAlmostEqual(
-                    out_ELQ[j][-1],
-                    out_pex[j][-1],
+                    out_ELQ[1][j,-1],
+                    out_pex[1][j,-1],
                     delta=nu,  # Condition on (p,e,x_I)
-                    msg=f"for parameter {labels[j]}, End points: Values differ: {out_ELQ[j][-1]} vs {out_pex[j][-1]}",
+                    msg=f"for parameter {labels[j]}, End points: Values differ: {out_ELQ[1][j,-1]} vs {out_pex[1][j,-1]}",
                 )
+
                 self.assertAlmostEqual(
-                    out_ELQ[3 + j][-1],
-                    out_pex[3 + j][-1],
+                    out_ELQ[1][j+3,-1],
+                    out_pex[1][j+3,-1],
                     delta=0.1,  # Tight constraint, dephasing cannot be < 1
-                    msg=f"for parameter {labels[3 + j]}, End points: Values differ: {out_ELQ[3 + j][-1]} vs {out_pex[3 + j][-1]}",
+                    msg=f"for parameter {labels[3 + j]}, End points: Values differ: {out_ELQ[1][3 + j,-1]} vs {out_pex[1][3 + j,-1]}",
                 )
 
     @tagged_test(slow=True)
     def test_scipy_solve_ivp_vs_trajectory_kerr(self):
         self.logger.info("Testing scipy solve_ivp vs trajectory kerr")
         # initialize trajectory class
-        traj = EMRIInspiral(func=KerrEccEqFlux)
+        traj = EvolveTrajectory(func=KerrEccEqFlux)
 
         for i in range(10):
             self.logger.info(f" Test {i}/{N_TESTS}")
@@ -303,7 +304,7 @@ class ModuleTest(FewTest):
             sep_stop.terminal = True
 
             start_time_traj = time.time()
-            forwards_result = traj(m1, m2, a, p0, e0, x0, **insp_kw)
+            forwards_result = traj([p0, e0, x0, 0, 0, 0], dict(a=a,m1=m1,m2=m2), **insp_kw)
             end_time_traj = time.time()
             traj_duration = end_time_traj - start_time_traj
             self.logger.info(f"Trajectory module duration: {traj_duration:.4f} seconds")
@@ -339,8 +340,8 @@ class ModuleTest(FewTest):
 
             # abs_diff_p = np.abs(res.sol(new_time)[0] - forwards_result[1])
             # abs_diff_e = np.abs(res.sol(new_time)[1] - forwards_result[2])
-            abs_diff_phi = np.abs(res.sol(new_time)[3] / nu - forwards_result[4])
-            abs_diff_phir = np.abs(res.sol(new_time)[5] / nu - forwards_result[6])
+            abs_diff_phi = np.abs(res.sol(new_time)[3] / nu - forwards_result[1][3])
+            abs_diff_phir = np.abs(res.sol(new_time)[5] / nu - forwards_result[1][5])
 
             # plot delta p of the two integrators
             # plt.figure()
@@ -410,13 +411,13 @@ class ModuleTest(FewTest):
 
             self.assertAlmostEqual(
                 res.sol(new_time)[0][-1],
-                forwards_result[1][-1],
+                forwards_result[1][0,-1],
                 places=2,
                 msg=f"Failed for scipy solve_ivp vs trajectory kerr with {p0=}, {e0=}, {a=}, {x0=}",
             )
             self.assertAlmostEqual(
                 res.sol(new_time)[1][-1],
-                forwards_result[2][-1],
+                forwards_result[1][1,-1],
                 places=2,
                 msg=f"Failed for scipy solve_ivp vs trajectory kerr with {p0=}, {e0=}, {a=}, {x0=}",
             )
@@ -437,13 +438,13 @@ class ModuleTest(FewTest):
 # def test_trajectory_KerrEccentricEquatorial(self):
 
 #     # test against Schwarz
-#     traj_Schw = EMRIInspiral(func=SchwarzEccFlux)
+#     traj_Schw = EvolveTrajectory(func=SchwarzEccFlux)
 #     a = 0.0
 #     M = 1e5
 #     mu = 1e1
 
 #     for flux_output_convention in ["ELQ", "pex"]:
-#         traj = EMRIInspiral(func=KerrEccEqFlux, flux_output_convention="ELQ")
+#         traj = EvolveTrajectory(func=KerrEccEqFlux, flux_output_convention="ELQ")
 #         self.logger.info(f"testing kerr {flux_output_convention} against schwarzschild")
 #         for i in range(N_TESTS):
 #             p0 = np.random.uniform(9.0, 15)

@@ -21,10 +21,10 @@ class TrajectoryBase(Citable, abc.ABC):
 
     @classmethod
     @abc.abstractmethod
-    def get_inspiral(self, *args, **kwargs):
-        """Inspiral Generator
+    def get_trajectory(self, *args, **kwargs):
+        """Trajectory Generator
 
-        @classmethod that requires a child class to have a get_inspiral method.
+        @classmethod that requires a child class to have a get_trajectory method.
 
         raises:
             NotImplementedError: The child class does not have this method.
@@ -36,6 +36,7 @@ class TrajectoryBase(Citable, abc.ABC):
         self,
         *args,
         in_coordinate_time: bool = True,
+        t0: float = 0.0,
         dt: float = 10.0,
         T: float = 1.0,
         new_t: Optional[np.ndarray] = None,
@@ -46,7 +47,6 @@ class TrajectoryBase(Citable, abc.ABC):
         err: float = 1e-11,
         fix_t: bool = False,
         integrate_backwards: bool = False,
-        max_step_size: Optional[float] = None,
         **kwargs,
     ) -> tuple[np.ndarray]:
         """Call function for trajectory interface.
@@ -55,15 +55,11 @@ class TrajectoryBase(Citable, abc.ABC):
         trajectory. Inputs define the output time spacing.
 
         args:
-            *args: Input of variable number of arguments specific to the
-                inspiral model (see the trajectory class' `get_inspiral` method).
-                **Important Note**: M must be the first parameter of any model
-                that uses this base class.
+            *args: Arguments passed to the trajectory module.
             in_coordinate_time: If True, the trajectory will be
                 outputted in coordinate time. If False, the trajectory will be
                 outputted in units of M. Default is True.
-            dt: Time step for output waveform in seconds. Also sets
-                initial step for integrator. Default is 10.0.
+            dt: Initial time-step for integrator. Default is 10.0.
             T: Total observation time in years. Sets the maximum time
                 for the integrator to run. Default is 1.0.
             new_t: If given, this represents the final
@@ -112,45 +108,24 @@ class TrajectoryBase(Citable, abc.ABC):
             spline_kwargs = {}
 
         # add call kwargs to kwargs dictionary
-        kwargs["dt"] = dt
-        kwargs["T"] = T
         kwargs["buffer_length"] = buffer_length
         kwargs["err"] = err
         kwargs["DENSE_STEPPING"] = DENSE_STEPPING
         kwargs["integrate_backwards"] = integrate_backwards
+        kwargs["in_coordinate_time"] = in_coordinate_time
 
         # convert from years to seconds
         T = T * YRSID_SI
 
-        # m1, m2 must be the first arguments
-        m1, m2 = args[:2]
-        mu = m1 * m2 / (m1 + m2)
-        M = m1 + m2
-        Msec = M * MTSUN_SI
-
-        if max_step_size is None:
-            max_step_size = np.inf
-
-        if in_coordinate_time:
-            kwargs["max_step_size"] = max_step_size * (mu / M) / Msec
-        else:
-            # convert max_step_size to coordinate time
-            if max_step_size is not None:
-                kwargs["max_step_size"] = max_step_size * (mu / M)
+        kwargs["T"] = T
+        kwargs["dt"] = dt
+        kwargs["t0"] = t0
 
         # inspiral generator that must be added to each trajectory class
-        out = self.get_inspiral(*args, **kwargs)
-
-        # get time separate from the rest of the params
-        t = out[0]
-        params = out[1:]
-
-        # convert to dimensionless time
-        if in_coordinate_time is False:
-            t = t / Msec
+        t, params = self.get_trajectory(*args, **kwargs)
 
         if not upsample:
-            return (t,) + params
+            return (t, params)
         else:
             if DENSE_STEPPING:
                 raise NotImplementedError  # TODO: support cubic spline for dense
@@ -164,12 +139,11 @@ class TrajectoryBase(Citable, abc.ABC):
             new_t = np.arange(int(T / dt)) * dt
 
         # upsample everything
-        upsamp_traj = self.inspiral_generator.eval_integrator_spline(new_t).T
+        upsamp_traj = self.eval_integrator_spline(new_t).T
         if fix_t:
             if np.any(upsamp_traj[1] == 0):
                 trunc_ind = np.where(upsamp_traj[1] == 0)[0][0]
                 upsamp_traj = upsamp_traj[:, :trunc_ind]
                 new_t = new_t[:trunc_ind]
-        out = tuple(upsamp_traj)
 
-        return (new_t,) + out
+        return (new_t, upsamp_traj)

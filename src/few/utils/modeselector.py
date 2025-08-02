@@ -6,7 +6,7 @@ from .baseclasses import BackendLike, ParallelModuleBase
 from .globals import get_logger
 
 from .ylm import GetYlms
-from ..trajectory.inspiral import EMRIInspiral
+from ..trajectory.inspiral import EvolveTrajectory
 
 from typing import Optional, Union
 
@@ -47,7 +47,7 @@ class ModeSelector(ParallelModuleBase):
             mode indices (e.g. [(:math:`l_1,m_1,k_1,n_1`), (:math:`l_2,m_2,k_2,n_2`)]) is
             provided, it will return those modes combined into a
             single waveform.
-            Default is None.
+            Default is 'threshold'.
         include_minus_mkn: If True, then include :math:`(-m, -k, -n)` mode when
             computing a :math:`(m, k, n)` mode. This only affects modes if :code:`mode_selection`
             is a list of specific modes when the class is called. If True, this list of modes
@@ -80,7 +80,7 @@ class ModeSelector(ParallelModuleBase):
         self,
         amplitude_generator: object,
         ylm_generator: Optional[object] = None,
-        mode_selection: Optional[Union[str, list, np.ndarray]] = None,
+        mode_selection: Union[str, list, np.ndarray] = "threshold",
         include_minus_mkn: Optional[bool] = True,
         mode_selection_threshold: float = 1e-5,
         sensitivity_fn: Optional[object] = None,
@@ -494,7 +494,7 @@ class ModeSelector(ParallelModuleBase):
 
 def get_selected_modes_from_initial_conditions(
         mode_selector_module: ModeSelector, 
-        traj_module: EMRIInspiral, 
+        traj_module: EvolveTrajectory, 
         m1: float, 
         m2: float, 
         a: float, 
@@ -514,7 +514,7 @@ def get_selected_modes_from_initial_conditions(
 
     args:
         mode_selector_module: Instance of the ModeSelector class.
-        traj_module: Instance of the EMRIInspiral class.
+        traj_module: Instance of the EvolveTrajectory class.
         m1: Mass of the primary black hole in solar masses.
         m2: Mass of the secondary black hole in solar masses.
         a: Dimensionless spin parameter of the primary black hole.

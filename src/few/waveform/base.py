@@ -12,8 +12,8 @@ from ..utils.mappings.schwarzecc import (
 )
 from ..utils.ylm import GetYlms
 
-InspiralModule = TypeVar("InspiralModule", bound=ParallelModuleBase)
-"""Used for type hinting the Inspiral generator classes."""
+TrajectoryModule = TypeVar("TrajectoryModule", bound=ParallelModuleBase)
+"""Used for type hinting the Trajectory generator classes."""
 
 AmplitudeModule = TypeVar("AmplitudeModule", bound=ParallelModuleBase)
 """Used for type hinting the Amplitude generator classes."""
@@ -30,7 +30,7 @@ WaveformModule = TypeVar("WaveformModule", bound=ParallelModuleBase)
 
 class SphericalHarmonicWaveformBase(
     ParallelModuleBase,
-    Generic[InspiralModule, AmplitudeModule, SumModule, ModeSelectorModule],
+    Generic[TrajectoryModule, AmplitudeModule, SumModule, ModeSelectorModule],
 ):
     """Base class for waveforms built with amplitudes expressed in a spherical harmonic basis.
 
@@ -40,7 +40,7 @@ class SphericalHarmonicWaveformBase(
     relevant data.
 
     Args:
-        inspiral_module: Class object representing the module for creating the inspiral.
+        trajectory_module: Class object representing the module for creating the inspiral.
             This returns the phases and orbital parameters. See :ref:`trajectory-label`.
         amplitude_module: Class object representing the module for creating the amplitudes.
             This returns the complex amplitudes of the modes. See :ref:`amplitude-label`.
@@ -58,7 +58,7 @@ class SphericalHarmonicWaveformBase(
     inspiral_kwargs: dict
     """Keyword arguments passed to the inspiral generator call function"""
 
-    inspiral_generator: InspiralModule
+    trajectory_generator: TrajectoryModule
     """Instance of the trajectory module"""
 
     amplitude_generator: AmplitudeModule
@@ -76,7 +76,7 @@ class SphericalHarmonicWaveformBase(
     def __init__(
         self,
         /,  # force use of keyword arguments for readability
-        inspiral_module: type[InspiralModule],
+        trajectory_module: type[TrajectoryModule],
         amplitude_module: type[AmplitudeModule],
         sum_module: type[SumModule],
         mode_selector_module: type[ModeSelectorModule],
@@ -90,7 +90,7 @@ class SphericalHarmonicWaveformBase(
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
         self.inspiral_kwargs = {} if inspiral_kwargs is None else inspiral_kwargs
-        self.inspiral_generator = inspiral_module(
+        self.trajectory_generator = trajectory_module(
             **self.inspiral_kwargs
         )  # The inspiral generator does not rely on backend adjustement
 
@@ -122,7 +122,7 @@ class SphericalHarmonicWaveformBase(
         xI0: float,
         theta: float,
         phi: float,
-        *args: Optional[tuple],
+        additional_args: Optional[dict] = None,
         dist: Optional[float] = None,
         Phi_phi0: float = 0.0,
         Phi_theta0: float = 0.0,
@@ -149,7 +149,7 @@ class SphericalHarmonicWaveformBase(
             e0: Initial (osculating) eccentricity of inspiral trajectory.
             theta: Polar viewing angle in radians (:math:`-\pi/2\leq\Theta\leq\pi/2`).
             phi: Azimuthal viewing angle in radians.
-            *args: extra args for trajectory model.
+            additional_args: extra arguments to pass to the trajectory generator.
             dist: Luminosity distance in Gpc. Default is None. If None,
                 will return source frame.
             Phi_phi0: Initial phase for :math:`\Phi_\phi`.
@@ -190,7 +190,8 @@ class SphericalHarmonicWaveformBase(
             ValueError: user selections are not allowed.
 
         """
-
+        if additional_args is None:
+            additional_args = {}
         # switch to internal convention of xI > 0
         if xI0 < 0.0:
             a = -a
@@ -218,29 +219,34 @@ class SphericalHarmonicWaveformBase(
 
         # Ensure kwargs['inspiral_kwargs'] exists and is a dictionary
         # Essential if inspiral_kwargs passed into waveform generator
-        kwargs_inspiral = kwargs.get("inspiral_kwargs", {})
-        # Merge kwargs_inspiral into self.inspiral_kwargs
-        self.inspiral_kwargs.update(kwargs_inspiral)
-        # get trajectory
-        self.inspiral_kwargs.setdefault(
-            "err", 1e-11
-        )  # Will only set default if "err" is not supplied
+        kwargs_inspiral = self.inspiral_kwargs.copy()
+        kwargs_inspiral.update(kwargs.get("inspiral_kwargs", {}))
 
-        (t, p, e, xI, Phi_phi, Phi_theta, Phi_r) = self.inspiral_generator(
-            m1,
-            m2,
-            a,
+        y0 = np.asarray([
             p0,
             e0,
             xI0,
-            *args,
-            Phi_phi0=Phi_phi0,
-            Phi_theta0=Phi_theta0,
-            Phi_r0=Phi_r0,
+            Phi_phi0,
+            Phi_theta0,
+            Phi_r0,
+        ])
+
+        const_args = dict(
+            a=a,
+            m1=m1,
+            m2=m2
+        )
+        const_args.update(additional_args)
+
+        t, y = self.trajectory_generator(
+            y0,
+            const_args,
             T=T,
             dt=dt,
-            **self.inspiral_kwargs,
+            **kwargs_inspiral,
         )
+
+        p, e, xI, Phi_phi, Phi_theta, Phi_r = y[:6]
         # makes sure p and e are generally within the model
         self.sanity_check_traj(a, p, e, xI)
 
@@ -289,8 +295,8 @@ class SphericalHarmonicWaveformBase(
 
             # get frequencies to pass to mode selection
             # TODO: write a method that just returns the derivatives at each spline knot (vectorises easier).
-            if self.mode_selector.mode_selection != "all":
-                freqs = self.inspiral_generator.inspiral_generator.eval_integrator_derivative_spline(t_temp, order=1)[:,3:6] / 2 / np.pi
+            if (mode_selection is None and self.mode_selector.mode_selection == "threshold") or (mode_selection == "threshold"):
+                freqs = self.trajectory_generator.eval_integrator_spline(t_temp, order=1)[:,3:6] / 2 / np.pi
 
                 online_mode_selection_args = dict(
                     f_phi = freqs[:,0],
@@ -326,27 +332,27 @@ class SphericalHarmonicWaveformBase(
             self.num_modes_kept = teuk_modes_in.shape[1]
 
             # prepare phases for summation modules
-            if not self.inspiral_generator.dense_stepping:
+            if not self.trajectory_generator.dense_stepping:
                 # prepare phase spline coefficients
                 phase_information_in = self.xp.asarray(
-                    self.inspiral_generator.integrator_spline_phase_coeff
+                    self.trajectory_generator.spline_phase_coeffs
                 )
 
                 # flip azimuthal phase for retrograde inspirals
                 if a > 0:
                     phase_information_in[:, 0] *= self.xp.sign(xI0)
 
-                if self.inspiral_generator.integrate_backwards:
+                if self.trajectory_generator.integrate_backwards:
                     phase_information_in[:, :, 0] += self.xp.array(
                         [Phi_phi[-1] + Phi_phi[0], Phi_theta[-1] + Phi_theta[0], Phi_r[-1] + Phi_r[0]]
                     )
 
-                phase_t_in = self.inspiral_generator.integrator_spline_t
+                phase_t_in = self.trajectory_generator.t
             else:
                 phase_information_in = self.xp.asarray(
                     [Phi_phi_temp, Phi_theta_temp, Phi_r_temp]
                 )
-                if self.inspiral_generator.integrate_backwards:
+                if self.trajectory_generator.integrate_backwards:
                     phase_information_in[0] += self.xp.array([Phi_phi[-1] + Phi_phi[0]])
                     phase_information_in[1] += self.xp.array([Phi_theta[-1] + Phi_theta[0]])
                     phase_information_in[2] += self.xp.array([Phi_r[-1] + Phi_r[0]])
@@ -375,7 +381,7 @@ class SphericalHarmonicWaveformBase(
                 xI,
                 dt=dt,
                 T=T,
-                integrate_backwards=self.inspiral_generator.integrate_backwards,
+                integrate_backwards=self.trajectory_generator.integrate_backwards,
                 **kwargs,
             )
 
@@ -390,7 +396,7 @@ class SphericalHarmonicWaveformBase(
         return waveform / dist_dimensionless
 
 
-class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[InspiralModule, SumModule]):
+class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[TrajectoryModule, SumModule]):
     r"""Waveform generation class for AAK with arbitrary trajectory.
 
     This class generates waveforms based on the Augmented Analytic Kludge
@@ -429,7 +435,7 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[InspiralModule, SumMod
     The generic waveform interface directly converts :math:`x_I` to :math:`Y`.
 
     args:
-        inspiral_module: Class object representing the module
+        trajectory_module: Class object representing the module
             for creating the inspiral. This returns the phases and orbital
             parameters. See :ref:`trajectory-label`.
         sum_module: Class object representing the module for summing the
@@ -446,7 +452,7 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[InspiralModule, SumMod
     inspiral_kwargs: dict
     """Keyword arguments passed to the inspiral generator call function"""
 
-    inspiral_generator: InspiralModule
+    trajectory_generator: TrajectoryModule
     """Instance of the trajectory module"""
 
     create_waveform: SumModule
@@ -457,7 +463,7 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[InspiralModule, SumMod
 
     def __init__(
         self,
-        inspiral_module: type[InspiralModule],
+        trajectory_module: type[TrajectoryModule],
         sum_module: type[SumModule],
         inspiral_kwargs: Optional[dict] = None,
         sum_kwargs: Optional[dict] = None,
@@ -467,7 +473,7 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[InspiralModule, SumMod
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
         self.inspiral_kwargs = {} if inspiral_kwargs is None else inspiral_kwargs
-        self.inspiral_generator = inspiral_module(
+        self.trajectory_generator = trajectory_module(
             **self.inspiral_kwargs
         )  # The inspiral generator does not rely on backend adjustement
         self.create_waveform = self.build_with_same_backend(
@@ -575,7 +581,7 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[InspiralModule, SumMod
         mu = m1 * m2 / (m1 + m2)
 
         # get trajectory
-        t, p, e, Y, Phi_phi, Phi_theta, Phi_r = self.inspiral_generator(
+        t, p, e, Y, Phi_phi, Phi_theta, Phi_r = self.trajectory_generator(
             m1,
             m2,
             a,
@@ -612,14 +618,13 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[InspiralModule, SumMod
 
         # prepare phase spline coefficients
         traj_spline_coeff = self.xp.asarray(
-            self.inspiral_generator.integrator_spline_coeff
+            self.trajectory_generator.spline_coeffs
         )
 
         # scale coefficients here by the (symmetric) mass ratio
         traj_spline_coeff_in = traj_spline_coeff.copy()
-        traj_spline_coeff_in[:, 3:, :] /= mu / M
 
-        if self.inspiral_generator.integrate_backwards:
+        if self.trajectory_generator.integrate_backwards:
             traj_spline_coeff_in[:, 3:, 0] += self.xp.array(
                 [
                     Phi_phi[-1] + Phi_phi[0],
@@ -640,12 +645,12 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[InspiralModule, SumMod
             qK,
             phiK,
             self.nmodes,
-            self.inspiral_generator.integrator_spline_t,
+            self.trajectory_generator.t,
             traj_spline_coeff_in,
             mich=mich,
             dt=dt,
             T=T,
-            integrate_backwards=self.inspiral_generator.integrate_backwards,
+            integrate_backwards=self.trajectory_generator.integrate_backwards,
         )
 
         return waveform

@@ -1,5 +1,5 @@
 from few.tests.base import FewTest
-from few.trajectory.inspiral import EMRIInspiral
+from few.trajectory.inspiral import EvolveTrajectory
 from few.trajectory.ode import KerrEccEqFlux
 from few.utils.constants import YRSID_SI
 from few.utils.utility import (
@@ -14,8 +14,8 @@ from few.utils.geodesic import (
 )
 
 
-def get_traj_module() -> EMRIInspiral:
-    return EMRIInspiral(func=KerrEccEqFlux)
+def get_traj_module() -> EvolveTrajectory:
+    return EvolveTrajectory(func=KerrEccEqFlux)
 
 
 class UtilityTest(FewTest):

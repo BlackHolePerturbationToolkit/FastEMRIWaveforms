@@ -19,6 +19,143 @@ safe = 0.9
 minscale = 1.0 / 3.0
 maxscale = 6.0
 
+
+def evaluate_dense_output_given_coefficients(
+        t_new: np.ndarray, 
+        t_old: np.ndarray, 
+        spline_coeffs: np.ndarray, 
+        order: int = 0) -> np.ndarray:
+    """
+    Evaluate the dense output given the spline coefficients.
+    Args:
+        t_new (np.ndarray): The new time values to evaluate.
+        t_old (np.ndarray): The old time values used for the spline.
+        spline_coeffs (np.ndarray): The spline coefficients.
+        order (int): The order of the derivative to compute.
+    Returns:
+        np.ndarray: The evaluated dense output.
+    """
+
+    t_min = t_old.min()
+    t_max = t_old.max()
+
+    if not np.all((t_min <= t_new) & (t_new <= t_max)):
+        raise ValueError(
+            f"All t_new values must be between t_min ({t_min}) and t_max ({t_max})."
+        )
+
+    segments = np.searchsorted(t_old, t_new, side="right") - 1
+    segments[t_new == t_max] = t_old.shape[0] - 2  # there is 1 less spline segment
+
+    # NOT MEMORY EFFICIENT
+    tmp_coeffs = spline_coeffs[segments,:,1:]
+    tmp_t_old = t_old[segments]
+    x = ((t_new - tmp_t_old) / np.diff(t_old)[segments])[:,None]
+
+    assert spline_coeffs.ndim == 3 and spline_coeffs.shape[-1] == 8
+
+    y_out = np.zeros(
+        (
+            len(x),
+            tmp_coeffs.shape[1],
+        ),
+    )
+
+    if order == 0:
+        tmp_y_old = spline_coeffs[segments,:,0]
+
+        for i, f in enumerate(reversed(tmp_coeffs.transpose(2, 1, 0))):
+            y_out += f.T
+            if i % 2 == 0:
+                y_out *= x
+            else:
+                y_out *= 1 - x
+
+        y_out += tmp_y_old
+
+        return y_out
+
+    else:
+        rcont2 = tmp_coeffs[:, :, 0]
+        rcont3 = tmp_coeffs[:, :, 1]
+        rcont4 = tmp_coeffs[:, :, 2]
+        rcont5 = tmp_coeffs[:, :, 3]
+        rcont6 = tmp_coeffs[:, :, 4]
+        rcont7 = tmp_coeffs[:, :, 5]
+        rcont8 = tmp_coeffs[:, :, 6]
+
+        s = x
+        s2 = s**2
+        s3 = s**3
+        s4 = s**4
+        s5 = s**5
+        s6 = s**6
+
+        if order == 1:
+            d_by_ds = (
+                rcont2
+                + rcont3 * (1 - 2 * s)
+                + rcont4 * (2 * s - 3 * s2)
+                + rcont5 * (2 * s - 6 * s2 + 4 * s3)
+                + rcont6 * (3 * s2 - 8 * s3 + 5 * s4)
+                + rcont7 * (3 * s2 - 12 * s3 + 15 * s4 - 6 * s5)
+                + rcont8 * (4 * s3 - 15 * s4 + 18 * s5 - 7 * s6)
+            )
+        elif order == 2:
+            d_by_ds = (
+                -2 * rcont3
+                + rcont4 * (2 - 6 * s)
+                + rcont5 * (2 - 12 * s + 12 * s2)
+                + rcont6 * (6 * s - 24 * s2 + 20 * s3)
+                + rcont7 * (6 * s - 36 * s2 + 60 * s3 - 30 * s4)
+                + rcont8 * (12 * s2 - 60 * s3 + 90 * s4 - 42 * s5)
+            )
+        elif order == 3:
+            d_by_ds = (
+                -6 * rcont4
+                + rcont5 * (-12 + 24 * s)
+                + rcont6 * (6 - 48 * s + 60 * s2)
+                + rcont7 * (6 - 72 * s + 180 * s2 - 120 * s3)
+                + rcont8 * (24 * s - 180 * s2 + 360 * s3 - 210 * s4)
+            )
+        else:
+            raise ValueError(
+                f"Order {order} is not supported. Supported orders are 0, 1, 2, and 3."
+            )
+
+        # Scale by dt/ds = diffs (x) to get derivative with respect to t
+        derivative = d_by_ds / np.diff(t_old)[segments][:,None] ** order
+
+        return derivative
+
+def rescale_spline_coefficients_to_new_interval(spline_coeffs: np.ndarray, s_new: float):
+    assert spline_coeffs.ndim == 2
+
+    # Extract the coefficients of the spline over the last time step
+    rcont1 = spline_coeffs[:,  0]    
+    rcont2 = spline_coeffs[:,  1]
+    rcont3 = spline_coeffs[:,  2]
+    rcont4 = spline_coeffs[:,  3]
+    rcont5 = spline_coeffs[:,  4]
+    rcont6 = spline_coeffs[:,  5]
+    rcont7 = spline_coeffs[:,  6]
+    rcont8 = spline_coeffs[:,  7]
+
+    spline_coeffs = spline_coeffs.copy()
+
+    # Update the spline info (computed in by Niels in the Mathematica FEW_splines.nb)
+    spline_coeffs[:, 0] = rcont1
+    spline_coeffs[:, 1] = s_new*(rcont2 - (-1 + s_new)*(rcont3 + s_new*(rcont4 - (-1 + s_new)*(rcont5 + s_new*(rcont6 - (-1 + s_new)*(rcont7 + rcont8*s_new))))))
+    spline_coeffs[:, 2] = s_new**2*(rcont3 + (-1 + s_new)*(rcont4 - (-1 + s_new)*(rcont5 + s_new*(rcont6 - (-1 + s_new)*(rcont7 + rcont8*s_new)))))
+    spline_coeffs[:, 3] = s_new**3*(rcont4 + (-1 + s_new)*(-2*rcont5 + rcont6 - 3*rcont6*s_new + (-1 + s_new)*(rcont7*(-1 + 4*s_new) + rcont8*s_new*(-2 + 5*s_new))))
+    spline_coeffs[:, 4] = s_new**4*(rcont5 - (-1 + s_new)*(-2*rcont6 + (-1 + s_new)*(3*rcont7 - rcont8 + 4*rcont8*s_new)))
+    spline_coeffs[:, 5] = s_new**5*(rcont6 - 3*(-1 + s_new)*(rcont7 + rcont8*(-1 + 2*s_new)))
+    spline_coeffs[:, 6] = (rcont7 + 3*rcont8*(-1 + s_new))*s_new**6
+    spline_coeffs[:, 7] = rcont8*s_new**7
+
+    return spline_coeffs
+
+
 class DOPR853:
     def __init__(
         self,
@@ -289,123 +426,9 @@ class DOPR853:
         F[3:] = h * self.xp.matmul(K.T, self.D.T[None,...]).T
         return F
 
-    def eval(self, t_new: np.ndarray, t_old: np.ndarray, spline_coeffs: np.ndarray):
+    def eval(self, t_new: np.ndarray, t_old: np.ndarray, spline_coeffs: np.ndarray, order=0):
         assert not self.fix_step
-
-        t_min = t_old.min()
-        t_max = t_old.max()
-
-        if not np.all((t_min <= t_new) & (t_new <= t_max)):
-            raise ValueError(
-                f"All t_new values must be between t_min ({t_min}) and t_max ({t_max})."
-            )
-
-        segments = np.searchsorted(t_old, t_new, side="right") - 1
-        segments[t_new == t_max] = t_old.shape[0] - 2  # there is 1 less spline segment
-
-        # NOT MEMORY EFFICIENT
-        tmp_coeffs = spline_coeffs[segments,:,1:]
-        tmp_t_old = t_old[segments]
-        tmp_y_old = spline_coeffs[segments,:,0]
-        x = (t_new - tmp_t_old) / self.xp.diff(t_old)[segments]
-
-        assert spline_coeffs.ndim == 3 and spline_coeffs.shape[-1] == 8
-
-        y_out = self.xp.zeros(
-            (
-                len(x),
-                tmp_coeffs.shape[1],
-            ),
-        )
-
-        for i, f in enumerate(reversed(tmp_coeffs.transpose(2, 1, 0))):
-            y_out += f.T
-            if i % 2 == 0:
-                y_out *= x
-            else:
-                y_out *= 1 - x
-
-        y_out += tmp_y_old
-
-        return y_out
-
-    def eval_derivative(
-        self,
-        t_new: np.ndarray,
-        t_old: np.ndarray,
-        spline_coeffs: np.ndarray,
-        order: int = 1,
-    ):
-        t_min = t_old.min()
-        t_max = t_old.max()
-        if not np.all((t_min <= t_new) & (t_new <= t_max)):
-            raise ValueError(
-                f"All t_new values must be between t_min ({t_min}) and t_max ({t_max})."
-            )
-
-        segments = np.searchsorted(t_old, t_new, side="right") - 1
-        segments[t_new == t_max] = t_old.shape[0] - 2
-
-        tmp_coeffs = spline_coeffs[segments]
-        tmp_t_old = t_old[segments]
-        diffs = np.diff(t_old)[segments]
-
-        assert spline_coeffs.ndim == 3 and spline_coeffs.shape[-1] == 8
-
-        # rcont1 = tmp_coeffs[:, :, 0]
-        rcont2 = tmp_coeffs[:, :, 1]
-        rcont3 = tmp_coeffs[:, :, 2]
-        rcont4 = tmp_coeffs[:, :, 3]
-        rcont5 = tmp_coeffs[:, :, 4]
-        rcont6 = tmp_coeffs[:, :, 5]
-        rcont7 = tmp_coeffs[:, :, 6]
-        rcont8 = tmp_coeffs[:, :, 7]
-
-        s = ((t_new - tmp_t_old) / diffs)[:, None]  # add axes to match rcont shape
-        s2 = s**2
-        s3 = s**3
-        s4 = s**4
-        s5 = s**5
-        s6 = s**6
-
-        if order == 0:
-            d_by_ds = self.eval(t_new, t_old, spline_coeffs)
-        if order == 1:
-            d_by_ds = (
-                rcont2
-                + rcont3 * (1 - 2 * s)
-                + rcont4 * (2 * s - 3 * s2)
-                + rcont5 * (2 * s - 6 * s2 + 4 * s3)
-                + rcont6 * (3 * s2 - 8 * s3 + 5 * s4)
-                + rcont7 * (3 * s2 - 12 * s3 + 15 * s4 - 6 * s5)
-                + rcont8 * (4 * s3 - 15 * s4 + 18 * s5 - 7 * s6)
-            )
-        if order == 2:
-            d_by_ds = (
-                -2 * rcont3
-                + rcont4 * (2 - 6 * s)
-                + rcont5 * (2 - 12 * s + 12 * s2)
-                + rcont6 * (6 * s - 24 * s2 + 20 * s3)
-                + rcont7 * (6 * s - 36 * s2 + 60 * s3 - 30 * s4)
-                + rcont8 * (12 * s2 - 60 * s3 + 90 * s4 - 42 * s5)
-            )
-        if order == 3:
-            d_by_ds = (
-                -6 * rcont4
-                + rcont5 * (-12 + 24 * s)
-                + rcont6 * (6 - 48 * s + 60 * s2)
-                + rcont7 * (6 - 72 * s + 180 * s2 - 120 * s3)
-                + rcont8 * (24 * s - 180 * s2 + 360 * s3 - 210 * s4)
-            )
-
-        # Scale by dt/ds = diffs to get derivative with respect to t
-        derivative = d_by_ds / diffs[:, None] ** order
-
-        return derivative
-
-    #                         denseOutput[indexOut] = rcont1 + s * (rcont2 + s1 * (rcont3 + s * (rcont4 + s1 * (rcont5 + s * (rcont6 + s1 * (rcont7 + s * rcont8))))))
-
-    #                             denseDerivOutput[indexOut] = (rcont2 + rcont3 - 2*rcont3*s + rcont4*(2 - 3*s)*s - (-1 + s)*s*(rcont5*(2 - 4*s) + rcont6*(3 - 5*s)*s + (-1 + s)*s*(rcont7*(-3 + 6*s) + rcont8*s*(-4 + 7*s))))/h
+        return evaluate_dense_output_given_coefficients(t_new, t_old, spline_coeffs, order=order)
 
     # Solver
     def integrate(

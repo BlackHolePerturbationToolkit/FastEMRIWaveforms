@@ -7,7 +7,7 @@ from few.summation.interpolatedmodesum import (
     InterpolatedModeSum,
 )
 from few.tests.base import FewBackendTest
-from few.trajectory.inspiral import EMRIInspiral
+from few.trajectory.inspiral import EvolveTrajectory
 from few.utils.constants import YRSID_SI
 
 
@@ -68,7 +68,7 @@ class SummationTest(FewBackendTest):
         # interpolatedmodesum expects 8th-order phase coefficients of a particular form
         # the easiest way to obtain these is to just evolve a 0PA trajectory
         # in the future when our integrator is fully stand-alone this can be generalised
-        traj_module = EMRIInspiral(func="KerrEccEqFlux")
+        traj_module = EvolveTrajectory(func="KerrEccEqFlux")
 
         m1 = 1e6
         m2 = 1e1

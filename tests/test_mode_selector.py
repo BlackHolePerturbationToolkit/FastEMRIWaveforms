@@ -3,7 +3,7 @@ import numpy as np
 from few.amplitude.ampinterp2d import AmpInterpSchwarzEcc
 from few.summation.interpolatedmodesum import CubicSplineInterpolant
 from few.tests.base import FewBackendTest
-from few.trajectory.inspiral import EMRIInspiral
+from few.trajectory.inspiral import EvolveTrajectory
 from few.trajectory.ode import SchwarzEccFlux
 from few.utils.globals import get_file_manager
 from few.utils.modeselector import ModeSelector
@@ -23,7 +23,7 @@ class ModeSelectorTest(FewBackendTest):
 
     def test_mode_selector(self):
         # first, lets make a trajectory
-        traj = EMRIInspiral(func=SchwarzEccFlux)
+        traj = EvolveTrajectory(func=SchwarzEccFlux)
         ylm_gen = GetYlms(include_minus_m=True, force_backend="cpu")
 
         # parameters

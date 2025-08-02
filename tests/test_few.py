@@ -5,7 +5,7 @@ import numpy as np
 from few.amplitude.ampinterp2d import AmpInterpSchwarzEcc
 from few.amplitude.romannet import RomanAmplitude
 from few.tests.base import FewBackendTest, FewTest, tagged_test
-from few.trajectory.inspiral import EMRIInspiral
+from few.trajectory.inspiral import EvolveTrajectory
 from few.trajectory.ode import SchwarzEccFlux
 from few.utils.utility import get_mismatch, get_overlap
 from few.waveform import FastSchwarzschildEccentricFlux, SlowSchwarzschildEccentricFlux
@@ -195,7 +195,7 @@ class ModuleTest(FewTest):
 
     def test_trajectory(self):
         # initialize trajectory class
-        traj = EMRIInspiral(func=SchwarzEccFlux)
+        traj = EvolveTrajectory(func=SchwarzEccFlux)
 
         # set initial parameters
         m1 = 1e5

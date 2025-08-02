@@ -1,7 +1,7 @@
 import numpy as np
 
 from few.tests.base import FewBackendTest, tagged_test
-from few.trajectory.inspiral import EMRIInspiral
+from few.trajectory.inspiral import EvolveTrajectory
 from few.trajectory.ode import PN5
 from few.utils.utility import get_mismatch, get_overlap
 from few.waveform import GenerateEMRIWaveform, Pn5AAKWaveform
@@ -127,7 +127,7 @@ class AAKWaveformTest(FewBackendTest):
             "integrate_backwards": False,
         }
 
-        traj_module = EMRIInspiral(func=PN5)
+        traj_module = EvolveTrajectory(func=PN5)
         # set initial parameters
         m1 = 1e6
         m2 = 1e1
