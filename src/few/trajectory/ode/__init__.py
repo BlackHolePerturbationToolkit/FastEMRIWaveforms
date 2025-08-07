@@ -3,8 +3,8 @@ The ode module of the trajectory package implements the stock trajectory models 
 the tools necessary for users to implement their own trajectory models.
 """
 
-from .flux import KerrEccEqFlux, SchwarzEccFlux
-from .pn5 import PN5
+from .inspiral.flux import KerrEccEqFlux, SchwarzEccFlux
+from .inspiral.pn5 import PN5
 
 _STOCK_TRAJECTORY_OPTIONS = {
     "SchwarzEccFlux": SchwarzEccFlux,

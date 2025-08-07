@@ -6,16 +6,16 @@ import numpy as np
 from multispline.spline import BicubicSpline, TricubicSpline
 from numba import njit
 
-from ...utils.exceptions import TrajectoryOffGridException
-from ...utils.geodesic import (
+from ....utils.exceptions import TrajectoryOffGridException
+from ....utils.geodesic import (
     ELQ_to_pex,
     _get_separatrix_kernel_inner,
     get_fundamental_frequencies,
     get_separatrix,
 )
-from ...utils.globals import get_file_manager
-from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
-from ...utils.mappings.kerrecceq import (
+from ....utils.globals import get_file_manager
+from ....utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
+from ....utils.mappings.kerrecceq import (
     AMAX,
     DELTAPMIN,
     EMAX,
@@ -29,8 +29,11 @@ from ...utils.mappings.kerrecceq import (
     w_of_euz_flux,
     z_of_a,
 )
-from ...utils.utility import _brentq_jit
-from .base import ODEBase
+from ....utils.utility import _brentq_jit
+from .base import InspiralBase
+
+from scipy.special import lambertw
+from multispline.spline import CubicSpline
 
 PMAX = PMAX_REGIONB
 PISCO_MIN = get_separatrix(AMAX, 0, 1)
@@ -56,16 +59,15 @@ def _Ldot_PN(e, yPN):
     )
 
 
-class SchwarzEccFlux(ODEBase):
+
+
+class SchwarzEccFlux(InspiralBase):
     """
     Schwarzschild eccentric flux ODE.
-
-    Args:
-        use_ELQ: If True, the ODE will output derivatives of the orbital elements of (E, L, Q). Defaults to False.
     """
 
-    def __init__(self, *args, use_ELQ: bool = False, **kwargs):
-        super().__init__(*args, use_ELQ=use_ELQ, **kwargs)
+    def __init__(self, *args, **kwargs):
+        super().__init__(**kwargs)
         # construct the BicubicSpline object from the expected file
         fp = "FluxNewMinusPNScaled_fixed_y_order.dat"
 
@@ -139,7 +141,7 @@ class SchwarzEccFlux(ODEBase):
             f"Interpolation: p out of bounds. Must be between {pmin + p_buffer[0]} and {pmax - p_buffer[1]}."
         )
 
-    def distance_to_outer_boundary(self, y):
+    def distance_to_reverse_boundary(self, y):
         p, e, x = self.get_pex(y)
         dist_p = 3.817 - np.log((p - 2.0 * e - 2.1))
         dist_e = 0.75 - e
@@ -181,13 +183,9 @@ class SchwarzEccFlux(ODEBase):
     def evaluate_rhs(
         self, y: Union[list[float], np.ndarray]
     ) -> list[Union[float, np.ndarray]]:
-        if self.use_ELQ:
-            E, L, Q = y[:3]
-            p, e, x = ELQ_to_pex(self.a, E, L, Q)
-        else:
-            p, e, x = y[:3]
+        p, e, x = self.get_pex(y)[:3]
 
-        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(self.a, p, e, x)
+        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(self.args['a'], p, e, x)
 
         Edot, Ldot = self.interpolate_flux_grids(p, e, Omega_phi, pLSO=self.p_sep_cache)
 
@@ -253,25 +251,24 @@ def _emax_sep(e, args):
     return p - psep
 
 
-class KerrEccEqFlux(ODEBase):
+class KerrEccEqFlux(InspiralBase):
     """
     Kerr eccentric equatorial flux ODE.
 
     Args:
-        use_ELQ: If True, the ODE will output derivatives of the orbital elements of (E, L, Q). Defaults to False.
         downsample: List of two 3-tuples of integers to downsample the flux grid in u, w, z. The first list element
         refers to the inner grid, the second to the outer. Useful for testing error convergence. Defaults to None (no downsampling).
+        flux_output_convention: The convention for the interpolant output. Either "pex" (default) or "ELQ". Defaults to "pex".
+        **kwargs: Additional keyword arguments passed to the base class.
     """
 
     def __init__(
         self,
-        *args,
-        use_ELQ: bool = False,
         downsample=None,
         flux_output_convention="pex",
         **kwargs,
     ):
-        super().__init__(*args, use_ELQ=use_ELQ, downsample=downsample, **kwargs)
+        super().__init__(**kwargs)
 
         self.flux_output_convention = flux_output_convention
 
@@ -311,7 +308,7 @@ class KerrEccEqFlux(ODEBase):
                 :: downsample_inner[2],
             ]
 
-            if flux_output_convention == "pex":
+            if self.flux_output_convention == "pex":
                 # calculate pdot and edot from Edot and Ldot
                 Edothere = (Edot).flatten()
                 Ldothere = (Ldot).flatten()
@@ -612,10 +609,10 @@ class KerrEccEqFlux(ODEBase):
             f"Interpolation: p {p} out of bounds. Must be between {pmin} and {pmax}."
         )
 
-    def distance_to_outer_boundary(self, y):
+    def distance_to_reverse_boundary(self, y):
         p, e, x = self.get_pex(y)
 
-        e_max = self._max_e(p, x, self.a)
+        e_max = self._max_e(p, x, self.args['a'])
 
         # Subtract a small value to avoid numerical issues at the boundary
         dist_p = (PMAX - 1e-9) - p
@@ -694,16 +691,13 @@ class KerrEccEqFlux(ODEBase):
     def evaluate_rhs(
         self, y: Union[list[float], np.ndarray]
     ) -> list[Union[float, np.ndarray]]:
-        if self.use_ELQ:
-            E, L, Q = y[:3]
-            p, e, x = ELQ_to_pex(self.a, E, L, Q)
-        else:
-            p, e, x = y[:3]
+        a = self.args['a']
+        p, e, x = self.get_pex(y)[:3]
 
-        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(self.a, p, e, x)
+        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(a, p, e, x)
 
         Edot, Ldot = self.interpolate_flux_grids(
-            p, e, x, a=self.a, pLSO=self.p_sep_cache
+            p, e, x, a=a, pLSO=self.p_sep_cache
         )
 
         return [Edot, Ldot, 0.0, Omega_phi, Omega_theta, Omega_r]
@@ -723,82 +717,3 @@ def _edot_PN(p, e, risco, p_sep):
         * (p * p)
         * (((p - risco) * (p - risco)) - ((-risco + p_sep) * (-risco + p_sep)))
     )
-
-
-@njit(fastmath=True)
-def _p_to_u(p, p_sep):
-    return log((p - p_sep + 4.0 - 0.05) / 4)
-
-
-class KerrEccEqFluxLegacy(ODEBase):
-    """
-    Kerr eccentric equatorial flux ODE.
-
-    Args:
-        use_ELQ: If True, the ODE will output derivatives of the orbital elements of (E, L, Q). Defaults to False.
-    """
-
-    def __init__(self, *args, use_ELQ: bool = False, **kwargs):
-        super().__init__(*args, use_ELQ=use_ELQ, **kwargs)
-        self.files = [
-            "KerrEqEcc_x0.dat",
-            "KerrEqEcc_x1.dat",
-            "KerrEqEcc_x2.dat",
-            "KerrEqEcc_pdot.dat",
-            "KerrEqEcc_edot.dat",
-        ]
-        fm = get_file_manager()
-        fm.prefetch_files_by_list(self.files)
-
-        x = np.loadtxt(fm.get_file(self.files[0]))
-        y = np.loadtxt(fm.get_file(self.files[1]))
-        z = np.loadtxt(fm.get_file(self.files[2]))
-
-        pdot = np.loadtxt(fm.get_file(self.files[3])).reshape(x.size, y.size, z.size)
-        edot = np.loadtxt(fm.get_file(self.files[4])).reshape(x.size, y.size, z.size)
-
-        self.pdot_interp = TricubicSpline(x, y, z, np.log(-pdot))
-        self.edot_interp = TricubicSpline(x, y, z, edot)
-
-    @property
-    def equatorial(self):
-        return True
-
-    @property
-    def separatrix_buffer_dist(self):
-        return 0.05
-
-    @property
-    def supports_ELQ(self):
-        return False
-
-    @property
-    def flux_output_convention(self):
-        return "pex"
-
-    def interpolate_flux_grids(self, p: float, e: float, x: float) -> tuple[float]:
-        risco = get_separatrix(self.a, 0.0, x)
-        u = _p_to_u(p, self.p_sep_cache)
-        w = e**0.5
-        a_sign = self.a * x
-
-        pdot = -np.exp(self.pdot_interp(a_sign, w, u)) * _pdot_PN(
-            p, e, risco, self.p_sep_cache
-        )
-        edot = self.edot_interp(a_sign, w, u) * _edot_PN(p, e, risco, self.p_sep_cache)
-
-        return pdot, edot
-
-    def evaluate_rhs(
-        self, y: Union[list[float], np.ndarray]
-    ) -> list[Union[float, np.ndarray]]:
-        if self.use_ELQ:
-            raise NotImplementedError
-        else:
-            p, e, x = y[:3]
-
-        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(self.a, p, e, x)
-
-        pdot, edot = self.interpolate_flux_grids(p, e, x)
-
-        return [pdot, edot, 0.0, Omega_phi, Omega_theta, Omega_r]

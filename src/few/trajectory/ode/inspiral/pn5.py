@@ -6,8 +6,8 @@ from numba import njit
 
 from few.utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
 
-from ...utils.geodesic import get_fundamental_frequencies, get_separatrix
-from .base import ODEBase
+from ....utils.geodesic import get_fundamental_frequencies, get_separatrix
+from .base import InspiralBase
 
 #    PostNewtonian fluxes (5PN, e^10; arbitrary inclinations)
 
@@ -20,7 +20,7 @@ from .base import ODEBase
 #    07th Apr. 2025; J. Mathews (Ammended fluxes of p,e and L and C with previously missing term. See Changelog on Black Hole Perturbation Club)
 
 
-class PN5(ODEBase):
+class PN5(InspiralBase):
     @property
     def convert_Y(self):
         return True
@@ -92,21 +92,23 @@ class PN5(ODEBase):
     ) -> list[Union[float, np.ndarray]]:
         p, e, Y = y[:3]
 
+        a = self.args['a']
+
         if Y == 1:
-            Edot = dEdt8H_5PNe10(self.a, p, e, Y, 10, 10)
-            Lzdot = dLdt8H_5PNe10(self.a, p, e, Y, 10, 10)
+            Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
+            Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
 
             pdot, edot = ELdot_to_PEdot_Jacobian(
-                abs(self.a), p, e, np.sign(self.a), Edot, Lzdot
+                abs(a), p, e, np.sign(a), Edot, Lzdot
             )
             Ydot = 0
 
         else:
-            pdot = dpdt8H_5PNe10(self.a, p, e, Y, 10, 10)
-            edot = dedt8H_5PNe10(self.a, p, e, Y, 10, 8)
-            Ydot = dYdt8H_5PNe10(self.a, p, e, Y, 7, 10)
+            pdot = dpdt8H_5PNe10(a, p, e, Y, 10, 10)
+            edot = dedt8H_5PNe10(a, p, e, Y, 10, 8)
+            Ydot = dYdt8H_5PNe10(a, p, e, Y, 7, 10)
 
-        frequencies = get_fundamental_frequencies(self.a, p, e, self.xI_cache)
+        frequencies = get_fundamental_frequencies(a, p, e, self.xI_cache)
 
         return [pdot, edot, Ydot, frequencies[0], frequencies[1], frequencies[2]]
 

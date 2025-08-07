@@ -295,7 +295,7 @@ class ModuleTest(FewTest):
             # Define ODE flux and parameters
             ode_flux = KerrEccEqFlux()
             pars = [m1, m2, a, p0, e0, x0]
-            ode_flux.add_fixed_parameters(*pars[:3])
+            ode_flux.set_args(dict(m1=m1, m2=m2, a=a, nu=nu))
 
             def sep_stop(t, y):
                 sep = get_separatrix(pars[2], y[1], y[2])
@@ -320,7 +320,7 @@ class ModuleTest(FewTest):
                 (0, final_t),
                 np.asarray([pars[3], pars[4], pars[5], 0.0, 0.0, 0.0]),
                 atol=insp_kw["err"],
-                rtol=0.0,
+                rtol=1e-13,
                 method="DOP853",
                 dense_output=True,
                 events=sep_stop,

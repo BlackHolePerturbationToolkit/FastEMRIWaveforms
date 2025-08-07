@@ -7,13 +7,7 @@ from typing import Optional, Tuple, Type
 import numpy as np
 from scipy.optimize import brentq
 
-from ..utils.constants import MTSUN_SI, YRSID_SI
-
 # Python imports
-from ..utils.geodesic import (
-    ELQ_to_pex,
-    get_separatrix,
-)
 from ..utils.globals import get_logger
 from .dopr853 import DOPR853, rescale_spline_coefficients_to_new_interval
 from .ode import _STOCK_TRAJECTORY_OPTIONS
@@ -39,10 +33,7 @@ class Integrate:
 
     Args:
         func: ODE base function to integrate.
-        integrate_constants_of_motion: If ``True``, integrate in ELQ rather than orbital parameters.
-        buffer_length: Initial buffer length for trajectory. Will adjust itself if needed.
-        enforce_schwarz_sep: If ``True``, enforce the Schwarzschild separatrix as the separatrix.
-            :math:`p_s = 6 + 2e`.
+        buffer_length: Initial buffer length for integration. Will adjust itself if needed.
         max_iter: Maximum number of iterations for the integrator.
         **kwargs: Keyword arguments for the ODE function, ``func``.
 
@@ -51,9 +42,7 @@ class Integrate:
     def __init__(
         self,
         func: Type[ODEBase],
-        integrate_constants_of_motion: bool = False,
         buffer_length: int = 10000,
-        enforce_schwarz_sep: bool = False,
         max_iter: Optional[int] = None,
         **kwargs,
     ):
@@ -69,13 +58,9 @@ class Integrate:
         self.base_func = func
 
         # load func
-        self.func = func(
-            use_ELQ=integrate_constants_of_motion, **kwargs
-        )
+        self.func = func(**kwargs)
 
         self.ode_info = get_ode_properties(self.func)
-
-        self.enforce_schwarz_sep = enforce_schwarz_sep
 
         self.dopr = DOPR853(
             self._dopr_ode_wrap,
@@ -89,34 +74,7 @@ class Integrate:
         else:
             self.max_iter = max_iter
 
-    @property
-    def nparams(self) -> int:
-        """Dimensionality of ODE"""
-        return self.func.nparams
-
-    @property
-    def num_add_args(self) -> int:
-        """Number of additional arguments to the ODE"""
-        return self.func.num_add_args
-
-    @property
-    def convert_Y(self):
-        """Convert to Y if needed."""
-        return self.func.convert_Y
-
-    @property
-    def integrate_constants_of_motion(self):
-        """Integrating in ELQ."""
-        return self.func.use_ELQ
-
-    @property
-    def separatrix_buffer_dist(self):
-        """Buffer distance from separatrix."""
-        return self.func.separatrix_buffer_dist
-
-    def distance_to_outer_boundary(self, y):
-        """Distance to outer boundary of interpolation grid."""
-        return self.func.distance_to_outer_boundary(y)
+        self.status = None
 
     def _dopr_ode_wrap(self, t, y, ydot, additionalArgs):
         self.func(y[:, 0], out=ydot[:, 0])
@@ -215,23 +173,11 @@ class Integrate:
         """
 
         # store initial values
-        t = t0
-        h = self.dt
+        t = t_prev = t0
+        h = self.h_init
 
-        if not self.dopr.fix_step:
-            # we do not allow an initial step larger than ~10% of the interval to ensure there are a few steps taken
-            # this is necessary for later in waveform generation (computing cubic splines).
-            h = self.tune_initial_step_size(
-                t0, y0, min(self.max_step_size, self.tmax / 10)
-            )
-
-        t_prev = t0
         y_prev = y0.copy()
         y = y0.copy()
-
-        # setup integrator
-        self.bad_num = 0
-        self.bad_num_total = 0
 
         # add the first point
         self.save_point(t0, y)
@@ -246,10 +192,10 @@ class Integrate:
             try:
                 # take a step
                 t_old = t
-                h_old = h
+                h_old = np.minimum(h, self.max_step_size)
                 y_old = y.copy()
-                status, t, h = self.dopr.take_step_single(
-                    t_old, h_old, y, self.tmax, None
+                status, t, h = self.take_step(
+                    t_old, h_old, y
                 )
 
             except ValueError as e:
@@ -257,14 +203,6 @@ class Integrate:
                 y[:] = y_prev[:]
                 h = h_old / 2
                 self.log_failed_step(e)
-                continue
-
-            if h > self.max_step_size:
-                # if the step size is larger than the maximum, reduce the initial guess
-                t = t_prev
-                y[:] = y_prev[:]
-                h = h_old / 2
-                self.log_failed_step(ValueError)
                 continue
 
             if not status:  # the step failed, but we retain the step size as this is the estimate for the next attempt
@@ -279,18 +217,6 @@ class Integrate:
             else:
                 spline_info = None
 
-            # or if any quantity is nan, step back and take a smaller step.
-            if np.any(
-                np.isnan(y)
-            ):  # an Elliptic function returned a nan and it raised an exception
-                # self.integrator.reset_solver()
-                t = t_prev
-                y[:] = y_prev[:]
-                h /= 2
-
-                self.log_failed_step(ValueError)
-                continue
-
             # if it made it here, reset bad num
             self.bad_num = 0
 
@@ -304,7 +230,6 @@ class Integrate:
                 if not self.dopr.fix_step:
                     self.spline_cache[self.integrator_step - 1, :, 1:] = spline_info.T
                     self.t_cache[self.integrator_step] = t
-
 
                 # go back to last values
                 y[:] = y_prev[:]
@@ -343,6 +268,8 @@ class Integrate:
 
     def initialize_integrator(
         self,
+        t0,
+        y0,
         err: float = 1e-11,
         DENSE_STEPPING: bool = False,
         integrate_backwards: bool = False,
@@ -364,7 +291,7 @@ class Integrate:
         self.func.integrate_backwards = integrate_backwards
 
         if max_step_size is None:
-            self.max_step_size = np.inf
+            self.max_step_size = lambda y: np.inf
         else:
             self.max_step_size = max_step_size
 
@@ -374,6 +301,20 @@ class Integrate:
         self.spline_cache = np.zeros((self.buffer_length, self.nparams, 8))
 
         self.integrator_step = 0
+        self.bad_num = 0
+        self.bad_num_total = 0
+
+        if not self.dopr.fix_step:
+            # we do not allow an initial step larger than ~10% of the interval to ensure there are a few steps taken
+            # this is necessary for later in waveform generation (computing cubic splines).
+            self.h_init = self.tune_initial_step_size(
+                t0, y0, min(self.max_step_size, self.tmax / 10)
+            )
+        else:
+            self.h_init = self.dt
+
+        self.stopping_distance_func = self.func.distance_to_reverse_boundary if self.integrate_backwards else self.func.distance_to_forward_boundary
+        self.status = None
 
     @property
     def tolerance(self) -> float:
@@ -466,9 +407,8 @@ class Integrate:
         return result
 
     def stop_integrate_check(self, t: float, y: np.ndarray) -> bool:
-        """Stop the inspiral when close to the separatrix (forwards integration)
-            or when close to the outer grid boundary (backwards integration).
-
+        """Stop integration when either the forward or reverse
+            stopping distance becomes negative.
         Args:
             t: Time.
             y: Current position of integrator.
@@ -477,59 +417,15 @@ class Integrate:
             ``True`` if integration should be stopped. ``False`` otherwise.
 
         """
+        return self.stopping_distance_func(y) <= 0
 
-        if self.integrate_backwards:
-            # this function handles the pex/ELQ conversion internally, in case of ELQ-specific outer boundaries
-            distance_to_grid_boundary = self.distance_to_outer_boundary(y)
-            if distance_to_grid_boundary < 0:
-                return True
-        else:
-            p, e, x = y[:3]
-            if not self.enforce_schwarz_sep:
-                p_sep = get_separatrix(self.func.a, e, x)
-            else:
-                p_sep = 6 + 2 * e
-
-            if p - p_sep < self.separatrix_buffer_dist:
-                return True
-
-    def inner_func_forward(self, t_step):
+    def _rootfind_inner_func(self, t_step):
         """
-        Evaluates the distance from the inner boundary at t=t_step.
+        Evaluates the distance from the boundary at t=t_step.
         Also caches the state of the system as self._y_inner_cache.
         """
-        self._y_inner_cache = self.eval_integrator_spline(
-            np.array(
-                [
-                    t_step,
-                ]
-            )
-        )[0]
-
-        p, e, x = self._y_inner_cache[:3]
-        # get the separatrix value at this new step
-        if not self.enforce_schwarz_sep:
-            p_sep = get_separatrix(self.func.a, e, x)
-        else:
-            p_sep = 6 + 2 * e
-
-        return p - (p_sep + self.separatrix_buffer_dist)  # we want this to go to zero
-
-    def inner_func_backward(self, t_step):
-        """
-        Evaluates the distance from the outer boundary at t=t_step.
-        Also caches the state of the system as self._y_inner_cache.
-        """
-
-        self._y_inner_cache = self.eval_integrator_spline(
-            np.array(
-                [
-                    t_step,
-                ]
-            )
-        )[0]
-
-        return self.distance_to_outer_boundary(self._y_inner_cache)
+        self._y_inner_cache = self.eval_integrator_spline(t_step)[0]
+        return self.stopping_distance_func(self._y_inner_cache)
 
     def finishing_function(self, t: float, y: np.ndarray):
         """
@@ -544,12 +440,12 @@ class Integrate:
 
         max_t = self.t[-1].copy()
 
-        if (
-            t < self.tmax
-        ):  # don't step to the separatrix if we already hit the time window
-            self._finishing_function_stop()
+        if t < self.tmax:  # don't step to the stopping point if we already hit the time window
+            self._finishing_function_stop(t)
+            self.status = 'terminated'
         else:
             self._finishing_function_at_tmax()
+            self.status = 'tmax'
 
         # rescale the last trajectory spline knot coefficients according to trajectory endpoint
         # max_t (finish time) is the original end-point of the knot
@@ -560,22 +456,17 @@ class Integrate:
             s_new
         )
 
-    def _finishing_function_stop(self):
+    def _finishing_function_stop(self, t: float):
         """
-        If the integrator stops due to the separatrix stopping condition, place a point at the inner
+        If the integrator stops due to the stopping condition, place a point at the
         boundary and finish integration.
         """
-        if self.integrate_backwards:
-            distance_func = self.inner_func_backward
-        else:
-            distance_func = self.inner_func_forward
-
         # if tmax occurs before the last point, we need to determine if the crossing is before t=tmax
         # essentially, both stopping conditions may have occured in the same step, and we need to check
         # which of them happened first.
         if self.t[-1] > self.tmax:
             # first, check if the crossing has happened by t=tmax (this is unlikely but can happen)
-            distance_at_tmax = distance_func(self.tmax)
+            distance_at_tmax = self._rootfind_inner_func(self.tmax)
             if distance_at_tmax > 0:
                 # the trajectory didnt cross the boundary before t=tmax, so stop at t=tmax.
                 # just place the point at y_at_tmax above.
@@ -591,13 +482,9 @@ class Integrate:
 
         # the trajectory crosses the boundary before t=tmax. Root-find to get the crossing time.
         result = brentq(
-            distance_func,
-            self.t[
-                -2
-            ],  # lower bound: the current point
-            self.t[
-                -1
-            ],  # upper bound: the knot that passed the boundary
+            self._rootfind_inner_func,
+            self.t[-2],  # lower bound: the current point
+            self.t[-1],  # upper bound: the knot that passed the boundary
             maxiter=MAX_ITER,
             xtol=INNER_THRESHOLD,
             rtol=1e-13,
@@ -606,38 +493,25 @@ class Integrate:
 
         if result[1].converged:
             t_out = result[0]
-            y_out = self.eval_integrator_spline(
-                np.array(
-                    [
-                        t_out,
-                    ]
-                )
-            )[0]
+            y_out = self.eval_integrator_spline(t_out)[0]  # TODO: is this needed, or is the cached value always correct?
 
             self.integrator_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
             self.save_point(t_out, y_out, spline_output=None)
         else:
             raise RuntimeError(
-                "Separatrix root-finding operation did not converge within MAX_ITER."
+                "Stopping root-finding operation did not converge within MAX_ITER."
             )
 
     def _finishing_function_at_tmax(self):
         """
         If the integrator walked past tmax during the main loop, place a point at tmax and finish integration.
         """
-        y_finish = self.eval_integrator_spline(
-            np.array(
-                [
-                    self.tmax,
-                ]
-            )
-        )[0]
+        y_finish = self.eval_integrator_spline(self.tmax)[0]
 
         self.integrator_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
+        
         # we do not pass any spline information here as it has already been computed in the main integrator loop
-        self.save_point(
-            self.tmax, y_finish, spline_output=None
-        )  # adds time in seconds
+        self.save_point(self.tmax, y_finish, spline_output=None)  # adds time in seconds
 
     def __call__(self,
                 t0: float,
@@ -647,16 +521,22 @@ class Integrate:
                 T: Optional[float] = np.inf, 
                 **kwargs
         ) -> Tuple[np.ndarray, ...]:
-        
-        self.initialize_integrator(**kwargs)
+        """
+        Call function for trajectory integration.
+        """
+        # set number of parameters
+        self.nparams = len(y0)
 
         self.tmax = T
         self.dt = dt
 
-        assert self.nparams == len(y0)
+        # Update RHS const_args
+        self.func.set_args(const_args)
 
-        self.func.add_fixed_parameters(const_args['m1'], const_args['m2'], const_args['a'], additional_args=const_args)
+        # update settings, reset counters and tune initial step size
+        self.initialize_integrator(t0, y0, **kwargs)
 
+        # run integration
         self.integrate(t0, y0)
 
         return (self.t.copy(), self.y.copy())

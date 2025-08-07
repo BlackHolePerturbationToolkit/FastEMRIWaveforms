@@ -66,22 +66,19 @@ class EvolveTrajectory(TrajectoryBase):
         *args,
         func: Union[str, Type[ODEBase]],
         integrate_constants_of_motion: bool = False,
-        enforce_schwarz_sep: bool = False,
         convert_to_pex: bool = True,
         **kwargs,
     ):
         TrajectoryBase.__init__(self, *args, **kwargs)
 
-        self.enforce_schwarz_sep = enforce_schwarz_sep
-        self.inspiral_generator = Integrate(
+        self.integrator = Integrate(
             func,
             integrate_constants_of_motion=integrate_constants_of_motion,
-            enforce_schwarz_sep=enforce_schwarz_sep,
             **kwargs,
         )
         """class: Integrator class for the trajectory."""
 
-        self.func = self.inspiral_generator.func
+        self.func = self.integrator.func
 
         self.specific_kwarg_keys = [
             "t0",
@@ -92,12 +89,11 @@ class EvolveTrajectory(TrajectoryBase):
             "buffer_length",
             "integrate_backwards",
             "in_coordinate_time",
+            "max_step_size"
         ]
-        """dict: Specific keywords that need to transferred to the inspiral function that can be adjusted with each call."""
+        """dict: Specific keywords that need to transferred to the trajectory function that can be adjusted with each call."""
 
-        self.integrate_constants_of_motion = (
-            self.inspiral_generator.integrate_constants_of_motion
-        )
+        self.integrate_constants_of_motion = integrate_constants_of_motion
 
         self.convert_to_pex = convert_to_pex
 
@@ -109,25 +105,25 @@ class EvolveTrajectory(TrajectoryBase):
     @property
     def npoints(self):
         """Number of points in the trajectory."""
-        return self.inspiral_generator.npoints
+        return self.integrator.npoints
 
     @property
     def dense_stepping(self) -> bool:
         """If ``True``, trajectory is using fixed stepping."""
-        return self.inspiral_generator.dense_stepping
+        return self.integrator.dense_stepping
 
     @property
     def integrate_backwards(self) -> bool:
         """If ``True``, integrate backwards."""
-        return self.inspiral_generator.integrate_backwards
+        return self.integrator.integrate_backwards
 
     @property
     def t(self):
-        return self.inspiral_generator.t * self.t_conversion_factor
+        return self.integrator.t * self.t_conversion_factor
 
     @property
     def trajectory(self):
-        temp = self.inspiral_generator.y.copy()
+        temp = self.integrator.y.copy()
         temp[3:6] *= self.phase_conversion_factor
         if self.integrate_backwards:
             temp[3:6,:] -= (temp[3:6,-1] + temp[3:6,0])[:,None]
@@ -135,7 +131,7 @@ class EvolveTrajectory(TrajectoryBase):
 
     @property
     def spline_coeffs(self):
-        temp = self.inspiral_generator.spline_coeffs.copy()
+        temp = self.integrator.spline_coeffs.copy()
         temp[:,3:6] *= self.phase_conversion_factor
         if self.integrate_backwards:
             y = self.trajectory
@@ -145,7 +141,7 @@ class EvolveTrajectory(TrajectoryBase):
     @property
     def spline_phase_coeffs(self):
         temp = (
-            self.inspiral_generator.spline_coeffs[:, 3:6].copy()
+            self.integrator.spline_coeffs[:, 3:6].copy()
             * self.phase_conversion_factor
         )
         if self.integrate_backwards:
@@ -167,7 +163,7 @@ class EvolveTrajectory(TrajectoryBase):
         returns:
             Evaluated spline at new time points.
         """
-        result = self.inspiral_generator.eval_integrator_spline(t_new / self.t_conversion_factor, order=order)
+        result = self.integrator.eval_integrator_spline(t_new / self.t_conversion_factor, order=order)
         result[:,3:6] *= self.phase_conversion_factor
 
         if self.integrate_backwards:
@@ -221,6 +217,7 @@ class EvolveTrajectory(TrajectoryBase):
         # convert inputs according to whether they are in coordinate time
         temp_kwargs['T'] = temp_kwargs['T'] / self.t_conversion_factor
         temp_kwargs['dt'] = temp_kwargs['dt'] / self.t_conversion_factor
+        temp_kwargs['max_step_size'] = temp_kwargs['max_step_size'] / self.t_conversion_factor
 
         t0 = temp_kwargs.pop('t0')
         t0 /= self.t_conversion_factor
@@ -266,7 +263,7 @@ class EvolveTrajectory(TrajectoryBase):
 
         # if integrating constants of motion, convert from pex to ELQ now
         if self.integrate_constants_of_motion:
-            if self.inspiral_generator.convert_Y:
+            if self.integrator.func.convert_Y:
                 x0 = Y_to_xI(a, p0, e0, x0)
             y1, y2, y3 = get_kerr_geo_constants_of_motion(a, p0, e0, x0)
         else:
@@ -284,13 +281,14 @@ class EvolveTrajectory(TrajectoryBase):
                 y1, 
                 y2, 
                 y3, 
-                Phi_phi0 / self.phase_conversion_factor, 
-                Phi_theta0 / self.phase_conversion_factor, 
-                Phi_r0 / self.phase_conversion_factor
+                Phi_phi0,
+                Phi_theta0, 
+                Phi_r0
             ]
         )
+        y0[3:6] /= self.phase_conversion_factor
 
-        t_out, y_out = self.inspiral_generator(
+        t_out, y_out = self.integrator(
             t0, y0, const_args, **temp_kwargs
         )
 

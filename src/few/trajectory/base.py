@@ -4,8 +4,7 @@ from typing import Optional
 import numpy as np
 
 from few.utils.citations import Citable
-from few.utils.constants import MTSUN_SI, YRSID_SI
-
+from few.utils.constants import YRSID_SI
 
 class TrajectoryBase(Citable, abc.ABC):
     """Base class used for trajectory modules.
@@ -47,6 +46,7 @@ class TrajectoryBase(Citable, abc.ABC):
         err: float = 1e-11,
         fix_t: bool = False,
         integrate_backwards: bool = False,
+        max_step_size: Optional[float] = None,
         **kwargs,
     ) -> tuple[np.ndarray]:
         """Call function for trajectory interface.
@@ -113,15 +113,12 @@ class TrajectoryBase(Citable, abc.ABC):
         kwargs["DENSE_STEPPING"] = DENSE_STEPPING
         kwargs["integrate_backwards"] = integrate_backwards
         kwargs["in_coordinate_time"] = in_coordinate_time
-
-        # convert from years to seconds
-        T = T * YRSID_SI
-
-        kwargs["T"] = T
+        kwargs["T"] = T * YRSID_SI  # convert from years to seconds
         kwargs["dt"] = dt
         kwargs["t0"] = t0
+        kwargs["max_step_size"] = np.inf if max_step_size is None else max_step_size
 
-        # inspiral generator that must be added to each trajectory class
+        # integrator that must be added to each trajectory class
         t, params = self.get_trajectory(*args, **kwargs)
 
         if not upsample:

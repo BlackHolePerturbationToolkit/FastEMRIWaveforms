@@ -74,12 +74,12 @@ class SummationTest(FewBackendTest):
         m2 = 1e1
         nu = m1 * m2 / (m1 + m2)**2
         traj = traj_module(m1, m2, 0.4, 20., 0.6, 1., T=0.1, err=1e-15)
-        t_spl = traj_module.inspiral_generator.integrator_t_cache
-        coeff_spl = traj_module.inspiral_generator.integrator_spline_coeff[:,3:6,:] / nu
+        t_spl = traj_module.integrator.integrator_t_cache
+        coeff_spl = traj_module.integrator.integrator_spline_coeff[:,3:6,:] / nu
 
         t_eval = np.linspace(0, t_spl[-1], 10001)
         dt = t_eval[1] - t_eval[0]
-        phases_eval = traj_module.inspiral_generator.eval_integrator_spline(t_eval)[
+        phases_eval = traj_module.integrator.eval_integrator_spline(t_eval)[
             :, 3:6
         ].T
 
