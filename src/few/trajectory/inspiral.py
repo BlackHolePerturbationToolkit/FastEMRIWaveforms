@@ -166,6 +166,8 @@ class EvolveTrajectory(TrajectoryBase):
         result = self.integrator.eval_integrator_spline(t_new / self.t_conversion_factor, order=order)
         result[:,3:6] *= self.phase_conversion_factor
 
+        result /= self.t_conversion_factor**order
+
         if self.integrate_backwards:
             # modify the phases
             y = self.trajectory
@@ -345,8 +347,8 @@ def get_0PA_frequencies(
         a, p, e, x, use_gpu=use_gpu
     )
     M = m1 + m2
-    OmegaPhi = OmegaPhi / (M * MTSUN_SI) / (2 * PI)
-    OmegaTheta = OmegaTheta / (M * MTSUN_SI) / (2 * PI)
-    OmegaR = OmegaR / (M * MTSUN_SI) / (2 * PI)
+    OmegaPhi = OmegaPhi / (M * MTSUN_SI)
+    OmegaTheta = OmegaTheta / (M * MTSUN_SI)
+    OmegaR = OmegaR / (M * MTSUN_SI)
 
     return (OmegaPhi, OmegaTheta, OmegaR)
