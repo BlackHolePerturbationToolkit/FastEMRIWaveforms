@@ -42,19 +42,13 @@ class EvolveTrajectory(TrajectoryBase):
             stock options for this argument, check :const:`few.trajectory.ode._STOCK_TRAJECTORY_OPTIONS`.
         integrate_constants_of_motion: If True, the trajectory will integrate the constants of motion (E, L, Q).
             Default is False.
-        enforce_schwarz_sep: Enforce the separatrix of Schwarzschild
-            spacetime. This can mitigate issues at higher spin and/or higher
-            eccentricity where (e.g.) PN approximations become increasingly inaccurate.
-            Default is False.
         convert_to_pex: Convert the output from ELQ to pex coordinates (only used if integrating constants of motion).
             Default is True.
-        rootfind_separatrix: Finish trajectory by performing a numerical root-finding operation to place the final point
-            of the trajectory. If False, performs Euler integration to the final point. Default is True.
         *args: Any arguments for parent
             class :class:`few.trajectory.base.TrajectoryBase`
-        **kwargs: Any keyword arguments for the integrator and ODE classes
-            :class:`few.trajectory.integrate.Integrate` and
-            :class:`few.trajectory.ode.ODEBase`.
+        **kwargs: Any keyword arguments for the integrator and ODE classes in
+            :class:`few.trajectory.integrate` and
+            :class:`few.trajectory.ode`.
 
     Raises:
         ValueError: :code:`func` kwarg not given or not available.

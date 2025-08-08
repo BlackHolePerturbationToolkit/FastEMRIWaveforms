@@ -47,7 +47,7 @@ class WaveformTest(FewBackendTest):
         sum_kwargs = {}
 
         fast = FastSchwarzschildEccentricFlux(
-            inspiral_kwargs=inspiral_kwargs,
+            trajectory_kwargs=inspiral_kwargs,
             amplitude_kwargs=amplitude_kwargs,
             Ylm_kwargs=Ylm_kwargs,
             sum_kwargs=sum_kwargs,
@@ -96,7 +96,7 @@ class WaveformTest(FewBackendTest):
         sum_kwargs = {}
 
         fast = FastSchwarzschildEccentricFlux(
-            inspiral_kwargs=inspiral_kwargs,
+            trajectory_kwargs=inspiral_kwargs,
             amplitude_kwargs=amplitude_kwargs,
             Ylm_kwargs=Ylm_kwargs,
             sum_kwargs=sum_kwargs,
@@ -124,7 +124,7 @@ class WaveformTest(FewBackendTest):
             "force_backend": "cpu"
         }  # GPU is availabel for this type of summation
         slow = SlowSchwarzschildEccentricFlux(
-            inspiral_kwargs=inspiral_kwargs,
+            trajectory_kwargs=inspiral_kwargs,
             amplitude_kwargs=amplitude_kwargs,
             Ylm_kwargs=Ylm_kwargs,
             sum_kwargs=sum_kwargs,
@@ -203,8 +203,10 @@ class ModuleTest(FewTest):
         p0 = 10.0
         e0 = 0.7
 
+        y0 = np.array([p0, e0, 1.0, 0.0, 0.0, 0.0])
+        const_args = dict(m1=m1, m2=m2)
         # run trajectory
-        t, p, e, x, Phi_phi, Phi_theta, Phi_r = traj(m1, m2, 0.0, p0, e0, 1.0)
+        t, y = traj(y0, const_args)
 
     def test_amplitudes(self):
         amp = RomanAmplitude(force_backend="cpu")

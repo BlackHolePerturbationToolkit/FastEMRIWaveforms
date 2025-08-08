@@ -43,7 +43,7 @@ class WaveformTest(FewBackendTest):
         sum_kwargs = dict(pad_output=True, output_type="fd")
 
         fast = FastSchwarzschildEccentricFlux(
-            inspiral_kwargs=inspiral_kwargs,
+            trajectory_kwargs=inspiral_kwargs,
             amplitude_kwargs=amplitude_kwargs,
             Ylm_kwargs=Ylm_kwargs,
             sum_kwargs=sum_kwargs,
@@ -96,7 +96,7 @@ class WaveformTest(FewBackendTest):
             e0,
             theta,
             phi,
-            dist,
+            dist=dist,
             T=T,
             dt=dt,
         )
@@ -174,7 +174,7 @@ class WaveformTest(FewBackendTest):
             1.0,
             theta,
             phi,
-            dist,
+            dist=dist,
             T=T,
             dt=dt,
         )

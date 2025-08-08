@@ -13,6 +13,7 @@ from few.utils.geodesic import (
     get_separatrix,   
 )
 
+import numpy as np
 
 def get_traj_module() -> EvolveTrajectory:
     return EvolveTrajectory(func=KerrEccEqFlux)
@@ -45,9 +46,8 @@ class UtilityTest(FewTest):
         e0 = 0.3
         x0 = 1.0
 
-        traj_args = [m1, a, p0, e0, x0]
-        traj_kwargs = {}
-        index_of_m2 = 1
+        initial_conditions = [p0, e0, x0, 0., 0., 0.]
+        const_args = dict(m1=m1, a=a)
 
         t_out = 1.0
 
@@ -56,14 +56,13 @@ class UtilityTest(FewTest):
         m2 = get_m2_at_t(
             traj_module,
             t_out,
-            traj_args,
-            index_of_m2=index_of_m2,
-            traj_kwargs=traj_kwargs,
+            initial_conditions,
+            const_args
         )
 
-        traj_args = [m1, m2, a, p0, e0, x0]
+        const_args['m2'] = m2
 
-        t, p, e, xI, Phi_phi, Phi_theta, Phi_r = traj_module(*traj_args, T=t_out)
+        t, y = traj_module(initial_conditions, const_args, T=t_out)
         diff = 1 - t[-1] / (t_out * YRSID_SI)
 
         self.assertLess(abs(diff), 1e-10)
@@ -75,10 +74,8 @@ class UtilityTest(FewTest):
         e0 = 0.3
         x0 = 1.0
 
-        traj_args = [m1, m2, a, e0, x0]
-        traj_kwargs = {}
-        index_of_p = 3
-
+        initial_conditions = [np.nan, e0, x0, 0., 0., 0.]
+        const_args = dict(m1=m1, m2=m2, a=a)
         t_out = 1.0
 
         traj_module = get_traj_module()
@@ -86,14 +83,13 @@ class UtilityTest(FewTest):
         p0 = get_p_at_t(
             traj_module,
             t_out,
-            traj_args,
-            index_of_p=index_of_p,
-            traj_kwargs=traj_kwargs,
+            initial_conditions,
+            const_args
         )
 
-        traj_args = [m1, m2, a, p0, e0, x0]
+        initial_conditions[0] = p0
 
-        t, p, e, xI, Phi_phi, Phi_theta, Phi_r = traj_module(*traj_args, T=t_out)
+        t, y = traj_module(initial_conditions, const_args, T=t_out)
         diff = 1 - t[-1] / (t_out * YRSID_SI)
 
         self.assertLess(abs(diff), 1e-10)

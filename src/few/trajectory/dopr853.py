@@ -355,23 +355,9 @@ class DOPR853:
             self.previous_step_rejected[inds] = ~step_accepted
 
         else:  # Not controlling for error so return successes and advance xTemp for all
-            raise NotImplementedError
-            flagSuccess = np.ones_like(xTemp, dtype=bool)
-            xTemp[flagSuccess] = xTemp + hOldTemp
-
-            temp = (
-                b1 * k1
-                + b6 * k6
-                + b7 * k7
-                + b8 * k8
-                + b9 * k9
-                + b10 * k10
-                + b11 * k2
-                + b12 * k3
-            )
-
-            solOldTemp += hOldTemp * temp
-            solOldTemp = solOldTemp.reshape(nODE, numSysTemp)
+            step_accepted = np.ones_like(xTemp, dtype=bool)
+            xTemp += hOldTemp
+            solOldTemp[:] = solNewTemp.reshape(nODE, numSysTemp)
 
         return step_accepted
 

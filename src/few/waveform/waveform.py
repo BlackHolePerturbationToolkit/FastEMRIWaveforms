@@ -224,7 +224,6 @@ class GenerateEMRIWaveform(Generic[WaveformModule]):
         Phi_phi0: float,
         Phi_theta0: float,
         Phi_r0: float,
-        *add_args: Optional[tuple],
         **kwargs: Optional[dict],
     ) -> Union[np.ndarray, list]:
         r"""Generate the waveform with the given parameters.
@@ -261,7 +260,6 @@ class GenerateEMRIWaveform(Generic[WaveformModule]):
                 generation.
 
         """
-
         if x0 < 0.0:
             a = -a
             x0 = -x0
@@ -326,8 +324,6 @@ class GenerateEMRIWaveform(Generic[WaveformModule]):
             else:
                 dist_dimensionless = 1.0
 
-        # add additional arguments to waveform interface
-        args += add_args
 
         # get waveform
         h = (
@@ -388,8 +384,8 @@ class FastKerrEccentricEquatorialFlux(
     on inputs. See examples as well.
 
     args:
-        inspiral_kwargs : Optional kwargs to pass to the
-            inspiral generator. **Important Note**: These kwargs are passed
+        trajectory_kwargs : Optional kwargs to pass to the
+            trajectory generator. **Important Note**: These kwargs are passed
             online, not during instantiation like other kwargs here. Default is
             {}.
         amplitude_kwargs: Optional kwargs to pass to the
@@ -406,7 +402,7 @@ class FastKerrEccentricEquatorialFlux(
     def __init__(
         self,
         /,
-        inspiral_kwargs: Optional[dict] = None,
+        trajectory_kwargs: Optional[dict] = None,
         amplitude_kwargs: Optional[dict] = None,
         sum_kwargs: Optional[dict] = None,
         Ylm_kwargs: Optional[dict] = None,
@@ -414,13 +410,13 @@ class FastKerrEccentricEquatorialFlux(
         force_backend: BackendLike = None,
         **kwargs: dict,
     ):
-        if inspiral_kwargs is None:
-            inspiral_kwargs = {}
+        if trajectory_kwargs is None:
+            trajectory_kwargs = {}
 
-        if "func" not in inspiral_kwargs.keys():
-            inspiral_kwargs["func"] = KerrEccEqFlux
+        if "func" not in trajectory_kwargs.keys():
+            trajectory_kwargs["func"] = KerrEccEqFlux
 
-        # inspiral_kwargs = augment_ODE_func_name(inspiral_kwargs)
+        # trajectory_kwargs = augment_ODE_func_name(trajectory_kwargs)
 
         if sum_kwargs is None:
             sum_kwargs = {}
@@ -448,7 +444,7 @@ class FastKerrEccentricEquatorialFlux(
             amplitude_module=AmpInterpKerrEccEq,
             sum_module=mode_summation_module,
             mode_selector_module=mode_selection_module,
-            inspiral_kwargs=inspiral_kwargs,
+            trajectory_kwargs=trajectory_kwargs,
             amplitude_kwargs=amplitude_kwargs,
             sum_kwargs=sum_kwargs,
             Ylm_kwargs=Ylm_kwargs,
@@ -484,8 +480,8 @@ class FastKerrEccentricEquatorialFlux(
             m1: Mass of larger black hole in solar masses.
             m2: Mass of compact object in solar masses.
             a: Dimensionless spin of massive black hole.
-            p0: Initial semilatus rectum of inspiral trajectory.
-            e0: Initial eccentricity of inspiral trajectory.
+            p0: Initial semilatus rectum of trajectory.
+            e0: Initial eccentricity of trajectory.
             xI: Initial cosine of the inclination angle.
             theta: Polar angle of observer.
             phi: Azimuthal angle of observer.
@@ -535,8 +531,8 @@ class FastSchwarzschildEccentricFlux(
     on inputs. See examples as well.
 
     args:
-        inspiral_kwargs: Optional kwargs to pass to the
-            inspiral generator. **Important Note**: These kwargs are passed
+        trajectory_kwargs: Optional kwargs to pass to the
+            trajectory generator. **Important Note**: These kwargs are passed
             online, not during instantiation like other kwargs here. Default is
             {}.
         amplitude_kwargs: Optional kwargs to pass to the
@@ -553,7 +549,7 @@ class FastSchwarzschildEccentricFlux(
     def __init__(
         self,
         /,
-        inspiral_kwargs: Optional[dict] = None,
+        trajectory_kwargs: Optional[dict] = None,
         amplitude_kwargs: Optional[dict] = None,
         sum_kwargs: Optional[dict] = None,
         Ylm_kwargs: Optional[dict] = None,
@@ -561,10 +557,10 @@ class FastSchwarzschildEccentricFlux(
         force_backend: BackendLike = None,
         **kwargs: dict,
     ):
-        if inspiral_kwargs is None:
-            inspiral_kwargs = {}
-        if "func" not in inspiral_kwargs.keys():
-            inspiral_kwargs["func"] = SchwarzEccFlux
+        if trajectory_kwargs is None:
+            trajectory_kwargs = {}
+        if "func" not in trajectory_kwargs.keys():
+            trajectory_kwargs["func"] = SchwarzEccFlux
 
         if sum_kwargs is None:
             sum_kwargs = {}
@@ -589,7 +585,7 @@ class FastSchwarzschildEccentricFlux(
             amplitude_module=RomanAmplitude,
             sum_module=mode_summation_module,
             mode_selector_module=mode_selection_module,
-            inspiral_kwargs=inspiral_kwargs,
+            trajectory_kwargs=trajectory_kwargs,
             amplitude_kwargs=amplitude_kwargs,
             sum_kwargs=sum_kwargs,
             Ylm_kwargs=Ylm_kwargs,
@@ -622,8 +618,8 @@ class FastSchwarzschildEccentricFlux(
         Args:
             m1: Mass of larger black hole in solar masses.
             m2: Mass of compact object in solar masses.
-            p0: Initial semilatus rectum of inspiral trajectory.
-            e0: Initial eccentricity of inspiral trajectory.
+            p0: Initial semilatus rectum of trajectory.
+            e0: Initial eccentricity of trajectory.
             theta: Polar angle of observer.
             phi: Azimuthal angle of observer.
             *args: Placeholder for additional arguments.
@@ -673,8 +669,8 @@ class FastSchwarzschildEccentricFluxBicubic(
     on inputs. See examples as well.
 
     args:
-        inspiral_kwargs: Optional kwargs to pass to the
-            inspiral generator. **Important Note**: These kwargs are passed
+        trajectory_kwargs: Optional kwargs to pass to the
+            trajectory generator. **Important Note**: These kwargs are passed
             online, not during instantiation like other kwargs here. Default is
             {}.
         amplitude_kwargs: Optional kwargs to pass to the
@@ -691,7 +687,7 @@ class FastSchwarzschildEccentricFluxBicubic(
     def __init__(
         self,
         /,
-        inspiral_kwargs: Optional[dict] = None,
+        trajectory_kwargs: Optional[dict] = None,
         amplitude_kwargs: Optional[dict] = None,
         sum_kwargs: Optional[dict] = None,
         Ylm_kwargs: Optional[dict] = None,
@@ -699,10 +695,10 @@ class FastSchwarzschildEccentricFluxBicubic(
         force_backend: BackendLike = None,
         **kwargs: Optional[dict],
     ):
-        if inspiral_kwargs is None:
-            inspiral_kwargs = {}
-        if "func" not in inspiral_kwargs.keys():
-            inspiral_kwargs["func"] = SchwarzEccFlux
+        if trajectory_kwargs is None:
+            trajectory_kwargs = {}
+        if "func" not in trajectory_kwargs.keys():
+            trajectory_kwargs["func"] = SchwarzEccFlux
 
         if sum_kwargs is None:
             sum_kwargs = {}
@@ -726,7 +722,7 @@ class FastSchwarzschildEccentricFluxBicubic(
             amplitude_module=AmpInterpSchwarzEcc,
             sum_module=mode_summation_module,
             mode_selector_module=mode_selection_module,
-            inspiral_kwargs=inspiral_kwargs,
+            trajectory_kwargs=trajectory_kwargs,
             amplitude_kwargs=amplitude_kwargs,
             sum_kwargs=sum_kwargs,
             Ylm_kwargs=Ylm_kwargs,
@@ -759,8 +755,8 @@ class FastSchwarzschildEccentricFluxBicubic(
         Args:
             m1: Mass of larger black hole in solar masses.
             m2: Mass of compact object in solar masses.
-            p0: Initial semilatus rectum of inspiral trajectory.
-            e0: Initial eccentricity of inspiral trajectory.
+            p0: Initial semilatus rectum of trajectory.
+            e0: Initial eccentricity of trajectory.
             theta: Polar angle of observer.
             phi: Azimuthal angle of observer.
             *args: Placeholder for additional arguments.
@@ -794,7 +790,7 @@ class SlowSchwarzschildEccentricFlux(
     :class:`few.utils.baseclasses.SchwarzschildEccentric` for general
     information on this class of models.
 
-    The trajectory module used here is :class:`few.trajectory.inspiral` for a
+    The trajectory module used here is :class:`few.trajectory.trajectory` for a
     flux-based trajectory. For this slow waveform, the DENSE_STEPPING parameter
     from :class:`few.trajectory.base.TrajectoryBase` is fixed to 1 to create
     a densely sampled trajectory.
@@ -811,8 +807,8 @@ class SlowSchwarzschildEccentricFlux(
     on inputs. See examples as well.
 
     args:
-        inspiral_kwargs: Optional kwargs to pass to the
-            inspiral generator. **Important Note**: These kwargs are passed
+        trajectory_kwargs: Optional kwargs to pass to the
+            trajectory generator. **Important Note**: These kwargs are passed
             online, not during instantiation like other kwargs here. Default is
             {}.
         amplitude_kwargs: Optional kwargs to pass to the
@@ -837,7 +833,7 @@ class SlowSchwarzschildEccentricFlux(
     def __init__(
         self,
         /,
-        inspiral_kwargs: Optional[dict] = None,
+        trajectory_kwargs: Optional[dict] = None,
         amplitude_kwargs: Optional[dict] = None,
         sum_kwargs: Optional[dict] = None,
         Ylm_kwargs: Optional[dict] = None,
@@ -845,12 +841,12 @@ class SlowSchwarzschildEccentricFlux(
         force_backend: BackendLike = None,
         **kwargs: dict,
     ):
-        if inspiral_kwargs is None:
-            inspiral_kwargs = {}
+        if trajectory_kwargs is None:
+            trajectory_kwargs = {}
         # declare specific properties
-        inspiral_kwargs["DENSE_STEPPING"] = 1
-        if "func" not in inspiral_kwargs.keys():
-            inspiral_kwargs["func"] = SchwarzEccFlux
+        trajectory_kwargs["DENSE_STEPPING"] = 1
+        if "func" not in trajectory_kwargs.keys():
+            trajectory_kwargs["func"] = SchwarzEccFlux
 
         SchwarzschildEccentric.__init__(
             self,
@@ -870,7 +866,7 @@ class SlowSchwarzschildEccentricFlux(
             amplitude_module=AmpInterpSchwarzEcc,
             sum_module=DirectModeSum,
             mode_selector_module=ModeSelector,
-            inspiral_kwargs=inspiral_kwargs,
+            trajectory_kwargs=trajectory_kwargs,
             amplitude_kwargs=amplitude_kwargs,
             sum_kwargs=sum_kwargs,
             Ylm_kwargs=Ylm_kwargs,
@@ -895,8 +891,8 @@ class SlowSchwarzschildEccentricFlux(
         Args:
             m1: Mass of larger black hole in solar masses.
             m2: Mass of compact object in solar masses.
-            p0: Initial semilatus rectum of inspiral trajectory.
-            e0: Initial eccentricity of inspiral trajectory.
+            p0: Initial semilatus rectum of trajectory.
+            e0: Initial eccentricity of trajectory.
             theta: Polar angle of observer.
             phi: Azimuthal angle of observer.
             *args: Placeholder for additional arguments.
@@ -970,7 +966,7 @@ class Pn5AAKWaveform(AAKWaveformBase):
 
     args:
         inspiral_kwargs: Optional kwargs to pass to the
-            inspiral generator. **Important Note**: These kwargs are passed
+            trajectory generator. **Important Note**: These kwargs are passed
             online, not during instantiation like other kwargs here. Default is
             {}. This is stored as an attribute.
         sum_kwargs: Optional kwargs to pass to the
@@ -979,20 +975,20 @@ class Pn5AAKWaveform(AAKWaveformBase):
 
     def __init__(
         self,
-        inspiral_kwargs: Optional[dict] = None,
+        trajectory_kwargs: Optional[dict] = None,
         sum_kwargs: Optional[dict] = None,
         force_backend: BackendLike = None,
     ):
-        if inspiral_kwargs is None:
-            inspiral_kwargs = {}
-        if "func" not in inspiral_kwargs.keys():
-            inspiral_kwargs["func"] = PN5
+        if trajectory_kwargs is None:
+            trajectory_kwargs = {}
+        if "func" not in trajectory_kwargs.keys():
+            trajectory_kwargs["func"] = PN5
 
         AAKWaveformBase.__init__(
             self,
             trajectory_module=EvolveTrajectory,
             sum_module=AAKSummation,
-            inspiral_kwargs=inspiral_kwargs,
+            trajectory_kwargs=trajectory_kwargs,
             sum_kwargs=sum_kwargs,
             force_backend=force_backend,
         )

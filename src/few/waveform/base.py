@@ -34,10 +34,9 @@ class SphericalHarmonicWaveformBase(
 ):
     """Base class for waveforms built with amplitudes expressed in a spherical harmonic basis.
 
-    This class contains the methods required to build the core waveform for Kerr equatorial eccentric
-    (to be upgraded to Kerr generic once that is available). Stock waveform classes constructed in
-    this basis can subclass this class and implement their own "__call__" method to fill in the
-    relevant data.
+    This class contains the methods required to build the core waveform for Kerr generic systems. 
+    Stock waveform classes constructed in this basis can subclass this class and implement their 
+    own "__call__" method to fill in the relevant data.
 
     Args:
         trajectory_module: Class object representing the module for creating the inspiral.
@@ -48,15 +47,15 @@ class SphericalHarmonicWaveformBase(
             amplitude and phase information. See :ref:`summation-label`.
         mode_selector_module: Class object representing the module for selecting modes that contribute
             to the waveform. See :ref:`utilities-label`.
-        inspiral_kwargs: Optional kwargs to pass to the inspiral generator. Default is {}.
+        trajectory_kwargs: Optional kwargs to pass to the trajectory generator. Default is {}.
         amplitude_kwargs: Optional kwargs to pass to the amplitude generator. Default is {}.
         sum_kwargs: Optional kwargs to pass to the sum module during instantiation. Default is {}.
         Ylm_kwargs: Optional kwargs to pass to the Ylm generator. Default is {}.
         mode_selector_kwargs: Optional kwargs to pass to the mode selector module. Default is {}.
     """
 
-    inspiral_kwargs: dict
-    """Keyword arguments passed to the inspiral generator call function"""
+    trajectory_kwargs: dict
+    """Keyword arguments passed to the trajectory generator call function"""
 
     trajectory_generator: TrajectoryModule
     """Instance of the trajectory module"""
@@ -80,7 +79,7 @@ class SphericalHarmonicWaveformBase(
         amplitude_module: type[AmplitudeModule],
         sum_module: type[SumModule],
         mode_selector_module: type[ModeSelectorModule],
-        inspiral_kwargs: Optional[dict] = None,
+        trajectory_kwargs: Optional[dict] = None,
         amplitude_kwargs: Optional[dict] = None,
         sum_kwargs: Optional[dict] = None,
         Ylm_kwargs: Optional[dict] = None,
@@ -89,9 +88,9 @@ class SphericalHarmonicWaveformBase(
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-        self.inspiral_kwargs = {} if inspiral_kwargs is None else inspiral_kwargs
+        self.trajectory_kwargs = {} if trajectory_kwargs is None else trajectory_kwargs
         self.trajectory_generator = trajectory_module(
-            **self.inspiral_kwargs
+            **self.trajectory_kwargs
         )  # The inspiral generator does not rely on backend adjustement
 
         self.amplitude_generator = self.build_with_same_backend(
@@ -217,10 +216,10 @@ class SphericalHarmonicWaveformBase(
 
         a, xI0 = self.sanity_check_init(m1, m2, a, p0, e0, xI0)
 
-        # Ensure kwargs['inspiral_kwargs'] exists and is a dictionary
-        # Essential if inspiral_kwargs passed into waveform generator
-        kwargs_inspiral = self.inspiral_kwargs.copy()
-        kwargs_inspiral.update(kwargs.get("inspiral_kwargs", {}))
+        # Ensure kwargs['trajectory_kwargs'] exists and is a dictionary
+        # Essential if trajectory_kwargs passed into waveform generator
+        kwargs_inspiral = self.trajectory_kwargs.copy()
+        kwargs_inspiral.update(kwargs.get("trajectory_kwargs", {}))
 
         y0 = np.asarray([
             p0,
@@ -342,21 +341,11 @@ class SphericalHarmonicWaveformBase(
                 if a > 0:
                     phase_information_in[:, 0] *= self.xp.sign(xI0)
 
-                if self.trajectory_generator.integrate_backwards:
-                    phase_information_in[:, :, 0] += self.xp.array(
-                        [Phi_phi[-1] + Phi_phi[0], Phi_theta[-1] + Phi_theta[0], Phi_r[-1] + Phi_r[0]]
-                    )
-
                 phase_t_in = self.trajectory_generator.t
             else:
                 phase_information_in = self.xp.asarray(
                     [Phi_phi_temp, Phi_theta_temp, Phi_r_temp]
                 )
-                if self.trajectory_generator.integrate_backwards:
-                    phase_information_in[0] += self.xp.array([Phi_phi[-1] + Phi_phi[0]])
-                    phase_information_in[1] += self.xp.array([Phi_theta[-1] + Phi_theta[0]])
-                    phase_information_in[2] += self.xp.array([Phi_r[-1] + Phi_r[0]])
-
                 # flip azimuthal phase for retrograde inspirals
                 if a > 0:
                     phase_information_in[0] *= self.xp.sign(xI0)
@@ -441,7 +430,7 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[TrajectoryModule, SumM
         sum_module: Class object representing the module for summing the
             final waveform from the amplitude and phase information. See
             :ref:`summation-label`.
-        inspiral_kwargs: Optional kwargs to pass to the
+        trajectory_kwargs: Optional kwargs to pass to the
             inspiral generator. **Important Note**: These kwargs are passed
             online, not during instantiation like other kwargs here. Default is
             {}. This is stored as an attribute.
@@ -449,7 +438,7 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[TrajectoryModule, SumM
             sum module during instantiation. Default is {}.
     """
 
-    inspiral_kwargs: dict
+    trajectory_kwargs: dict
     """Keyword arguments passed to the inspiral generator call function"""
 
     trajectory_generator: TrajectoryModule
@@ -465,16 +454,16 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[TrajectoryModule, SumM
         self,
         trajectory_module: type[TrajectoryModule],
         sum_module: type[SumModule],
-        inspiral_kwargs: Optional[dict] = None,
+        trajectory_kwargs: Optional[dict] = None,
         sum_kwargs: Optional[dict] = None,
         force_backend: BackendLike = None,
     ):
         Pn5AAK.__init__(self)
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-        self.inspiral_kwargs = {} if inspiral_kwargs is None else inspiral_kwargs
+        self.trajectory_kwargs = {} if trajectory_kwargs is None else trajectory_kwargs
         self.trajectory_generator = trajectory_module(
-            **self.inspiral_kwargs
+            **self.trajectory_kwargs
         )  # The inspiral generator does not rely on backend adjustement
         self.create_waveform = self.build_with_same_backend(
             sum_module, kwargs=sum_kwargs
@@ -514,7 +503,7 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[TrajectoryModule, SumM
         phiS: float,
         qK: float,
         phiK: float,
-        *args: Optional[tuple],
+        additional_args: Optional[dict] = None,
         Phi_phi0: float = 0.0,
         Phi_theta0: float = 0.0,
         Phi_r0: float = 0.0,
@@ -522,6 +511,7 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[TrajectoryModule, SumM
         dt: float = 10.0,
         T: float = 1.0,
         nmodes: Optional[int] = None,
+        **kwargs,
     ) -> np.ndarray:
         r"""Call function for AAK + 5PN model.
 
@@ -570,6 +560,8 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[TrajectoryModule, SumM
             ValueError: user selections are not allowed.
 
         """
+        if additional_args is None:
+            additional_args = {}
 
         # makes sure angular extrinsic parameters are allowable
         qS, phiS, qK, phiK = self.sanity_check_angles(qS, phiS, qK, phiK)
@@ -580,22 +572,36 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[TrajectoryModule, SumM
         M = m1 + m2
         mu = m1 * m2 / (m1 + m2)
 
-        # get trajectory
-        t, p, e, Y, Phi_phi, Phi_theta, Phi_r = self.trajectory_generator(
-            m1,
-            m2,
-            a,
+        # Ensure kwargs['trajectory_kwargs'] exists and is a dictionary
+        # Essential if trajectory_kwargs passed into waveform generator
+        kwargs_inspiral = self.trajectory_kwargs.copy()
+        kwargs_inspiral.update(kwargs.get("trajectory_kwargs", {}))
+
+        y0 = np.asarray([
             p0,
             e0,
             Y0,
-            *args,
-            Phi_phi0=Phi_phi0,
-            Phi_theta0=Phi_theta0,
-            Phi_r0=Phi_r0,
+            Phi_phi0,
+            Phi_theta0,
+            Phi_r0,
+        ])
+
+        const_args = dict(
+            a=a,
+            m1=m1,
+            m2=m2
+        )
+        const_args.update(additional_args)
+
+        t, y = self.trajectory_generator(
+            y0,
+            const_args,
             T=T,
             dt=dt,
-            **self.inspiral_kwargs,
+            **kwargs_inspiral,
         )
+
+        p, e, Y, Phi_phi, Phi_theta, Phi_r = y[:6]
 
         if nmodes is None:
             if (p[0] - p[1]) < 0:  # Integrating backwards
@@ -617,21 +623,9 @@ class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[TrajectoryModule, SumM
         self.end_time = t[-1]
 
         # prepare phase spline coefficients
-        traj_spline_coeff = self.xp.asarray(
+        traj_spline_coeff_in = self.xp.asarray(
             self.trajectory_generator.spline_coeffs
-        )
-
-        # scale coefficients here by the (symmetric) mass ratio
-        traj_spline_coeff_in = traj_spline_coeff.copy()
-
-        if self.trajectory_generator.integrate_backwards:
-            traj_spline_coeff_in[:, 3:, 0] += self.xp.array(
-                [
-                    Phi_phi[-1] + Phi_phi[0],
-                    Phi_theta[-1] + Phi_theta[0],
-                    Phi_r[-1] + Phi_r[0],
-                ]
-            )
+        ).copy()
 
         # TODO: Check that the mass conventions here are consistent with adiabatic model
         waveform = self.create_waveform(

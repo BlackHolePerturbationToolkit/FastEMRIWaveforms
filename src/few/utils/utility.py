@@ -459,10 +459,10 @@ def get_m2_at_t(
         bounds[1] = const_args['m1']
 
     # Check bounds
-    for (bound, sign) in zip(bounds, [-1, 1]):
+    for (bound, sign) in zip(bounds, [1, -1]):
         const_args['m2'] = bound
         t, y = traj_module(initial_conditions, const_args, T=t_out * 1.001, **traj_kwargs)
-        if t[-1] >= sign * t_out * YRSID_SI:
+        if sign * (t[-1] - t_out * YRSID_SI) <= 0:
             raise ValueError("No solution found within the bounds for secondary mass.")
 
     root = get_at_t(traj_module, initial_conditions, const_args, bounds, t_out, 'm2', traj_kwargs=traj_kwargs, **kwargs)

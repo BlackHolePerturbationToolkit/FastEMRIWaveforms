@@ -34,7 +34,9 @@ class ModeSelectorTest(FewBackendTest):
         theta = np.pi / 3.0
         phi = np.pi / 2.0
 
-        t, p, e, x, Phi_phi, Phi_theta, Phi_r = traj(m1, m2, 0.0, p0, e0, 1.0, T=10.0)
+        y0 = np.array([p0, e0, 1.0, 0., 0., 0.])
+        const_args = dict(m1=m1, m2=m2)
+        t, y = traj(y0, const_args, T=10.0)
 
         # instantiate amplitude module
         amp = AmpInterpSchwarzEcc(force_backend="cpu")
@@ -51,7 +53,7 @@ class ModeSelectorTest(FewBackendTest):
         eps = 1e-2  # tolerance on mode contribution to total power
 
         (teuk_modes_in, ylms_in, ls, ms, ks, ns) = mode_selector(
-            t, 0.0, p, e, x, theta, phi, mode_selection_threshold=eps
+            t, 0.0, *y[:3], theta, phi, mode_selection_threshold=eps
         )
 
         ls_orig = ls
@@ -91,7 +93,7 @@ class ModeSelectorTest(FewBackendTest):
         )
 
         (teuk_modes_in, ylms_in, ls_nw, ms_nw, ks_nw, ns_nw) = mode_selector_noise_weighted(
-            t, 0.0, p, e, x, theta, phi,
+            t, 0.0, *y[:3], theta, phi,
             online_mode_selection_args=online_mode_selection_args, 
             mode_selection_threshold=eps
         )
@@ -109,11 +111,11 @@ class ModeSelectorTest(FewBackendTest):
         T = 0.001
         mode_selection = [(ll, mm, kk, nn) for ll, mm, kk, nn in zip(ls_orig, ms_orig, ks_orig, ns_orig)]
         wave_base = few_base(
-            m1, m2, p0, e0, theta, phi, dist, dt=dt, T=T, mode_selection=mode_selection
+            m1, m2, p0, e0, theta, phi, dist=dist, dt=dt, T=T, mode_selection=mode_selection
         )
         mode_selection = [(ll, mm, kk, nn) for ll, mm, kk, nn in zip(ls, ms, ks, ns)]
         wave_weighted = few_base(
-            m1, m2, p0, e0, theta, phi, dist, dt=dt, T=T, mode_selection=mode_selection
+            m1, m2, p0, e0, theta, phi, dist=dist, dt=dt, T=T, mode_selection=mode_selection
         )
 
         self.logger.info(
@@ -127,6 +129,6 @@ class ModeSelectorTest(FewBackendTest):
 
         mode_selection = [(3,3,0,1), (3, -3, 0, -1)]
         (teuk_modes, ylms, ls, ms, ks, ns) = mode_selector(
-            t, 0.0, p, e, x, theta, phi, mode_selection = mode_selection, include_minus_mkn=False
+            t, 0.0, *y[:3], theta, phi, mode_selection = mode_selection, include_minus_mkn=False
         )
         self.assertTrue(np.all(teuk_modes[:,0] == -teuk_modes[:,1].conj()))

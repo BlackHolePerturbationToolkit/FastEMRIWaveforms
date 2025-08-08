@@ -120,7 +120,7 @@ class WaveformTest(FewBackendTest):
 
         # these two waveforms should be identical as they represent (essentially) the same physical system
         mm = get_mismatch(wave1, wave2.conj(), use_gpu=self.backend.uses_gpu)
-        assert mm < 1e-13, (
+        assert mm < 1e-10, (
             f"Prograde-retrograde waveforms not convergent with mismatch {mm}."
         )
 

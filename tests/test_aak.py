@@ -68,7 +68,7 @@ class AAKWaveformTest(FewBackendTest):
             self.assertLess(mm, 1e-10)
 
         few_gen = GenerateEMRIWaveform(
-            "Pn5AAKWaveform", inspiral_kwargs=inspiral_kwargs
+            "Pn5AAKWaveform", trajectory_kwargs=inspiral_kwargs
         )
 
         Phi_phi0 = np.pi / 2
@@ -146,8 +146,10 @@ class AAKWaveformTest(FewBackendTest):
         dt = 10.0
         T = 0.001
 
-        _, p_forward, e_forward, Y_forward, _, _, _ = traj_module(
-            m1, m2, a, p0, e0, Y0, T=T, dt=dt, **inspiral_kwargs_forward
+        initial_conditions = np.array([p0, e0, Y0, 0., 0., 0.])
+        const_args = dict(m1=m1, m2=m2, a=a)
+        _, (p_forward, e_forward, Y_forward, _, _, _) = traj_module(
+            initial_conditions, const_args, T=T, dt=dt, **inspiral_kwargs_forward
         )
 
         p_f = p_forward[-1]
@@ -155,13 +157,13 @@ class AAKWaveformTest(FewBackendTest):
         Y_f = Y_forward[-1]
 
         wave_cpu_forward = Pn5AAKWaveform(
-            inspiral_kwargs=inspiral_kwargs_forward, force_backend="cpu"
+            trajectory_kwargs=inspiral_kwargs_forward, force_backend="cpu"
         )
 
         inspiral_kwargs_backward = inspiral_kwargs_forward.copy()
         inspiral_kwargs_backward["integrate_backwards"] = True
         wave_cpu_backward = Pn5AAKWaveform(
-            inspiral_kwargs=inspiral_kwargs_backward, force_backend="cpu"
+            trajectory_kwargs=inspiral_kwargs_backward, force_backend="cpu"
         )
 
         waveform_cpu_forward = wave_cpu_forward(
