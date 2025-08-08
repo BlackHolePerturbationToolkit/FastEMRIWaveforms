@@ -536,9 +536,12 @@ def get_selected_modes_from_initial_conditions(
     if mode_selector_kwargs is None:
         mode_selector_kwargs = {}
 
-    traj = traj_module(m1, m2, a, p0, e0, xI0, **traj_kwargs)
-
-    freqs = traj_module.eval_integrator_spline(traj[0], order=1)[:,3:6] / 2 / np.pi
+    y0 = [p0, e0, xI0, 0., 0., 0.]  # initial conditions for the trajectory
+    const_args = dict(m1=m1, m2=m2)
+    t, y = traj_module(y0, const_args, **traj_kwargs)
+    p, e, xI, Phi_phi, Phi_theta, Phi_r = y
+    
+    freqs = traj_module.eval_integrator_spline(t, order=1)[:,3:6] / 2 / np.pi
 
     online_mode_selection_args = dict(
         f_phi = freqs[:,0],
@@ -548,11 +551,11 @@ def get_selected_modes_from_initial_conditions(
 
     if mode_selector_kwargs.get("return_sort_inds", False):
         teuk_modes_out, ylms_out, ls, ms, ks, ns, inds_sort = mode_selector_module(
-            traj[0], a, traj[1], traj[2], traj[3], theta, phi, online_mode_selection_args=online_mode_selection_args, **mode_selector_kwargs
+            t, a, p, e, xI, theta, phi, online_mode_selection_args=online_mode_selection_args, **mode_selector_kwargs
         )
     else:
         teuk_modes_out, ylms_out, ls, ms, ks, ns = mode_selector_module(
-            traj[0], a, traj[1], traj[2], traj[3], theta, phi, online_mode_selection_args=online_mode_selection_args, **mode_selector_kwargs
+            t, a, p, e, xI, theta, phi, online_mode_selection_args=online_mode_selection_args, **mode_selector_kwargs
         )    
         inds_sort = None
 
@@ -563,7 +566,7 @@ def get_selected_modes_from_initial_conditions(
         ms = ms,
         ks = ks,
         ns = ns,
-        trajectory=traj,
+        trajectory=(t, y),
         online_mode_selection_args=online_mode_selection_args,
         inds_sort = inds_sort,
     )
