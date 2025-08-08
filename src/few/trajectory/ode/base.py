@@ -14,9 +14,6 @@ class ODEBase:
     """
 
     def __init__(self, *args, integrate_backwards=False, **kwargs):
-        self.num_add_args = 0
-        """int: Number of additional arguments being passed to the ODE function."""
-
         self.integrate_backwards = integrate_backwards
         """bool: If True, the ODE corresponds to integrating backwards in time. Defaults to False."""
 
@@ -42,7 +39,7 @@ class ODEBase:
     ) -> np.ndarray:
 
         if out is None:
-            out = np.zeros(y.size)
+            out = np.zeros(len(y))
 
         out = self._evaluate_rhs_wrap(y, out, **kwargs)
 

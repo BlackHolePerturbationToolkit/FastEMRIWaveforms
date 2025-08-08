@@ -47,9 +47,7 @@ class InspiralBase(TwoTimescaleBinaryODEBase):
                 f"Invalid flux output convention: {value}. Must be 'pex' or 'ELQ'."
             )
         self._flux_output_convention = value
-        self.apply_Jacobian_bool = (
-            self.flux_output_convention == "ELQ" and not self.integrate_constants_of_motion
-        )
+        self._set_Jacobian_flags()
 
     @property
     def convert_Y(self):
@@ -69,6 +67,14 @@ class InspiralBase(TwoTimescaleBinaryODEBase):
         """
         return 0.05
 
+    def _set_Jacobian_flags(self):
+        """
+        This function sets the flags for whether the Jacobian transform is applied.
+        It is called automatically when the flux_output_convention is set.
+        """
+        self.apply_Jacobian_bool = (
+            self.flux_output_convention == "ELQ" and not self.integrate_constants_of_motion
+        )
 
     def modify_rhs_before_Jacobian(
         self, ydot: np.ndarray, y: np.ndarray, **kwargs

@@ -116,6 +116,11 @@ class EvolveTrajectory(TrajectoryBase):
         return self.integrator.t * self.t_conversion_factor
 
     @property
+    def convert_Y(self):
+        """If True, the inclination coordinate is assumed to be Y and is converted accordingly."""
+        return self.func.convert_Y
+
+    @property
     def trajectory(self):
         temp = self.integrator.y.copy()
         temp[3:6] *= self.phase_conversion_factor
@@ -259,7 +264,7 @@ class EvolveTrajectory(TrajectoryBase):
 
         # if integrating constants of motion, convert from pex to ELQ now
         if self.integrate_constants_of_motion:
-            if self.integrator.func.convert_Y:
+            if self.convert_Y:
                 x0 = Y_to_xI(a, p0, e0, x0)
             y1, y2, y3 = get_kerr_geo_constants_of_motion(a, p0, e0, x0)
         else:
@@ -293,7 +298,7 @@ class EvolveTrajectory(TrajectoryBase):
             pex = ELQ_to_pex(const_args['a'], *y_out[:3])
             y_out[0] = pex[0]
             y_out[1] = pex[1]
-            if self.func.convert_Y:
+            if self.convert_Y:
                 y_out[2] = out_ELQ[:, 2] / np.sqrt(out_ELQ[:, 2] ** 2 + out_ELQ[:, 3])
             else:
                 y_out[2] = pex[2]
