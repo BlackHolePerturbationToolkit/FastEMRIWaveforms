@@ -1,7 +1,7 @@
 # Utilities to aid in FastEMRIWaveforms Packages
 
 from math import acos, cos, sqrt
-from typing import Optional
+from typing import Optional, Union
 
 import numpy as np
 from numba import njit
@@ -237,38 +237,36 @@ def _brentq_jit(f, a, b, args, tol):
             d = b - a
             e = d
 
-
 def get_at_t(
     traj_module: object,
-    traj_args: list[float],
+    initial_conditions: np.ndarray,
+    const_args: dict[float],
     bounds: list[float],
     t_out: float,
-    index_of_interest: int,
+    index_of_interest: Union[int, str],
     traj_kwargs: Optional[dict] = None,
-    xtol: float = 2e-12,
-    rtol: float = 8.881784197001252e-16,
+    solver_kwargs: Optional[dict] = None,
 ) -> float:
     """Root finding wrapper using Brent's method.
 
     This function uses scipy's brentq routine to find root.
 
     arguments:
+        traj_module: Instantiated trajectory module.
         traj_module: Instantiated trajectory module. It must output
             the time array of the trajectory sparse trajectory as the first
             output value in the tuple.
-        traj_args: List of arguments for the trajectory function.
-            p is removed. **Note**: It must be a list, not a tuple because the
-            new p values are inserted into the argument list.
+        initial_conditions: `y` argument of the trajectory function (its initial state).
+        const_args: Dictionary of constant arguments for the trajectory function.
+            Expected to contain at least 'm1' and 'm2'.        
         bounds: Minimum and maximum values over which brentq will search for a root.
         t_out: The desired length of time for the waveform.
         index_of_interest: Index where to insert the new values in
             the :code:`traj_args` list.
         traj_kwargs: Keyword arguments for :code:`traj_module`.
             Default is an empty dict.
-        xtol: Absolute tolerance of the brentq root-finding - see :code: `np.allclose()` for details.
-            Defaults to 2e-12 (scipy default).
-        rtol: Relative tolerance of the brentq root-finding - see :code: `np.allclose()` for details.
-            Defaults to ~8.8e-16 (scipy default).
+        solver kwargs: Keyword arguments for :func:`scipy.optimize.brentq`.
+            See :func:`scipy.optimize.brentq` for more information and defaults.
 
     returns:
         Root value.
@@ -277,26 +275,31 @@ def get_at_t(
     if traj_kwargs is None:
         traj_kwargs = {}
 
-    def get_time_root(val, traj, inj_args, traj_kwargs, t_out, ind_interest):
+    if solver_kwargs is None:
+        solver_kwargs = {}
+
+    def get_time_root(val, traj, initial_conditions, const_args, traj_kwargs, t_out, ind_interest):
         """
-        Function with one p root at T = t_outp, for brentq input.
+        Function with one root at T = t_outp, for brentq input.
         """
-        inputs = inj_args.copy()
-        inputs.insert(ind_interest, val)
+        if isinstance(ind_interest, str):
+            const_args[ind_interest] = val
+        else:
+            initial_conditions[ind_interest] = val
+        
         traj_kwargs["T"] = t_out * 2.0
-        out = traj(*inputs, **traj_kwargs)
+        out = traj(initial_conditions, const_args, **traj_kwargs)
         try:
             return out[0][-1] - t_out * YRSID_SI
-        except IndexError:  # trajectory must have started at p_sep
+        except IndexError:  # trajectory must have started at the boundary
             return -t_out * YRSID_SI
 
     root = brentq(
         get_time_root,
         bounds[0],
         bounds[1],
-        xtol=xtol,
-        rtol=rtol,
-        args=(traj_module, traj_args, traj_kwargs, t_out, index_of_interest),
+        args=(traj_module, initial_conditions, const_args, traj_kwargs, t_out, index_of_interest),
+        **solver_kwargs
     )
     return root
 
@@ -304,17 +307,16 @@ def get_at_t(
 def get_p_at_t(
     traj_module: object,
     t_out: float,
-    traj_args: list[float],
-    index_of_p: int = 3,
-    index_of_a: int = 2,
-    index_of_e: int = 4,
-    index_of_x: int = 5,
+    initial_conditions: np.ndarray,
+    const_args: dict[float],
     bounds: list[Optional[float]] = None,
+    traj_kwargs: Optional[dict] = None,
     lower_bound_buffer: float = 1e-6,
     upper_bound_maximum: float = 1e6,
     **kwargs,
 ) -> float:
-    """Find the value of p that will give a specific length inspiral using Brent's method.
+    """Find the value of p0 that will give a specific length inspiral (as determined
+    by stopping condition) using Brent's method.
 
     If you want to generate an inspiral that is a specific length, you
     can adjust p accordingly. This function tells you what that value of p
@@ -329,14 +331,10 @@ def get_p_at_t(
             the time array of the trajectory sparse trajectory as the first
             output value in the tuple.
         t_out: The desired length of time for the waveform.
-        traj_args: List of arguments for the trajectory function.
-            p is removed. **Note**: It must be a list, not a tuple because the
-            new p values are inserted into the argument list.
-        index_of_p: Index where to insert the new p values in
-            the :code:`traj_args` list. Default is 3.
-        index_of_a: Index of a in provided :code:`traj_module` arguments. Default is 2.
-        index_of_e: Index of e0 in provided :code:`traj_module` arguments. Default is 4.
-        index_of_x: Index of x0 in provided :code:`traj_module` arguments. Default is 5.
+        initial_conditions: `y` argument of the trajectory function (its initial state).
+            This should contain a `np.nan` at the index of p.
+        const_args: Dictionary of constant arguments for the trajectory function.
+            Expected to contain at least 'm1' and 'm2'.
         bounds: Minimum and maximum values of p over which brentq will search for a root.
             If not given, will be set to the minimum and maximum values of p for the trajectory modules.
         **kwargs: Keyword arguments for :func:`get_at_t`.
@@ -348,14 +346,11 @@ def get_p_at_t(
         Value of p that creates the proper length trajectory.
 
     """
+    initial_conditions = initial_conditions.copy()
+    ind_of_interest = np.where(np.isnan(initial_conditions))[0][0]
 
-    # fix indexes for p
-    if index_of_a > index_of_p:
-        index_of_a -= 1
-    if index_of_e > index_of_p:
-        index_of_e -= 1
-    if index_of_x > index_of_p:
-        index_of_x -= 1
+    if traj_kwargs is None:
+        traj_kwargs = {}
 
     if "traj_kwargs" in kwargs and "enforce_schwarz_sep" in kwargs["traj_kwargs"]:
         enforce_schwarz_sep = kwargs["traj_kwargs"]["enforce_schwarz_sep"]
@@ -368,23 +363,19 @@ def get_p_at_t(
         bounds = [None, None]
 
     if bounds[0] is None:
+        general_min_p = traj_module.func.min_p(
+                    initial_conditions[1],
+                    x=initial_conditions[2],
+                    a=const_args.get('a', 0.0),
+                )
         if not enforce_schwarz_sep:
-            bounds[0] = traj_module.func.min_p(
-                traj_args[index_of_e], x=traj_args[index_of_x], a=traj_args[index_of_a]
-            )
+            bounds[0] = general_min_p
         else:
-            bounds[0] = min(
-                traj_module.func.min_p(
-                    traj_args[index_of_e],
-                    x=traj_args[index_of_x],
-                    a=traj_args[index_of_a],
-                ),
-                6 + 2 * traj_args[index_of_e],
-            )
+            bounds[0] = min(general_min_p, 6 + 2 * initial_conditions[1])
 
     if bounds[1] is None:
         bounds[1] = traj_module.func.max_p(
-            traj_args[index_of_e], x=traj_args[index_of_x], a=traj_args[index_of_a]
+            initial_conditions[1], x=initial_conditions[2], a=const_args.get('a', 0.0)
         )
     # Adding a buffer to prevent starting trajectories on the separatrix
     bounds[0] += lower_bound_buffer
@@ -398,16 +389,9 @@ def get_p_at_t(
     # It might also be possible for the trajectory to evolve off of the grid
     while bounds[0] < bounds[1]:
         try:
-            traj_pars = [
-                traj_args[0],
-                traj_args[1],
-                traj_args[index_of_a],
-                bounds[0],
-                traj_args[index_of_e],
-                traj_args[index_of_x],
-            ]
-            t, p, e, xI, Phi_phi, Phi_theta, Phi_r = traj_module(
-                *traj_pars, T=t_out * 1.001
+            initial_conditions[ind_of_interest] = bounds[0]
+            t, y = traj_module(
+                initial_conditions, const_args, T=t_out * 1.001, **traj_kwargs
             )
             if t[-1] >= t_out * YRSID_SI:
                 raise ValueError(
@@ -419,19 +403,21 @@ def get_p_at_t(
             # Increase lower bound and try again
             bounds[0] += 1e-2
 
-    root = get_at_t(traj_module, traj_args, bounds, t_out, index_of_p, **kwargs)
+    root = get_at_t(traj_module, initial_conditions, const_args, bounds, t_out, ind_of_interest, **kwargs)
     return root
 
 
 def get_m2_at_t(
     traj_module: object,
     t_out: float,
-    traj_args: list[float],
-    index_of_m2: int = 1,
+    initial_conditions: np.ndarray,
+    const_args: dict[float],
     bounds: list[Optional[float]] = None,
+    traj_kwargs: Optional[dict] = None,
     **kwargs,
 ) -> float:
-    """Find the value of m2 that will give a specific length inspiral using Brent's method.
+    """Find the value of m2 that will give a specific length inspiral (as determined
+    by stopping condition) using Brent's method.
 
     If you want to generate an inspiral that is a specific length, you
     can adjust m2 accordingly. This function tells you what that value of m2
@@ -446,11 +432,9 @@ def get_m2_at_t(
             the time array of the trajectory sparse trajectory as the first
             output value in the tuple.
         t_out: The desired length of time for the waveform.
-        traj_args: List of arguments for the trajectory function.
-            p is removed. **Note**: It must be a list, not a tuple because the
-            new p values are inserted into the argument list.
-        index_of_m2: Index where to insert the new p values in
-            the :code:`traj_args` list. Default is 1.
+        initial_conditions: `y` argument of the trajectory function (its initial state).
+        const_args: Dictionary of constant arguments for the trajectory function.
+            Expected to contain at least 'm1' and 'm2'.
         bounds: Minimum and maximum values of m2 over which brentq will search for a root.
             If not given, will be set to [1e-1, m1]. To supply only one of these two limits, set the
             other limit to None.
@@ -460,44 +444,28 @@ def get_m2_at_t(
         Value of m2 that creates the proper length trajectory.
 
     """
+    if traj_kwargs is None:
+        traj_kwargs = {}
+
+    const_args = const_args.copy()  # don't overwrite the input args
 
     # fix bounds
     if bounds is None:
-        bounds = [1e-1, traj_args[0]]
+        bounds = [None, None]
 
-    elif bounds[0] is None:
+    if bounds[0] is None:
         bounds[0] = 1e-1
+    if bounds[1] is None:
+        bounds[1] = const_args['m1']
 
-    elif bounds[1] is None:
-        bounds[1] = traj_args[0]
+    # Check bounds
+    for (bound, sign) in zip(bounds, [-1, 1]):
+        const_args['m2'] = bound
+        t, y = traj_module(initial_conditions, const_args, T=t_out * 1.001, **traj_kwargs)
+        if t[-1] >= sign * t_out * YRSID_SI:
+            raise ValueError("No solution found within the bounds for secondary mass.")
 
-    # Check lower bound
-    traj_pars = [
-        traj_args[0],
-        bounds[0],
-        traj_args[1],
-        traj_args[2],
-        traj_args[3],
-        traj_args[4],
-    ]
-    t, p, e, xI, Phi_phi, Phi_theta, Phi_r = traj_module(*traj_pars, T=t_out * 1.001)
-    if t[-1] <= t_out * YRSID_SI:
-        raise ValueError("No solution found within the bounds for secondary mass.")
-
-    # Check lower bound
-    traj_pars = [
-        traj_args[0],
-        bounds[1],
-        traj_args[1],
-        traj_args[2],
-        traj_args[3],
-        traj_args[4],
-    ]
-    t, p, e, xI, Phi_phi, Phi_theta, Phi_r = traj_module(*traj_pars, T=t_out * 1.001)
-    if t[-1] >= t_out * YRSID_SI:
-        raise ValueError("No solution found within the bounds for secondary mass.")
-
-    root = get_at_t(traj_module, traj_args, bounds, t_out, index_of_m2, **kwargs)
+    root = get_at_t(traj_module, initial_conditions, const_args, bounds, t_out, 'm2', traj_kwargs=traj_kwargs, **kwargs)
     return root
 
 
