@@ -5,7 +5,7 @@ import numpy as np
 from numba import njit
 
 from few.utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
-
+from few import get_logger
 from ....utils.geodesic import get_fundamental_frequencies, get_separatrix
 from .base import InspiralBase
 
@@ -67,6 +67,14 @@ class PN5(InspiralBase):
 
     def max_e(self, p, x, a):
         return 1
+
+    def set_args(self, args):
+        if args['a'] < 1e-6:
+            get_logger().warning(
+                "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
+            )
+            args['a'] = 1e-6
+        return super().set_args(args)
 
     def isvalid_pex(
         self,

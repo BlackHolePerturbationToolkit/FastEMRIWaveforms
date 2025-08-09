@@ -1,5 +1,3 @@
-# Pn5-based Generic Kerr trajectory module for Fast EMRI Waveforms
-
 from __future__ import annotations
 
 from typing import Optional, Tuple, Type
@@ -184,10 +182,9 @@ class Integrate:
 
         # run
         niter = 0
-        while t < self.tmax:
-            if not self.dopr.fix_step:
-                if niter >= self.max_iter:
-                    raise ValueError("Integration did not converge within max_iter.")
+        while True:
+            if niter > self.max_iter:
+                raise ValueError("Integration did not converge within max_iter.")
 
             try:
                 # take a step
@@ -209,7 +206,7 @@ class Integrate:
                 self.log_failed_step(ValueError)
                 continue
 
-            if not self.dopr.fix_step:
+            if not self.dense_stepping:
                 # prepare output spline information
                 spline_info = self.dopr.prep_evaluate_single(
                     t_old, y_old, h_old, t, y, None
@@ -221,13 +218,13 @@ class Integrate:
             self.bad_num = 0
 
             # action check allows user to add adjustments easily
-            self.action_function(t, y)
+            t, y, spline_info = self.action_function(t, y, spline_info)
 
             # stop check determines when to stop the integration
             stop_check = self.stop_integrate_check(t, y)
 
             if stop_check:
-                if not self.dopr.fix_step:
+                if not self.dense_stepping:
                     self.spline_cache[self.integrator_step - 1, :, 1:] = spline_info.T
                     self.t_cache[self.integrator_step] = t
 
@@ -238,7 +235,7 @@ class Integrate:
 
             # for adaptive stepping, the last point in the trajectory will be at t = tmax
             if t > self.tmax:
-                if not self.dopr.fix_step:
+                if not self.dense_stepping:
                     self.spline_cache[self.integrator_step - 1, :, 1:] = spline_info.T
                     self.t_cache[self.integrator_step] = t
                 break
@@ -253,18 +250,23 @@ class Integrate:
 
             niter += 1
 
-        if hasattr(self, "finishing_function"):
-            self.finishing_function(t, y)
+        self.finishing_function(t, y)
 
-    def action_function(self, t: float, y: np.ndarray) -> None:
+    def action_function(self, t: float, y: np.ndarray, spline_info: Optional[np.ndarray]) -> None:
         """Act on the integrator.
 
-        Args:
-            t: Time.
-            y: Current position of integrator.
+            This function implements events that can be triggered during integration
+            but do not terminate it. For example, this can be used to log the
+            current position of the integrator, or to update some internal state
+            corresponding to a step-wise discontinuous function.
 
+        Args:
+            t: Integration time.
+            y: Current system state.
+            spline_info: Spline coefficients corresponding to the taken step. Can be None in the case of
+                dense stepping, which can be used to alter event behaviour in this case.
         """
-        return None
+        return t, y, spline_info
 
     def initialize_integrator(
         self,
@@ -304,7 +306,7 @@ class Integrate:
         self.bad_num = 0
         self.bad_num_total = 0
 
-        if not self.dopr.fix_step:
+        if not self.dense_stepping:
             # we do not allow an initial step larger than ~10% of the interval to ensure there are a few steps taken
             # this is necessary for later in waveform generation (computing cubic splines).
             self.h_init = self.tune_initial_step_size(
@@ -432,7 +434,7 @@ class Integrate:
         This function is called when the integrator has finished due to reaching a stopping condition. The
         function identifies the stopping condition and places the final point at the stopping boundary accordingly.
         """
-        if self.dopr.fix_step:
+        if self.dense_stepping:  # do nothing, last step will be the last regularly-spaced point before termination
             return
 
         # advance the step counter by one temporarily to read the last spline value

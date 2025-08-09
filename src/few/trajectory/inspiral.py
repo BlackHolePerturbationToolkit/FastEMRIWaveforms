@@ -230,18 +230,10 @@ class EvolveTrajectory(TrajectoryBase):
 
         p0, e0, x0, Phi_phi0, Phi_theta0, Phi_r0 = y0[:6]
 
-        fill_value = 1e-6
-        try:
-            if background == "Schwarzschild":
+        if background == "Schwarzschild":
                 const_args['a'] = 0.0
-            elif const_args['a'] < fill_value:
-                if background == "Kerr" and not equatorial:
-                    get_logger().warning(
-                        "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
-                    )
-                    const_args['a'] = fill_value
-        except KeyError:
-            raise ValueError("The 'a' parameter is required for the inspiral if background is not Schwarzschild.")
+        elif 'a' not in const_args:
+                raise ValueError("The 'a' parameter is required for the inspiral if background is not Schwarzschild.")
         
         if equatorial:
             if abs(x0) != 1:
@@ -249,7 +241,7 @@ class EvolveTrajectory(TrajectoryBase):
                     "Magnitude of orbital inclination cosine x0 needs to be one for equatorial inspiral."
                 )
 
-        if x0 == -1:
+        if x0 < 0:
             Phi_phi0 = -1 * Phi_phi0  # flip initial azimuthal phase for retrograde
 
         if circular:
@@ -275,7 +267,6 @@ class EvolveTrajectory(TrajectoryBase):
             Phi_phi0 = -1 * Phi_phi0
             Phi_theta0 = -1 * Phi_theta0
             Phi_r0 = -1 * Phi_r0
-
 
         y0 = np.array(
             [
