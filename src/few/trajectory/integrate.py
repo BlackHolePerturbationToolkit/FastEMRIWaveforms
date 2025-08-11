@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from abc import abstractmethod
 from typing import Optional, Tuple, Type
 
 import numpy as np
@@ -7,6 +8,7 @@ from scipy.optimize import brentq
 
 # Python imports
 from ..utils.globals import get_logger
+from ..utils.baseclasses import Citable
 from .dopr853 import DOPR853, rescale_spline_coefficients_to_new_interval
 from .ode import _STOCK_TRAJECTORY_OPTIONS
 from .ode.base import ODEBase, get_ode_properties
@@ -25,21 +27,25 @@ def digest_func(func):
     return func
 
 class Integrate:
-    """Custom integrator class.
+    """
+    Interface to DOPR853 integrator for ODEs.
 
-    Flexible integration options. # TODO: discuss options
+    This class provides an interface to a (soon-to-be) vectorised
+    DOPR853 integrator for ODEs. It is designed to integrate ODEs
+    defined according to the `few.trajectory.ode` class structure.
 
     Args:
         func: ODE base function to integrate.
-        buffer_length: Initial buffer length for integration. Will adjust itself if needed.
+        buffer_length: Initial buffer length for integration. Will adjust itself 
+            in increments of `buffer_length` if needed.
         max_iter: Maximum number of iterations for the integrator.
         **kwargs: Keyword arguments for the ODE function, ``func``.
-
     """
 
     def __init__(
         self,
         func: Type[ODEBase],
+        events: Optional[list] = None,
         buffer_length: int = 10000,
         max_iter: Optional[int] = None,
         **kwargs,
@@ -71,6 +77,8 @@ class Integrate:
             self.max_iter = buffer_length
         else:
             self.max_iter = max_iter
+
+        self.events = events
 
         self.status = None
 
@@ -542,3 +550,19 @@ class Integrate:
         self.integrate(t0, y0)
 
         return (self.t.copy(), self.y.copy())
+
+class EventBase(Citable):
+    """
+    An event that can be triggered during integration.
+
+    This class is used to define events that can be triggered during the integration of an ODE.
+    To define a new event, subclass this class and implement the `__call__` method.
+    
+    """
+    @abstractmethod
+    def __call__(self, 
+                 t: float, 
+                 y: np.ndarray,
+                 spline_output: Optional[np.ndarray]
+                 ) -> Tuple[float, np.ndarray, Optional[np.ndarray]]:
+        raise NotImplementedError
