@@ -31,12 +31,15 @@ def compute_traj_1_2(traj_1, traj_2, m1, m2, a, p0, e0, xI0, T=0.01):
 
     # Compute trajectories for ELQ and pex
     out_1 = traj_1([p0, e0, 1., 0., 0., 0.], dict(m1=m1, m2=m2, a=a), T=T)  # trajectory module 1
-    out_2 = traj_2(
-        [p0, e0, 1., 0., 0., 0.], dict(m1=m1, m2=m2, a=a), T=T, new_t=out_1[0], upsample=True
-    )  # trajectory module 2
-    # NOTE: using out_1 time array.
-    return out_1, out_2
+    out_2 = traj_2([p0, e0, 1., 0., 0., 0.], dict(m1=m1, m2=m2, a=a), T=T) # trajectory module 2
 
+    if out_1[0][-1] < out_2[0][-1]:
+        out_2 = traj_2([p0, e0, 1., 0., 0., 0.], dict(m1=m1, m2=m2, a=a), T=T, new_t=out_1[0], upsample=True)  # trajectory module 2
+
+    elif out_2[0][-1] < out_1[0][-1]:
+        out_1 = traj_1([p0, e0, 1., 0., 0., 0.], dict(m1=m1, m2=m2, a=a), T=T, new_t=out_2[0], upsample=True)  # trajectory module 2
+
+    return out_1, out_2
 
 def run_forward_back(traj_module, m1, m2, a, p0, e0, xI0, forwards_kwargs):
     """
