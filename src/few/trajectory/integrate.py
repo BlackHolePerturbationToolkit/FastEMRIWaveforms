@@ -566,3 +566,12 @@ class EventBase(Citable):
                  spline_output: Optional[np.ndarray]
                  ) -> Tuple[float, np.ndarray, Optional[np.ndarray]]:
         raise NotImplementedError
+    
+
+# common methods to event classes
+#   - "action" function performed on (t, y, spline_output) and returns (t, y, spline_output)
+#   - "boundary_distance" function telling the integrator if the boundary is passed (tracks sign)
+
+# each class should tell the integrator if the boundary crossed, and the integrator then calls "root-find" on each one
+# this tells the integrator which one has crossed first. the integrator then calls the action function, before placing a point
+# at the new boundary.
