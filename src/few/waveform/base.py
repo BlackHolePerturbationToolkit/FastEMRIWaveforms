@@ -295,7 +295,7 @@ class SphericalHarmonicWaveformBase(
             # get frequencies to pass to mode selection
             # TODO: write a method that just returns the derivatives at each spline knot (vectorises easier).
             if (mode_selection is None and self.mode_selector.mode_selection == "threshold") or (mode_selection == "threshold"):
-                freqs = self.trajectory_generator.eval_integrator_spline(t_temp, order=1)[:,3:6] / 2 / np.pi
+                freqs = self.trajectory_generator.interpolate(t_temp, order=1)[:,3:6] / 2 / np.pi
 
                 online_mode_selection_args = dict(
                     f_phi = freqs[:,0],

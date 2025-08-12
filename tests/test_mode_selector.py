@@ -84,7 +84,7 @@ class ModeSelectorTest(FewBackendTest):
             force_backend="cpu",
         )
 
-        freqs = traj.integrator.eval_integrator_spline(t, order=1)[:,3:6] / 2 / np.pi
+        freqs = traj.interpolate(t, order=1)[:,3:6] / 2 / np.pi
 
         online_mode_selection_args = dict(
             f_phi = freqs[:,0],

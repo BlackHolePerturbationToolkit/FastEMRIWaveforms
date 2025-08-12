@@ -148,7 +148,7 @@ class EvolveTrajectory(TrajectoryBase):
             temp[:,:,0] += (y[3:6,-1] + y[3:6,-1])[None,:]
         return temp
     
-    def eval_integrator_spline(
+    def interpolate(
         self,
         t_new: np.ndarray,
         order: int = 0,

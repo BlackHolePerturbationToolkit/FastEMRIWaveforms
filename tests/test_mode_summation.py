@@ -81,7 +81,7 @@ class SummationTest(FewBackendTest):
 
         t_eval = np.linspace(0, t_spl[-1], 10001)
         dt = t_eval[1] - t_eval[0]
-        phases_eval = traj_module.eval_integrator_spline(t_eval)[
+        phases_eval = traj_module.interpolate(t_eval)[
             :, 3:6
         ].T
 

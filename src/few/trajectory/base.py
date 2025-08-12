@@ -136,7 +136,7 @@ class TrajectoryBase(Citable, abc.ABC):
             new_t = np.arange(int(T / dt)) * dt
 
         # upsample everything
-        upsamp_traj = self.eval_integrator_spline(new_t).T
+        upsamp_traj = self.interpolate(new_t).T
         if fix_t:
             if np.any(upsamp_traj[1] == 0):
                 trunc_ind = np.where(upsamp_traj[1] == 0)[0][0]

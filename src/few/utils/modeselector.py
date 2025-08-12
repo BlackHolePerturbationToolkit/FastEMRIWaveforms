@@ -541,7 +541,7 @@ def get_selected_modes_from_initial_conditions(
     t, y = traj_module(y0, const_args, **traj_kwargs)
     p, e, xI, Phi_phi, Phi_theta, Phi_r = y
     
-    freqs = traj_module.eval_integrator_spline(t, order=1)[:,3:6] / 2 / np.pi
+    freqs = traj_module.interpolate(t, order=1)[:,3:6] / 2 / np.pi
 
     online_mode_selection_args = dict(
         f_phi = freqs[:,0],

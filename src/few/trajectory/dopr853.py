@@ -1,5 +1,6 @@
 import numpy as np
 from scipy.integrate._ivp import dop853_coefficients
+from typing import Optional
 
 # Tolerances
 rtol = 0.0
@@ -20,6 +21,86 @@ minscale = 1.0 / 3.0
 maxscale = 6.0
 
 
+def evaluate_single_dense_output_given_coefficients(
+        s: float,
+        y: np.ndarray,
+        spline_coeffs: np.ndarray,
+        order: int = 0,
+        dt: Optional[float] = None) -> np.ndarray:
+    """
+    Evaluate the dense output given the spline coefficients for a single point.
+    This is optimised for evaluation in a single spline segment.
+    Args:
+        s (float): The normalised time during the segment (between 0 and 1).
+        y (np.ndarray): The initial value at the start of the segment.
+        spline_coeffs (np.ndarray): The spline coefficients, of shape (nparams, 7).
+        order (int): The order of the derivative to compute. Defaults to 0.  
+    """
+
+    assert spline_coeffs.ndim == 2 and spline_coeffs.shape[-1] == 7
+    y_out = np.zeros_like(y)
+    if order == 0:
+        for i, f in enumerate(reversed(spline_coeffs.T)):
+            y_out += f.T
+            if i % 2 == 0:
+                y_out *= s
+            else:
+                y_out *= 1 - s
+        y_out += y
+        return y_out
+
+    else:
+        rcont2 = spline_coeffs[:, 0]
+        rcont3 = spline_coeffs[:, 1]
+        rcont4 = spline_coeffs[:, 2]
+        rcont5 = spline_coeffs[:, 3]
+        rcont6 = spline_coeffs[:, 4]
+        rcont7 = spline_coeffs[:, 5]
+        rcont8 = spline_coeffs[:, 6]
+
+        s2 = s**2
+        s3 = s**3
+        s4 = s**4
+        s5 = s**5
+        s6 = s**6
+
+        if order == 1:
+            d_by_ds = (
+                rcont2
+                + rcont3 * (1 - 2 * s)
+                + rcont4 * (2 * s - 3 * s2)
+                + rcont5 * (2 * s - 6 * s2 + 4 * s3)
+                + rcont6 * (3 * s2 - 8 * s3 + 5 * s4)
+                + rcont7 * (3 * s2 - 12 * s3 + 15 * s4 - 6 * s5)
+                + rcont8 * (4 * s3 - 15 * s4 + 18 * s5 - 7 * s6)
+            )
+        elif order == 2:
+            d_by_ds = (
+                -2 * rcont3
+                + rcont4 * (2 - 6 * s)
+                + rcont5 * (2 - 12 * s + 12 * s2)
+                + rcont6 * (6 * s - 24 * s2 + 20 * s3)
+                + rcont7 * (6 * s - 36 * s2 + 60 * s3 - 30 * s4)
+                + rcont8 * (12 * s2 - 60 * s3 + 90 * s4 - 42 * s5)
+            )
+        elif order == 3:
+            d_by_ds = (
+                -6 * rcont4
+                + rcont5 * (-12 + 24 * s)
+                + rcont6 * (6 - 48 * s + 60 * s2)
+                + rcont7 * (6 - 72 * s + 180 * s2 - 120 * s3)
+                + rcont8 * (24 * s - 180 * s2 + 360 * s3 - 210 * s4)
+            )
+        else:
+            raise ValueError(
+                f"Order {order} is not supported. Supported orders are 0, 1, 2, and 3."
+            )
+        # Scale by dt/ds = diffs (x) to get derivative with respect to t
+        if dt is None:
+            raise ValueError("dt must be provided for derivative evaluation.")
+        derivative = d_by_ds / dt ** order
+        return derivative
+
 def evaluate_dense_output_given_coefficients(
         t_new: np.ndarray, 
         t_old: np.ndarray, 
@@ -30,8 +111,8 @@ def evaluate_dense_output_given_coefficients(
     Args:
         t_new (np.ndarray): The new time values to evaluate.
         t_old (np.ndarray): The old time values used for the spline.
-        spline_coeffs (np.ndarray): The spline coefficients.
-        order (int): The order of the derivative to compute.
+        spline_coeffs (np.ndarray): The spline coefficients, of shape (nsegments, nparams, 8).
+        order (int): The order of the derivative to compute. Defaults to 0.
     Returns:
         np.ndarray: The evaluated dense output.
     """
@@ -132,26 +213,24 @@ def rescale_spline_coefficients_to_new_interval(spline_coeffs: np.ndarray, s_new
     assert spline_coeffs.ndim == 2
 
     # Extract the coefficients of the spline over the last time step
-    rcont1 = spline_coeffs[:,  0]    
-    rcont2 = spline_coeffs[:,  1]
-    rcont3 = spline_coeffs[:,  2]
-    rcont4 = spline_coeffs[:,  3]
-    rcont5 = spline_coeffs[:,  4]
-    rcont6 = spline_coeffs[:,  5]
-    rcont7 = spline_coeffs[:,  6]
-    rcont8 = spline_coeffs[:,  7]
+    rcont2 = spline_coeffs[:,  -7]
+    rcont3 = spline_coeffs[:,  -6]
+    rcont4 = spline_coeffs[:,  -5]
+    rcont5 = spline_coeffs[:,  -4]
+    rcont6 = spline_coeffs[:,  -3]
+    rcont7 = spline_coeffs[:,  -2]
+    rcont8 = spline_coeffs[:,  -1]
 
     spline_coeffs = spline_coeffs.copy()
 
     # Update the spline info (computed in by Niels in the Mathematica FEW_splines.nb)
-    spline_coeffs[:, 0] = rcont1
-    spline_coeffs[:, 1] = s_new*(rcont2 - (-1 + s_new)*(rcont3 + s_new*(rcont4 - (-1 + s_new)*(rcont5 + s_new*(rcont6 - (-1 + s_new)*(rcont7 + rcont8*s_new))))))
-    spline_coeffs[:, 2] = s_new**2*(rcont3 + (-1 + s_new)*(rcont4 - (-1 + s_new)*(rcont5 + s_new*(rcont6 - (-1 + s_new)*(rcont7 + rcont8*s_new)))))
-    spline_coeffs[:, 3] = s_new**3*(rcont4 + (-1 + s_new)*(-2*rcont5 + rcont6 - 3*rcont6*s_new + (-1 + s_new)*(rcont7*(-1 + 4*s_new) + rcont8*s_new*(-2 + 5*s_new))))
-    spline_coeffs[:, 4] = s_new**4*(rcont5 - (-1 + s_new)*(-2*rcont6 + (-1 + s_new)*(3*rcont7 - rcont8 + 4*rcont8*s_new)))
-    spline_coeffs[:, 5] = s_new**5*(rcont6 - 3*(-1 + s_new)*(rcont7 + rcont8*(-1 + 2*s_new)))
-    spline_coeffs[:, 6] = (rcont7 + 3*rcont8*(-1 + s_new))*s_new**6
-    spline_coeffs[:, 7] = rcont8*s_new**7
+    spline_coeffs[:, -7] = s_new*(rcont2 - (-1 + s_new)*(rcont3 + s_new*(rcont4 - (-1 + s_new)*(rcont5 + s_new*(rcont6 - (-1 + s_new)*(rcont7 + rcont8*s_new))))))
+    spline_coeffs[:, -6] = s_new**2*(rcont3 + (-1 + s_new)*(rcont4 - (-1 + s_new)*(rcont5 + s_new*(rcont6 - (-1 + s_new)*(rcont7 + rcont8*s_new)))))
+    spline_coeffs[:, -5] = s_new**3*(rcont4 + (-1 + s_new)*(-2*rcont5 + rcont6 - 3*rcont6*s_new + (-1 + s_new)*(rcont7*(-1 + 4*s_new) + rcont8*s_new*(-2 + 5*s_new))))
+    spline_coeffs[:, -4] = s_new**4*(rcont5 - (-1 + s_new)*(-2*rcont6 + (-1 + s_new)*(3*rcont7 - rcont8 + 4*rcont8*s_new)))
+    spline_coeffs[:, -3] = s_new**5*(rcont6 - 3*(-1 + s_new)*(rcont7 + rcont8*(-1 + 2*s_new)))
+    spline_coeffs[:, -2] = (rcont7 + 3*rcont8*(-1 + s_new))*s_new**6
+    spline_coeffs[:, -1] = rcont8*s_new**7
 
     return spline_coeffs
 
