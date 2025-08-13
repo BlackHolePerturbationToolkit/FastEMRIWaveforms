@@ -386,6 +386,11 @@ class Integrate:
             self.distances_to_event_surfaces = np.array([ev.distance_to_boundary(y0, self) for ev in self.events])
 
     @property
+    def func_args(self) -> dict:
+        """Constant arguments passed to the ODE function."""
+        return self.func.args
+
+    @property
     def tolerance(self) -> float:
         """Absolute tolerance of the integrator."""
         return self.dopr.abstol
