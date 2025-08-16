@@ -333,7 +333,7 @@ class Integrate:
                 event_to_call = crossed_events[event_idx]  # the soonest event should be applied
                 # TODO generally sort out going backwards with this setup (not too difficult)
 
-                t, y = event_to_call.action(t_surf, y_surf, (s_surf, dT, y_prev, spline_info), self)
+                t, y = event_to_call.action(t_surf, y_surf, (s_surf, dT, y_prev, spline_info.T), self)
 
                 # update the spline info
                 if spline_info is not None:
