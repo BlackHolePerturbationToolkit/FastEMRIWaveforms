@@ -295,12 +295,12 @@ class Integrate:
                 t_prev = self.t[0]
                 y_prev = self.y[:,0]
 
-                self.distances_to_event_surfaces = np.array([ev.distance_to_boundary(t_prev, y, (0, t-t_prev, y_prev, spline_info.T), self) for ev in self.events])
+                self.distances_to_event_surfaces = np.array([ev.distance_to_boundary(t_prev, y, (0, t-t_prev, y_prev, spline_info), self) for ev in self.events])
             else:
                 t_prev = self.t[-1]
                 y_prev = self.y[:,-1]
             
-            new_distances_to_event_surfaces = np.array([ev.distance_to_boundary(t, y, (1, t-t_prev, y_prev, spline_info.T), self) for ev in self.events])
+            new_distances_to_event_surfaces = np.array([ev.distance_to_boundary(t, y, (1, t-t_prev, y_prev, spline_info), self) for ev in self.events])
             crossings = (new_distances_to_event_surfaces * self.distances_to_event_surfaces) < 0  # sign change
             if np.any(crossings):
                 crossings_inds = np.where(crossings)[0]
@@ -315,7 +315,7 @@ class Integrate:
                         self._event_distance_wrap,  # the event distance function
                         t_prev,
                         t,
-                        args=(ev, dT, t_prev, y_prev, spline_info.T),
+                        args=(ev, dT, t_prev, y_prev, spline_info),
                         maxiter=MAX_ITER,
                         xtol=INNER_THRESHOLD,
                         rtol=1e-13,
@@ -328,15 +328,19 @@ class Integrate:
                 t_surf = t_surfs[event_idx]
                 s_surf = (t_surf - t_prev) / dT  # rescale factor for spline coefficients
 
-                y_surf = evaluate_single_dense_output_given_coefficients(s_surf, y_prev, spline_info.T)
+                y_surf = evaluate_single_dense_output_given_coefficients(s_surf, y_prev, spline_info)
 
                 event_to_call = crossed_events[event_idx]  # the soonest event should be applied
                 # TODO generally sort out going backwards with this setup (not too difficult)
 
-                t, y = event_to_call.action(t_surf, y_surf, (s_surf, dT, y_prev, spline_info.T), self)
+                t, y = event_to_call.action(t_surf, y_surf, (s_surf, dT, y_prev, spline_info), self)
 
                 # update the spline info
                 if spline_info is not None:
+
+                    if t != t_surf:
+                        s_surf = (t - t_prev) / dT  # update s_surf if needed
+
                     # rescale the spline info to the new time interval
                     spline_info = rescale_spline_coefficients_to_new_interval(spline_info.T, s_surf).T
 
@@ -632,8 +636,12 @@ class EventBase(Citable):
     An event that can be triggered during integration.
 
     This class is used to define events that can be triggered during the integration of an ODE.
-    To define a new event, subclass this class and implement the `__call__` method.
-    
+    To define a new event, subclass this class and implement the necessary methods:
+
+    - `distance_to_boundary(t, y, spline_info, integrator)`: Returns a float describing the distance to the
+        event location. Used to monitor event status and root-find to the point at which the condition is satisfied.
+    - `action(t, y, spline_info, integrator)`: Given the input time and system state, returns a new time and system state.
+        This allows for the time and state to be modified at the event location, as well as any other desired operations.
     """
 
     def reset(self):
@@ -697,6 +705,24 @@ class EventBase(Citable):
             (new time, new position)
         """
         raise NotImplementedError
+
+class MultipleEventBase(EventBase):
+    """
+    A set of events that can be triggered during integration.
+
+    This class is used to define events that can be triggered during the integration of an ODE.
+    Compared to the standard `EventBase` class, this class provides additional functionality for
+    managing multiple events at once. This can offer improved performance in cases where the
+    distance functions for multiple events can be evaluated more efficiently when done all at once.
+    However, note that the integrator will assume that any two distinct events cannot be satisfied under identical conditions.
+    To define a new event, subclass this class and implement the necessary methods:
+
+    - `distance_to_boundary(t, y, spline_info, integrator, inds)`: Returns floats describing the distances to the
+        locations of the events denoted by `inds`. Used to monitor event status and root-find to the point at which 
+        the condition is satisfied.
+    - `action(t, y, spline_info, integrator)`: Given the input time and system state, returns a new time and system state.
+        This allows for the time and state to be modified at the event location, as well as any other desired operations.
+    """
 
 # common methods to event classes
 #   - "action" function performed on (t, y, spline_output) and returns (t, y, spline_output)

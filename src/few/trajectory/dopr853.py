@@ -36,6 +36,8 @@ def evaluate_single_dense_output_given_coefficients(
         spline_coeffs (np.ndarray): The spline coefficients, of shape (nparams, 7).
         order (int): The order of the derivative to compute. Defaults to 0.  
     """
+    
+    spline_coeffs = spline_coeffs.T
 
     assert spline_coeffs.ndim == 2 and spline_coeffs.shape[-1] == 7
     y_out = np.zeros_like(y)
