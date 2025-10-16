@@ -2,6 +2,8 @@
 Contains the ODEBase baseclass that handles evaluating the ODE
 """
 
+from abc import ABC, abstractmethod
+
 from typing import Optional, Type, Union
 
 import numpy as np
@@ -20,13 +22,89 @@ class ODEBase:
     def set_args(self, args):
         self.args = args
 
-    def evaluate_rhs(self, y: np.ndarray, **kwargs) -> NotImplementedError:
+    @property
+    @abstractmethod
+    def evolving_parameter_names(self) -> list[str]:
+        """
+        A list of strings describing the evolving parameters of the model. Maps parameter
+        dictionaries to arrays for use by the ODE solver.
+
+        The user must implement this property when subclassing either ODEBase or its subclasses.
+        """
+        raise NotImplementedError
+
+    @property
+    @abstractmethod
+    def static_parameter_names(self) -> list[str]:
+        """
+        A list of strings describing the static parameters of the model. Maps parameter
+        dictionaries to arrays for use by the ODE solver.
+
+        The user must implement this property when subclassing either ODEBase or its subclasses.
+        """
+        raise NotImplementedError
+
+    @property
+    def num_parameters(self) -> int:
+        """
+        An integer describing the number of evolving parameters in this model.
+        """
+        return len(self.evolving_parameter_names)
+
+    @abstractmethod
+    def evaluate_rhs(self, y: np.ndarray, **kwargs) -> np.ndarray:
         """
         This function evaluates the right-hand side of the ODE at the point y.
+
         An ODE model can be defined by subclassing the ODEBase class and implementing this method.
         """
         raise NotImplementedError
     
+    def set_static_parameters(self, parameters: dict):
+        """
+        This function sets the static parameters of the model.
+
+        Arguments:
+            parameters: A dictionary of parameters.
+        """
+        self.static_parameters = parameters
+    
+    def evolving_parameters_to_array(self, parameters: dict, initial: bool = False) -> np.ndarray:
+        """
+        This function converts a dictionary of evolving parameters to an array.
+
+        Arguments:
+            parameters: A dictionary of parameters.
+            initial: If True, the names of the parameters are assumed to be the initial parameter names,
+                which have a trailing '0' (e.g. 'p0' instead of 'p').
+                Defaults to False.
+
+        Returns:
+            An array of parameters.
+        """
+        if initial:
+            return np.asarray([parameters[key+'0'] for key in self.evolving_parameter_names], dtype=float)
+        else:
+            return np.asarray([parameters[key] for key in self.evolving_parameter_names], dtype=float)
+    
+    def evolving_parameter_index(self, name: str, initial: bool = False) -> int:
+        """
+        This function returns the index of an evolving parameter.
+
+        Arguments:
+            name: The name of the parameter.
+            initial: If True, the name is assumed to be the initial parameter name,
+                which has a trailing '0' (e.g. 'p0' instead of 'p').
+                Defaults to False.
+
+        Returns:
+            The index of the parameter.
+        """
+        if initial:
+            self.evolving_parameter_names.index(name.rstrip('0'))
+        else:
+            return self.evolving_parameter_names.index(name)
+
     def _evaluate_rhs_wrap(self, y: np.ndarray, out: np.ndarray, **kwargs) -> np.ndarray:
         out[:] = self.evaluate_rhs(y, **kwargs)[:]
         return out
@@ -37,6 +115,8 @@ class ODEBase:
         out: Optional[np.ndarray] = None,
         **kwargs: Optional[dict],
     ) -> np.ndarray:
+        y = np.asarray(y, dtype=float)
+        assert y.size == len(self.evolving_parameter_names), f"Input array must have length {len(self.evolving_parameter_names)}" 
 
         if out is None:
             out = np.zeros(len(y))
@@ -48,7 +128,7 @@ class ODEBase:
 
         return out
 
-class TwoTimescaleBinaryODEBase(ODEBase):
+class MultiscaleBinaryODEBase(ODEBase):
     """
     A baseclass for handling the evaluation of ODE derivatives in the trajectory module.
 
@@ -57,6 +137,27 @@ class TwoTimescaleBinaryODEBase(ODEBase):
     Make sure to update the relevant class attributes as well.
     See the documentation for examples on how to do this.
     """
+
+    @property
+    def static_parameter_names(self) -> list[str]:
+        """
+        A list of strings describing the static parameters of the model. Maps parameter
+        dictionaries to arrays for use by the ODE solver.
+
+        The user must implement this property when subclassing MultiscaleBinaryODEBase.
+        """
+        return ['m1', 'm2', 'a']
+    
+    @property
+    def evolving_parameter_names(self) -> list[str]:
+        """
+        A list of strings describing the evolving parameters of the model. Maps parameter
+        dictionaries to arrays for use by the ODE solver.
+
+        The user must implement this property when subclassing MultiscaleBinaryODEBase.
+        """
+        return ['p', 'e', 'xI', 'Phi_phi', 'Phi_r', 'Phi_theta']
+    
     @property
     def equatorial(self):
         """

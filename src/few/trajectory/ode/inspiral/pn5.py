@@ -5,6 +5,7 @@ import numpy as np
 from numba import njit
 
 from few.utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
+from ....utils.mappings.pn import Y_to_xI
 from ....utils.geodesic import get_fundamental_frequencies, get_separatrix
 from .base import InspiralBase
 
@@ -99,9 +100,8 @@ class PN5(InspiralBase):
         self, y: Union[list[float], np.ndarray]
     ) -> list[Union[float, np.ndarray]]:
         p, e, Y = y[:3]
-
-        a = self.args['a']
-
+        a = self.static_parameters['a']
+        xI = Y_to_xI(a, p, e, Y)
         if Y == 1:
             Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
             Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
@@ -116,7 +116,7 @@ class PN5(InspiralBase):
             edot = dedt8H_5PNe10(a, p, e, Y, 10, 8)
             Ydot = dYdt8H_5PNe10(a, p, e, Y, 7, 10)
 
-        frequencies = get_fundamental_frequencies(a, p, e, self.xI_cache)
+        frequencies = get_fundamental_frequencies(a, p, e, xI)
 
         return [pdot, edot, Ydot, frequencies[0], frequencies[1], frequencies[2]]
 

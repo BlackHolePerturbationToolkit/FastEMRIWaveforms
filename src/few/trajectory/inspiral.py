@@ -18,6 +18,7 @@ from ..utils.mappings.pn import Y_to_xI
 from .base import TrajectoryBase
 from .integrate import Integrate
 from .ode.base import ODEBase
+from .result import TrajectoryResult
 
 
 class EvolveTrajectory(TrajectoryBase):
@@ -67,7 +68,6 @@ class EvolveTrajectory(TrajectoryBase):
 
         self.integrator = Integrate(
             func,
-            integrate_constants_of_motion=integrate_constants_of_motion,
             **kwargs,
         )
         """class: Integrator class for the trajectory."""
@@ -97,11 +97,6 @@ class EvolveTrajectory(TrajectoryBase):
         return [REFERENCE.KERR_SEPARATRIX] + super().module_references()
 
     @property
-    def npoints(self):
-        """Number of points in the trajectory."""
-        return self.integrator.npoints
-
-    @property
     def dense_stepping(self) -> bool:
         """If ``True``, trajectory is using fixed stepping."""
         return self.integrator.dense_stepping
@@ -114,11 +109,6 @@ class EvolveTrajectory(TrajectoryBase):
     @property
     def t(self):
         return self.integrator.t * self.t_conversion_factor
-
-    @property
-    def convert_Y(self):
-        """If True, the inclination coordinate is assumed to be Y and is converted accordingly."""
-        return self.func.convert_Y
 
     @property
     def trajectory(self):
@@ -147,56 +137,40 @@ class EvolveTrajectory(TrajectoryBase):
             y = self.trajectory
             temp[:,:,0] += (y[3:6,-1] + y[3:6,-1])[None,:]
         return temp
-    
-    def interpolate(
-        self,
-        t_new: np.ndarray,
-        order: int = 0,
-    ) -> np.ndarray:
-        """Evaluate the integrator spline at new time points.
-
-        args:
-            t_new: New time points to evaluate the spline at.
-            order: Derivative order of the spline to evaluate. Defaults to 0.
-
-        returns:
-            Evaluated spline at new time points.
-        """
-        result = self.integrator.eval_integrator_spline(t_new / self.t_conversion_factor, order=order)
-        result[:,3:6] *= self.phase_conversion_factor
-
-        result /= self.t_conversion_factor**order
-
-        if self.integrate_backwards:
-            # modify the phases
-            y = self.trajectory
-            result[:,3:6] += (y[3:6,-1] + y[3:6,0])
-        return result
 
     def get_trajectory(
         self,
-        y0: np.ndarray,
-        const_args: dict[float],
+        parameters: dict[float],
         **kwargs,
-    ) -> tuple[np.ndarray]:
+    ) -> TrajectoryResult:
         r"""Generate the inspiral.
 
         This is the function for calling the creation of the trajectory.
 
         args:
-            y0: Initial conditions for the trajectory.
-                This should be an array of the form [y1, y2, y3, Phi_phi, Phi_theta, Phi_r, ...].
-            const_args: Dictionary of constant arguments for the trajectory.
-                This should contain the following keys:
-                - 'm1': Mass of the massive black hole in solar masses.
-                - 'm2': Mass of the secondary body in solar masses.
-                - 'a': Dimensionless spin of the massive black hole.
+            parameters: Dictionary of parameters for the trajectory.
+                See the documentation of the specific ODE model being used for details.
+            **kwargs: Any keyword arguments for the integrator class in
+                :class:`few.trajectory.integrate.Integrate`.
         Returns:
             Tuple of (t, y) output by integrator.
 
         """
         # transfer kwargs from parent class
         temp_kwargs = {key: kwargs[key] for key in self.specific_kwarg_keys}
+
+        # unpack static parameters
+        const_args = dict(
+            zip(
+                self.func.static_parameter_names, 
+                map(
+                    parameters.get, 
+                    self.func.static_parameter_names
+                    )
+            )
+        )
+
+        # TODO: ensure all mass parameters are present with a utility function. The below does this for now
 
         m1 = const_args['m1']
         m2 = const_args['m2']
@@ -209,7 +183,7 @@ class EvolveTrajectory(TrajectoryBase):
         const_args['M'] = M
 
         if temp_kwargs["in_coordinate_time"]:
-            self.t_conversion_factor = M * MTSUN_SI / const_args['nu']
+            self.t_conversion_factor = const_args['M'] * MTSUN_SI / const_args['nu']
         else:
             self.t_conversion_factor = 1 / const_args['nu']
 
@@ -223,85 +197,46 @@ class EvolveTrajectory(TrajectoryBase):
         t0 = temp_kwargs.pop('t0')
         t0 /= self.t_conversion_factor
 
-        # fix for specific requirements of different odes
-        background = self.func.background
-        equatorial = self.func.equatorial
-        circular = self.func.circular
+        # unpack initial conditions into evolution variables
+        y0 = self.func.evolving_parameters_to_array(parameters, initial=True)
 
-        p0, e0, x0, Phi_phi0, Phi_theta0, Phi_r0 = y0[:6]
-
-        if background == "Schwarzschild":
-                const_args['a'] = 0.0
-        elif 'a' not in const_args:
-                raise ValueError("The 'a' parameter is required for the inspiral if background is not Schwarzschild.")
-        
-        if equatorial:
-            if abs(x0) != 1:
-                raise RuntimeError(
-                    "Magnitude of orbital inclination cosine x0 needs to be one for equatorial inspiral."
-                )
-
-        if x0 < 0:
-            Phi_phi0 = -1 * Phi_phi0  # flip initial azimuthal phase for retrograde
-
-        if circular:
-            e0 = 0.0
-
-        a = const_args['a']
-
-        if temp_kwargs["integrate_backwards"]:
-            self.func.isvalid_pex(p=p0, e=e0, x=x0, a=a, p_buffer=[-1e-6, 0])
-        else:
-            self.func.isvalid_pex(p=p0, e=e0, x=x0, a=a)
-
-        # if integrating constants of motion, convert from pex to ELQ now
-        if self.integrate_constants_of_motion:
-            if self.convert_Y:
-                x0 = Y_to_xI(a, p0, e0, x0)
-            y1, y2, y3 = get_kerr_geo_constants_of_motion(a, p0, e0, x0)
-        else:
-            y1, y2, y3 = p0, e0, x0
+        # TODO: best way to handle this?
+        # if x0 < 0:
+        #     Phi_phi0 = -1 * Phi_phi0  # flip initial azimuthal phase for retrograde
 
         # flip initial phases if integrating backwards
-        if temp_kwargs["integrate_backwards"]:
-            Phi_phi0 = -1 * Phi_phi0
-            Phi_theta0 = -1 * Phi_theta0
-            Phi_r0 = -1 * Phi_r0
-
-        y0 = np.array(
-            [
-                y1, 
-                y2, 
-                y3, 
-                Phi_phi0,
-                Phi_theta0, 
-                Phi_r0
-            ]
-        )
-        y0[3:6] /= self.phase_conversion_factor
+        for key in self.func.phase_parameter_names:
+            ind = self.func.evolving_parameter_index(key)
+            y0[ind] /= self.phase_conversion_factor
+            if temp_kwargs["integrate_backwards"]:
+               y0[ind] *= -1
 
         t_out, y_out = self.integrator(
             t0, y0, const_args, **temp_kwargs
         )
 
-        if self.integrate_constants_of_motion and self.convert_to_pex:
-            out_ELQ = y_out.copy()
-            pex = ELQ_to_pex(const_args['a'], *y_out[:3])
-            y_out[0] = pex[0]
-            y_out[1] = pex[1]
-            if self.convert_Y:
-                y_out[2] = out_ELQ[:, 2] / np.sqrt(out_ELQ[:, 2] ** 2 + out_ELQ[:, 3])
-            else:
-                y_out[2] = pex[2]
+        # TODO: best way to handle this?
+        # if self.integrate_constants_of_motion and self.convert_to_pex:
+        #     out_ELQ = y_out.copy()
+        #     pex = ELQ_to_pex(const_args['a'], *y_out[:3])
+        #     y_out[0] = pex[0]
+        #     y_out[1] = pex[1]
+        #     if self.convert_Y:
+        #         y_out[2] = out_ELQ[:, 2] / np.sqrt(out_ELQ[:, 2] ** 2 + out_ELQ[:, 3])
+        #     else:
+        #         y_out[2] = pex[2]
 
         t_out = t_out * self.t_conversion_factor
-        y_out[3:6] *= self.phase_conversion_factor
 
-        if self.integrate_backwards:
-            # modify the phases
-            y_out[3:6] -= (y_out[3:6,-1] + y_out[3:6,0])[:,None]
+        for key in self.func.phase_parameter_names:
+            ind = self.func.evolving_parameter_index(key)
+            y_out[ind] *= self.phase_conversion_factor
+            if temp_kwargs["integrate_backwards"]:
+               y_out[ind] -= (y_out[ind,-1] + y_out[ind,0])
 
-        return (t_out, y_out)
+        result = TrajectoryResult(self.func, t_out, y_out, spline_coeffs=self.spline_coeffs)
+
+        return result
 
 def get_0PA_frequencies(
     m1: float,

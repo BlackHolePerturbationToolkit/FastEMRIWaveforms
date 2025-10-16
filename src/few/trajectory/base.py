@@ -3,8 +3,9 @@ from typing import Optional
 
 import numpy as np
 
-from few.utils.citations import Citable
-from few.utils.constants import YRSID_SI
+from ..utils.citations import Citable
+from ..utils.constants import YRSID_SI
+from .result import TrajectoryResult
 
 class TrajectoryBase(Citable, abc.ABC):
     """Base class used for trajectory modules.
@@ -20,7 +21,7 @@ class TrajectoryBase(Citable, abc.ABC):
 
     @classmethod
     @abc.abstractmethod
-    def get_trajectory(self, *args, **kwargs):
+    def get_trajectory(self, *args, **kwargs) -> TrajectoryResult:
         """Trajectory Generator
 
         @classmethod that requires a child class to have a get_trajectory method.
@@ -104,8 +105,13 @@ class TrajectoryBase(Citable, abc.ABC):
             ValueError: If input parameters are not allowed in this model.
 
         """
+        if DENSE_STEPPING and upsample:
+            raise NotImplementedError("DENSE_STEPPING and upsample cannot both be True.")
+
         if spline_kwargs is None:
             spline_kwargs = {}
+
+        T = T * YRSID_SI  # convert from years to seconds
 
         # add call kwargs to kwargs dictionary
         kwargs["buffer_length"] = buffer_length
@@ -113,19 +119,16 @@ class TrajectoryBase(Citable, abc.ABC):
         kwargs["DENSE_STEPPING"] = DENSE_STEPPING
         kwargs["integrate_backwards"] = integrate_backwards
         kwargs["in_coordinate_time"] = in_coordinate_time
-        kwargs["T"] = T * YRSID_SI  # convert from years to seconds
+        kwargs["T"] = T
         kwargs["dt"] = dt
         kwargs["t0"] = t0
         kwargs["max_step_size"] = np.inf if max_step_size is None else max_step_size
 
         # integrator that must be added to each trajectory class
-        t, params = self.get_trajectory(*args, **kwargs)
+        result = self.get_trajectory(*args, **kwargs)
 
         if not upsample:
-            return (t, params)
-        else:
-            if DENSE_STEPPING:
-                raise NotImplementedError  # TODO: support cubic spline for dense
+            return result
 
         if new_t is not None:
             if isinstance(new_t, np.ndarray) is False:
@@ -136,11 +139,13 @@ class TrajectoryBase(Citable, abc.ABC):
             new_t = np.arange(int(T / dt)) * dt
 
         # upsample everything
-        upsamp_traj = self.interpolate(new_t).T
+        upsamp_traj = result.interpolate_solution(new_t)
         if fix_t:
-            if np.any(upsamp_traj[1] == 0):
-                trunc_ind = np.where(upsamp_traj[1] == 0)[0][0]
+            if np.any(np.isnan(upsamp_traj[0])):
+                trunc_ind = np.where(np.isnan(upsamp_traj[0]))[0][0]
                 upsamp_traj = upsamp_traj[:, :trunc_ind]
                 new_t = new_t[:trunc_ind]
-
-        return (new_t, upsamp_traj)
+        
+        result.t_dense = new_t
+        result.y_dense = upsamp_traj
+        return result

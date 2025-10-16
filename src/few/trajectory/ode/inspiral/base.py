@@ -1,22 +1,14 @@
-from ..base import TwoTimescaleBinaryODEBase
+from ..base import MultiscaleBinaryODEBase
 import numpy as np
 from few.utils.geodesic import ELQ_to_pex, get_separatrix
 from few.utils.mappings.pn import Y_to_xI
 from few.utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
 from typing import Optional, Union
 
-class InspiralBase(TwoTimescaleBinaryODEBase):
-    _flux_output_convention = "pex"
+class InspiralBase(MultiscaleBinaryODEBase):
 
-    def __init__(self, *args, integrate_constants_of_motion=False, enforce_schwarz_sep=False, **kwargs):
+    def __init__(self, *args, enforce_schwarz_sep=False, **kwargs):
         super().__init__(*args, **kwargs)
-
-        if integrate_constants_of_motion:
-            assert self.supports_ELQ, "This ODE does not support evaluation with constants of motion."
-        self.integrate_constants_of_motion = integrate_constants_of_motion
-        """
-        bool: If True, the ODE will take as input (and output derivatives of) the integrals of motion (E, L, Q). Defaults to False.
-        """
 
         self.enforce_schwarz_sep = enforce_schwarz_sep
         """
@@ -25,37 +17,6 @@ class InspiralBase(TwoTimescaleBinaryODEBase):
             eccentricity where (e.g.) PN approximations become increasingly inaccurate.
             Default is False.
         """
-
-        self.flux_output_convention = self.flux_output_convention  # triggers setting of some flags
-
-    @property
-    def flux_output_convention(self):
-        """
-        A string describing the coordinate convention of the fluxes for this model, as output by `evaluate_rhs`.
-        These are either "pex" or "ELQ". If "ELQ", a Jacobian transformation is performed if
-        the output derivatives of the model are expected to be in the "pex" convention.
-        Defaults to "pex".
-
-        For models that do not perform interpolation to generate fluxes (e.g., PN5), this property is not accessed.
-        """
-        return self._flux_output_convention
-
-    @flux_output_convention.setter
-    def flux_output_convention(self, value):
-        if value not in ["pex", "ELQ"]:
-            raise ValueError(
-                f"Invalid flux output convention: {value}. Must be 'pex' or 'ELQ'."
-            )
-        self._flux_output_convention = value
-        self._set_Jacobian_flags()
-
-    @property
-    def convert_Y(self):
-        """
-        If True, the inclination coordinate is assumed to be Y and is converted accordingly.
-        Defaults to False.
-        """
-        return False
 
     @property
     def separatrix_buffer_dist(self):
@@ -67,31 +28,29 @@ class InspiralBase(TwoTimescaleBinaryODEBase):
         """
         return 0.05
 
-    def _set_Jacobian_flags(self):
+    @property
+    def azimuthal_phase_parameter_name(self) -> str:
         """
-        This function sets the flags for whether the Jacobian transform is applied.
-        It is called automatically when the flux_output_convention is set.
-        """
-        self.apply_Jacobian_bool = (
-            self.flux_output_convention == "ELQ" and not self.integrate_constants_of_motion
-        )
+        A string defining the azimuthal phase parameter for this model. Used internally
+        to handle retrograde conventions.
 
-    def modify_rhs_before_Jacobian(
-        self, ydot: np.ndarray, y: np.ndarray, **kwargs
-    ) -> np.ndarray:
+        The user must implement this property when subclassing MultiscaleBinaryODEBase.
         """
-        This function allows the user to modify the right-hand side of the ODE before the Jacobian transform is applied.
-        This is particularly useful if the user wishes to apply modifications to fluxes of the integrals of motion "ELQ",
-        but integrate a trajectory in terms of "pex".
+        return 'Phi_phi'
 
-        By default, this function returns the input right-hand side unchanged.
+    @property
+    def phase_parameter_names(self) -> list[str]:
         """
-        return ydot
+        A string defining the phase parameter names for this model. Used internally
+        to handle retrograde conventions.
+
+        The user can overwrite this property to redefine the phase parameter labels.
+        """
+        return ['Phi_phi', 'Phi_r', 'Phi_theta']
 
     def modify_rhs(self, ydot: np.ndarray, y: np.ndarray, **kwargs) -> np.ndarray:
         """
-        This function allows the user to modify the right-hand side of the ODE after any required Jacobian transforms
-        have been applied.
+        This function allows the user to modify the right-hand side of the ODE for an existing model.
 
         By default, this function returns the input right-hand side unchanged.
         """
@@ -101,12 +60,13 @@ class InspiralBase(TwoTimescaleBinaryODEBase):
         """
         This function converts the integrals of motion (E, L, Q) to the orbital elements (p, e, x), if required.
         """
-        if self.integrate_constants_of_motion:
-            E, L, Q = y[:3]
-            p, e, x = ELQ_to_pex(self.args['a'], E, L, Q)
-        else:
-            p, e, x = y[:3]
-        return p, e, x
+        # if self.integrate_constants_of_motion:
+        #     E, L, Q = y[:3]
+        #     p, e, x = ELQ_to_pex(self.args['a'], E, L, Q)
+        # else:
+        #     p, e, x = y[:3]
+        # return p, e, x
+        return y[:3]
 
     def min_p(
         self,
@@ -208,7 +168,7 @@ class InspiralBase(TwoTimescaleBinaryODEBase):
 
         # get the separatrix value at this new step
         if not self.enforce_schwarz_sep:
-            p_sep = get_separatrix(self.args['a'], e, x)
+            p_sep = get_separatrix(self.static_parameters['a'], e, x)
         else:
             p_sep = 6 + 2 * e
 
@@ -243,17 +203,13 @@ class InspiralBase(TwoTimescaleBinaryODEBase):
         return in_bounds
 
     def _evaluate_rhs_wrap(self, y, out, **kwargs):
-        in_bounds = self.cache_values_and_check_bounds(y)
+        # in_bounds = self.cache_values_and_check_bounds(y)
 
-        if in_bounds:
-            out[:] = self.evaluate_rhs(y, **kwargs)
-        else:
-            out *= np.nan
-
-        self.modify_rhs_before_Jacobian(out, y, **kwargs)
-
-        if self.apply_Jacobian_bool:  # implicitly this means that y contains (p, e, x)
-            out[:2] = ELdot_to_PEdot_Jacobian(self.args['a'], *y[:3], *out[:2])
+        # if in_bounds:
+        #     out[:] = self.evaluate_rhs(y, **kwargs)
+        # else:
+        #     out *= np.nan
+        out[:] = self.evaluate_rhs(y, **kwargs)
 
         self.modify_rhs(out, y, **kwargs)
 

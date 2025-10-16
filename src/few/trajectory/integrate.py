@@ -72,8 +72,6 @@ class Integrate:
         # load func
         self.func = func(**kwargs)
 
-        self.ode_info = get_ode_properties(self.func)
-
         self.dopr = DOPR853(
             self._dopr_ode_wrap,
             stopping_criterion=None,  # stopping_criterion,
@@ -540,7 +538,8 @@ class Integrate:
         # rescale the last trajectory spline knot coefficients according to trajectory endpoint
         # max_t (finish time) is the original end-point of the knot
         # self.t contains the two last trajectory node points
-        s_new = np.diff(self.t[-2:]) / (max_t - self.t[-2])
+        s_new = (self.t[-1] - self.t[-2]) / (max_t - self.t[-2])
+        print(s_new)
         self.spline_cache[self.integrator_step - 2] = rescale_spline_coefficients_to_new_interval(
             self.spline_cache[self.integrator_step-2], 
             s_new
@@ -621,7 +620,7 @@ class Integrate:
         self.dt = dt
 
         # Update RHS const_args
-        self.func.set_args(const_args)
+        self.func.set_static_parameters(const_args)
 
         # update settings, reset counters and tune initial step size
         self.initialize_integrator(t0, y0, **kwargs)

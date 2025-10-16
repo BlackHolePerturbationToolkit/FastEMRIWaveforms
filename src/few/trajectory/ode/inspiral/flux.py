@@ -184,12 +184,15 @@ class SchwarzEccFlux(InspiralBase):
         self, y: Union[list[float], np.ndarray]
     ) -> list[Union[float, np.ndarray]]:
         p, e, x = self.get_pex(y)[:3]
+        p_sep = get_separatrix(self.static_parameters['a'], e, x)
+        if p < p_sep + self.separatrix_buffer_dist:
+            return [np.nan, np.nan, np.nan, np.nan, np.nan, np.nan]
+        
+        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(self.static_parameters['a'], p, e, x)
 
-        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(self.args['a'], p, e, x)
-
-        Edot, Ldot = self.interpolate_flux_grids(p, e, Omega_phi, pLSO=self.p_sep_cache)
-
-        return [Edot, Ldot, 0.0, Omega_phi, Omega_theta, Omega_r]
+        Edot, Ldot = self.interpolate_flux_grids(p, e, Omega_phi, pLSO=p_sep)
+        pdot, edot = ELdot_to_PEdot_Jacobian(self.static_parameters['a'], p, e, x, Edot, Ldot)
+        return [pdot, edot, 0.0, Omega_phi, Omega_theta, Omega_r]
 
 
 @njit
@@ -612,7 +615,7 @@ class KerrEccEqFlux(InspiralBase):
     def distance_to_reverse_boundary(self, y):
         p, e, x = self.get_pex(y)
 
-        e_max = self._max_e(p, x, self.args['a'])
+        e_max = self._max_e(p, x, self.static_parameters['a'])
 
         # Subtract a small value to avoid numerical issues at the boundary
         dist_p = (PMAX - 1e-9) - p
@@ -691,16 +694,19 @@ class KerrEccEqFlux(InspiralBase):
     def evaluate_rhs(
         self, y: Union[list[float], np.ndarray]
     ) -> list[Union[float, np.ndarray]]:
-        a = self.args['a']
+        a = self.static_parameters['a']
         p, e, x = self.get_pex(y)[:3]
-
+        p_sep = get_separatrix(self.static_parameters['a'], e, x)
+        if p < p_sep + self.separatrix_buffer_dist:
+            return [np.nan, np.nan, np.nan, np.nan, np.nan, np.nan]
+        
         Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(a, p, e, x)
 
         Edot, Ldot = self.interpolate_flux_grids(
-            p, e, x, a=a, pLSO=self.p_sep_cache
+            p, e, x, a=a, pLSO=p_sep
         )
-
-        return [Edot, Ldot, 0.0, Omega_phi, Omega_theta, Omega_r]
+        pdot, edot = ELdot_to_PEdot_Jacobian(a, p, e, x, Edot, Ldot)
+        return [pdot, edot, 0.0, Omega_phi, Omega_theta, Omega_r]
 
 
 @njit
