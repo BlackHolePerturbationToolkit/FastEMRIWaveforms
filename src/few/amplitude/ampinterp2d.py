@@ -27,11 +27,12 @@ from ..utils.mappings.schwarzecc import schwarzecc_p_to_y
 from .base import AmplitudeBase
 
 class StackedBicubicInterpolator(ParallelModuleBase):
-    r"""Calculate a stack of bicubic splines to interpolate many functions sampled on the same 2D grids.
+    r"""Calculate a stack of bicubic splines to interpolate many complex functions sampled on the same 2D grids.
 
-    This class is initialised by providing a stack of spline coefficients array with shape (Ns, Nx1, Nx2),
+    This class is initialised by providing a stack of spline coefficients array with shape (Ns, 2, Nx1*Nx2),
     where :math:`Ns` is the number of functions to be interpolated, and :math:`Nx1` and :math:`Nx2` are the number of
-    spline coefficients in the :math:`x1` and :math:`x2` directions, respectively.
+    spline coefficients in the :math:`x1` and :math:`x2` directions, respectively. The dimension of size 2 holds the real and imaginary
+    parts of the coefficients.
     
     These coefficients can be computed for user-supplied data with the TODO METHOD method of this class.
 
@@ -69,7 +70,11 @@ class StackedBicubicInterpolator(ParallelModuleBase):
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-        self.num_grids = coefficients.shape[0]
+        self.num_grids = len(coefficients)
+
+        assert coefficients.ndim == 3, "Coefficients must be a 3D array."
+        assert coefficients.shape[1] == 2
+        assert coefficients.shape[2] == (x1_knots.shape[0] - 4) * (x2_knots.shape[0] - 4)
 
         self.knots = [
             self.xp.asarray(x1_knots),
@@ -102,8 +107,8 @@ class StackedBicubicInterpolator(ParallelModuleBase):
         Evaluate the spline at given positions.
 
         Args:
-            w: First interpolation parameter.
-            u: Second interpolation parameter.
+            x1: First interpolation parameter.
+            x2: Second interpolation parameter.
             grid_indices: Array indices of grids to be interpolated (optional; defaults to all grids).
         Returns:
             Complex interpolated values at the requested points.
@@ -124,7 +129,7 @@ class StackedBicubicInterpolator(ParallelModuleBase):
         x2 = x2.ravel()
 
         if x1.size == 0 or x2.size == 0:
-            return np.zeros(shape, dtype=self.tck[2].dtype)
+            return np.zeros(shape, dtype=x1.dtype)
 
         nx1 = tx1.shape[0]
         nx2 = tx2.shape[0]
@@ -156,11 +161,11 @@ class StackedBicubicInterpolator(ParallelModuleBase):
 class StackedBicubicLinearInterpolator(ParallelModuleBase):
     r"""Calculate a stack of bicubic + linear splines to interpolate many functions sampled on the same 3D grids.
 
-    This class is initialised by providing a stack of spline coefficients array with shape (Ns, Nx1, Nx2, Nx3),
+    This class is initialised by providing a stack of spline coefficients array with shape (Nx3, Ns, 2, Nx1*Nx2),
     where :math:`Ns` is the number of functions to be interpolated, and :math:`Nx1`, :math:`Nx2`, and :math:`Nx3` are the number of
-    spline coefficients in the :math:`x1`, :math:`x2`, and :math:`x3` directions, respectively. Bicubic interpolation is performed
-    in the :math:`x1` and :math:`x2` directions, and linear interpolation is performed in the :math:`x3` direction.
-    
+    spline coefficients in the :math:`x1`, :math:`x2`, and :math:`x3` directions, respectively. The dimension of size 2 holds the real and imaginary
+    parts of the coefficients, and linear interpolation is performed in the :math:`x3` direction.
+
     These coefficients can be computed for user-supplied data with the TODO METHOD method of this class.
 
     When called with arguments :math:`(x1, x2, x3)`, the bicubic spline interpolant is evaluated at these coordinates for
@@ -197,7 +202,7 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-        self.num_grids = coefficients.shape[0]
+        self.num_grids = coefficients.shape[1]
 
         self.knots = [
             self.xp.asarray(x1_knots),
@@ -208,9 +213,10 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
         self.coeff = self.xp.asarray(coefficients)
         """np.ndarray: Array holding all spline coefficient information."""
 
-        assert self.coeff.shape[1] == x1_knots.size
-        assert self.coeff.shape[2] == x2_knots.size
-        assert self.coeff.shape[3] == x3_knots.size
+        assert self.coeff.ndim == 4, "Coefficients must be a 4D array."
+        assert self.coeff.shape[0] == self.knots[2].shape[0]
+        assert self.coeff.shape[2] == 2
+        assert self.coeff.shape[3] == (self.knots[0].shape[0] - 4) * (self.knots[1].shape[0] - 4)
 
         self.bicubic_interpolators = [
             self.build_with_same_backend(
@@ -221,7 +227,7 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
                     self.coeff[i],
                 ],
             )
-            for i in range(self.knots[3].size)
+            for i in range(self.knots[2].size)
         ]
 
     @classmethod
@@ -268,11 +274,11 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
         """
         assert x1.shape == x2.shape
 
-        if x3 in self.knots[3]:
+        if x3 in self.knots[2]:
             try:
-                ind_1 = self.xp.where(self.knots[3] == x3)[0].get()[0]
+                ind_1 = self.xp.where(self.knots[2] == x3)[0].get()[0]
             except AttributeError:
-                ind_1 = self.xp.where(self.knots[3] == x3)[0][0]
+                ind_1 = self.xp.where(self.knots[2] == x3)[0][0]
 
             z = self._evaluate_bicubic_interpolant_at_index(
                 ind_1, x1, x2, grid_indices=grid_indices
@@ -280,19 +286,19 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
 
         else:
             try:
-                ind_above = self.xp.where(self.knots[3] > x3)[0].get()[0]
+                ind_above = self.xp.where(self.knots[2] > x3)[0].get()[0]
             except AttributeError:
-                ind_above = self.xp.where(self.knots[3] > x3)[0][0]
+                ind_above = self.xp.where(self.knots[2] > x3)[0][0]
             ind_below = ind_above - 1
-            assert ind_above < len(self.knots[3])
+            assert ind_above < len(self.knots[2])
             assert ind_below >= 0
 
-            x3_above = self.knots[3][ind_above]
+            x3_above = self.knots[2][ind_above]
             z_above = self._evaluate_bicubic_interpolant_at_index(
                 ind_above, x1, x2, grid_indices=grid_indices
             )
 
-            x3_below = self.knots[3][ind_below]
+            x3_below = self.knots[2][ind_below]
             z_below = self._evaluate_bicubic_interpolant_at_index(
                 ind_below, x1, x2, grid_indices=grid_indices
             )
@@ -369,6 +375,7 @@ class AmpInterpKerrEccEq(AmplitudeBase, KerrEccentricEquatorial):
         with h5py.File(file_path, "r") as f:
             regionA = f["regionA"]
             coeffsA = regionA["CoeffsRegionA"][()]
+
             w_knots = regionA["w_knots"][()]
             u_knots = regionA["u_knots"][()]
             z_knots = regionA["z_knots"][()]
@@ -483,12 +490,12 @@ class AmpInterpKerrEccEq(AmplitudeBase, KerrEccentricEquatorial):
         )
         if self.xp.any(region_mask):
             amps[region_mask, :] = self.interp_A(
-                w[region_mask], u[region_mask], z_check, mode_indexes=specific_modes
+                w[region_mask], u[region_mask], z_check, grid_indices=specific_modes
             )
 
         if self.xp.any(~region_mask):
             amps[~region_mask, :] = self.interp_B(
-                w[~region_mask], u[~region_mask], z_check, mode_indexes=specific_modes
+                w[~region_mask], u[~region_mask], z_check, grid_indices=specific_modes
             )
 
         return amps
@@ -517,14 +524,8 @@ class AmpInterpSchwarzEcc(AmplitudeBase, SchwarzschildEccentric):
 
     interp_A: StackedBicubicInterpolator
 
-    tck: list[xp_ndarray]
-    """Arrays holding all spline coefficient information."""
-
     num_teuk_modes: int
     """Total number of mode amplitude grids this interpolant stores."""
-
-    len_indiv_c: int
-    """Total number of coefficients per mode amplitude grid."""
 
     def __init__(
         self,
@@ -595,7 +596,6 @@ class AmpInterpSchwarzEcc(AmplitudeBase, SchwarzschildEccentric):
             }
 
             mode_keys = list(data.keys())
-            num_teuk_modes = len(mode_keys)
 
             first_key = list(spl2D.keys())[0]
             example_spl = spl2D[first_key][0]
@@ -642,9 +642,6 @@ class AmpInterpSchwarzEcc(AmplitudeBase, SchwarzschildEccentric):
         u = self.xp.asarray(schwarzecc_p_to_y(p, e, use_gpu=self.backend.uses_gpu))
         w = e.copy()
 
-        tw, tu, c = self.tck[:3]
-        kw = ku = 3
-
         # standard Numpy broadcasting
         if w.shape != u.shape:
             w, u = np.broadcast_arrays(w, u)
@@ -656,26 +653,7 @@ class AmpInterpSchwarzEcc(AmplitudeBase, SchwarzschildEccentric):
         if w.size == 0 or u.size == 0:
             return np.zeros(shape, dtype=self.tck[2].dtype)
 
-        nw = tw.shape[0]
-        nu = tu.shape[0]
-        mw = w.shape[0]
-        mu = u.shape[0]
-
-        assert mw == mu
-
-        # TODO: perform this in the kernel
-        c_in = c[specific_modes].flatten()
-
-        num_indiv_c = 2 * len(specific_modes)  # Re and Im
-        z = self.xp.zeros((num_indiv_c * mw))
-
-        self.interp2D(
-            z, tw, nw, tu, nu, c_in, kw, ku, w, mw, u, mu, num_indiv_c, self.len_indiv_c
-        )
-
-        z = z.reshape(num_indiv_c // 2, 2, mw).transpose(2, 1, 0)
-
-        z = z[:, 0] + 1j * z[:, 1]
+        z = self.interp_A(w, u, grid_indices=specific_modes)
 
         return z
 
