@@ -5,45 +5,34 @@ import numpy as np
 from ..utils.baseclasses import ParallelModuleBase
 from ..utils.baseclasses import xp_ndarray, BackendLike
 
-# class AmplitudeBase(ParallelModuleBase):
-#     """Base class used for amplitude modules.
-
-#     This class provides a common flexible interface to various amplitude
-#     implementations. Specific arguments to each amplitude module can be found
-#     with each associated module discussed below.
-#     """
-
-#     l_arr: xp_ndarray
-#     """1D Array of :math:`l` mode indices."""
-#     m_arr: xp_ndarray
-#     """1D Array of :math:`m` mode indices."""
-#     k_arr: xp_ndarray
-#     """1D Array of :math:`k` mode indices."""
-#     n_arr: xp_ndarray
-#     """1D Array of :math:`n` mode indices."""
-
-#     def __init__(
-#         self,
-#         l_arr: xp_ndarray,
-#         m_arr: xp_ndarray,
-#         k_arr: xp_ndarray,
-#         n_arr: xp_ndarray,
-#     ):
-#         assert l_arr.shape == m_arr.shape == k_arr.shape == n_arr.shape, (
-#             "Mode index arrays must have the same shape."
-#         )
-#         self.l_arr = l_arr
-#         self.m_arr = m_arr
-#         self.k_arr = k_arr
-#         self.n_arr = n_arr
-
-#         self.num_teuk_modes = len(l_arr)
 class AmplitudeBase(ParallelModuleBase):
     r"""Base class used for amplitude modules.
 
     This class provides a common flexible interface to various amplitude
     implementations. Specific arguments to each amplitude module can be found
     with each associated module discussed below.
+    """
+    def __init__(self, force_backend: BackendLike = None):
+        ParallelModuleBase.__init__(self, force_backend=force_backend)
+
+    @classmethod
+    def get_amplitudes(self, *args, **kwargs):
+        """Amplitude Generator
+
+        @classmethod that requires a child class to have a get_amplitudes method.
+
+        raises:
+            NotImplementedError: The child class does not have this method.
+
+        """
+        raise NotImplementedError
+    
+    @classmethod
+    def supported_backends(cls):
+        return cls.GPU_RECOMMENDED()
+
+class AmplitudeLMKNBase(AmplitudeBase):
+    r"""Base class used for amplitude modules that use (l, m, k, n) mode indices.
     """
 
     lmax: int
@@ -114,7 +103,7 @@ class AmplitudeBase(ParallelModuleBase):
     def __init__(
         self, lmax: int = 10, kmax: int = 0, nmax: int = 0, force_backend: BackendLike = None
     ):
-        ParallelModuleBase.__init__(self, force_backend=force_backend)
+        AmplitudeBase.__init__(self, force_backend=force_backend)
 
         self.lmax = lmax
         self.kmax = kmax
@@ -266,23 +255,18 @@ class AmplitudeBase(ParallelModuleBase):
             self.negative_mode_indexes[i] = self.special_index_map[
                 (l.item(), -m.item(), k.item(), n.item())
             ]
+        
+class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
 
-    @classmethod
-    def get_amplitudes(self, *args, **kwargs):
-        """Amplitude Generator
-
-        @classmethod that requires a child class to have a get_amplitudes method.
-
-        raises:
-            NotImplementedError: The child class does not have this method.
-
-        """
-        raise NotImplementedError
+    def __init__(
+        self, 
+        lmax: int = 10, 
+        kmax: int = 0, 
+        nmax: int = 0, 
+        force_backend: BackendLike = None
+    ):
+        AmplitudeLMKNBase.__init__(self, lmax=lmax, kmax=kmax, nmax=nmax, force_backend=force_backend)
     
-    @classmethod
-    def supported_backends(cls):
-        return cls.GPU_RECOMMENDED()
-
     def __call__(
         self, 
         a: Union[float, np.ndarray],
@@ -404,3 +388,20 @@ class AmplitudeBase(ParallelModuleBase):
                     temp[lmkn] = (-1) ** (l + k) * self.xp.conj(temp[lmkn])
 
             return temp
+        
+class AmplitudeResult:
+    def __init__(
+            self,
+            amps: xp_ndarray,
+            a: Union[float, xp_ndarray],
+            p: Union[float, xp_ndarray],
+            e: Union[float, xp_ndarray],
+            xI: Union[float, xp_ndarray],
+            modes: Union[list, xp_ndarray],
+    ):
+        self.amps = amps
+        self.a = a
+        self.p = p
+        self.e = e
+        self.xI = xI
+        self.modes = modes

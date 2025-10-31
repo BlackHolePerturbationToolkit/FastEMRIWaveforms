@@ -24,7 +24,7 @@ from ..utils.citations import REFERENCE
 from ..utils.geodesic import get_separatrix
 from ..utils.mappings.kerrecceq import kerrecceq_forward_map
 from ..utils.mappings.schwarzecc import schwarzecc_p_to_y
-from .base import AmplitudeBase
+from .base import AmplitudeBase, AmplitudeLMKNAPEXBase
 
 class StackedBicubicInterpolator(ParallelModuleBase):
     r"""Calculate a stack of bicubic splines to interpolate many complex functions sampled on the same 2D grids.
@@ -234,7 +234,13 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
 
-    def _evaluate_bicubic_interpolant_at_index(self, index, x1, x2, grid_indices):
+    def _evaluate_bicubic_interpolant_at_index(
+            self, 
+            index: int, 
+            x1: Union[float, xp_ndarray],
+            x2: Union[float, xp_ndarray],
+            grid_indices: Optional[xp_ndarray] = None
+        ) -> xp_ndarray:
         z_out = self.xp.zeros(
             (x1.size, self.num_grids), dtype=self.xp.complex128
         )
@@ -245,7 +251,32 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
 
         return z_out
     
-    def _evaluate_linear_interpolant_at_x3(self, z_below, z_above, x3_below, x3_above, x3):
+    def _evaluate_bicubic_interpolant_at_indices(
+            self, 
+            indices: List[int], 
+            x1: Union[float, xp_ndarray],
+            x2: Union[float, xp_ndarray],
+            grid_indices: Optional[xp_ndarray] = None
+        ) -> xp_ndarray:
+        z_out = self.xp.zeros(
+            (len(indices), x1.size, self.num_grids), dtype=self.xp.complex128
+        )
+
+        # TODO: perform this in the kernel
+        z_out = [self.bicubic_interpolators[index](
+            x1, x2, grid_indices=grid_indices
+        ) for index in indices]
+
+        return z_out
+    
+    def _evaluate_linear_interpolant_at_x3(
+            self, 
+            z_below: Union[float, xp_ndarray], 
+            z_above: Union[float, xp_ndarray], 
+            x3_below: Union[float, xp_ndarray], 
+            x3_above: Union[float, xp_ndarray], 
+            x3: Union[float, xp_ndarray]
+        ) -> xp_ndarray:
         z = ((z_above - z_below) / (x3_above - x3_below)) * (
             x3 - x3_below
         ) + z_below
@@ -262,7 +293,7 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
         **kwargs,
     ) -> xp_ndarray:
         """
-        Evaluate the spline at given positions (x1, x2) for single value of x3.
+        Evaluate the spline at given positions (x1, x2) for a single value of x3.
 
         Args:
             x1: First interpolation parameter.
@@ -275,10 +306,11 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
         assert x1.shape == x2.shape
 
         if x3 in self.knots[2]:
+            index = self.xp.where(self.knots[2] == x3)[0]
             try:
-                ind_1 = self.xp.where(self.knots[2] == x3)[0].get()[0]
+                ind_1 = index.get()[0]
             except AttributeError:
-                ind_1 = self.xp.where(self.knots[2] == x3)[0][0]
+                ind_1 = index[0]
 
             z = self._evaluate_bicubic_interpolant_at_index(
                 ind_1, x1, x2, grid_indices=grid_indices
@@ -306,6 +338,73 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
             z = self._evaluate_linear_interpolant_at_x3(z_below, z_above, x3_below, x3_above, x3)
 
         return z
+    
+    #TODO: fix vectorized version
+    # def _evaluate_interpolant_at_x3_vectorized(
+    #     self,
+    #     x1: Union[float, xp_ndarray],
+    #     x2: Union[float, xp_ndarray],
+    #     x3: Union[float, xp_ndarray],
+    #     *args,
+    #     grid_indices: Optional[xp_ndarray] = None,
+    #     **kwargs,
+    # ) -> xp_ndarray:
+    #     """
+    #     Evaluate the spline at given positions (x1, x2) for an array of x3 values.
+
+    #     Args:
+    #         x1: First interpolation parameter.
+    #         x2: Second interpolation parameter.
+    #         x3: Third interpolation parameter.
+    #         grid_indices: Array indices of grids to be interpolated (optional; defaults to all grids).
+    #     Returns:
+    #         Complex interpolated values at the requested points.
+    #     """
+    #     x1 = self.xp.asarray(x1)
+    #     x2 = self.xp.asarray(x2)
+    #     x3tmp = self.xp.asarray(x3)
+
+    #     assert x1.shape == x2.shape
+    #     if x3tmp.ndim == 0:
+    #         return self._evaluate_interpolant_at_x3(x1, x2, x3, *args, grid_indices=grid_indices, **kwargs)
+    #     else:
+    #         x3 = x3tmp.ravel()
+
+    #     z = self.xp.empty((x3.size, x1.size, self.num_grids), dtype=self.xp.complex128)
+    #     x3common = self.xp.intersect1d(x3, self.knots[2])
+    #     if len(x3common) > 0:
+    #         indices = self.xp.where(self.knots[2] == x3common[:, None])[1]
+    #         try:
+    #             indices = indices.get()
+    #         except AttributeError:
+    #             indices = indices
+
+    #         z[indices] = self._evaluate_bicubic_interpolant_at_indices(
+    #             indices, x1, x2, grid_indices=grid_indices
+    #         )
+
+    #     else:
+    #         try:
+    #             ind_above = self.xp.where(self.knots[2] > x3)[0].get()[0]
+    #         except AttributeError:
+    #             ind_above = self.xp.where(self.knots[2] > x3)[0][0]
+    #         ind_below = ind_above - 1
+    #         assert ind_above < len(self.knots[2])
+    #         assert ind_below >= 0
+
+    #         x3_above = self.knots[2][ind_above]
+    #         z_above = self._evaluate_bicubic_interpolant_at_index(
+    #             ind_above, x1, x2, grid_indices=grid_indices
+    #         )
+
+    #         x3_below = self.knots[2][ind_below]
+    #         z_below = self._evaluate_bicubic_interpolant_at_index(
+    #             ind_below, x1, x2, grid_indices=grid_indices
+    #         )
+
+    #         z = self._evaluate_linear_interpolant_at_x3(z_below, z_above, x3_below, x3_above, x3)
+
+    #     return z
 
     def __call__(
         self,
@@ -329,7 +428,7 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
         """
         return self._evaluate_interpolant_at_x3(x1, x2, x3, *args, grid_indices=grid_indices, **kwargs)
 
-class AmpInterpKerrEccEq(AmplitudeBase, KerrEccentricEquatorial):
+class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase, KerrEccentricEquatorial):
     """Calculate Teukolsky amplitudes in the Kerr eccentric equatorial regime with a bicubic spline + linear
     interpolation scheme.
 
@@ -361,7 +460,7 @@ class AmpInterpKerrEccEq(AmplitudeBase, KerrEccentricEquatorial):
         force_backend: BackendLike = None,
         **kwargs,
     ):
-        AmplitudeBase.__init__(self)
+        AmplitudeLMKNAPEXBase.__init__(self, lmax = 10, nmax = 55, force_backend=force_backend)
         KerrEccentricEquatorial.__init__(self, force_backend=force_backend, **kwargs)
 
         self.filename = (
@@ -651,7 +750,7 @@ class AmpInterpSchwarzEcc(AmplitudeBase, SchwarzschildEccentric):
         u = u.ravel()
 
         if w.size == 0 or u.size == 0:
-            return np.zeros(shape, dtype=self.tck[2].dtype)
+            return np.zeros(shape, dtype=self.interp_A.coeff.dtype)
 
         z = self.interp_A(w, u, grid_indices=specific_modes)
 
@@ -674,9 +773,9 @@ class AmpInterpKerrGeneric(AmplitudeBase, KerrGeneric):
             "ScottGenericAmps_1.h5"
         )
 
-        from few import get_file_manager
+        # from few import get_file_manager
 
-        file_path = get_file_manager().get_file(self.filename)
+        # file_path = get_file_manager().get_file(self.filename)
 
         # with h5py.File(file_path, "r") as f:
         with h5py.File('./ScottGenericAmps_1.h5') as f:
@@ -695,15 +794,13 @@ class AmpInterpKerrGeneric(AmplitudeBase, KerrGeneric):
                 ],
             )
 
-        self.x_values = x_knots
-
     def get_amplitudes(
         self,
-        a: float,
-        p,
-        e,
-        xI,
-        specific_modes = None,
+        a: Union[float, np.ndarray],
+        p: Union[float, np.ndarray],
+        e: Union[float, np.ndarray],
+        xI: Union[float, np.ndarray],
+        specific_modes: Optional[np.ndarray] = None,
     ):
         """
         Generate Teukolsky amplitudes for a given set of parameters.
@@ -718,7 +815,8 @@ class AmpInterpKerrGeneric(AmplitudeBase, KerrGeneric):
             If specific_modes is a list of tuples, returns a dictionary of complex mode amplitudes.
             Else, returns an array of complex mode amplitudes.
         """
-        assert self.xp.all(a == a[0]), "All spins must be the same value."
+        if not isinstance(a, float):
+            assert self.xp.all(a == a[0]), "All spins must be the same value."
 
         assert self.xp.all(a * xI <= 0.0) or self.xp.all(
             a * xI >= 0.0
@@ -726,50 +824,19 @@ class AmpInterpKerrGeneric(AmplitudeBase, KerrGeneric):
         assert self.xp.all(a == 0.7)
 
         pLSO = self.xp.asarray(get_separatrix(a.item(), e, xI))
-        # print(pLSO)
         u = self.xp.log2((p - pLSO + 8.999)/9)**0.25
         w = (e / (0.25 + 0.25 * u**2))**0.5
-        # print(p[np.where(np.isnan(u))])
-        # print(e[np.where(np.isnan(u))])
-        x_check = xI[0].item()  # assume xI doesnt cross a boundary 
 
         u = self.xp.asarray(u)
         w = self.xp.asarray(w)
         xI = self.xp.asarray(xI)
 
-        self.x_values = self.xp.asarray(self.x_values)
-
-        try:
-            ind_above = self.xp.where(self.x_values > x_check)[0].get()[0]
-        except AttributeError:
-            ind_above = self.xp.where(self.x_values > x_check)[0][0]
-        ind_below = ind_above - 1
-        assert ind_above < len(self.x_values)
-        assert ind_below >= 0
-
-        assert self.xp.all(xI < self.x_values[ind_above])
-        assert self.xp.all(xI > self.x_values[ind_below])
-
-        x_above = self.x_values[ind_above]
-        Amp_above = self.spin_information_holder_A[ind_above](
-            w, u, mode_indexes=specific_modes
-        )
-
-        x_below = self.x_values[ind_below]
-        Amp_below = self.spin_information_holder_A[ind_below](
-            w, u, mode_indexes=specific_modes
-        )
-
-        Amp_z = ((Amp_above - Amp_below) / (x_above - x_below)) * (
-            xI[:,None] - x_below
-        ) + Amp_below
-
-        for elem in [u, w, z]:
+        for elem in [u, w, xI]:
             if self.xp.any((elem < 0) | (elem > 1)):
                 raise ValueError("Amplitude interpolant accessed out-of-bounds.")
         
         amps = self.interp_A(
-            w, u, xI[:,None], mode_indexes=specific_modes
+            w, u, xI[:,None], grid_indices=specific_modes
         )
 
         return amps
