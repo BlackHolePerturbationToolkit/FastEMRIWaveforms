@@ -4,20 +4,28 @@ Contains the ODEBase baseclass that handles evaluating the ODE
 
 from abc import ABC, abstractmethod
 
-from typing import Optional, Type, Union
+from typing import Optional, Union
 
 import numpy as np
 
 from multispline.spline import CubicSpline, BicubicSpline, TricubicSpline
 
-class ODEBase:
+class ODEBase(ABC):
     """
     A baseclass for handling the evaluation of ODE derivatives by the integrator.
     """
 
-    def __init__(self, *args, integrate_backwards=False, **kwargs):
+    def __init__(self, *args, integrate_backwards=False, check_bounds=True, **kwargs):
+        """
+        Initializes the ODEBase class.
+        Arguments:
+            integrate_backwards: If True, the ODE corresponds to integrating backwards in time.
+                Defaults to False.
+            check_bounds: If True, the ODE will check parameter bounds at each evaluation.
+                Defaults to True.
+        """
         self.integrate_backwards = integrate_backwards
-        """bool: If True, the ODE corresponds to integrating backwards in time. Defaults to False."""
+        self.check_bounds = check_bounds
 
     def set_args(self, args):
         self.args = args
@@ -60,6 +68,29 @@ class ODEBase:
         """
         raise NotImplementedError
     
+    def check_static_parameter_bounds(self, parameters: dict):
+        """
+        This function checks that the static parameters are within bounds, if any are defined.
+
+        The user can implement this function to enforce bounds-checking on static parameters.
+
+        Arguments:
+            parameters: A dictionary of parameters.
+        """
+        pass
+
+    def check_evolving_parameter_bounds(self, parameters: np.ndarray):
+        """
+        This function checks that the evolving parameters are within bounds, if any are defined.
+        This is called at each evaluation of the ODE.
+        
+        The user can implement this function to enforce bounds-checking on evolving parameters.
+
+        Arguments:
+            parameters: Evolving parameters as an array.
+        """
+        pass
+
     def set_static_parameters(self, parameters: dict):
         """
         This function sets the static parameters of the model.
@@ -67,6 +98,8 @@ class ODEBase:
         Arguments:
             parameters: A dictionary of parameters.
         """
+        if self.check_bounds:
+            self.check_static_parameter_bounds(parameters)
         self.static_parameters = parameters
     
     def evolving_parameters_to_array(self, parameters: dict, initial: bool = False) -> np.ndarray:
@@ -114,9 +147,12 @@ class ODEBase:
         y: Union[list, np.ndarray],
         out: Optional[np.ndarray] = None,
         **kwargs: Optional[dict],
-    ) -> np.ndarray:
+    ) -> np.ndarray:        
         y = np.asarray(y, dtype=float)
         assert y.size == len(self.evolving_parameter_names), f"Input array must have length {len(self.evolving_parameter_names)}" 
+
+        if self.check_bounds:
+            self.check_evolving_parameter_bounds(y)
 
         if out is None:
             out = np.zeros(len(y))
@@ -157,22 +193,6 @@ class MultiscaleBinaryODEBase(ODEBase):
         The user must implement this property when subclassing MultiscaleBinaryODEBase.
         """
         return ['p', 'e', 'xI', 'Phi_phi', 'Phi_r', 'Phi_theta']
-    
-    @property
-    def equatorial(self):
-        """
-        If True, the inclination coordinate is assumed to be +/- 1.
-        Defaults to False.
-        """
-        return False
-
-    @property
-    def circular(self):
-        """
-        If True, the eccentricity coordinate is assumed to be 0.
-        Defaults to False.
-        """
-        return False
 
     @property
     def supports_ELQ(self):
@@ -203,21 +223,3 @@ class MultiscaleBinaryODEBase(ODEBase):
     def __setstate__(self, state):
         self.__init__()
         self.__dict__.update(state)
-
-
-def _properties(cls: type) -> list[str]:
-    return [key for key, value in cls.__dict__.items() if isinstance(value, property)]
-
-
-def get_ode_properties(inst_cls: Type[ODEBase]):
-    cls = inst_cls.__class__
-
-    # first get all the properties of ODEBase
-    parent = cls.__bases__[0]
-    parentprops = _properties(parent)
-    props = {pkey: getattr(parent, pkey).fget(parent) for pkey in parentprops}
-
-    # now update with what is changed by this subclass
-    childprops = _properties(cls)
-    props.update({ckey: getattr(cls, ckey).fget(cls) for ckey in childprops})
-    return props

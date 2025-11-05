@@ -21,13 +21,6 @@ from .base import InspiralBase
 
 
 class PN5(InspiralBase):
-    @property
-    def convert_Y(self):
-        return True
-
-    @property
-    def supports_ELQ(self):
-        return False
 
     @property
     def separatrix_buffer_dist(self):

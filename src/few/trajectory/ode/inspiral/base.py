@@ -21,8 +21,8 @@ class InspiralBase(MultiscaleBinaryODEBase):
     @property
     def separatrix_buffer_dist(self):
         """
-        A float describing the value of "p" at which the trajectory should terminate at,
-        with respect to the separatrix.
+        A float describing the value of a parameter (usually "p") at which the trajectory should 
+        terminate, relative to the separatrix.
         A value of 0 would mean that the trajectory terminates at the separatrix.
         Defaults to 0.05
         """
@@ -34,7 +34,7 @@ class InspiralBase(MultiscaleBinaryODEBase):
         A string defining the azimuthal phase parameter for this model. Used internally
         to handle retrograde conventions.
 
-        The user must implement this property when subclassing MultiscaleBinaryODEBase.
+        The user can overwrite this property to redefine the azimuthal phase parameter label.
         """
         return 'Phi_phi'
 
