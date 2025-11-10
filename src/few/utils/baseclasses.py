@@ -117,54 +117,31 @@ class ParallelModuleBase(Citable):
             kwargs = {}
         kwargs["force_backend"] = self.backend_name
         return kwargs
+    
+class ParametrizationAPEXBase(ParallelModuleBase):
+    """
+    Base class for APEX parametrization modules.
 
-
-class SphericalHarmonic(ParallelModuleBase):
-    r"""Base class for waveforms constructed in a spherical harmonic basis.
-
-    This class creates shared traits between different implementations of the
-    same model. Particularly, this class includes descriptive traits as well as
+    This class creates shared traits between different implementations that rely on
+    the (a,p,e,xI) parametrization. Particularly, this class includes descriptive traits as well as
     the sanity check class method that should be used in all implementations of
     this model. This method can be overwritten if necessary.
-
-    As we assume the amplitudes have been remapped to a spherical harmonic basis,
-    we use -2 spin-weighted spherical harmonics (:math:`(s=-2)Y_{l,m}`) in place
-    of the more generic angular function from Eq. :eq:`emri_wave_eq`.
     """
 
-    lmax: int
-    """Maximum l value for the model."""
-
     def __init__(
-        self, lmax: int = 10, force_backend: BackendLike = None, *args, **kwargs
+        self, 
+        force_backend: Optional[BackendLike] = None, 
+        *args, 
+        **kwargs
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-        self.lmax = lmax
-
-    def sanity_check_viewing_angles(self, theta: float, phi: float):
-        """Sanity check on viewing angles.
-
-        Make sure parameters are within allowable ranges.
-
-        args:
-            theta (double): Polar viewing angle.
-            phi (double): Azimuthal viewing angle.
-
-        Returns:
-            tuple: (theta, phi). Phi is wrapped.
-
-        Raises:
-            ValueError: If any of the angular values are not allowed.
-
-        """
-        # if theta < 0.0 or theta > np.pi:
-        #    raise ValueError("theta must be between 0 and pi.")
-
-        phi = phi % (2 * np.pi)
-        return (theta, phi)
-
-    def sanity_check_traj(self, a: float, p: np.ndarray, e: np.ndarray, xI: np.ndarray):
+    def sanity_check_parameters(self, 
+        a: Union[float, xp_ndarray], 
+        p: Union[np.ndarray, xp_ndarray], 
+        e: Union[np.ndarray, xp_ndarray], 
+        xI: Union[np.ndarray, xp_ndarray]
+    ):
         """Sanity check on parameters output from the trajectory module.
 
         Make sure parameters are within allowable ranges.
@@ -195,6 +172,68 @@ class SphericalHarmonic(ParallelModuleBase):
 
         if np.any(abs(xI) > 1.0):
             raise ValueError("Members of xI array have a magnitude greater than one.")
+
+
+class SphericalHarmonic(ParallelModuleBase):
+    r"""Base class for waveforms constructed in a spherical harmonic basis.
+
+    This class creates shared traits between different implementations of the
+    same model. Particularly, this class includes descriptive traits as well as
+    the sanity check class method that should be used in all implementations of
+    this model. This method can be overwritten if necessary.
+
+    As we assume the amplitudes have been remapped to a spherical harmonic basis,
+    we use -2 spin-weighted spherical harmonics (:math:`(s=-2)Y_{l,m}`) in place
+    of the more generic angular function from Eq. :eq:`emri_wave_eq`.
+    """
+
+    lmax: int
+    """Maximum l value for the model."""
+
+    def __init__(
+        self, lmax: int = 10, force_backend: BackendLike = None, *args, **kwargs
+    ):
+        ParallelModuleBase.__init__(self, force_backend=force_backend)
+
+        self.lmax = lmax
+
+    def sanity_check_viewing_angles(self, 
+        theta: Union[float, xp_ndarray],
+        phi: Union[float, xp_ndarray]
+    ):
+        """Sanity check on viewing angles.
+
+        Make sure parameters are within allowable ranges.
+
+        args:
+            theta (double): Polar viewing angle.
+            phi (double): Azimuthal viewing angle.
+
+        Raises:
+            ValueError: If any of the angular values are not allowed.
+
+        """
+        if np.any(theta < 0.0) or np.any(theta > np.pi):
+           raise ValueError("theta must be between 0 and pi.")
+
+    def wrap_viewing_angles(self, theta: float, phi: float):
+        """Wrap viewing angles to allowable ranges.
+
+        args:
+            theta (double): Polar viewing angle.
+            phi (double): Azimuthal viewing angle.
+
+        Returns:
+            tuple: (theta, phi). Phi is wrapped.
+
+        Raises:
+            ValueError: If any of the angular values are not allowed.
+
+        """
+        self.sanity_check_viewing_angles(theta, phi)
+
+        phi = phi % (2 * np.pi)
+        return (theta, phi)
 
 
 class SchwarzschildEccentric(SphericalHarmonic):
@@ -232,6 +271,7 @@ class SchwarzschildEccentric(SphericalHarmonic):
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
 
+    # This should inherit from the amplitude or trajectory module instead
     def sanity_check_init(
         self, m1: float, m2: float, a: float, p0: float, e0: float, xI: float
     ) -> tuple[float, float]:
