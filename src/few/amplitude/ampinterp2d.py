@@ -24,7 +24,7 @@ from ..utils.citations import REFERENCE
 from ..utils.geodesic import get_separatrix
 from ..utils.mappings.kerrecceq import kerrecceq_forward_map
 from ..utils.mappings.schwarzecc import schwarzecc_p_to_y
-from .base import AmplitudeBase, AmplitudeLMKNAPEXBase, AmplitudesData
+from .base import AmplitudeLMKNAPEXBase
 
 class StackedBicubicInterpolator(ParallelModuleBase):
     r"""Calculate a stack of bicubic splines to interpolate many complex functions sampled on the same 2D grids.
@@ -524,21 +524,25 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase, KerrEccentricEquatorial):
             p: Union[float, xp_ndarray],
             e: Union[float, xp_ndarray],
             xI: Union[float, xp_ndarray],
-            specific_modes: Optional[Union[list, xp_ndarray]] = None,
+            mode_indices: Optional[Union[list, xp_ndarray]] = None,
         ) -> xp_ndarray:
         """
-        Subfunction for evaluating Teukolsky amplitudes from spline algorithms for a given set of parameters.
+        Subfunction for evaluating Teukolsky amplitudes for a given set of parameters (a,p,e,xI). This function must be implemented in child classes.
+    
         Args:
             a: Dimensionless spin parameter of MBH.
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
             xI: Cosine of orbital inclination.
-            specific_modes: Indices of modes to be generated (optional; defaults to all modes). Can either
-                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
-                or a 2D array of (l, m, k, n) values.
+            mode_indices: Indices of modes to be generated (optional; defaults to all modes). Must be
+                a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode
+                (l[i1], m[i1], k[i1], n[i1]), i2 is the index of the second mode (l[i2], m[i2], k[i2], n[i2]), etc.
         Returns:
             An array of complex mode amplitudes.
         """
+        assert self.xp.all(xI == 1.0)  # all equatorial orbits with xI = 1
+        if not isinstance(a, float):
+            assert self.xp.all(a == a[0]), "All spins must be the same value."
 
         try:
             u, w, y, z, region_mask = kerrecceq_forward_map(
@@ -575,81 +579,17 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase, KerrEccentricEquatorial):
         )
         if self.xp.any(region_mask):
             amps[region_mask, :] = self.interp_A(
-                w[region_mask], u[region_mask], z_check, grid_indices=specific_modes
+                w[region_mask], u[region_mask], z_check, grid_indices=mode_indices
             )
 
         if self.xp.any(~region_mask):
             amps[~region_mask, :] = self.interp_B(
-                w[~region_mask], u[~region_mask], z_check, grid_indices=specific_modes
+                w[~region_mask], u[~region_mask], z_check, grid_indices=mode_indices
             )
 
         return amps
 
-    def _get_amplitudes_ape_xI_is_1(
-        self,
-        a: Union[float, xp_ndarray],
-        p: Union[float, xp_ndarray],
-        e: Union[float, xp_ndarray],
-        specific_modes: Optional[xp_ndarray] = None,
-    ) -> AmplitudesData:
-        """
-        Subfunction for getting Teukolsky amplitudes for a given set of parameters, assuming xI = 1.
-
-        Args:
-            a: Dimensionless spin parameter of MBH.
-            p: Dimensionless semi-latus rectum.
-            e: Eccentricity.
-            specific_modes: Indices of modes to be generated (optional; defaults to all modes).
-        Returns:
-            An :class:`few.amplitude.AmplitudesData` object holding the calculated mode amplitudes and metadata.
-        """
-        xI = self.xp.ones_like(p)
-
-        amps = self._evaluate_amplitudes(a, p, e, xI, specific_modes=specific_modes)
-
-        parameters = {
-            "a": a,
-            "p": p,
-            "e": e,
-            "xI": xI,
-        } 
-
-        if specific_modes is None:
-            lmodes = self.l_arr_no_mask[specific_modes]
-            mmodes = self.m_arr_no_mask[specific_modes]
-            kmodes = self.k_arr_no_mask[specific_modes]
-            nmodes = self.n_arr_no_mask[specific_modes]
-        else:
-            lmodes = self.l_arr_no_mask
-            mmodes = self.m_arr_no_mask
-            kmodes = self.k_arr_no_mask
-            nmodes = self.n_arr_no_mask
-        modes = {
-            "l": lmodes,
-            "m": mmodes,
-            "k": kmodes,
-            "n": nmodes,
-        }
-        modes_conj = {
-            "l": lmodes,
-            "m": -mmodes,
-            "k": -kmodes,
-            "n": -nmodes,
-        }
-        phases_conj = (-1) ** (lmodes + kmodes)
-
-        amps_data = AmplitudesData(
-            parameters = parameters,
-            modes = modes,
-            amplitudes = amps,
-            minus_frequency_modes = modes_conj,
-            minus_frequency_mode_prefactors = phases_conj,
-            backend = self.backend
-        )
-
-        return amps_data
-
-    def _transform_to_positive_xI(
+    def _adjust_parameters_and_mode_indices(
         self,
         a: Union[float, xp_ndarray],
         p: Union[float, xp_ndarray],
@@ -658,7 +598,8 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase, KerrEccentricEquatorial):
         specific_modes_arr: Optional[xp_ndarray] = None
     ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
         """
-        Subfunction for transforming modes and parameters to the equivalent set with positive xI.
+        Subfunction for transforming parameters and mode indices as needed for evaluation. This function must be implemented in child classes.
+        This may include transforming to positive xI, etc.
 
         Args:
             a: Dimensionless spin parameter of MBH.
@@ -670,126 +611,33 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase, KerrEccentricEquatorial):
                 or a 2D array of (l, m, k, n) values.
 
         Returns:
-            Transformed (a, p, e, xI), prefactors, and mode indices.
+            Transformed a, p, e, xI, transformation prefactors, and relevant mode indices.
         """
-        
-        if not isinstance(a, float):
-            assert self.xp.all(a == a[0]), "All spins must be the same value."
-        assert self.xp.all(a * xI <= 0.0) or self.xp.all(
-            a * xI >= 0.0
-        )  # either all prograde or all retrograde
-        assert self.xp.all(self.xp.abs(xI) == 1.0)  # all equatorial
-
-        # symmetry of flipping the sign of the spin to keep xI positive
-        if self.xp.all(xI < 0.0):
-            m_mode_sign = -1
-        else:
-            m_mode_sign = 1
-
-        xI_in = self.xp.ones_like(p) * xI
-
-        signed_spin = a * xI_in
-        a_in = self.xp.ones(p.size) * signed_spin
-        xI_in = self.xp.abs(xI_in)
-
-        if specific_modes_arr is None:
-            if m_mode_sign > 0:
-                mode_indices = self.mode_indexes
-                prefactors = self.xp.ones(mode_indices.shape[0], dtype=self.xp.complex128)
-            else:
-                mode_indices = self.negative_mode_indexes
-                prefactors = (-1) ** (
-                    self.l_arr_no_mask[mode_indices]
-                    + self.k_arr_no_mask[mode_indices]
-                )
-        else:
-            if specific_modes_arr.ndim == 1:
-                mode_indices = specific_modes_arr
-                m_negative_mask = (m_mode_sign * self.m_arr_no_mask[mode_indices] < 0) # pick out negative m modes
-            elif specific_modes_arr.ndim == 2:
-                assert specific_modes_arr.shape[1] == 4
-                mode_indices = self.special_index_map_arr[
-                    specific_modes_arr[:, 0],
-                    m_mode_sign * specific_modes_arr[:, 1],
-                    specific_modes_arr[:, 2],
-                    specific_modes_arr[:, 3],
-                ]
-                m_negative_mask = (m_mode_sign * specific_modes_arr[:, 1] < 0) # pick out negative m modes
-            else:
-                raise ValueError("specific_modes_arr must be a 1D or 2D array.")
-
-            prefactors = self.xp.ones(mode_indices.shape[0], dtype=self.xp.complex128)
-            if m_mode_sign < 0:
-                prefactors = (-1) ** (
-                    self.l_arr_no_mask[mode_indices]
-                ) # factor of (-1)^l for (m, a, xI) -> (-m, -a, -xI) when xI<0
-            prefactors[m_negative_mask] = (-1) ** (
-                self.l_arr_no_mask[mode_indices[m_negative_mask]] +
-                self.k_arr_no_mask[mode_indices[m_negative_mask]] # this should always be zero for equatorial
-            ) # (-1)^(l + k) for (m,k,n) -> (-m,-k,-n) when m<0
-
-        return a_in, p, e, xI_in, prefactors, mode_indices
-
-    def get_amplitudes_apex(
-        self,
-        a: Union[float, xp_ndarray],
-        p: Union[float, xp_ndarray],
-        e: Union[float, xp_ndarray],
-        xI: Union[float, xp_ndarray],
-        specific_modes: Optional[Union[list, xp_ndarray]] = None,
-    ) -> xp_ndarray:
-        """
-        Generate Teukolsky amplitudes for a given set of parameters (a,p,e,x).
-
-        Args:
-            a: Dimensionless spin parameter of MBH.
-            p: Dimensionless semi-latus rectum.
-            e: Eccentricity.
-            xI: Cosine of orbital inclination. Only :math:`|x_I| = 1` is currently supported.
-            specific_modes: Indices of modes to be generated (optional; defaults to all modes). Can either
-                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
-                or a 2D array of (l, m, k, n) values.
-        
-        Returns:
-            An :class:`few.amplitude.AmplitudesData` object holding the calculated mode amplitudes and metadata.
-        """
-        if isinstance(specific_modes, list):
-            specific_modes = self.xp.asarray(specific_modes)
-
-        a, p, e, xI, prefactors, mode_indices = self._transform_to_positive_xI(
-            a, p, e, xI, specific_modes_arr=specific_modes
-        )
-
-        amp_data = self._get_amplitudes_ape_xI_is_1(a, p, e, specific_modes=mode_indices)
-        amp_data.amplitudes *= prefactors[self.xp.newaxis, :]
-
-        return amp_data
+        return self._transform_to_positive_xI(a, p, e, xI, specific_modes_arr)
     
-    def get_amplitudes(
-        self,
-        parameters: dict,
-        specific_modes: Optional[Union[list, xp_ndarray]] = None,
-    ) -> AmplitudesData:
+    def get_parameters(self, 
+        parameters: dict
+    ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
         """
-        Generate Teukolsky amplitudes for a given set of parameters.
+        Extracts the (a, p, e, xI) parameters from the input dictionary. May be useful to override in child classes.
 
         Args:
-            parameters: Dictionary containing the orbital parameters 'a', 'p', 'e', and 'xI'.
-            specific_modes: Indices of modes to be generated (optional; defaults to all modes). Can either
-                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
-                or a 2D array of (l, m, k, n) values.
-
+            parameters: Dictionary or related object containing the orbital parameters.
         Returns:
-            An :class:`few.amplitude.AmplitudesData` object holding the calculated mode amplitudes and metadata.
+            Tuple of (a, p, e, xI) arrays.
         """
         a = parameters.get("a")
         p = parameters.get("p")
         e = parameters.get("e")
-        xI = parameters.get("xI")
 
-        return self.get_amplitudes_apex(a, p, e, xI, specific_modes=specific_modes)
+        try:
+            xI = parameters.get("xI")
+        except KeyError:
+            xI = self.xp.ones_like(p)
 
-class AmpInterpSchwarzEcc(AmplitudeBase, SchwarzschildEccentric):
+        return (a, p, e, xI)
+
+class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase, SchwarzschildEccentric):
     """Calculate Teukolsky amplitudes in the Schwarzschild eccentric regime with a bicubic spline interpolation.
 
     When called with arguments :math:`(a, p, e, xI)`, these parameters are transformed into a set of
@@ -822,8 +670,8 @@ class AmpInterpSchwarzEcc(AmplitudeBase, SchwarzschildEccentric):
         force_backend: BackendLike = None,
         **kwargs,
     ):
-        AmplitudeBase.__init__(self)
-        SchwarzschildEccentric.__init__(self, **kwargs, force_backend=force_backend)
+        AmplitudeLMKNAPEXBase.__init__(self, lmax = 10, nmax = 30, force_backend=force_backend)
+        SchwarzschildEccentric.__init__(self, force_backend=force_backend, **kwargs)
 
         if filenames is None:
             self.filename = "Teuk_amps_a0.0_lmax_10_nmax_30_new.h5"
@@ -908,24 +756,30 @@ class AmpInterpSchwarzEcc(AmplitudeBase, SchwarzschildEccentric):
     def interp2D(self) -> callable:
         """GPU or CPU interp2D"""
         return self.backend.interp2D
-
-    def get_amplitudes(
-        self, a, p, e, xI, specific_modes=None
-    ) -> Union[dict, np.ndarray]:
+    
+    def _evaluate_amplitudes(
+            self,
+            a: Union[float, xp_ndarray],
+            p: Union[float, xp_ndarray],
+            e: Union[float, xp_ndarray],
+            xI: Union[float, xp_ndarray],
+            mode_indices: Optional[Union[list, xp_ndarray]] = None,
+        ) -> xp_ndarray:
         """
-        Generate Teukolsky amplitudes for a given set of parameters.
-
+        Subfunction for evaluating Teukolsky amplitudes for a given set of parameters (a,p,e,xI). This function must be implemented in child classes.
+    
         Args:
-            a: Dimensionless spin parameter of MBH (must be equal to zero).
+            a: Dimensionless spin parameter of MBH.
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
-            xI: Cosine of orbital inclination. Only :math:`x_I = 1` is currently supported.
-            specific_modes: Indices of modes to be generated (optional; defaults to all modes).
+            xI: Cosine of orbital inclination.
+            mode_indices: Indices of modes to be generated (optional; defaults to all modes). Must be
+                a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode
+                (l[i1], m[i1], k[i1], n[i1]), i2 is the index of the second mode (l[i2], m[i2], k[i2], n[i2]), etc.
         Returns:
             An array of complex mode amplitudes.
         """
         assert a == 0.0
-
         assert self.xp.all(xI == 1.0)
 
         u = self.xp.asarray(schwarzecc_p_to_y(p, e, use_gpu=self.backend.uses_gpu))
@@ -942,21 +796,73 @@ class AmpInterpSchwarzEcc(AmplitudeBase, SchwarzschildEccentric):
         if w.size == 0 or u.size == 0:
             return np.zeros(shape, dtype=self.interp_A.coeff.dtype)
 
-        z = self.interp_A(w, u, grid_indices=specific_modes)
+        z = self.interp_A(w, u, grid_indices=mode_indices)
 
         return z
+    
+    def _adjust_parameters_and_mode_indices(
+            self,
+            a: Union[float, xp_ndarray],
+            p: Union[float, xp_ndarray],
+            e: Union[float, xp_ndarray],
+            xI: Union[float, xp_ndarray],
+            specific_modes_arr: Optional[xp_ndarray] = None
+        ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
+        """
+        Subfunction for transforming parameters and mode indices as needed for evaluation. This function must be implemented in child classes.
+        This may include transforming to positive xI, etc.
+
+        Args:
+            a: Dimensionless spin parameter of MBH.
+            p: Dimensionless semi-latus rectum.
+            e: Eccentricity.
+            xI: Cosine of orbital inclination.
+            specific_modes_arr: Indices of modes to be generated (optional; defaults to all modes). Can either
+                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
+                or a 2D array of (l, m, k, n) values.
+
+        Returns:
+            Transformed a, p, e, xI, transformation prefactors, and relevant mode indices.
+        """
+        return self._transform_to_positive_xI(a, p, e, xI, specific_modes_arr)
+    
+    def get_parameters(self, 
+        parameters: dict
+    ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
+        """
+        Extracts the (a, p, e, xI) parameters from the input dictionary. May be useful to override in child classes.
+
+        Args:
+            parameters: Dictionary or related object containing the orbital parameters.
+        Returns:
+            Tuple of (a, p, e, xI) arrays.
+        """
+        p = parameters.get("p")
+        e = parameters.get("e")
+
+        try:
+            a = parameters.get("a")
+        except KeyError:
+            a = self.xp.zeros_like(p)
+
+        try:
+            xI = parameters.get("xI")
+        except KeyError:
+            xI = self.xp.ones_like(p)
+
+        return (a, p, e, xI)
 
     def __reduce__(self):
         return (self.__class__, (self.filename,))
 
 
-class AmpInterpKerrGeneric(AmplitudeBase, KerrGeneric):
+class AmpInterpKerrGeneric(AmplitudeLMKNAPEXBase, KerrGeneric):
     def __init__(
         self,
         force_backend = None,
         **kwargs,
     ):
-        AmplitudeBase.__init__(self)
+        AmplitudeLMKNAPEXBase.__init__(self, lmax = 6, kmax = 6, nmax = 30, force_backend=force_backend)
         KerrGeneric.__init__(self, force_backend=force_backend, **kwargs)
 
         self.filename = (
@@ -984,26 +890,27 @@ class AmpInterpKerrGeneric(AmplitudeBase, KerrGeneric):
                 ],
             )
 
-    def get_amplitudes(
-        self,
-        a: Union[float, np.ndarray],
-        p: Union[float, np.ndarray],
-        e: Union[float, np.ndarray],
-        xI: Union[float, np.ndarray],
-        specific_modes: Optional[np.ndarray] = None,
-    ):
+    def _evaluate_amplitudes(
+            self,
+            a: Union[float, xp_ndarray],
+            p: Union[float, xp_ndarray],
+            e: Union[float, xp_ndarray],
+            xI: Union[float, xp_ndarray],
+            mode_indices: Optional[Union[list, xp_ndarray]] = None,
+        ) -> xp_ndarray:
         """
-        Generate Teukolsky amplitudes for a given set of parameters.
-
+        Subfunction for evaluating Teukolsky amplitudes for a given set of parameters (a,p,e,xI). This function must be implemented in child classes.
+    
         Args:
-            a: Dimensionless spin parameter of MBH. Must be 0.7.
+            a: Dimensionless spin parameter of MBH.
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
             xI: Cosine of orbital inclination.
-            specific_modes: Either indices or mode index tuples of modes to be generated (optional; defaults to all modes).
+            mode_indices: Indices of modes to be generated (optional; defaults to all modes). Must be
+                a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode
+                (l[i1], m[i1], k[i1], n[i1]), i2 is the index of the second mode (l[i2], m[i2], k[i2], n[i2]), etc.
         Returns:
-            If specific_modes is a list of tuples, returns a dictionary of complex mode amplitudes.
-            Else, returns an array of complex mode amplitudes.
+            An array of complex mode amplitudes.
         """
         if not isinstance(a, float):
             assert self.xp.all(a == a[0]), "All spins must be the same value."
@@ -1026,10 +933,60 @@ class AmpInterpKerrGeneric(AmplitudeBase, KerrGeneric):
                 raise ValueError("Amplitude interpolant accessed out-of-bounds.")
         
         amps = self.interp_A(
-            w, u, xI[:,None], grid_indices=specific_modes
+            w, u, xI[:,None], grid_indices=mode_indices
         )
 
         return amps
+    
+    def _adjust_parameters_and_mode_indices(
+            self,
+            a: Union[float, xp_ndarray],
+            p: Union[float, xp_ndarray],
+            e: Union[float, xp_ndarray],
+            xI: Union[float, xp_ndarray],
+            specific_modes_arr: Optional[xp_ndarray] = None
+        ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
+        """
+        Subfunction for transforming parameters and mode indices as needed for evaluation. This function must be implemented in child classes.
+        This may include transforming to positive xI, etc.
+
+        Args:
+            a: Dimensionless spin parameter of MBH.
+            p: Dimensionless semi-latus rectum.
+            e: Eccentricity.
+            xI: Cosine of orbital inclination.
+            specific_modes_arr: Indices of modes to be generated (optional; defaults to all modes). Can either
+                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
+                or a 2D array of (l, m, k, n) values.
+
+        Returns:
+            Transformed a, p, e, xI, transformation prefactors, and relevant mode indices.
+        """
+        # perform identity transformation because I do not know the data set (ZN)
+        mode_indices = self.get_mode_indices(specific_modes_arr)
+        return a, p, e, xI, self.xp.ones_like(mode_indices), mode_indices
+    
+    def get_parameters(self, 
+        parameters: dict
+    ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
+        """
+        Extracts the (a, p, e, xI) parameters from the input dictionary. May be useful to override in child classes.
+
+        Args:
+            parameters: Dictionary or related object containing the orbital parameters.
+        Returns:
+            Tuple of (a, p, e, xI) arrays.
+        """
+        p = parameters.get("p")
+        e = parameters.get("e")
+        xI = parameters.get("xI")
+
+        try:
+            a = parameters.get("a")
+        except KeyError:
+            a = self.xp.ones_like(p) * 0.7
+
+        return (a, p, e, xI)
 
 
 def _spline_coefficients_to_file(

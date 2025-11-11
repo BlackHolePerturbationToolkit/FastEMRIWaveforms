@@ -186,16 +186,10 @@ class SphericalHarmonic(ParallelModuleBase):
     we use -2 spin-weighted spherical harmonics (:math:`(s=-2)Y_{l,m}`) in place
     of the more generic angular function from Eq. :eq:`emri_wave_eq`.
     """
-
-    lmax: int
-    """Maximum l value for the model."""
-
     def __init__(
-        self, lmax: int = 10, force_backend: BackendLike = None, *args, **kwargs
+        self, force_backend: BackendLike = None, *args, **kwargs
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
-
-        self.lmax = lmax
 
     def sanity_check_viewing_angles(self, 
         theta: Union[float, xp_ndarray],
@@ -239,10 +233,6 @@ class SphericalHarmonic(ParallelModuleBase):
 class SchwarzschildEccentric(SphericalHarmonic):
     """
     Schwarzschild eccentric base class.
-
-    Args:
-        lmax: Maximum l value for the model. Default is 10.
-        nmax: Maximum n value for the model. Default is 30.
     """
 
     background: str = "Schwarzschild"
@@ -259,19 +249,17 @@ class SchwarzschildEccentric(SphericalHarmonic):
 
     def __init__(
         self,
-        /,
-        lmax: int = 10,
         force_backend: BackendLike = None,
     ):
         SphericalHarmonic.__init__(
-            self, lmax=lmax, force_backend=force_backend
+            self, force_backend=force_backend
         )
 
     @classmethod
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
 
-    # This should inherit from the amplitude or trajectory module instead
+    # This should inherit from the amplitude or trajectory module instead, no? 
     def sanity_check_init(
         self, m1: float, m2: float, a: float, p0: float, e0: float, xI: float
     ) -> tuple[float, float]:
@@ -345,10 +333,6 @@ class SchwarzschildEccentric(SphericalHarmonic):
 class KerrEccentricEquatorial(SphericalHarmonic):
     """
     Kerr eccentric equatorial base class.
-
-    Args:
-        lmax: Maximum l value for the model. Default is 10.
-        nmax: Maximum n value for the model. Default is 55.
     """
 
     background: str = "Kerr"
@@ -365,12 +349,10 @@ class KerrEccentricEquatorial(SphericalHarmonic):
 
     def __init__(
         self,
-        lmax: int = 10,
-        nmax: int = 55,
         force_backend: BackendLike = None,
     ):
         SphericalHarmonic.__init__(
-            self, lmax=lmax, nmax=nmax, force_backend=force_backend
+            self, force_backend=force_backend
         )
 
     @classmethod
@@ -454,11 +436,6 @@ class KerrEccentricEquatorial(SphericalHarmonic):
 class KerrGeneric(SphericalHarmonic):
     """
     Kerr generic base class example.
-
-    Args:
-        lmax: Maximum l value for the model. Default is 6.
-        kmax: Maximum k value for the model. Default is 6.
-        nmax: Maximum n value for the model. Default is 30.
     """
 
     background: str = "Kerr"
@@ -475,13 +452,10 @@ class KerrGeneric(SphericalHarmonic):
 
     def __init__(
         self,
-        lmax: int = 6,
-        kmax: int = 6,
-        nmax: int = 30,
         force_backend: BackendLike = None,
     ):
         SphericalHarmonic.__init__(
-            self, lmax=lmax, kmax=kmax, nmax=nmax, force_backend=force_backend
+            self, force_backend=force_backend
         )
 
     @classmethod

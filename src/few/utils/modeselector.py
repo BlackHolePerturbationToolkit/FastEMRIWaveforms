@@ -1,19 +1,28 @@
 # Online mode selection for FastEMRIWaveforms Packages
 
+from dataclasses import dataclass
 import numpy as np
 
-from .baseclasses import BackendLike, ParallelModuleBase
+from .baseclasses import BackendLike, ParallelModuleBase, xp_ndarray
 from .globals import get_logger
 
 from .ylm import GetYlms
 from ..trajectory.inspiral import EvolveTrajectory
+from ..trajectory.result import TrajectoryResult
+from ..amplitude.base import AmplitudeResult
 
 from typing import Optional, Union
 
 def get_mode_frequencies(f_phi, f_theta, f_r, m, k, n):
     return f_phi[:,None] * m[None,:] + f_theta[:,None] * k[None,:] + f_r[:,None] * n[None,:]
 
-class ModeSelector(ParallelModuleBase):
+@dataclass
+class ModeResult(AmplitudeResult):
+    ylms: xp_ndarray
+    estimated_mode_snr2: Optional[xp_ndarray] = None
+    sort_indices: Optional[xp_ndarray] = None
+
+class ModeGenerator(ParallelModuleBase):
     r"""Filter teukolsky amplitudes based on power contribution.
 
     This module generates teukolsky modes and their associated ylms given an input
@@ -252,19 +261,14 @@ class ModeSelector(ParallelModuleBase):
 
     def __call__(
         self,
-        t,
-        a,
-        p,
-        e,
-        xI,
+        parameters: Union[dict, TrajectoryResult],
         theta,
         phi,
         online_mode_selection_args: Optional[dict] = None,
         mode_selection: Optional[Union[str, list, np.ndarray]] = None,
         include_minus_mkn: Optional[bool] = None,
         mode_selection_threshold: float = None,
-        return_sort_inds: bool = False
-    ) -> tuple[np.ndarray]:
+    ) -> ModeResult:
         r"""Call to sort and filer teukolsky modes.
 
         This is the call function that takes an inspiral trajectory and
@@ -272,11 +276,10 @@ class ModeSelector(ParallelModuleBase):
         of either a given mismatch or the requested mode content.
 
         args:
-            t: Time array for the input trajectory.
-            a: Dimensionless spin parameter of the primary black hole.
-            p: Semi-latus rectum of the trajectory.
-            e: Eccentricity of the trajectory.
-            xI: Initial cosine(inclination) for the trajectory.
+            parameters: Dictionary or TrajectoryResult containing the time-evolving
+                trajectory parameters. The dictionary or TrajectoryResult must contain
+                the time-evolving parameters expected from the amplitude generator and
+                the time samples :code:`'t'`.
             theta: Polar source-frame viewing angle.
             phi: Azimuthal source-frame viewing angle.
             online_mode_selection_args: Dictionary of arguments necessary to
@@ -305,9 +308,6 @@ class ModeSelector(ParallelModuleBase):
                 the waveform, albeit at the cost of some accuracy (usually an
                 acceptable loss). Default that gives good mismatch qualities is
                 1e-5.
-            return_sort_inds: If True, also return the indices sorting the modes according
-                to their contribution. Only used when filtering in this mode. Default is False.
-            
         """
 
         # set defaults, check inputs are consistent, etc.
@@ -317,8 +317,9 @@ class ModeSelector(ParallelModuleBase):
         
         if mode_selection == "all":
             # get teuk modes
-            teuk_modes = self.amplitude_generator(a, p, e, xI)
-            
+            amp_data = self.amplitude_generator(parameters)
+            teuk_modes = amp_data.amplitudes
+
             # get ylms
             ylms = self.ylm_generator(self.unique_l, self.unique_m, theta, phi)[self.inverse_lm]
 
@@ -332,13 +333,12 @@ class ModeSelector(ParallelModuleBase):
             ylms_out = ylms[ylmkeep]
             teuk_modes_out = teuk_modes
 
-            out_tuple = (
-                teuk_modes_out,
-                ylms_out,
-                self.l_arr,
-                self.m_arr,
-                self.k_arr,
-                self.n_arr,
+            modes_out =  amp_data.modes
+
+            mode_data = ModeResult(
+                amplitudes=teuk_modes_out,
+                ylms=ylms_out,
+                modes=modes_out,
             )
 
         # if mode selection is a list, compute only these modes for efficiency
@@ -349,7 +349,8 @@ class ModeSelector(ParallelModuleBase):
                 raise ValueError("Mode selection indices are out of bounds.")
 
             # pass array of mode indexes (most efficient, returns an array)
-            teuk_modes = self.amplitude_generator(a, p, e, xI, specific_modes=keep_modes)
+            amp_data = self.amplitude_generator(parameters, specific_modes=keep_modes)
+            teuk_modes = amp_data.amplitudes
 
             # get ylms, only for the desired modes (needs to include -m modes in general, so we pass the kwarg)
             ylms_out = self.ylm_generator(mode_arr[:, 0], mode_arr[:,1], theta, phi, include_minus_m=True)
@@ -360,18 +361,18 @@ class ModeSelector(ParallelModuleBase):
                 # ylms[keep_modes >= self.num_m_zero_up] = 0.0 + 0.0j
                 ylms_out[teuk_modes.shape[1]:] = 0.0 + 0.0j
 
-            out_tuple = (
-                teuk_modes, 
-                ylms_out,
-                mode_arr[:,0],
-                mode_arr[:,1],
-                mode_arr[:,2],
-                mode_arr[:,3],
-            )     
+            modes_out =  amp_data.modes
+
+            mode_data = ModeResult(
+                amplitudes=teuk_modes,
+                ylms=ylms_out,
+                modes=modes_out,
+            )
 
         else:
             # get teuk modes
-            teuk_modes = self.amplitude_generator(a, p, e, xI)
+            amp_data = self.amplitude_generator(parameters)
+            teuk_modes = amp_data.amplitudes
 
             # get ylms
             ylms = self.ylm_generator(self.unique_l, self.unique_m, theta, phi)[self.inverse_lm]
@@ -410,6 +411,7 @@ class ModeSelector(ParallelModuleBase):
                 ).reshape(mode_freqs.shape)
             
             # duration of each trajectory segment, used to estimate the SNR per segment
+            t = parameters.get("t")
             node_times = self.xp.diff(t)
 
             mode_snr2_ests = ((power / mode_psds)[:-1]*node_times[:,None]).sum(0)
@@ -474,23 +476,19 @@ class ModeSelector(ParallelModuleBase):
             # throw out minus mkn modes if required
             ylms_out[exclude_minus_mkn] = 0.0 + 0.0j
 
-            # setup up teuk mode and ylm returns
-            out1 = (teuk_modes[:, keep_modes], ylms_out)
-
             # setup up mode values that have been kept
-            out2 = tuple([
-                self.l_arr[keep_modes],
-                self.m_arr[keep_modes],
-                self.k_arr[keep_modes],
-                self.n_arr[keep_modes],
-            ])
+            modes_out = {key: val[keep_modes] for key, val in amp_data.modes.items()}
 
-            out_tuple = out1 + out2
-        
-            if return_sort_inds:
-                out_tuple += (inv_inds,)
+            # setup up teuk mode and ylm returns
+            mode_data = ModeResult(
+                amplitudes=teuk_modes[:, keep_modes],
+                ylms=ylms_out,
+                modes=modes_out,
+                estimated_mode_snr2=mode_snr2_ests[inds_keep],
+                sort_indices=inv_inds,
+            )
 
-        return out_tuple
+        return mode_data
 
 def get_selected_modes_from_initial_conditions(
         mode_selector_module: ModeSelector, 
