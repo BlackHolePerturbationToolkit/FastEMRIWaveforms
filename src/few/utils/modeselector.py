@@ -1,26 +1,32 @@
 # Online mode selection for FastEMRIWaveforms Packages
 
 from dataclasses import dataclass
-import numpy as np
-
-from .baseclasses import BackendLike, ParallelModuleBase, xp_ndarray
-from .globals import get_logger
-
-from .ylm import GetYlms
-from ..trajectory.inspiral import EvolveTrajectory
-from ..trajectory.result import TrajectoryResult
-from ..amplitude.base import AmplitudeResult
-
 from typing import Optional, Union
 
+import numpy as np
+
+from ..amplitude.base import AmplitudeResult
+from ..trajectory.inspiral import EvolveTrajectory
+from ..trajectory.result import TrajectoryResult
+from .baseclasses import BackendLike, ParallelModuleBase, xp_ndarray
+from .globals import get_logger
+from .ylm import GetYlms
+
+
 def get_mode_frequencies(f_phi, f_theta, f_r, m, k, n):
-    return f_phi[:,None] * m[None,:] + f_theta[:,None] * k[None,:] + f_r[:,None] * n[None,:]
+    return (
+        f_phi[:, None] * m[None, :]
+        + f_theta[:, None] * k[None, :]
+        + f_r[:, None] * n[None, :]
+    )
+
 
 @dataclass
 class ModeResult(AmplitudeResult):
-    ylms: xp_ndarray
+    ylms: Optional[xp_ndarray] = None
     estimated_mode_snr2: Optional[xp_ndarray] = None
     sort_indices: Optional[xp_ndarray] = None
+
 
 class ModeGenerator(ParallelModuleBase):
     r"""Filter teukolsky amplitudes based on power contribution.
@@ -98,7 +104,7 @@ class ModeGenerator(ParallelModuleBase):
         **kwargs,
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend, **kwargs)
-        
+
         self.amplitude_generator = amplitude_generator
 
         if ylm_generator is None:
@@ -119,7 +125,7 @@ class ModeGenerator(ParallelModuleBase):
         self.unique_m = self.amplitude_generator.unique_m
         self.inverse_lm = self.amplitude_generator.inverse_lm
 
-        assert self.xp.all(self.m_arr >= 0), "ModeSelector only supports m >= 0."
+        assert self.xp.all(self.m_arr >= 0), "ModeGenerator only supports m >= 0."
 
         # store information releated to m values
         # the order is m = 0, m > 0, m < 0
@@ -171,7 +177,7 @@ class ModeGenerator(ParallelModuleBase):
             self.mode_arr = self.xp.asarray(self.mode_selection)
             if self.xp.any(self.mode_arr[:, 1] < 0):
                 get_logger().warning(
-                    "(ModeSelector) Warning: Only supports mode_selection with m < 0 if include_minus_mkn = False. May lead to error during evaluation."
+                    "(ModeGenerator) Warning: Only supports mode_selection with m < 0 if include_minus_mkn = False. May lead to error during evaluation."
                 )
                 self.negative_m_flag = True
             if self.xp.any(self.xp.abs(self.mode_arr[:, 1]) > self.mode_arr[:, 0]):
@@ -195,7 +201,12 @@ class ModeGenerator(ParallelModuleBase):
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
 
-    def _set_defaults_and_check_inputs(self, mode_selection, mode_selection_threshold, include_minus_mkn,):
+    def _set_defaults_and_check_inputs(
+        self,
+        mode_selection,
+        mode_selection_threshold,
+        include_minus_mkn,
+    ):
         if include_minus_mkn is None:
             include_minus_mkn = self.include_minus_mkn
 
@@ -225,7 +236,7 @@ class ModeGenerator(ParallelModuleBase):
             if len(mode_selection) > 50:
                 # warnings.warn("Mode selection is large. Instantiate class with mode selection rather than providing it at call time for better performance.")
                 get_logger().warning(
-                    "(ModeSelector) Warning: Mode selection is large. Instantiate class with mode selection rather than providing it at call time for better performance."
+                    "(ModeGenerator) Warning: Mode selection is large. Instantiate class with mode selection rather than providing it at call time for better performance."
                 )
 
             if self.xp.any(
@@ -254,7 +265,7 @@ class ModeGenerator(ParallelModuleBase):
 
         if not include_minus_mkn and not isinstance(mode_selection, list):
             get_logger().warning(
-                "(ModeSelector) Warning: Overriding include_minus_mkn to True as mode_selection is not a list."
+                "(ModeGenerator) Warning: Overriding include_minus_mkn to True as mode_selection is not a list."
             )
 
         return mode_selection, mode_selection_threshold, include_minus_mkn, mode_arr
@@ -311,17 +322,21 @@ class ModeGenerator(ParallelModuleBase):
         """
 
         # set defaults, check inputs are consistent, etc.
-        mode_selection, mode_selection_threshold, include_minus_mkn, mode_arr = self._set_defaults_and_check_inputs(
-            mode_selection, mode_selection_threshold, include_minus_mkn
+        mode_selection, mode_selection_threshold, include_minus_mkn, mode_arr = (
+            self._set_defaults_and_check_inputs(
+                mode_selection, mode_selection_threshold, include_minus_mkn
+            )
         )
-        
+
         if mode_selection == "all":
             # get teuk modes
             amp_data = self.amplitude_generator(parameters)
             teuk_modes = amp_data.amplitudes
 
             # get ylms
-            ylms = self.ylm_generator(self.unique_l, self.unique_m, theta, phi)[self.inverse_lm]
+            ylms = self.ylm_generator(self.unique_l, self.unique_m, theta, phi)[
+                self.inverse_lm
+            ]
 
             # get mode indices
             keep_modes = self.xp.arange(teuk_modes.shape[1])
@@ -333,7 +348,7 @@ class ModeGenerator(ParallelModuleBase):
             ylms_out = ylms[ylmkeep]
             teuk_modes_out = teuk_modes
 
-            modes_out =  amp_data.modes
+            modes_out = amp_data.modes
 
             mode_data = ModeResult(
                 amplitudes=teuk_modes_out,
@@ -344,7 +359,9 @@ class ModeGenerator(ParallelModuleBase):
         # if mode selection is a list, compute only these modes for efficiency
         elif isinstance(mode_selection, list):
             try:
-                keep_modes = self.modeinds_map[mode_arr[:, 0], mode_arr[:, 1], mode_arr[:, 2], mode_arr[:,3]]
+                keep_modes = self.modeinds_map[
+                    mode_arr[:, 0], mode_arr[:, 1], mode_arr[:, 2], mode_arr[:, 3]
+                ]
             except IndexError:
                 raise ValueError("Mode selection indices are out of bounds.")
 
@@ -353,15 +370,17 @@ class ModeGenerator(ParallelModuleBase):
             teuk_modes = amp_data.amplitudes
 
             # get ylms, only for the desired modes (needs to include -m modes in general, so we pass the kwarg)
-            ylms_out = self.ylm_generator(mode_arr[:, 0], mode_arr[:,1], theta, phi, include_minus_m=True)
-            
+            ylms_out = self.ylm_generator(
+                mode_arr[:, 0], mode_arr[:, 1], theta, phi, include_minus_m=True
+            )
+
             # if include_minus_mkn is False, we need to zero out the latter half of this array
             if not include_minus_mkn:
                 # zero out the -m modes
                 # ylms[keep_modes >= self.num_m_zero_up] = 0.0 + 0.0j
-                ylms_out[teuk_modes.shape[1]:] = 0.0 + 0.0j
+                ylms_out[teuk_modes.shape[1] :] = 0.0 + 0.0j
 
-            modes_out =  amp_data.modes
+            modes_out = amp_data.modes
 
             mode_data = ModeResult(
                 amplitudes=teuk_modes,
@@ -375,27 +394,25 @@ class ModeGenerator(ParallelModuleBase):
             teuk_modes = amp_data.amplitudes
 
             # get ylms
-            ylms = self.ylm_generator(self.unique_l, self.unique_m, theta, phi)[self.inverse_lm]
+            ylms = self.ylm_generator(self.unique_l, self.unique_m, theta, phi)[
+                self.inverse_lm
+            ]
 
             # get the power contribution of each mode including m < 0 --- make more efficient?
-            power = (
+            power = self.xp.abs(teuk_modes * ylms[: teuk_modes.shape[1]]) ** 2
+            power[:, self.m0mask] += (
                 self.xp.abs(
-                    teuk_modes * ylms[:teuk_modes.shape[1]]
+                    self.xp.conj(teuk_modes[:, self.m0mask])
+                    * ylms[teuk_modes.shape[1] :]
                 )
                 ** 2
-
-            )
-            power[:,self.m0mask] += (
-                self.xp.abs(
-                    self.xp.conj(teuk_modes[:, self.m0mask]) * ylms[teuk_modes.shape[1]:]
-                )** 2
             )
 
             if self.sensitivity_fn is None:
-                mode_psds = 1.  # no weights applied
+                mode_psds = 1.0  # no weights applied
             else:
                 # obtain the PSD for each mode in each time segment
-                
+
                 mode_freqs = self.xp.abs(
                     get_mode_frequencies(
                         online_mode_selection_args["f_phi"],
@@ -403,18 +420,18 @@ class ModeGenerator(ParallelModuleBase):
                         online_mode_selection_args["f_r"],
                         self.m_arr,
                         self.k_arr,
-                        self.n_arr
+                        self.n_arr,
                     )
                 )
-                mode_psds = self.sensitivity_fn(
-                    mode_freqs.flatten()
-                ).reshape(mode_freqs.shape)
-            
+                mode_psds = self.sensitivity_fn(mode_freqs.flatten()).reshape(
+                    mode_freqs.shape
+                )
+
             # duration of each trajectory segment, used to estimate the SNR per segment
             t = parameters.get("t")
             node_times = self.xp.diff(t)
 
-            mode_snr2_ests = ((power / mode_psds)[:-1]*node_times[:,None]).sum(0)
+            mode_snr2_ests = ((power / mode_psds)[:-1] * node_times[:, None]).sum(0)
 
             # sort the power for a cumulative summation
             inds_sort = self.xp.argsort(mode_snr2_ests)[::-1]
@@ -425,22 +442,27 @@ class ModeGenerator(ParallelModuleBase):
             inds_keep = self.xp.full(cumsum.shape, True)
 
             # keep modes that add to within the fractional square SNR (1 - kappa)^2
-            inds_keep[1:] = cumsum[:-1] < cumsum[-1] * (
-                1 - mode_selection_threshold
-            )**2
+            inds_keep[1:] = (
+                cumsum[:-1] < cumsum[-1] * (1 - mode_selection_threshold) ** 2
+            )
 
             # finds indices of each mode to be kept
             keep_modes_temp = inds_sort[inds_keep]
 
             # adjust the index arrays to make -m indices equal to +m indices
             # if +m or -m contributes, we keep both because of structure of CUDA kernel
-            keep_modes_temp = keep_modes_temp * (keep_modes_temp < self.num_m_zero_up) + (keep_modes_temp - self.num_m_1_up) * (
+            keep_modes_temp = keep_modes_temp * (
+                keep_modes_temp < self.num_m_zero_up
+            ) + (keep_modes_temp - self.num_m_1_up) * (
                 keep_modes_temp >= self.num_m_zero_up
             )
 
             # if +m or -m contributes, we keep both because of structure of CUDA kernel
             keep_modes, indices, inv_inds, counts = self.xp.unique(
-                keep_modes_temp, return_index=True, return_counts=True, return_inverse=True,
+                keep_modes_temp,
+                return_index=True,
+                return_counts=True,
+                return_inverse=True,
             )
 
             # find minus mkn modes that need to be removed
@@ -453,7 +475,9 @@ class ModeGenerator(ParallelModuleBase):
                 indices_count_1 = indices[counts == 1]
 
                 # exclude m > 0 modes if m < 0 is selected
-                exclude_positive = self.xp.where((mode_arr[:, 1] < 0)[indices_count_1])[0]
+                exclude_positive = self.xp.where((mode_arr[:, 1] < 0)[indices_count_1])[
+                    0
+                ]
                 # exclude m < 0 modes if m > 0 is selected
                 exclude_negative = self.xp.where((mode_arr[:, 1] > 0)[indices_count_1])[
                     0
@@ -490,28 +514,29 @@ class ModeGenerator(ParallelModuleBase):
 
         return mode_data
 
+
 def get_selected_modes_from_initial_conditions(
-        mode_selector_module: ModeSelector, 
-        traj_module: EvolveTrajectory, 
-        m1: float, 
-        m2: float, 
-        a: float, 
-        p0: float, 
-        e0: float, 
-        xI0: float, 
-        theta: float, 
-        phi: float, 
-        traj_args: Optional[list]=None,
-        traj_kwargs: Optional[dict]=None, 
-        mode_selector_kwargs: Optional[dict]=None
-    ) -> tuple[np.ndarray]:
+    mode_selector_module: ModeGenerator,
+    traj_module: EvolveTrajectory,
+    m1: float,
+    m2: float,
+    a: float,
+    p0: float,
+    e0: float,
+    xI0: float,
+    theta: float,
+    phi: float,
+    traj_args: Optional[list] = None,
+    traj_kwargs: Optional[dict] = None,
+    mode_selector_kwargs: Optional[dict] = None,
+) -> tuple[np.ndarray]:
     """
     Get the selected modes from the initial conditions of an EMRI trajectory.
     This function uses the provided trajectory module to generate the trajectory
     and the mode selector module to select the modes based on the trajectory.
 
     args:
-        mode_selector_module: Instance of the ModeSelector class.
+        mode_selector_module: Instance of the ModeGenerator class.
         traj_module: Instance of the EvolveTrajectory class.
         m1: Mass of the primary black hole in solar masses.
         m2: Mass of the secondary black hole in solar masses.
@@ -534,39 +559,55 @@ def get_selected_modes_from_initial_conditions(
     if mode_selector_kwargs is None:
         mode_selector_kwargs = {}
 
-    y0 = [p0, e0, xI0, 0., 0., 0.]  # initial conditions for the trajectory
+    y0 = [p0, e0, xI0, 0.0, 0.0, 0.0]  # initial conditions for the trajectory
     const_args = dict(m1=m1, m2=m2)
     t, y = traj_module(y0, const_args, **traj_kwargs)
     p, e, xI, Phi_phi, Phi_theta, Phi_r = y
-    
-    freqs = traj_module.interpolate(t, order=1)[:,3:6] / 2 / np.pi
+
+    freqs = traj_module.interpolate(t, order=1)[:, 3:6] / 2 / np.pi
 
     online_mode_selection_args = dict(
-        f_phi = freqs[:,0],
-        f_theta = freqs[:,1],
-        f_r = freqs[:,2],
+        f_phi=freqs[:, 0],
+        f_theta=freqs[:, 1],
+        f_r=freqs[:, 2],
     )
 
     if mode_selector_kwargs.get("return_sort_inds", False):
         teuk_modes_out, ylms_out, ls, ms, ks, ns, inds_sort = mode_selector_module(
-            t, a, p, e, xI, theta, phi, online_mode_selection_args=online_mode_selection_args, **mode_selector_kwargs
+            t,
+            a,
+            p,
+            e,
+            xI,
+            theta,
+            phi,
+            online_mode_selection_args=online_mode_selection_args,
+            **mode_selector_kwargs,
         )
     else:
         teuk_modes_out, ylms_out, ls, ms, ks, ns = mode_selector_module(
-            t, a, p, e, xI, theta, phi, online_mode_selection_args=online_mode_selection_args, **mode_selector_kwargs
-        )    
+            t,
+            a,
+            p,
+            e,
+            xI,
+            theta,
+            phi,
+            online_mode_selection_args=online_mode_selection_args,
+            **mode_selector_kwargs,
+        )
         inds_sort = None
 
     return_dict = dict(
-        teuk_modes = teuk_modes_out,
-        ylms = ylms_out,
-        ls = ls,
-        ms = ms,
-        ks = ks,
-        ns = ns,
+        teuk_modes=teuk_modes_out,
+        ylms=ylms_out,
+        ls=ls,
+        ms=ms,
+        ks=ks,
+        ns=ns,
         trajectory=(t, y),
         online_mode_selection_args=online_mode_selection_args,
-        inds_sort = inds_sort,
+        inds_sort=inds_sort,
     )
 
     return return_dict

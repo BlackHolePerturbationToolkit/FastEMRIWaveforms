@@ -20,7 +20,7 @@ from ..utils.baseclasses import (
 )
 from ..utils.constants import MRSUN_SI, Gpc
 from ..utils.mappings.pn import xI_to_Y
-from ..utils.modeselector import ModeSelector
+from ..utils.modeselector import ModeGenerator
 from .base import AAKWaveformBase, SphericalHarmonicWaveformBase, WaveformModule
 
 # get path to this file
@@ -324,7 +324,6 @@ class GenerateEMRIWaveform(Generic[WaveformModule]):
             else:
                 dist_dimensionless = 1.0
 
-
         # get waveform
         h = (
             self.waveform_generator(*args, **{**initial_phases, **kwargs})
@@ -375,7 +374,7 @@ class FastKerrEccentricEquatorialFlux(
     :class:`few.amplitude.ampinterp2d.AmpInterp2D` along these sparse
     trajectories. This gives complex amplitudes for all modes in this model at
     each point in the trajectory. These are then filtered with
-    :class:`few.utils.modeselector.ModeSelector`.
+    :class:`few.utils.modeselector.ModeGenerator`.
 
     The modes that make it through the filter are then summed by
     :class:`few.summation.interpolatedmodesum.InterpolatedModeSum`.
@@ -427,7 +426,7 @@ class FastKerrEccentricEquatorialFlux(
 
         if mode_selector_kwargs is None:
             mode_selector_kwargs = {}
-        mode_selection_module = ModeSelector
+        mode_selection_module = ModeGenerator
 
         KerrEccentricEquatorial.__init__(
             self,
@@ -522,7 +521,7 @@ class FastSchwarzschildEccentricFlux(
     :class:`few.amplitude.romannet` along these sparse
     trajectories. This gives complex amplitudes for all modes in this model at
     each point in the trajectory. These are then filtered with
-    :class:`few.utils.modeselector.ModeSelector`.
+    :class:`few.utils.modeselector.ModeGenerator`.
 
     The modes that make it through the filter are then summed by
     :class:`few.summation.interpolatedmodesum.InterpolatedModeSum`.
@@ -571,7 +570,7 @@ class FastSchwarzschildEccentricFlux(
 
         if mode_selector_kwargs is None:
             mode_selector_kwargs = {}
-        mode_selection_module = ModeSelector
+        mode_selection_module = ModeGenerator
 
         SchwarzschildEccentric.__init__(
             self,
@@ -660,7 +659,7 @@ class FastSchwarzschildEccentricFluxBicubic(
     :class:`few.amplitude.interp2dcubicspline.AmpInterp2D` along these sparse
     trajectories. This gives complex amplitudes for all modes in this model at
     each point in the trajectory. These are then filtered with
-    :class:`few.utils.modeselector.ModeSelector`.
+    :class:`few.utils.modeselector.ModeGenerator`.
 
     The modes that make it through the filter are then summed by
     :class:`few.summation.interpolatedmodesum.InterpolatedModeSum`.
@@ -709,7 +708,7 @@ class FastSchwarzschildEccentricFluxBicubic(
 
         if mode_selector_kwargs is None:
             mode_selector_kwargs = {}
-        mode_selection_module = ModeSelector
+        mode_selection_module = ModeGenerator
 
         SchwarzschildEccentric.__init__(
             self,
@@ -853,7 +852,7 @@ class SlowSchwarzschildEccentricFlux(
             **{k: v for k, v in kwargs.items() if k in ["lmax", "ndim", "nmax"]},
             force_backend=force_backend,
         )
-    
+
         if mode_selector_kwargs is None:
             mode_selector_kwargs = {}
         if "mode_selection" in mode_selector_kwargs.keys():
@@ -865,7 +864,7 @@ class SlowSchwarzschildEccentricFlux(
             trajectory_module=EvolveTrajectory,
             amplitude_module=AmpInterpSchwarzEcc,
             sum_module=DirectModeSum,
-            mode_selector_module=ModeSelector,
+            mode_selector_module=ModeGenerator,
             trajectory_kwargs=trajectory_kwargs,
             amplitude_kwargs=amplitude_kwargs,
             sum_kwargs=sum_kwargs,
