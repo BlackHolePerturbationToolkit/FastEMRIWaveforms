@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
@@ -6,46 +7,36 @@ from .dopr853 import dense_output_at_indices, evaluate_dense_output_given_coeffi
 from .ode.inspiral.base import InspiralBase
 
 
+@dataclass
 class TrajectoryResult:
     """
     Stores the result of an ODE integration in a consistent format for downstream use.
     Also provides access to continuous interpolation of the solution, if it is available.
     """
 
-    def __init__(
-        self,
-        func: InspiralBase,
-        t_adaptive: np.ndarray,
-        y_adaptive: np.ndarray,
-        spline_coeffs: Optional[np.ndarray] = None,
-        t_dense: Optional[np.ndarray] = None,
-        y_dense: Optional[np.ndarray] = None,
-    ):
-        self.t_adaptive = t_adaptive
-        self.y_adaptive = y_adaptive
-        self.spline_coeffs = spline_coeffs
+    static_parameters: dict[str, float]
+    evolving_parameter_names: list[str]
+    phase_parameter_names: list[str]
+    integrate_backwards: bool
+    t_adaptive: np.ndarray
+    y_adaptive: np.ndarray
+    spline_coeffs: Optional[np.ndarray] = None
+    t_dense: Optional[np.ndarray] = None
+    y_dense: Optional[np.ndarray] = None
 
-        # fetch necessary info from the ODE function
-        self.evolving_parameter_names = func.evolving_parameter_names
-        self.static_parameters = func.static_parameters.copy()
-        self.phase_parameter_names = func.phase_parameter_names
-        self.integrate_backwards = func.integrate_backwards
-
-        if t_dense is not None or y_dense is not None:
-            assert t_dense is not None and y_dense is not None, (
+    def __post_init__(self):
+        if self.t_dense is not None or self.y_dense is not None:
+            assert self.t_dense is not None and self.y_dense is not None, (
                 "Both t_dense and y_dense must be provided, or neither."
             )
-            assert t_dense.ndim == 1, "t_dense must be a 1D array."
-            assert y_dense.ndim == 2, "y_dense must be a 2D array."
-            assert t_dense.size == y_dense.shape[0], (
+            assert self.t_dense.ndim == 1, "t_dense must be a 1D array."
+            assert self.y_dense.ndim == 2, "y_dense must be a 2D array."
+            assert self.t_dense.size == self.y_dense.shape[0], (
                 "t_dense and y_dense must have compatible shapes."
             )
-            assert y_dense.shape[1] == self.nparams, (
+            assert self.y_dense.shape[1] == self.nparams, (
                 f"y_dense must have shape (N, {self.nparams})."
             )
-
-        self.t_dense = t_dense
-        self.y_dense = y_dense
 
     @property
     def has_continuous_solution(self) -> bool:
@@ -159,3 +150,31 @@ class TrajectoryResult:
             raise NotImplementedError(
                 "No continuous solution available for interpolation yet."
             )
+
+
+def build_trajectory_result(
+    func: InspiralBase,
+    t_adaptive: np.ndarray,
+    y_adaptive: np.ndarray,
+    spline_coeffs: Optional[np.ndarray] = None,
+    t_dense: Optional[np.ndarray] = None,
+    y_dense: Optional[np.ndarray] = None,
+) -> TrajectoryResult:
+    evolving_parameter_names = func.evolving_parameter_names
+    static_parameters = func.static_parameters.copy()
+    phase_parameter_names = func.phase_parameter_names
+    integrate_backwards = func.integrate_backwards
+
+    result = TrajectoryResult(
+        static_parameters=static_parameters,
+        evolving_parameter_names=evolving_parameter_names,
+        phase_parameter_names=phase_parameter_names,
+        integrate_backwards=integrate_backwards,
+        t_adaptive=t_adaptive,
+        y_adaptive=y_adaptive,
+        spline_coeffs=spline_coeffs,
+        t_dense=t_dense,
+        y_dense=y_dense,
+    )
+
+    return result

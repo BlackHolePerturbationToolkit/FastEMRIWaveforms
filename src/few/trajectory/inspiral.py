@@ -1,24 +1,20 @@
 # Pn5-based Generic Kerr trajectory module for Fast EMRI Waveforms
 
-from typing import Type, Union, Optional
+from typing import Type, Union
 
 import numpy as np
 
 from ..utils.citations import REFERENCE
-from ..utils.constants import MTSUN_SI, PI
+from ..utils.constants import MTSUN_SI
 from ..utils.geodesic import (
-    ELQ_to_pex,
     get_fundamental_frequencies,
-    get_kerr_geo_constants_of_motion,
 )
-from ..utils.globals import get_logger
-from ..utils.mappings.pn import Y_to_xI
 
 # Python imports
 from .base import TrajectoryBase
 from .integrate import Integrate
 from .ode.base import ODEBase
-from .result import TrajectoryResult
+from .result import TrajectoryResult, build_trajectory_result
 
 
 class EvolveTrajectory(TrajectoryBase):
@@ -83,7 +79,7 @@ class EvolveTrajectory(TrajectoryBase):
             "buffer_length",
             "integrate_backwards",
             "in_coordinate_time",
-            "max_step_size"
+            "max_step_size",
         ]
         """dict: Specific keywords that need to transferred to the trajectory function that can be adjusted with each call."""
 
@@ -115,27 +111,26 @@ class EvolveTrajectory(TrajectoryBase):
         temp = self.integrator.y.copy()
         temp[3:6] *= self.phase_conversion_factor
         if self.integrate_backwards:
-            temp[3:6,:] -= (temp[3:6,-1] + temp[3:6,0])[:,None]
+            temp[3:6, :] -= (temp[3:6, -1] + temp[3:6, 0])[:, None]
         return temp
 
     @property
     def spline_coeffs(self):
         temp = self.integrator.spline_coeffs.copy()
-        temp[:,3:6] *= self.phase_conversion_factor
+        temp[:, 3:6] *= self.phase_conversion_factor
         if self.integrate_backwards:
             y = self.trajectory
-            temp[:,3:6,0] += (y[3:6,-1] + y[3:6,0])[None,:]
+            temp[:, 3:6, 0] += (y[3:6, -1] + y[3:6, 0])[None, :]
         return temp
 
     @property
     def spline_phase_coeffs(self):
         temp = (
-            self.integrator.spline_coeffs[:, 3:6].copy()
-            * self.phase_conversion_factor
+            self.integrator.spline_coeffs[:, 3:6].copy() * self.phase_conversion_factor
         )
         if self.integrate_backwards:
             y = self.trajectory
-            temp[:,:,0] += (y[3:6,-1] + y[3:6,-1])[None,:]
+            temp[:, :, 0] += (y[3:6, -1] + y[3:6, -1])[None, :]
         return temp
 
     def get_trajectory(
@@ -162,39 +157,38 @@ class EvolveTrajectory(TrajectoryBase):
         # unpack static parameters
         const_args = dict(
             zip(
-                self.func.static_parameter_names, 
-                map(
-                    parameters.get, 
-                    self.func.static_parameter_names
-                    )
+                self.func.static_parameter_names,
+                map(parameters.get, self.func.static_parameter_names),
             )
         )
 
         # TODO: ensure all mass parameters are present with a utility function. The below does this for now
 
-        m1 = const_args['m1']
-        m2 = const_args['m2']
-        
+        m1 = const_args["m1"]
+        m2 = const_args["m2"]
+
         mu = m1 * m2 / (m1 + m2)
         M = m1 + m2
 
-        const_args['nu'] = mu / M
-        const_args['mu'] = mu
-        const_args['M'] = M
+        const_args["nu"] = mu / M
+        const_args["mu"] = mu
+        const_args["M"] = M
 
         if temp_kwargs["in_coordinate_time"]:
-            self.t_conversion_factor = const_args['M'] * MTSUN_SI / const_args['nu']
+            self.t_conversion_factor = const_args["M"] * MTSUN_SI / const_args["nu"]
         else:
-            self.t_conversion_factor = 1 / const_args['nu']
+            self.t_conversion_factor = 1 / const_args["nu"]
 
-        self.phase_conversion_factor = 1 / const_args['nu']
+        self.phase_conversion_factor = 1 / const_args["nu"]
 
         # convert inputs according to whether they are in coordinate time
-        temp_kwargs['T'] = temp_kwargs['T'] / self.t_conversion_factor
-        temp_kwargs['dt'] = temp_kwargs['dt'] / self.t_conversion_factor
-        temp_kwargs['max_step_size'] = temp_kwargs['max_step_size'] / self.t_conversion_factor
+        temp_kwargs["T"] = temp_kwargs["T"] / self.t_conversion_factor
+        temp_kwargs["dt"] = temp_kwargs["dt"] / self.t_conversion_factor
+        temp_kwargs["max_step_size"] = (
+            temp_kwargs["max_step_size"] / self.t_conversion_factor
+        )
 
-        t0 = temp_kwargs.pop('t0')
+        t0 = temp_kwargs.pop("t0")
         t0 /= self.t_conversion_factor
 
         # unpack initial conditions into evolution variables
@@ -209,11 +203,9 @@ class EvolveTrajectory(TrajectoryBase):
             ind = self.func.evolving_parameter_index(key)
             y0[ind] /= self.phase_conversion_factor
             if temp_kwargs["integrate_backwards"]:
-               y0[ind] *= -1
+                y0[ind] *= -1
 
-        t_out, y_out = self.integrator(
-            t0, y0, const_args, **temp_kwargs
-        )
+        t_out, y_out = self.integrator(t0, y0, const_args, **temp_kwargs)
 
         # TODO: best way to handle this?
         # if self.integrate_constants_of_motion and self.convert_to_pex:
@@ -232,11 +224,14 @@ class EvolveTrajectory(TrajectoryBase):
             ind = self.func.evolving_parameter_index(key)
             y_out[ind] *= self.phase_conversion_factor
             if temp_kwargs["integrate_backwards"]:
-               y_out[ind] -= (y_out[ind,-1] + y_out[ind,0])
+                y_out[ind] -= y_out[ind, -1] + y_out[ind, 0]
 
-        result = TrajectoryResult(self.func, t_out, y_out, spline_coeffs=self.spline_coeffs)
+        result = build_trajectory_result(
+            self.func, t_out, y_out, spline_coeffs=self.spline_coeffs
+        )
 
         return result
+
 
 def get_0PA_frequencies(
     m1: float,
