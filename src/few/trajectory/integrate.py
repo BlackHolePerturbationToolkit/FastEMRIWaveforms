@@ -6,16 +6,17 @@ from typing import Optional, Tuple, Type
 import numpy as np
 from scipy.optimize import brentq
 
+from ..utils.baseclasses import Citable
+
 # Python imports
 from ..utils.globals import get_logger
-from ..utils.baseclasses import Citable
 from .dopr853 import (
-    DOPR853, 
-    rescale_spline_coefficients_to_new_interval,  
-    evaluate_single_dense_output_given_coefficients
+    DOPR853,
+    evaluate_single_dense_output_given_coefficients,
+    rescale_spline_coefficients_to_new_interval,
 )
 from .ode import _STOCK_TRAJECTORY_OPTIONS
-from .ode.base import ODEBase, get_ode_properties
+from .ode.base import ODEBase
 
 INNER_THRESHOLD = 1e-10
 PERCENT_STEP = 0.25
@@ -30,6 +31,7 @@ def digest_func(func):
             raise ValueError(f"The trajectory function {func} could not be found.")
     return func
 
+
 class Integrate:
     """
     Interface to DOPR853 integrator for ODEs.
@@ -42,9 +44,9 @@ class Integrate:
         func: ODE base function to integrate.
         events: List of events to trigger during integration.
             Each event should be a subclass of `EventBase` and implement the
-            `distance_to_boundary` and `action` methods. See the 
+            `distance_to_boundary` and `action` methods. See the
             tutorials for more details on how to implement events.
-        buffer_length: Initial buffer length for integration. Will adjust itself 
+        buffer_length: Initial buffer length for integration. Will adjust itself
             in increments of `buffer_length` if needed.
         max_iter: Maximum number of iterations for the integrator.
         **kwargs: Keyword arguments for the ODE function, ``func``.
@@ -205,9 +207,7 @@ class Integrate:
                 t_old = t
                 h_old = np.minimum(h, self.max_step_size)
                 y_old = y.copy()
-                status, t, h = self.take_step(
-                    t_old, h_old, y
-                )
+                status, t, h = self.take_step(t_old, h_old, y)
 
             except ValueError as e:
                 t = t_prev
@@ -255,9 +255,7 @@ class Integrate:
                 break
 
             # We did not stop or cross tmax, so save the point
-            self.save_point(
-                t, y, spline_output=spline_info
-            )  # adds time in seconds
+            self.save_point(t, y, spline_output=spline_info)  # adds time in seconds
 
             t_prev = t
             y_prev[:] = y[:]
@@ -266,14 +264,24 @@ class Integrate:
 
         self.finishing_function(t, y)
 
-    def _event_distance_wrap(self, t: float, event: object, dT: float, t_prev: float, y_prev: np.ndarray, coeffs: np.ndarray) -> float:
+    def _event_distance_wrap(
+        self,
+        t: float,
+        event: object,
+        dT: float,
+        t_prev: float,
+        y_prev: np.ndarray,
+        coeffs: np.ndarray,
+    ) -> float:
         """Wrapper for event distance function to be used by a root-finder."""
         s = (t - t_prev) / dT  # rescale factor for spline coefficients
         y = evaluate_single_dense_output_given_coefficients(s, y_prev, coeffs)
         spline_info = (s, dT, y_prev, coeffs)
         return event.distance_to_boundary(t, y, spline_info, self)
 
-    def action_function(self, t: float, y: np.ndarray, spline_info: Optional[np.ndarray]) -> None:
+    def action_function(
+        self, t: float, y: np.ndarray, spline_info: Optional[np.ndarray]
+    ) -> None:
         """Act on the integrator.
 
             This function implements events that can be triggered during integration
@@ -291,22 +299,38 @@ class Integrate:
         if self.events is not None:
             if self.distances_to_event_surfaces is None:
                 t_prev = self.t[0]
-                y_prev = self.y[:,0]
+                y_prev = self.y[:, 0]
 
-                self.distances_to_event_surfaces = np.array([ev.distance_to_boundary(t_prev, y, (0, t-t_prev, y_prev, spline_info), self) for ev in self.events])
+                self.distances_to_event_surfaces = np.array(
+                    [
+                        ev.distance_to_boundary(
+                            t_prev, y, (0, t - t_prev, y_prev, spline_info), self
+                        )
+                        for ev in self.events
+                    ]
+                )
             else:
                 t_prev = self.t[-1]
-                y_prev = self.y[:,-1]
-            
-            new_distances_to_event_surfaces = np.array([ev.distance_to_boundary(t, y, (1, t-t_prev, y_prev, spline_info), self) for ev in self.events])
-            crossings = (new_distances_to_event_surfaces * self.distances_to_event_surfaces) < 0  # sign change
+                y_prev = self.y[:, -1]
+
+            new_distances_to_event_surfaces = np.array(
+                [
+                    ev.distance_to_boundary(
+                        t, y, (1, t - t_prev, y_prev, spline_info), self
+                    )
+                    for ev in self.events
+                ]
+            )
+            crossings = (
+                new_distances_to_event_surfaces * self.distances_to_event_surfaces
+            ) < 0  # sign change
             if np.any(crossings):
                 crossings_inds = np.where(crossings)[0]
                 crossed_events = [self.events[ii] for ii in crossings_inds]
 
                 t_prev = self.t[-1]
                 dT = t - t_prev
-                y_prev = self.y[:,-1]
+                y_prev = self.y[:, -1]
                 # compute the crossing times for all events
                 t_surfs = [
                     brentq(
@@ -317,33 +341,42 @@ class Integrate:
                         maxiter=MAX_ITER,
                         xtol=INNER_THRESHOLD,
                         rtol=1e-13,
-                        disp=True
+                        disp=True,
                     )
                     for ev in crossed_events
                 ]
 
                 event_idx = np.argmin(t_surfs)
                 t_surf = t_surfs[event_idx]
-                s_surf = (t_surf - t_prev) / dT  # rescale factor for spline coefficients
+                s_surf = (
+                    t_surf - t_prev
+                ) / dT  # rescale factor for spline coefficients
 
-                y_surf = evaluate_single_dense_output_given_coefficients(s_surf, y_prev, spline_info)
+                y_surf = evaluate_single_dense_output_given_coefficients(
+                    s_surf, y_prev, spline_info
+                )
 
-                event_to_call = crossed_events[event_idx]  # the soonest event should be applied
+                event_to_call = crossed_events[
+                    event_idx
+                ]  # the soonest event should be applied
                 # TODO generally sort out going backwards with this setup (not too difficult)
 
-                t, y = event_to_call.action(t_surf, y_surf, (s_surf, dT, y_prev, spline_info), self)
+                t, y = event_to_call.action(
+                    t_surf, y_surf, (s_surf, dT, y_prev, spline_info), self
+                )
 
                 # update the spline info
                 if spline_info is not None:
-
                     if t != t_surf:
                         s_surf = (t - t_prev) / dT  # update s_surf if needed
 
                     # rescale the spline info to the new time interval
-                    spline_info = rescale_spline_coefficients_to_new_interval(spline_info.T, s_surf).T
+                    spline_info = rescale_spline_coefficients_to_new_interval(
+                        spline_info.T, s_surf
+                    ).T
 
                 # set the distance here to zero
-                new_distances_to_event_surfaces[crossings_inds[event_idx]] = 0.
+                new_distances_to_event_surfaces[crossings_inds[event_idx]] = 0.0
 
             self.distances_to_event_surfaces = new_distances_to_event_surfaces
 
@@ -396,7 +429,11 @@ class Integrate:
         else:
             self.h_init = self.dt
 
-        self.stopping_distance_func = self.func.distance_to_reverse_boundary if self.integrate_backwards else self.func.distance_to_forward_boundary
+        self.stopping_distance_func = (
+            self.func.distance_to_reverse_boundary
+            if self.integrate_backwards
+            else self.func.distance_to_forward_boundary
+        )
         self.status = None
 
         # # reset events and distance tracking
@@ -466,7 +503,10 @@ class Integrate:
                 [self.t_cache, np.zeros(buffer_increment)], axis=0
             )
             self.spline_cache = np.concatenate(
-                [self.spline_cache, np.zeros((buffer_increment, self.spline_cache.shape[1], 8))],
+                [
+                    self.spline_cache,
+                    np.zeros((buffer_increment, self.spline_cache.shape[1], 8)),
+                ],
                 axis=0,
             )
 
@@ -528,21 +568,24 @@ class Integrate:
 
         max_t = self.t[-1].copy()
 
-        if t < self.tmax:  # don't step to the stopping point if we already hit the time window
+        if (
+            t < self.tmax
+        ):  # don't step to the stopping point if we already hit the time window
             self._finishing_function_stop(t)
-            self.status = 'terminated'
+            self.status = "terminated"
         else:
             self._finishing_function_at_tmax()
-            self.status = 'tmax'
+            self.status = "tmax"
 
         # rescale the last trajectory spline knot coefficients according to trajectory endpoint
         # max_t (finish time) is the original end-point of the knot
         # self.t contains the two last trajectory node points
         s_new = (self.t[-1] - self.t[-2]) / (max_t - self.t[-2])
-        print(s_new)
-        self.spline_cache[self.integrator_step - 2] = rescale_spline_coefficients_to_new_interval(
-            self.spline_cache[self.integrator_step-2], 
-            s_new
+
+        self.spline_cache[self.integrator_step - 2] = (
+            rescale_spline_coefficients_to_new_interval(
+                self.spline_cache[self.integrator_step - 2], s_new
+            )
         )
 
     def _finishing_function_stop(self, t: float):
@@ -582,7 +625,9 @@ class Integrate:
 
         if result[1].converged:
             t_out = result[0]
-            y_out = self.eval_integrator_spline(t_out)[0]  # TODO: is this needed, or is the cached value always correct?
+            y_out = self.eval_integrator_spline(t_out)[
+                0
+            ]  # TODO: is this needed, or is the cached value always correct?
 
             self.integrator_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
             self.save_point(t_out, y_out, spline_output=None)
@@ -598,18 +643,19 @@ class Integrate:
         y_finish = self.eval_integrator_spline(self.tmax)[0]
 
         self.integrator_step -= 1  # revert the step counter to place the last (t, y) in the right place (spline info not overwritten)
-        
+
         # we do not pass any spline information here as it has already been computed in the main integrator loop
         self.save_point(self.tmax, y_finish, spline_output=None)  # adds time in seconds
 
-    def __call__(self,
-                t0: float,
-                y0: np.ndarray,
-                const_args: Optional[dict] = None,
-                dt: Optional[float] = None,
-                T: Optional[float] = np.inf, 
-                **kwargs
-        ) -> Tuple[np.ndarray, ...]:
+    def __call__(
+        self,
+        t0: float,
+        y0: np.ndarray,
+        const_args: Optional[dict] = None,
+        dt: Optional[float] = None,
+        T: Optional[float] = np.inf,
+        **kwargs,
+    ) -> Tuple[np.ndarray, ...]:
         """
         Call function for trajectory integration.
         """
@@ -629,6 +675,7 @@ class Integrate:
         self.integrate(t0, y0)
 
         return (self.t.copy(), self.y.copy())
+
 
 class EventBase(Citable):
     """
@@ -651,12 +698,8 @@ class EventBase(Citable):
 
     @abstractmethod
     def distance_to_boundary(
-        self, 
-        t: float, 
-        y: np.ndarray,
-        spline_info: tuple,
-        integrator: object
-        ) -> float:
+        self, t: float, y: np.ndarray, spline_info: tuple, integrator: object
+    ) -> float:
         """
         Calculate the distance to the boundary at time t and position y.
 
@@ -671,7 +714,7 @@ class EventBase(Citable):
             dT: Length of current segment in time, for evaluating dense output derivatives.
             y_prev: Previous position of integrator, for evaluating dense output.
             spline_coeffs: Spline coefficients corresponding to the current step, for evaluating dense output.
-            
+
         Returns:
             Distance to the boundary.
         """
@@ -679,11 +722,7 @@ class EventBase(Citable):
 
     @abstractmethod
     def action(
-        self, 
-        t: float,
-        y: np.ndarray,
-        spline_info: tuple,
-        integrator: object
+        self, t: float, y: np.ndarray, spline_info: tuple, integrator: object
     ) -> Tuple[float, np.ndarray]:
         """
         Perform the action associated with the event.
@@ -699,11 +738,12 @@ class EventBase(Citable):
             dT: Length of current segment in time, for evaluating dense output derivatives.
             y_prev: Previous position of integrator, for evaluating dense output.
             spline_coeffs: Spline coefficients corresponding to the current step, for evaluating dense output.
-            
+
         Returns:
             (new time, new position)
         """
         raise NotImplementedError
+
 
 class MultipleEventBase(EventBase):
     """
@@ -717,11 +757,12 @@ class MultipleEventBase(EventBase):
     To define a new event, subclass this class and implement the necessary methods:
 
     - `distance_to_boundary(t, y, spline_info, integrator, inds)`: Returns floats describing the distances to the
-        locations of the events denoted by `inds`. Used to monitor event status and root-find to the point at which 
+        locations of the events denoted by `inds`. Used to monitor event status and root-find to the point at which
         the condition is satisfied.
     - `action(t, y, spline_info, integrator)`: Given the input time and system state, returns a new time and system state.
         This allows for the time and state to be modified at the event location, as well as any other desired operations.
     """
+
 
 # common methods to event classes
 #   - "action" function performed on (t, y, spline_output) and returns (t, y, spline_output)
