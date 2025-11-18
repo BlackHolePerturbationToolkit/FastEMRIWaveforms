@@ -14,28 +14,30 @@ class TrajectoryResult:
     Also provides access to continuous interpolation of the solution, if it is available.
     """
 
-    static_parameters: dict[str, float]
-    evolving_parameter_names: list[str]
-    phase_parameter_names: list[str]
+    parameters: dict[str, float]
+    state_vector_labels: list[str]
+    phase_labels: list[str]
     integrate_backwards: bool
     t_adaptive: np.ndarray
-    y_adaptive: np.ndarray
+    state_vector_adaptive: np.ndarray
     spline_coeffs: Optional[np.ndarray] = None
     t_dense: Optional[np.ndarray] = None
-    y_dense: Optional[np.ndarray] = None
+    state_vector_dense: Optional[np.ndarray] = None
 
     def __post_init__(self):
-        if self.t_dense is not None or self.y_dense is not None:
-            assert self.t_dense is not None and self.y_dense is not None, (
-                "Both t_dense and y_dense must be provided, or neither."
+        if self.t_dense is not None or self.state_vector_dense is not None:
+            assert self.t_dense is not None and self.state_vector_dense is not None, (
+                "Both t_dense and state_vector_dense must be provided, or neither."
             )
             assert self.t_dense.ndim == 1, "t_dense must be a 1D array."
-            assert self.y_dense.ndim == 2, "y_dense must be a 2D array."
-            assert self.t_dense.size == self.y_dense.shape[0], (
-                "t_dense and y_dense must have compatible shapes."
+            assert self.state_vector_dense.ndim == 2, (
+                "state_vector_dense must be a 2D array."
             )
-            assert self.y_dense.shape[1] == self.nparams, (
-                f"y_dense must have shape (N, {self.nparams})."
+            assert self.t_dense.size == self.state_vector_dense.shape[0], (
+                "t_dense and state_vector_dense must have compatible shapes."
+            )
+            assert self.state_vector_dense.shape[1] == self.num_state_elements, (
+                f"state_vector_dense must have shape (N, {self.num_state_elements})."
             )
 
     @property
@@ -46,11 +48,11 @@ class TrajectoryResult:
         return self.spline_coeffs is not None
 
     @property
-    def nparams(self) -> int:
+    def num_state_elements(self) -> int:
         """
-        The number of evolving parameters.
+        The number of state vector components.
         """
-        return len(self.evolving_parameter_names)
+        return len(self.state_vector_labels)
 
     @property
     def npoints(self) -> int:
@@ -73,36 +75,36 @@ class TrajectoryResult:
         else:
             return None
 
-    def evolving_parameter_index(self, name: str) -> int:
+    def state_element_index(self, label: str) -> int:
         """
-        This function returns the index of an evolving parameter.
+        This function returns the index of a state vector component.
 
         Arguments:
-            name: The name of the parameter.
+            label: The label of the state vector component.
 
         Returns:
-            The index of the parameter.
+            The index of the state vector component.
         """
-        return self.evolving_parameter_names.index(name)
+        return self.state_vector_labels.index(label)
 
     def get(
-        self, name: str, indices: np.ndarray = None, order: int = 0
+        self, label: str, indices: np.ndarray = None, order: int = 0
     ) -> np.ndarray | float:
         """
-        Get a specific parameter (static or evolving).
+        Get a parameter value or state vector component trajectory from the ODE result.
 
-        Static parameters are returned as floats, while evolving parameters
+        Parameters are returned as floats, while state vector components
         are returned as arrays (corresponding to the adaptive time-steps of the solution).
         """
 
-        if name in self.static_parameters:
-            return self.static_parameters[name]
-        elif name in self.evolving_parameter_names:
-            idx = self.evolving_parameter_index(name)
+        if label in self.parameters:
+            return self.parameters[label]
+        elif label in self.state_vector_labels:
+            idx = self.state_element_index(label)
             if order == 0:
                 if indices is None:
                     indices = np.arange(self.npoints)
-                return self.y_adaptive[idx, indices]
+                return self.state_vector_adaptive[idx, indices]
             else:
                 return dense_output_at_indices(
                     self.spline_coeffs,
@@ -115,7 +117,7 @@ class TrajectoryResult:
                 )
         else:
             raise ValueError(
-                f"Parameter {name} not found in static or evolving parameters."
+                f"{label} not found in either the parameters or the state vector."
             )
 
     def interpolate_solution(self, t_new: np.ndarray, order: int = 0) -> np.ndarray:
@@ -133,7 +135,7 @@ class TrajectoryResult:
             t_new = np.atleast_1d(t_new)
             t_in_mask = (t_new >= 0.0) & (t_new <= self.t_adaptive.max())
 
-            result = np.zeros((t_new.size, self.nparams)) + np.nan
+            result = np.zeros((t_new.size, self.num_state_elements)) + np.nan
             if np.any(t_in_mask):
                 result[t_in_mask, :] = evaluate_dense_output_given_coefficients(
                     t_new[t_in_mask], self.t_adaptive, self.spline_coeffs, order=order
@@ -142,7 +144,10 @@ class TrajectoryResult:
             if self.integrate_backwards and order == 0:
                 for key in self.func.phase_parameter_names:
                     ind = self.evolving_parameter_index(key)
-                    result[:, ind] -= self.y_adaptive[ind, -1] + self.y_adaptive[ind, 0]
+                    result[:, ind] -= (
+                        self.state_vector_adaptive[ind, -1]
+                        + self.state_vector_adaptive[ind, 0]
+                    )
 
             return result.T
         else:
@@ -155,26 +160,19 @@ class TrajectoryResult:
 def build_trajectory_result(
     func: InspiralBase,
     t_adaptive: np.ndarray,
-    y_adaptive: np.ndarray,
+    state_vector_adaptive: np.ndarray,
     spline_coeffs: Optional[np.ndarray] = None,
     t_dense: Optional[np.ndarray] = None,
-    y_dense: Optional[np.ndarray] = None,
+    state_vector_dense: Optional[np.ndarray] = None,
 ) -> TrajectoryResult:
-    evolving_parameter_names = func.evolving_parameter_names
-    static_parameters = func.static_parameters.copy()
-    phase_parameter_names = func.phase_parameter_names
-    integrate_backwards = func.integrate_backwards
-
-    result = TrajectoryResult(
-        static_parameters=static_parameters,
-        evolving_parameter_names=evolving_parameter_names,
-        phase_parameter_names=phase_parameter_names,
-        integrate_backwards=integrate_backwards,
+    return TrajectoryResult(
+        parameters=func.parameters.copy(),
+        state_vector_labels=func.state_vector_labels,
+        phase_labels=func.phase_labels,
+        integrate_backwards=func.integrate_backwards,
         t_adaptive=t_adaptive,
-        y_adaptive=y_adaptive,
+        state_vector_adaptive=state_vector_adaptive,
         spline_coeffs=spline_coeffs,
         t_dense=t_dense,
-        y_dense=y_dense,
+        state_vector_dense=state_vector_dense,
     )
-
-    return result

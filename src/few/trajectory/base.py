@@ -7,6 +7,7 @@ from ..utils.citations import Citable
 from ..utils.constants import YRSID_SI
 from .result import TrajectoryResult
 
+
 class TrajectoryBase(Citable, abc.ABC):
     """Base class used for trajectory modules.
 
@@ -106,7 +107,9 @@ class TrajectoryBase(Citable, abc.ABC):
 
         """
         if DENSE_STEPPING and upsample:
-            raise NotImplementedError("DENSE_STEPPING and upsample cannot both be True.")
+            raise NotImplementedError(
+                "DENSE_STEPPING and upsample cannot both be True."
+            )
 
         if spline_kwargs is None:
             spline_kwargs = {}
@@ -145,7 +148,7 @@ class TrajectoryBase(Citable, abc.ABC):
                 trunc_ind = np.where(np.isnan(upsamp_traj[0]))[0][0]
                 upsamp_traj = upsamp_traj[:, :trunc_ind]
                 new_t = new_t[:trunc_ind]
-        
+
         result.t_dense = new_t
-        result.y_dense = upsamp_traj
+        result.state_vector_dense = upsamp_traj
         return result

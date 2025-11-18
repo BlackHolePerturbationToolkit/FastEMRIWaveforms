@@ -91,7 +91,7 @@ class Integrate:
         self.status = None
 
     def _dopr_ode_wrap(self, t, y, ydot, additionalArgs):
-        self.func(y[:, 0], out=ydot[:, 0])
+        self.func(y[:, 0], rhs=ydot[:, 0])
         return ydot
 
     def take_step(
@@ -666,7 +666,7 @@ class Integrate:
         self.dt = dt
 
         # Update RHS const_args
-        self.func.set_static_parameters(const_args)
+        self.func.set_parameters(const_args)
 
         # update settings, reset counters and tune initial step size
         self.initialize_integrator(t0, y0, **kwargs)

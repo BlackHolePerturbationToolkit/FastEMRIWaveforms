@@ -154,11 +154,11 @@ class EvolveTrajectory(TrajectoryBase):
         # transfer kwargs from parent class
         temp_kwargs = {key: kwargs[key] for key in self.specific_kwarg_keys}
 
-        # unpack static parameters
+        # unpack parameters
         const_args = dict(
             zip(
-                self.func.static_parameter_names,
-                map(parameters.get, self.func.static_parameter_names),
+                self.func.parameter_labels,
+                map(parameters.get, self.func.parameter_labels),
             )
         )
 
@@ -192,15 +192,15 @@ class EvolveTrajectory(TrajectoryBase):
         t0 /= self.t_conversion_factor
 
         # unpack initial conditions into evolution variables
-        y0 = self.func.evolving_parameters_to_array(parameters, initial=True)
+        y0 = self.func.state_vector_dict_to_array(parameters, initial=True)
 
         # TODO: best way to handle this?
         # if x0 < 0:
         #     Phi_phi0 = -1 * Phi_phi0  # flip initial azimuthal phase for retrograde
 
         # flip initial phases if integrating backwards
-        for key in self.func.phase_parameter_names:
-            ind = self.func.evolving_parameter_index(key)
+        for key in self.func.phase_labels:
+            ind = self.func.state_element_index(key)
             y0[ind] /= self.phase_conversion_factor
             if temp_kwargs["integrate_backwards"]:
                 y0[ind] *= -1
@@ -220,8 +220,8 @@ class EvolveTrajectory(TrajectoryBase):
 
         t_out = t_out * self.t_conversion_factor
 
-        for key in self.func.phase_parameter_names:
-            ind = self.func.evolving_parameter_index(key)
+        for key in self.func.phase_labels:
+            ind = self.func.state_element_index(key)
             y_out[ind] *= self.phase_conversion_factor
             if temp_kwargs["integrate_backwards"]:
                 y_out[ind] -= y_out[ind, -1] + y_out[ind, 0]

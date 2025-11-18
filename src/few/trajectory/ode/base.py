@@ -3,12 +3,11 @@ Contains the ODEBase baseclass that handles evaluating the ODE
 """
 
 from abc import ABC, abstractmethod
-
 from typing import Optional, Union
 
 import numpy as np
+from multispline.spline import BicubicSpline, CubicSpline, TricubicSpline
 
-from multispline.spline import CubicSpline, BicubicSpline, TricubicSpline
 
 class ODEBase(ABC):
     """
@@ -27,15 +26,12 @@ class ODEBase(ABC):
         self.integrate_backwards = integrate_backwards
         self.check_bounds = check_bounds
 
-    def set_args(self, args):
-        self.args = args
-
     @property
     @abstractmethod
-    def evolving_parameter_names(self) -> list[str]:
+    def state_vector_labels(self) -> list[str]:
         """
-        A list of strings describing the evolving parameters of the model. Maps parameter
-        dictionaries to arrays for use by the ODE solver.
+        A list of strings labelling the state vector components for the model.
+        Used to map dictionaries to arrays for use by the ODE solver.
 
         The user must implement this property when subclassing either ODEBase or its subclasses.
         """
@@ -43,21 +39,20 @@ class ODEBase(ABC):
 
     @property
     @abstractmethod
-    def static_parameter_names(self) -> list[str]:
+    def parameter_labels(self) -> list[str]:
         """
-        A list of strings describing the static parameters of the model. Maps parameter
-        dictionaries to arrays for use by the ODE solver.
+        A list of strings describing the parameters of the model, which remain constant during ODE integration.
 
         The user must implement this property when subclassing either ODEBase or its subclasses.
         """
         raise NotImplementedError
 
     @property
-    def num_parameters(self) -> int:
+    def num_state_elements(self) -> int:
         """
-        An integer describing the number of evolving parameters in this model.
+        An integer describing the number of state vector components for this model.
         """
-        return len(self.evolving_parameter_names)
+        return len(self.state_vector_labels)
 
     @abstractmethod
     def evaluate_rhs(self, y: np.ndarray, **kwargs) -> np.ndarray:
@@ -67,102 +62,165 @@ class ODEBase(ABC):
         An ODE model can be defined by subclassing the ODEBase class and implementing this method.
         """
         raise NotImplementedError
-    
-    def check_static_parameter_bounds(self, parameters: dict):
-        """
-        This function checks that the static parameters are within bounds, if any are defined.
 
-        The user can implement this function to enforce bounds-checking on static parameters.
+    def get_parameter_bounds(self, parameters: dict) -> dict:
+        """
+        The user can implement this function to define parameter bounds.
+
+        Arguments:
+            parameters: A dictionary of parameters.
+
+        Returns:
+            A dictionary of parameter bounds, where each key is a parameter label and
+            each value is a tuple of (min, max) bounds.
+        """
+        return None
+
+    def check_parameter_bounds(self, parameters: dict):
+        """
+        This function checks that parameters are within bounds, if any are defined.
+        This is called whenever parameters are set.
 
         Arguments:
             parameters: A dictionary of parameters.
         """
-        pass
 
-    def check_evolving_parameter_bounds(self, parameters: np.ndarray):
+        bounds = self.get_parameter_bounds(parameters)
+        if bounds is not None:
+            for key, (min_bound, max_bound) in bounds.items():
+                value = parameters[key]
+                if not (min_bound <= value <= max_bound):
+                    raise ValueError(
+                        f"Parameter '{key}' with value {value} is out of bounds ({min_bound}, {max_bound})"
+                    )
+
+    def get_state_element_bound(
+        self, state_vector: np.ndarray, label: str
+    ) -> np.ndarray:
         """
-        This function checks that the evolving parameters are within bounds, if any are defined.
-        This is called at each evaluation of the ODE.
-        
-        The user can implement this function to enforce bounds-checking on evolving parameters.
+        This function returns the bounds for a state vector component, if any are defined.
+        The user can implement this function to define state vector bounds.
 
         Arguments:
-            parameters: Evolving parameters as an array.
-        """
-        pass
+            state_vector: State vector array.
+            label: The label of the state vector component to get bounds for.
 
-    def set_static_parameters(self, parameters: dict):
+        Returns:
+            A tuple of (min, max) bounds, or None if no bounds are defined.
         """
-        This function sets the static parameters of the model.
+        return None
+
+    def check_state_element_bounds(self, state_vector: np.ndarray):
+        """
+        This function checks that the state_vector is within bounds, if any are defined.
+        This is called at each evaluation of the ODE class.
+
+        Arguments:
+            state_vector: State vector as an array.
+        """
+        for i, key in enumerate(self.state_vector_labels):
+            bounds = self.get_state_element_bound(state_vector, key)
+            if bounds is not None:
+                min_bound, max_bound = bounds
+                value = state_vector[i]
+                if not (min_bound <= value <= max_bound):
+                    raise ValueError(
+                        f"State vector component '{key}' with value {value} is out of bounds ({min_bound}, {max_bound})"
+                    )
+
+    def set_parameters(self, parameters: dict):
+        """
+        This function sets the parameters of the model.
 
         Arguments:
             parameters: A dictionary of parameters.
         """
         if self.check_bounds:
-            self.check_static_parameter_bounds(parameters)
-        self.static_parameters = parameters
-    
-    def evolving_parameters_to_array(self, parameters: dict, initial: bool = False) -> np.ndarray:
+            self.check_parameter_bounds(parameters)
+        self.parameters = parameters
+
+    def state_vector_dict_to_array(
+        self, parameters: dict, initial: bool = False
+    ) -> np.ndarray:
         """
-        This function converts a dictionary of evolving parameters to an array.
+        This function converts a dictionary of state vector components to an array.
+        The array is ordered according to the `state_vector_labels` attribute.
 
         Arguments:
-            parameters: A dictionary of parameters.
-            initial: If True, the names of the parameters are assumed to be the initial parameter names,
-                which have a trailing '0' (e.g. 'p0' instead of 'p').
+            parameters: A dictionary of state vector components.
+            initial: If True, the labels of the state vector components are assumed to be the
+            initial parameter labels, which have a trailing '0' (e.g. 'p0' instead of 'p').
+            Defaults to False.
+
+        Returns:
+            A state vector array.
+        """
+        if initial:
+            return np.asarray(
+                [parameters[key + "0"] for key in self.state_vector_labels], dtype=float
+            )
+        else:
+            return np.asarray(
+                [parameters[key] for key in self.state_vector_labels], dtype=float
+            )
+
+    def state_element_index(self, label: str, initial: bool = False) -> int:
+        """
+        This function returns the index of a state vector component.
+
+        Arguments:
+            label: The label of the state vector component.
+            initial: If True, the label is assumed to be the initial state vector
+                component label, which has a trailing '0' (e.g. 'p0' instead of 'p').
                 Defaults to False.
 
         Returns:
-            An array of parameters.
+            The index of the state vector component.
         """
         if initial:
-            return np.asarray([parameters[key+'0'] for key in self.evolving_parameter_names], dtype=float)
+            self.state_vector_labels.index(label.rstrip("0"))
         else:
-            return np.asarray([parameters[key] for key in self.evolving_parameter_names], dtype=float)
-    
-    def evolving_parameter_index(self, name: str, initial: bool = False) -> int:
+            return self.state_vector_labels.index(label)
+
+    def modify_rhs(self, ydot: np.ndarray, y: np.ndarray, **kwargs):
         """
-        This function returns the index of an evolving parameter.
-
-        Arguments:
-            name: The name of the parameter.
-            initial: If True, the name is assumed to be the initial parameter name,
-                which has a trailing '0' (e.g. 'p0' instead of 'p').
-                Defaults to False.
-
-        Returns:
-            The index of the parameter.
+        Subclass users can override this function to implement custom modifications
+        to the ODE right-hand side after it has been evaluated by `evaluate_rhs`.
+        Modifications must be performed *in-place* on the input `ydot` array.
         """
-        if initial:
-            self.evolving_parameter_names.index(name.rstrip('0'))
-        else:
-            return self.evolving_parameter_names.index(name)
 
-    def _evaluate_rhs_wrap(self, y: np.ndarray, out: np.ndarray, **kwargs) -> np.ndarray:
-        out[:] = self.evaluate_rhs(y, **kwargs)[:]
-        return out
-    
+    def _evaluate_rhs_wrap(
+        self, state_vector: np.ndarray, rhs: np.ndarray, **kwargs
+    ) -> np.ndarray:
+        rhs[:] = self.evaluate_rhs(state_vector, **kwargs)[:]
+        return rhs
+
     def __call__(
         self,
-        y: Union[list, np.ndarray],
-        out: Optional[np.ndarray] = None,
+        state_vector: Union[list, np.ndarray],
+        rhs: Optional[np.ndarray] = None,
         **kwargs: Optional[dict],
-    ) -> np.ndarray:        
-        y = np.asarray(y, dtype=float)
-        assert y.size == len(self.evolving_parameter_names), f"Input array must have length {len(self.evolving_parameter_names)}" 
+    ) -> np.ndarray:
+        state_vector = np.asarray(state_vector, dtype=float)
+        assert state_vector.size == self.num_state_elements, (
+            f"Input array must have length {self.num_state_elements}, got {state_vector.size}."
+        )
 
         if self.check_bounds:
-            self.check_evolving_parameter_bounds(y)
+            self.check_state_element_bounds(state_vector)
 
-        if out is None:
-            out = np.zeros(len(y))
+        if rhs is None:
+            rhs = np.zeros(self.num_state_elements, dtype=float)
 
-        out = self._evaluate_rhs_wrap(y, out, **kwargs)
+        rhs = self._evaluate_rhs_wrap(state_vector, rhs, **kwargs)
 
         if self.integrate_backwards:
-            out *= -1.0
+            rhs *= -1.0
 
-        return out
+        self.modify_rhs(rhs, state_vector, **kwargs)
+
+        return rhs
+
 
 class MultiscaleBinaryODEBase(ODEBase):
     """
@@ -175,41 +233,12 @@ class MultiscaleBinaryODEBase(ODEBase):
     """
 
     @property
-    def static_parameter_names(self) -> list[str]:
-        """
-        A list of strings describing the static parameters of the model. Maps parameter
-        dictionaries to arrays for use by the ODE solver.
-
-        The user must implement this property when subclassing MultiscaleBinaryODEBase.
-        """
-        return ['m1', 'm2', 'a']
-    
-    @property
-    def evolving_parameter_names(self) -> list[str]:
-        """
-        A list of strings describing the evolving parameters of the model. Maps parameter
-        dictionaries to arrays for use by the ODE solver.
-
-        The user must implement this property when subclassing MultiscaleBinaryODEBase.
-        """
-        return ['p', 'e', 'xI', 'Phi_phi', 'Phi_r', 'Phi_theta']
+    def parameter_labels(self) -> list[str]:
+        return ["m1", "m2"]
 
     @property
-    def supports_ELQ(self):
-        """
-        If True, this ODE can take as input (and output derivatives of)
-        the integrals of motion (E, L, Q) if initialised with `integrate_constants_of_motion=True`.
-        Defaults to False.
-        """
-        return False
-
-    @property
-    def background(self):
-        """
-        A string describing the background spacetime. Either "Kerr" or "Schwarzschild".
-        Defaults to "Kerr".
-        """
-        return "Kerr"
+    def state_vector_labels(self) -> list[str]:
+        return ["p", "e", "xI", "Phi_phi", "Phi_r", "Phi_theta"]
 
     def __getstate__(self):
         # TODO this is quite hacky but more elegant than what we had before. Will break
@@ -219,7 +248,7 @@ class MultiscaleBinaryODEBase(ODEBase):
             if isinstance(state[key], (CubicSpline, BicubicSpline, TricubicSpline)):
                 state.pop(key)
         return state
-    
+
     def __setstate__(self, state):
         self.__init__()
         self.__dict__.update(state)

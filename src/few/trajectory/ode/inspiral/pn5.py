@@ -5,8 +5,9 @@ import numpy as np
 from numba import njit
 
 from few.utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
-from ....utils.mappings.pn import Y_to_xI
+
 from ....utils.geodesic import get_fundamental_frequencies, get_separatrix
+from ....utils.mappings.pn import Y_to_xI
 from .base import InspiralBase
 
 #    PostNewtonian fluxes (5PN, e^10; arbitrary inclinations)
@@ -21,7 +22,6 @@ from .base import InspiralBase
 
 
 class PN5(InspiralBase):
-
     @property
     def separatrix_buffer_dist(self):
         return 0.1
@@ -61,13 +61,32 @@ class PN5(InspiralBase):
     def max_e(self, p, x, a):
         return 1
 
-    def set_args(self, args):
-        if args['a'] < 1e-6:
+    def set_static_parameters(self, parameters: dict):
+        """
+        This function sets the static parameters of the model.
+
+        Arguments:
+            parameters: A dictionary of parameters.
+        """
+        if self.check_bounds:
+            self.check_static_parameter_bounds(parameters)
+        if parameters["a"] < 1e-6:
             from few import get_logger
+
             get_logger().warning(
                 "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
             )
-            args['a'] = 1e-6
+            parameters["a"] = 1e-6
+        self.static_parameters = parameters
+
+    def set_args(self, args):
+        if args["a"] < 1e-6:
+            from few import get_logger
+
+            get_logger().warning(
+                "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
+            )
+            args["a"] = 1e-6
         return super().set_args(args)
 
     def isvalid_pex(
@@ -93,15 +112,13 @@ class PN5(InspiralBase):
         self, y: Union[list[float], np.ndarray]
     ) -> list[Union[float, np.ndarray]]:
         p, e, Y = y[:3]
-        a = self.static_parameters['a']
+        a = self.static_parameters["a"]
         xI = Y_to_xI(a, p, e, Y)
         if Y == 1:
             Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
             Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
 
-            pdot, edot = ELdot_to_PEdot_Jacobian(
-                abs(a), p, e, np.sign(a), Edot, Lzdot
-            )
+            pdot, edot = ELdot_to_PEdot_Jacobian(abs(a), p, e, np.sign(a), Edot, Lzdot)
             Ydot = 0
 
         else:

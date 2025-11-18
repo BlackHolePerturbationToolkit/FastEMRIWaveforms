@@ -1,4 +1,5 @@
-from math import log, pow
+from abc import abstractmethod
+from math import pow
 from typing import Optional, Union
 
 import h5py
@@ -32,9 +33,6 @@ from ....utils.mappings.kerrecceq import (
 from ....utils.utility import _brentq_jit
 from .base import InspiralBase
 
-from scipy.special import lambertw
-from multispline.spline import CubicSpline
-
 PMAX = PMAX_REGIONB
 PISCO_MIN = get_separatrix(AMAX, 0, 1)
 
@@ -59,20 +57,15 @@ def _Ldot_PN(e, yPN):
     )
 
 
-
-
-class SchwarzEccFlux(InspiralBase):
+class _SchwarzEccFluxBase(InspiralBase):
     """
-    Schwarzschild eccentric flux ODE.
+    Schwarzschild eccentric flux ODE base class.
     """
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self, *args, separatrix_buffer_dist=0.1, **kwargs):
+        super().__init__(*args, separatrix_buffer_dist=separatrix_buffer_dist, **kwargs)
         # construct the BicubicSpline object from the expected file
         fp = "FluxNewMinusPNScaled_fixed_y_order.dat"
-
-        self.flux_output_convention = "ELQ"
-
         data = np.loadtxt(get_file_manager().get_file(fp))
         x = np.unique(data[:, 0])
         y = np.unique(data[:, 1])
@@ -80,69 +73,31 @@ class SchwarzEccFlux(InspiralBase):
         self.Edot_interp = BicubicSpline(x, y, data[:, 2].reshape(33, 50).T)
         self.Ldot_interp = BicubicSpline(x, y, data[:, 3].reshape(33, 50).T)
 
-    @property
-    def equatorial(self):
-        return True
+    def get_parameter_bounds(self, parameters):
+        bounds = {
+            "m1": (0.0, np.inf),
+            "m2": (0.0, np.inf),
+        }
+        return bounds
 
-    @property
-    def background(self):
-        return "Schwarzschild"
-
-    @property
-    def separatrix_buffer_dist(self):
-        return 0.1
-
-    @property
-    def supports_ELQ(self):
-        return True
-
-    def isvalid_x(self, x):
-        if np.any(x != 1):
-            raise ValueError("Interpolation: x out of bounds. Must be 1.")
-
-    def isvalid_e(self, e, e_buffer=[0, 0]):
-        emax = EMAX_SCHW - e_buffer[1]
-        emin = e_buffer[0]
-        if np.any(e > emax) or np.any(e < emin):
-            raise ValueError(
-                f"Interpolation: e out of bounds. Must be between {emin} and {emax}."
+    def get_state_element_bound(self, state_vector, key):
+        if key == "p":
+            e = state_vector[self.state_element_index("e")]
+            return (
+                6 + 2 * e + self.separatrix_buffer_dist,
+                PMAX_SCHW + 2.0 * e,
             )
+        elif key == "e":
+            return (0.0, EMAX_SCHW)
+        elif key == "xI":
+            return (1.0, 1.0)
+        elif "Phi" in key:
+            return (-np.inf, np.inf)
+        else:
+            raise ValueError(f"Unknown evolving parameter {key}.")
 
-    def isvalid_p(self, p, p_buffer=[0, 0]):
-        pmax = PMAX_SCHW - p_buffer[1]
-        pmin = PISCO_MIN_SCHW + self.separatrix_buffer_dist + p_buffer[0]
-        if np.any(p > pmax) or np.any(p < pmin):
-            raise ValueError(
-                f"Interpolation: p out of bounds. Must be between {pmin} and {pmax}."
-            )
-
-    def isvalid_a(self, a):
-        if np.any(a != 0.0):
-            raise ValueError("Interpolation: a out of bounds. Must be 0.")
-
-    def min_p(self, e, x=1, a=0):
-        return 6 + 2 * e + self.separatrix_buffer_dist
-
-    def max_p(self, e, x=1, a=0):
-        return PMAX_SCHW + 2.0 * e
-
-    def bounds_p(self, e, x=1, a=0, p_buffer=[0, 0]):
-        return [self.min_p(e, x, a) + p_buffer[0], self.max_p(e, x, a) - p_buffer[1]]
-
-    def max_e(self, p, x=1, a=0):
-        return EMAX_SCHW
-
-    def isvalid_pex(self, p=20, e=0, x=1, a=0, p_buffer=[0, 0], e_buffer=[0, 0]):
-        self.isvalid_x(x)
-        self.isvalid_e(e, e_buffer=e_buffer)
-        self.isvalid_a(a)
-        pmin, pmax = self.bounds_p(e, x, a, p_buffer=p_buffer)
-        assert p >= pmin and p <= pmax, (
-            f"Interpolation: p out of bounds. Must be between {pmin + p_buffer[0]} and {pmax - p_buffer[1]}."
-        )
-
-    def distance_to_reverse_boundary(self, y):
-        p, e, x = self.get_pex(y)
+    def distance_to_reverse_boundary(self, state_vector):
+        p, e, x = self.get_pex(state_vector)
         dist_p = 3.817 - np.log((p - 2.0 * e - 2.1))
         dist_e = 0.75 - e
 
@@ -160,16 +115,7 @@ class SchwarzEccFlux(InspiralBase):
         if pLSO is None:
             pLSO = 6.0 + 2.0 * e
 
-        if e > 0.755:
-            raise ValueError("Interpolation: e out of bounds.")
-
         y1 = np.log((p - 2.0 * e - 2.1))
-
-        if (
-            y1 < 1.3686394258811698 or y1 > 3.817712325956905
-        ):  # bounds described in 2104.04582
-            raise ValueError(f"Interpolation: p={p} out of bounds.")
-
         yPN = Omega_phi ** (2 / 3)
 
         Edot_PN = _Edot_PN(e, yPN)
@@ -180,19 +126,39 @@ class SchwarzEccFlux(InspiralBase):
 
         return Edot, Ldot
 
+    @abstractmethod
+    def get_pex(self, state_vector: Union[list[float], np.ndarray]) -> tuple[float]:
+        pass
+
     def evaluate_rhs(
-        self, y: Union[list[float], np.ndarray]
+        self, state_vector: Union[list[float], np.ndarray]
     ) -> list[Union[float, np.ndarray]]:
-        p, e, x = self.get_pex(y)[:3]
-        p_sep = get_separatrix(self.static_parameters['a'], e, x)
-        if p < p_sep + self.separatrix_buffer_dist:
-            return [np.nan, np.nan, np.nan, np.nan, np.nan, np.nan]
-        
-        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(self.static_parameters['a'], p, e, x)
+        p, e, x = self.get_pex(state_vector)
+        p_sep = 6 + 2 * e
+
+        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(0.0, p, e, x)
 
         Edot, Ldot = self.interpolate_flux_grids(p, e, Omega_phi, pLSO=p_sep)
-        pdot, edot = ELdot_to_PEdot_Jacobian(self.static_parameters['a'], p, e, x, Edot, Ldot)
-        return [pdot, edot, 0.0, Omega_phi, Omega_theta, Omega_r]
+
+        if "E" in self.state_vector_labels:
+            return [Edot, Ldot, 0.0, Omega_phi, Omega_theta, Omega_r]
+        else:
+            pdot, edot = ELdot_to_PEdot_Jacobian(0.0, p, e, x, Edot, Ldot)
+            return [pdot, edot, 0.0, Omega_phi, Omega_theta, Omega_r]
+
+
+class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
+    def get_pex(self, y: Union[list[float], np.ndarray]) -> tuple[float]:
+        return y[0], y[1], y[2]
+
+
+class SchwarzEccFluxELQ(_SchwarzEccFluxBase):
+    @property
+    def state_vector_labels(self) -> list[str]:
+        return ["E", "L", "Q", "Phi_phi", "Phi_r", "Phi_theta"]
+
+    def get_pex(self, y: Union[list[float], np.ndarray]) -> tuple[float]:
+        return ELQ_to_pex(0.0, y[0], y[1], y[2])
 
 
 @njit
@@ -615,7 +581,7 @@ class KerrEccEqFlux(InspiralBase):
     def distance_to_reverse_boundary(self, y):
         p, e, x = self.get_pex(y)
 
-        e_max = self._max_e(p, x, self.static_parameters['a'])
+        e_max = self._max_e(p, x, self.static_parameters["a"])
 
         # Subtract a small value to avoid numerical issues at the boundary
         dist_p = (PMAX - 1e-9) - p
@@ -694,17 +660,15 @@ class KerrEccEqFlux(InspiralBase):
     def evaluate_rhs(
         self, y: Union[list[float], np.ndarray]
     ) -> list[Union[float, np.ndarray]]:
-        a = self.static_parameters['a']
+        a = self.static_parameters["a"]
         p, e, x = self.get_pex(y)[:3]
-        p_sep = get_separatrix(self.static_parameters['a'], e, x)
+        p_sep = get_separatrix(self.static_parameters["a"], e, x)
         if p < p_sep + self.separatrix_buffer_dist:
             return [np.nan, np.nan, np.nan, np.nan, np.nan, np.nan]
-        
+
         Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(a, p, e, x)
 
-        Edot, Ldot = self.interpolate_flux_grids(
-            p, e, x, a=a, pLSO=p_sep
-        )
+        Edot, Ldot = self.interpolate_flux_grids(p, e, x, a=a, pLSO=p_sep)
         pdot, edot = ELdot_to_PEdot_Jacobian(a, p, e, x, Edot, Ldot)
         return [pdot, edot, 0.0, Omega_phi, Omega_theta, Omega_r]
 
