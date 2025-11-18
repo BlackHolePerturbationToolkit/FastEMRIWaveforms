@@ -22,44 +22,23 @@ from .base import InspiralBase
 
 
 class PN5(InspiralBase):
-    @property
-    def separatrix_buffer_dist(self):
-        return 0.1
-
-    def max_p(self, e, x, a):
-        return float("inf")
-
-    def min_p(self, e, x, a):
-        return get_separatrix(a, e, x) + self.separatrix_buffer_dist
-
-    def isvalid_x(self, x, x_buffer=[0, 0]):
-        xmin = -1 + x_buffer[0]
-        xmax = 1 - x_buffer[1]
-        if np.any(x < xmin) or np.any(x > xmax):
-            raise ValueError(f"X out of bounds. Must be between {xmin} and {xmax}.")
-
-    def isvalid_e(self, e, e_buffer=[0, 0]):
-        emin = 0 + e_buffer[0]
-        emax = 1 - e_buffer[1]
-        if np.any(e < emin) or np.any(e > emax):
-            raise ValueError(f"e out of bounds. Must be between {emin} and {emax}.")
-
-    def isvalid_p(self, p, p_buffer=[0, 0]):
-        pmin = 1 + self.separatrix_buffer_dist + p_buffer[0]
-        if np.any(p < pmin):
-            raise ValueError(f"p out of bounds. Must be greater than {pmin}.")
-
-    def isvalid_a(self, a, a_buffer=[0, 0]):
-        amin = -1 + a_buffer[0]
-        amax = 1 - a_buffer[1]
-        if np.any(a < amin) or np.any(a > amax):
-            raise ValueError(f"a out of bounds. Must be between {amin} and {amax}.")
-
-    def bounds_p(self, e, x=1, a=0, p_buffer=[0, 0]):
-        return [self.min_p(e, x, a) + p_buffer[0], self.max_p(e, x, a) - p_buffer[1]]
-
-    def max_e(self, p, x, a):
-        return 1
+    def get_state_element_bound(self, state_vector, key):
+        if key == "p":
+            e = state_vector[self.state_element_index("e")]
+            x = state_vector[self.state_element_index("x")]
+            return (
+                get_separatrix(self.parameters["a"], e, x)
+                + self.separatrix_buffer_dist,
+                np.inf,
+            )
+        elif key == "e":
+            return (0.0, 1.0)
+        elif key == "Y":
+            return (-1.0, 1.0)
+        elif "Phi" in key:
+            return (-np.inf, np.inf)
+        else:
+            raise ValueError(f"Unknown evolving parameter {key}.")
 
     def set_static_parameters(self, parameters: dict):
         """

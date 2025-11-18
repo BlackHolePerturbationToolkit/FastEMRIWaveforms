@@ -46,7 +46,7 @@ class InspiralBase(MultiscaleBinaryODEBase):
 
         The user can overwrite this property to redefine the phase parameter labels.
         """
-        return ["Phi_phi", "Phi_r", "Phi_theta"]
+        return ["Phi_phi", "Phi_theta", "Phi_r"]
 
     def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
         p, e, x = self.get_pex(state_vector)

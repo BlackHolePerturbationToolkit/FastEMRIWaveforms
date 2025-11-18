@@ -12,7 +12,7 @@ from ..summation.directmodesum import DirectModeSum
 from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.interpolatedmodesum import InterpolatedModeSum
 from ..trajectory.inspiral import EvolveTrajectory
-from ..trajectory.ode import PN5, KerrEccEqFlux, SchwarzEccFlux
+from ..trajectory.ode import PN5, KerrEccEqFluxPEX, SchwarzEccFluxPEX
 from ..utils.baseclasses import (
     BackendLike,
     KerrEccentricEquatorial,
@@ -413,7 +413,7 @@ class FastKerrEccentricEquatorialFlux(
             trajectory_kwargs = {}
 
         if "func" not in trajectory_kwargs.keys():
-            trajectory_kwargs["func"] = KerrEccEqFlux
+            trajectory_kwargs["func"] = KerrEccEqFluxPEX
 
         # trajectory_kwargs = augment_ODE_func_name(trajectory_kwargs)
 
@@ -559,7 +559,7 @@ class FastSchwarzschildEccentricFlux(
         if trajectory_kwargs is None:
             trajectory_kwargs = {}
         if "func" not in trajectory_kwargs.keys():
-            trajectory_kwargs["func"] = SchwarzEccFlux
+            trajectory_kwargs["func"] = SchwarzEccFluxPEX
 
         if sum_kwargs is None:
             sum_kwargs = {}
@@ -697,7 +697,7 @@ class FastSchwarzschildEccentricFluxBicubic(
         if trajectory_kwargs is None:
             trajectory_kwargs = {}
         if "func" not in trajectory_kwargs.keys():
-            trajectory_kwargs["func"] = SchwarzEccFlux
+            trajectory_kwargs["func"] = SchwarzEccFluxPEX
 
         if sum_kwargs is None:
             sum_kwargs = {}
@@ -845,7 +845,7 @@ class SlowSchwarzschildEccentricFlux(
         # declare specific properties
         trajectory_kwargs["DENSE_STEPPING"] = 1
         if "func" not in trajectory_kwargs.keys():
-            trajectory_kwargs["func"] = SchwarzEccFlux
+            trajectory_kwargs["func"] = SchwarzEccFluxPEX
 
         SchwarzschildEccentric.__init__(
             self,
