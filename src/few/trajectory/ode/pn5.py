@@ -6,8 +6,8 @@ from numba import njit
 
 from few.utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
 
-from ....utils.geodesic import get_fundamental_frequencies, get_separatrix
-from ....utils.mappings.pn import Y_to_xI
+from ...utils.geodesic import get_fundamental_frequencies, get_separatrix
+from ...utils.mappings.pn import Y_to_xI
 from .base import InspiralBase
 
 #    PostNewtonian fluxes (5PN, e^10; arbitrary inclinations)

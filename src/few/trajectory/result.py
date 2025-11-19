@@ -5,7 +5,7 @@ import numpy as np
 
 from ..summation.interpolatedmodesum import CubicSplineInterpolant
 from .dopr853 import dense_output_at_indices, evaluate_dense_output_given_coefficients
-from .ode.inspiral.base import InspiralBase
+from .ode.base import InspiralBase
 
 
 @dataclass

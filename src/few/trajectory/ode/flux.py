@@ -7,16 +7,16 @@ import numpy as np
 from multispline.spline import BicubicSpline, TricubicSpline
 from numba import njit
 
-from ....utils.exceptions import TrajectoryOffGridException
-from ....utils.geodesic import (
+from ...utils.exceptions import TrajectoryOffGridException
+from ...utils.geodesic import (
     ELQ_to_pex,
     _get_separatrix_kernel_inner,
     get_fundamental_frequencies,
     get_separatrix,
 )
-from ....utils.globals import get_file_manager
-from ....utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
-from ....utils.mappings.kerrecceq import (
+from ...utils.globals import get_file_manager
+from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
+from ...utils.mappings.kerrecceq import (
     AMAX,
     DELTAPMIN,
     EMAX,
@@ -29,7 +29,7 @@ from ....utils.mappings.kerrecceq import (
     w_of_euz_flux,
     z_of_a,
 )
-from ....utils.utility import _brentq_jit
+from ...utils.utility import _brentq_jit
 from .base import InspiralBase
 
 PMAX = PMAX_REGIONB

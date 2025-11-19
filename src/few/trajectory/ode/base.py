@@ -8,6 +8,8 @@ from typing import Optional, Union
 import numpy as np
 from multispline.spline import BicubicSpline, CubicSpline, TricubicSpline
 
+from ...utils.geodesic import get_separatrix
+
 
 class ODEBase(ABC):
     """
@@ -240,6 +242,16 @@ class MultiscaleBinaryODEBase(ODEBase):
     def state_vector_labels(self) -> list[str]:
         return ["p", "e", "xI", "Phi_phi", "Phi_r", "Phi_theta"]
 
+    @property
+    def phase_labels(self) -> list[str]:
+        """
+        A string defining the phase parameter labels for this model. Used internally
+        to handle retrograde conventions.
+
+        The user can overwrite this property to redefine the phase parameter labels.
+        """
+        return ["Phi_phi", "Phi_theta", "Phi_r"]
+
     def __getstate__(self):
         # TODO this is quite hacky but more elegant than what we had before. Will break
         # if the user adds their own unpickleable things to the class.
@@ -252,3 +264,40 @@ class MultiscaleBinaryODEBase(ODEBase):
     def __setstate__(self, state):
         self.__init__()
         self.__dict__.update(state)
+
+
+class InspiralBase(MultiscaleBinaryODEBase):
+    def __init__(
+        self, *args, enforce_schwarz_sep=False, separatrix_buffer_dist=0.05, **kwargs
+    ):
+        super().__init__(*args, **kwargs)
+
+        self.enforce_schwarz_sep = enforce_schwarz_sep
+        """
+        bool: Enforce the separatrix of Schwarzschild
+            spacetime. This can mitigate issues at higher spin and/or higher
+            eccentricity where (e.g.) PN approximations become increasingly inaccurate.
+            Default is False.
+        """
+
+        self.separatrix_buffer_dist = separatrix_buffer_dist
+        """
+        A float describing the value of a parameter (usually "p") at which the trajectory should
+        terminate, relative to the separatrix.
+        A value of 0 would mean that the trajectory terminates at the separatrix.
+        Defaults to 0.05.
+        """
+
+    def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
+        p, e, xI = self.get_pex(state_vector)
+
+        # get the separatrix value at this new step
+        if not self.enforce_schwarz_sep:
+            p_sep = get_separatrix(self.parameters.get("a", 0.0), e, xI)
+        else:
+            p_sep = 6 + 2 * e
+
+        return p - (p_sep + self.separatrix_buffer_dist)  # we want this to go to zero
+
+    def distance_to_reverse_boundary(self, state_vector: np.ndarray) -> float:
+        return 1e100
