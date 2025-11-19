@@ -29,16 +29,6 @@ class InspiralBase(MultiscaleBinaryODEBase):
         """
 
     @property
-    def azimuthal_phase_label(self) -> str:
-        """
-        A string defining the azimuthal phase label for this model. Used internally
-        to handle retrograde conventions.
-
-        The user can overwrite this property to redefine the azimuthal phase parameter label.
-        """
-        return "Phi_phi"
-
-    @property
     def phase_labels(self) -> list[str]:
         """
         A string defining the phase parameter labels for this model. Used internally
@@ -49,11 +39,11 @@ class InspiralBase(MultiscaleBinaryODEBase):
         return ["Phi_phi", "Phi_theta", "Phi_r"]
 
     def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
-        p, e, x = self.get_pex(state_vector)
+        p, e, xI = self.get_pex(state_vector)
 
         # get the separatrix value at this new step
         if not self.enforce_schwarz_sep:
-            p_sep = get_separatrix(self.parameters.get("a", 0.0), e, x)
+            p_sep = get_separatrix(self.parameters.get("a", 0.0), e, xI)
         else:
             p_sep = 6 + 2 * e
 
@@ -70,19 +60,19 @@ class InspiralBase(MultiscaleBinaryODEBase):
         Returns a boolean indicating whether the input was in bounds.
         """
 
-        p, e, x_or_Y = self.get_pex(y)
+        p, e, xI_or_Y = self.get_pex(y)
 
         # first: check the eccentricity
         in_bounds = e >= 0
         if in_bounds:
             # second: check the separatrix
             if self.convert_Y:
-                x = Y_to_xI(self.args["a"], p, e, x_or_Y)
-                self.xI_cache = x
+                xI = Y_to_xI(self.args["a"], p, e, xI_or_Y)
+                self.xI_cache = xI
             else:
-                x = x_or_Y
+                xI = xI_or_Y
 
-            self.p_sep_cache = get_separatrix(self.args["a"], e, x)
+            self.p_sep_cache = get_separatrix(self.args["a"], e, xI)
             in_bounds = p > self.p_sep_cache
 
         return in_bounds

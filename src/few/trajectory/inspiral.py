@@ -194,10 +194,6 @@ class EvolveTrajectory(TrajectoryBase):
         # unpack initial conditions into evolution variables
         y0 = self.func.state_vector_dict_to_array(parameters, initial=True)
 
-        # TODO: best way to handle this?
-        # if x0 < 0:
-        #     Phi_phi0 = -1 * Phi_phi0  # flip initial azimuthal phase for retrograde
-
         # flip initial phases if integrating backwards
         for key in self.func.phase_labels:
             ind = self.func.state_element_index(key)
