@@ -92,7 +92,7 @@ class _SchwarzEccFluxBase(InspiralBase):
         dist = mult * min(abs(dist_p), abs(dist_e))
         return dist
 
-    def interpolate_flux_grids(
+    def get_forcing_functions(
         self, p: float, e: float, Omega_phi: float, pLSO: float = None
     ) -> tuple[float]:
         if pLSO is None:
@@ -107,7 +107,11 @@ class _SchwarzEccFluxBase(InspiralBase):
         Edot = -(self.Edot_interp(y1, e) * yPN**6 + Edot_PN)
         Ldot = -(self.Ldot_interp(y1, e) * yPN ** (9 / 2) + Ldot_PN)
 
-        return Edot, Ldot
+        if "E" in self.state_vector_labels:
+            return Edot, Ldot, 0.0
+        else:
+            pdot, edot = ELdot_to_PEdot_Jacobian(0.0, p, e, 1.0, Edot, Ldot)
+            return pdot, edot, 0.0
 
     @abstractmethod
     def get_pex(self, state_vector: Union[list[float], np.ndarray]) -> tuple[float]:
@@ -119,15 +123,13 @@ class _SchwarzEccFluxBase(InspiralBase):
         p, e, xI = self.get_pex(state_vector)
         p_sep = 6 + 2 * e
 
-        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(0.0, p, e, xI)
+        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(
+            self.parameters.get("a", 0.0), p, e, xI
+        )
 
-        Edot, Ldot = self.interpolate_flux_grids(p, e, Omega_phi, pLSO=p_sep)
+        y1dot, y2dot, y3dot = self.get_forcing_functions(p, e, Omega_phi, pLSO=p_sep)
 
-        if "E" in self.state_vector_labels:
-            return [Edot, Ldot, 0.0, Omega_phi, Omega_theta, Omega_r]
-        else:
-            pdot, edot = ELdot_to_PEdot_Jacobian(0.0, p, e, xI, Edot, Ldot)
-            return [pdot, edot, 0.0, Omega_phi, Omega_theta, Omega_r]
+        return [y1dot, y2dot, y3dot, Omega_phi, Omega_theta, Omega_r]
 
 
 class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
@@ -402,7 +404,7 @@ class _KerrEccEqFluxBase(InspiralBase):
         dist = mult * min(abs(dist_p), abs(dist_e))
         return dist
 
-    def interpolate_flux_grids(
+    def get_forcing_functions(
         self,
         p: float,
         e: float,
@@ -444,7 +446,7 @@ class _KerrEccEqFluxBase(InspiralBase):
             y1dotPN = _pdot_PN(p, e, risco, pLSO)
             y2dotPN = _edot_PN(p, e, risco, pLSO)
 
-        return y1dot * y1dotPN, y2dot * y2dotPN
+        return y1dot * y1dotPN, y2dot * y2dotPN, 0.0
 
     def evaluate_rhs(
         self, y: Union[list[float], np.ndarray]
@@ -452,8 +454,8 @@ class _KerrEccEqFluxBase(InspiralBase):
         a = self.parameters["a"]
         p, e, xI = self.get_pex(y)
         Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(a, p, e, xI)
-        y1dot, y2dot = self.interpolate_flux_grids(p, e, xI, a=a)
-        return [y1dot, y2dot, 0.0, Omega_phi, Omega_theta, Omega_r]
+        y1dot, y2dot, y3dot = self.get_forcing_functions(p, e, xI, a=a)
+        return [y1dot, y2dot, y3dot, Omega_phi, Omega_theta, Omega_r]
 
 
 class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
