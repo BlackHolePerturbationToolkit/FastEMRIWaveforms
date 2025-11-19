@@ -384,7 +384,7 @@ class _KerrEccEqFluxBase(InspiralBase):
             # if you lie below the separatrix, then you are limited by the max e-value on the separatrix
             if get_separatrix(a, emax, xI) > p:
                 emax = _brentq_jit(
-                    _emax_sep, 0, emax, (a, p - self.separatrix_buffer_dist), tol
+                    _emax_sep, 0, emax, (a, p - self.separatrix_buffer_dist, xI), tol
                 )
         return emax
 
