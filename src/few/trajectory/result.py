@@ -3,6 +3,7 @@ from typing import Optional
 
 import numpy as np
 
+from ..summation.interpolatedmodesum import CubicSplineInterpolant
 from .dopr853 import dense_output_at_indices, evaluate_dense_output_given_coefficients
 from .ode.inspiral.base import InspiralBase
 
@@ -29,21 +30,11 @@ class TrajectoryResult:
             assert self.t_dense is not None and self.state_vector_dense is not None, (
                 "Both t_dense and state_vector_dense must be provided, or neither."
             )
-            assert self.t_dense.ndim == 1, "t_dense must be a 1D array."
-            assert self.state_vector_dense.ndim == 2, (
-                "state_vector_dense must be a 2D array."
-            )
-            assert self.t_dense.size == self.state_vector_dense.shape[0], (
-                "t_dense and state_vector_dense must have compatible shapes."
-            )
-            assert self.state_vector_dense.shape[1] == self.num_state_elements, (
-                f"state_vector_dense must have shape (N, {self.num_state_elements})."
-            )
 
     @property
-    def has_continuous_solution(self) -> bool:
+    def has_ODE_solver_solution(self) -> bool:
         """
-        Whether a continuous solution is available.
+        Whether the continuous solution output by the ODE solver is available.
         """
         return self.spline_coeffs is not None
 
@@ -66,7 +57,7 @@ class TrajectoryResult:
         """
         The spline coefficients corresponding to the phase parameters only.
         """
-        if self.has_continuous_solution:
+        if self.has_ODE_solver_solution:
             inds = [
                 self.evolving_parameter_index(name)
                 for name in self.phase_parameter_names
@@ -106,19 +97,52 @@ class TrajectoryResult:
                     indices = np.arange(self.npoints)
                 return self.state_vector_adaptive[idx, indices]
             else:
-                return dense_output_at_indices(
-                    self.spline_coeffs,
-                    t=self.t_adaptive,
-                    indices=indices,
-                    parameter_indices=[
-                        idx,
-                    ],
-                    order=order,
-                )
+                if self.spline_coeffs is not None:
+                    return dense_output_at_indices(
+                        self.spline_coeffs,
+                        t=self.t_adaptive,
+                        indices=indices,
+                        parameter_indices=[
+                            idx,
+                        ],
+                        order=order,
+                    )[:, 0]
+                else:
+                    if indices is None:
+                        indices = np.arange(self.npoints)
+                    spl = self._get_spline_interpolant()
+                    if order == 0:
+                        return spl.y[idx][indices]
+                    elif order == 1:
+                        return spl.c1[idx][indices]
+                    elif order == 2:
+                        return spl.c2[idx][indices]
+                    elif order == 3:
+                        return spl.c3[idx][indices]
+                    else:
+                        raise ValueError(
+                            f"Unsupported derivative order {order} for spline evaluation."
+                        )
         else:
             raise ValueError(
                 f"{label} not found in either the parameters or the state vector."
             )
+
+    def _get_spline_interpolant(self) -> CubicSplineInterpolant:
+        """Get a cubic spline interpolant for the solution as a fallback.
+
+        If first use, this constructs the interpolant from the adaptive solution
+        and caches it for subsequent calls.
+
+        returns:
+            CubicSplineInterpolant for the solution.
+        """
+        if not hasattr(self, "_spline_interpolant"):
+            self._spline_interpolant = CubicSplineInterpolant(
+                t=self.t_adaptive,
+                y_all=self.state_vector_adaptive,
+            )
+        return self._spline_interpolant
 
     def interpolate_solution(self, t_new: np.ndarray, order: int = 0) -> np.ndarray:
         """Evaluate the continuous solution at new time points.
@@ -131,7 +155,7 @@ class TrajectoryResult:
             Evaluated spline at new time points.
         """
 
-        if self.has_continuous_solution:
+        if self.has_ODE_solver_solution:
             t_new = np.atleast_1d(t_new)
             t_in_mask = (t_new >= 0.0) & (t_new <= self.t_adaptive.max())
 
@@ -151,10 +175,8 @@ class TrajectoryResult:
 
             return result.T
         else:
-            # TODO: implement cubic spline interpolation as a fallback
-            raise NotImplementedError(
-                "No continuous solution available for interpolation yet."
-            )
+            spl = self._get_spline_interpolant()
+            return spl(t_new, deriv_order=order)
 
 
 def build_trajectory_result(
