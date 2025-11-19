@@ -38,20 +38,20 @@ class AmplitudeResult:
 
     def __post_init__(self):
         self.xp = self.backend.xp
-        self.modes_arr = self.xp.array(list(self.modes.values()))
+        self.modes_arr = self.xp.array(list(self.modes.values())).T
         
         # TODO: double check indexing of amplitudes and modes
-        assert self.modes_arr.shape[0] == self.amplitudes.shape[-1], "Conjugate modes and amplitudes must have the same length."
+        assert self.modes_arr.shape[0] == self.amplitudes.shape[-1], "Conjugate modes and amplitudes must have the same length. Currently {} and {}.".format(self.modes_arr.shape[0], self.amplitudes.shape[-1])
         assert self.which_frequency_modes in ["all", "plus_m", "plus_frequency"], "which_frequency_modes must be 'all', 'plus_m', or 'plus_frequency'."
 
         # TODO: double check indexing of amplitudes and modes
         if self.minus_frequency_modes is not None:
-            self.minus_frequency_modes_arr = self.xp.array(list(self.minus_frequency_modes.values()))
+            self.minus_frequency_modes_arr = self.xp.array(list(self.minus_frequency_modes.values())).T
             if self.minus_frequency_mode_prefactors is None:
                 self.minus_frequency_mode_prefactors = self.xp.ones(self.minus_frequency_modes_arr.shape[0], dtype=self.amplitudes.dtype)
 
             assert self.minus_frequency_mode_prefactors is not None, "Minus frequency mode prefactors must be provided if minus frequency modes are provided."
-            assert self.minus_frequency_modes_arr.shape[0] == self.amplitudes.shape[-1], "Minus frequency modes and amplitudes must have the same length."
+            assert self.minus_frequency_modes_arr.shape[0] == self.amplitudes.shape[-1], "Minus frequency modes and amplitudes must have the same length. Currently {} and {}.".format(self.minus_frequency_modes_arr.shape[0], self.amplitudes.shape[-1])
         else:
             self.minus_frequency_modes_arr = None
 
@@ -72,8 +72,15 @@ class AmplitudeResult:
     @property
     def mode_dict(self) -> dict:
         out = {}
-        for mode, amp in zip(self.modes_arr, self.amplitudes):
-            out[mode] = amp
+        for mode, amp in zip(self.modes_arr, self.amplitudes.T):
+            out[tuple(mode)] = amp
+
+        if self.minus_frequency_modes_arr is not None:
+            for mode, amp in zip(
+                    self.minus_frequency_modes_arr, 
+                    self.get_minus_frequency_amplitudes().T
+                ):
+                out[tuple(mode)] = amp
         return out
     
     def get(self, name: str) -> xp_ndarray | float:
@@ -84,8 +91,12 @@ class AmplitudeResult:
             return self.modes[name]
         elif name == "amplitudes":
             return self.amplitudes
+        elif name == "all amplitudes":
+            return self.get_all_amplitudes()
         elif name == "modes":
             return self.modes_arr
+        elif name == "all modes":
+            return self.get_all_modes()
         else:
             raise ValueError(f"Parameter {name} not found.")
     
@@ -99,7 +110,7 @@ class AmplitudeResult:
         Returns:
             Mask for the location of the amplitude in <self.modes_arr>.
         """
-        return np.any( self.modes_arr == mode, axis=1 )
+        return self.xp.all( self.modes_arr == mode, axis=1 )
 
     def _get_minus_frequency_mode_mask(
             self,
@@ -114,7 +125,7 @@ class AmplitudeResult:
         """
         if self.minus_frequency_modes_arr is None:
             raise ValueError("No minus frequency modes available.")
-        return np.any( self.minus_frequency_modes_arr == mode, axis=1 )
+        return self.xp.all( self.minus_frequency_modes_arr == mode, axis=1 )
 
     def _get_amplitude(
             self, 
@@ -137,7 +148,7 @@ class AmplitudeResult:
             else: # else this mode does not exist
                 store = self.xp.inf
         else:
-            store = self.amplitudes[mask].ravel()
+            store = self.amplitudes.T[mask].ravel()
 
         return store
 
@@ -159,16 +170,16 @@ class AmplitudeResult:
         # if only searching for one mode
         if modes.ndim == 1:
             store = self._get_amplitude(modes)
-            if store == 0.0:
+            if self.xp.all(store == 0.0):
                 raise ValueError(f"Mode {self.mode_index_names} = {modes} not found.")
         # if searching for multiple modes
         elif modes.ndim == 2:
-            store = np.zeros((self.amplitudes.shape[0], len(modes)), dtype=self.amplitudes.dtype) + self.xp.inf
-            for i in range(len(store)):
+            store = np.zeros((self.amplitudes.shape[0], len(modes)), dtype=self.amplitudes.dtype)
+            for i in range(len(modes)):
                 store[:, i] = self._get_amplitude(modes[i])
 
             missing_modes_mask = (self.xp.abs(store) == self.xp.inf)[0]
-            if not self.xp.any(missing_modes_mask):
+            if self.xp.any(missing_modes_mask):
                 raise ValueError(f"Mode {self.mode_index_names} = {modes[missing_modes_mask]} not found.")
         else:
             raise ValueError("Modes must be a 1D or 2D list/array.")
@@ -203,6 +214,25 @@ class AmplitudeResult:
             return self.xp.concatenate((
                 self.amplitudes,
                 self.get_minus_frequency_amplitudes()
+            ))
+        
+    def get_all_modes(self) -> xp_ndarray:
+        """Get all modes.
+
+        Returns:
+            Array of all modes.
+        """
+        if self.which_frequency_modes == "all" or self.minus_frequency_modes_arr is None:
+            return self.modes_arr
+        elif self.which_frequency_modes == "plus_m":
+            return self.xp.concatenate((
+                self.modes_arr,
+                self.minus_frequency_modes_arr[~self.m0_mask]
+            ))
+        elif self.which_frequency_modes == "plus_frequency":
+            return self.xp.concatenate((
+                self.modes_arr,
+                self.minus_frequency_modes_arr
             ))
     
     def __call__(
@@ -244,6 +274,13 @@ class AmplitudeBase(ParallelModuleBase):
 
 class AmplitudeLMKNBase(AmplitudeBase):
     r"""Base class used for amplitude modules that use (l, m, k, n) mode indices.
+
+    The loaded amplitudes are assumed to be Teukolsky amplitudes that correspond to the given 
+    (l, m, k, n) modes for:
+        - l in [2, lmax]
+        - m in [0, l]
+        - k in [-kmax, kmax]
+        - n in [-nmax, nmax]
     """
 
     lmax: int
@@ -453,7 +490,8 @@ class AmplitudeLMKNBase(AmplitudeBase):
             self.special_index_map[(l, m, k, n)] = i
             self.special_index_map_arr[l, m, k, n] = i
             if m > 0:
-                sp_i = i - self.num_m_1_up
+                # sp_i = i - self.num_m_1_up
+                sp_i = i
 
                 self.index_map_m_negative[(l, -m, -k, -n)] = sp_i
                 self.index_map_m_negative_arr[l, -m, -k, -n] = sp_i
@@ -470,15 +508,6 @@ class AmplitudeLMKNBase(AmplitudeBase):
             0, self.num_teuk_modes - 1, self.num_teuk_modes, dtype=int
         )
         # mode indices for all negative m-modes
-        # self.negative_mode_indices = self.xp.linspace(
-        #     0, self.num_teuk_modes - 1, self.num_teuk_modes, dtype=int
-        # )
-        # for i, (l, m, k, n) in enumerate(
-        #     zip(self.l_arr_no_mask, self.m_arr_no_mask, self.k_arr_no_mask, self.n_arr_no_mask)
-        # ):
-        #     self.negative_mode_indices[i] = self.special_index_map[
-        #         (l.item(), -m.item(), k.item(), n.item())
-        #     ]
         self.negative_mode_indices = self.special_index_map_arr[
             self.l_arr_no_mask,
             -self.m_arr_no_mask,
@@ -521,6 +550,25 @@ class AmplitudeLMKNBase(AmplitudeBase):
         return mode_indices
     
 class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
+    """
+    Base class used for amplitude modules that use (l, m, k, n) mode indices and (a, p, e, xI) parameters.
+
+    The loaded amplitudes are assumed to be Teukolsky amplitudes that correspond to the given 
+    (l, m, k, n) modes for:
+        - l in [2, lmax]
+        - m in [0, l]
+        - k in [-kmax, kmax]
+        - n in [-nmax, nmax]
+    and are functions of the parameters:
+        a: Dimensionless spin parameter of MBH.
+        p: Dimensionless semi-latus rectum.
+        e: Eccentricity.
+        xI: Cosine of orbital inclination.
+    
+    By default, this class assumes that the amplitudes are computed for prograde orbits (a * xI >= 0). If the user
+    provides parameters for retrograde orbits (a * xI < 0), the class will transform the parameters and modes to the
+    equivalent prograde configuration using the symmetry relations.
+    """
     def __init__(
         self, 
         lmax: int = 10, 
@@ -570,12 +618,11 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
             xI: Cosine of orbital inclination.
-            specific_modes_arr: Indices of modes to be generated (optional; defaults to all modes). Can either
-                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
-                or a 2D array of (l, m, k, n) values.
+            specific_modes_arr: Indices of modes to be generated. If None, all modes are generated. Can either
+                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
 
         Returns:
-            Transformed a, p, e, xI, prefactors, and mode indices.
+            Transformed a, p, e, xI, prefactors, modes, and mode indices.
         """
         assert self.xp.all(a * xI <= 0.0) or self.xp.all(
             a * xI >= 0.0
@@ -592,59 +639,48 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
         signed_spin = a * xI_in
         a_in = self.xp.ones(p.size) * signed_spin
         xI_in = self.xp.abs(xI_in)
-
+        
         if specific_modes_arr is None:
-            if m_mode_sign > 0:
-                mode_indices = self.mode_indices
-                prefactors = self.xp.ones(mode_indices.shape[0], dtype=self.xp.complex128)
-            else:
-                mode_indices = self.negative_mode_indices
-                prefactors = (-1) ** (
-                    self.l_arr_no_mask[mode_indices]
-                    + self.k_arr_no_mask[mode_indices]
-                )
-        else:
-            if specific_modes_arr.ndim == 1:
-                mode_indices = specific_modes_arr.copy()
-
-                # check to see if the user requested negative m-modes by over-indexing and re-index those entries
-                conj_mode_mask = mode_indices >= self.num_teuk_modes
-                mode_indices[conj_mode_mask] = self.negative_mode_indices[mode_indices[conj_mode_mask] - self.num_m_1_up]
-
-                # pick out negative m modes
-                m_negative_mask = (m_mode_sign * self.m_arr_no_mask[mode_indices] < 0)
+            # Generate all of the m >= 0 modes
+            specific_modes_arr = self.xp.asarray([self.l_arr_no_mask,
+                                  self.m_arr_no_mask,
+                                  self.k_arr_no_mask,
+                                  self.n_arr_no_mask]).T
             
-            elif specific_modes_arr.ndim == 2:
-                assert specific_modes_arr.shape[1] == 4
-                
-                mode_indices = self.special_index_map_arr[
-                    specific_modes_arr[:, 0],
-                    m_mode_sign * specific_modes_arr[:, 1],
-                    specific_modes_arr[:, 2],
-                    specific_modes_arr[:, 3],
-                ]
-                if self.xp.any(mode_indices == -1):
-                    failed_mode = specific_modes_arr[
-                        self.xp.where(mode_indices == -1)[0][0]
-                    ]
-                    raise ValueError(
-                        f"Could not find mode index ({failed_mode})."
-                    )
-                m_negative_mask = (m_mode_sign * specific_modes_arr[:, 1] < 0) # pick out negative m modes
-            else:
-                raise ValueError("specific_modes_arr must be a 1D or 2D array.")
+        assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
+        assert specific_modes_arr.shape[1] == 4, "specific_modes_arr must have shape (num_modes, 4)."
+            
+        mode_indices = self.special_index_map_arr[
+            specific_modes_arr[:, 0],
+            m_mode_sign * specific_modes_arr[:, 1],
+            specific_modes_arr[:, 2],
+            specific_modes_arr[:, 3],
+        ]
+        if self.xp.any(mode_indices == -1):
+            failed_mode = specific_modes_arr[
+                self.xp.where(mode_indices == -1)[0][0]
+            ]
+            raise ValueError(
+                f"Could not find mode index ({failed_mode})."
+            )
+        negative_m_mask = (m_mode_sign * specific_modes_arr[:, 1] < 0) # pick out negative m modes
 
-            prefactors = self.xp.ones(mode_indices.shape[0], dtype=self.xp.complex128)
-            if m_mode_sign < 0:
-                prefactors = (-1) ** (
-                    self.l_arr_no_mask[mode_indices]
-                ) # factor of (-1)^l for (m, a, xI) -> (-m, -a, -xI) when xI<0
-            prefactors[m_negative_mask] = (-1) ** (
-                self.l_arr_no_mask[mode_indices[m_negative_mask]] +
-                self.k_arr_no_mask[mode_indices[m_negative_mask]] # this should always be zero for equatorial
-            ) # (-1)^(l + k) for (m,k,n) -> (-m,-k,-n) when m<0
+        prefactors = self.xp.ones(mode_indices.shape[0], dtype=self.xp.complex128)
+        
+         # factor of (-1)^l for (m, a, xI) -> (-m, -a, -xI) when xI<0
+        if m_mode_sign < 0:
+            prefactors *= (-1) ** (
+                specific_modes_arr[:, 0] # l values for negative m modes
+            )
+        
+        # (-1)^(l + k) for (m,k,n) -> (-m,-k,-n) when m<0
+        prefactors[negative_m_mask] *= (-1) ** (
+            specific_modes_arr[negative_m_mask, 0] +
+            specific_modes_arr[negative_m_mask, 2] # this should always be zero for equatorial
+        )
+        # also need to take the conjugate of these modes
 
-        return a_in, p, e, xI_in, prefactors, mode_indices
+        return a_in, p, e, xI_in, prefactors, specific_modes_arr, mode_indices, negative_m_mask
     
     def _adjust_parameters_and_mode_indices(
             self,
@@ -668,11 +704,12 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
                 or a 2D array of (l, m, k, n) values.
 
         Returns:
-            Transformed a, p, e, xI, prefactors, and mode indices.
+            Transformed a, p, e, xI, prefactors, modes, mode indices, and conjugate mask.
         """
         return self._transform_to_positive_xI(a, p, e, xI, specific_modes_arr)
         
-    def get_parameters(self, 
+    def get_parameters(
+        self, 
         parameters: dict
     ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
         """
@@ -731,44 +768,61 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
         if isinstance(specific_modes, list):
             specific_modes = self.xp.asarray(specific_modes)
 
-        a, p, e, xI, prefactors, mode_indices = self._adjust_parameters_and_mode_indices(
+        a, p, e, xI, prefactors, modes, mode_indices, conjugate_mask = self._adjust_parameters_and_mode_indices(
             a, p, e, xI, specific_modes_arr=specific_modes
         )
 
-        amps = self._evaluate_amplitudes(a, p, e, xI, specific_modes=mode_indices)
+        amps = self._evaluate_amplitudes(a, p, e, xI, mode_indices=mode_indices)
         amps *= prefactors[self.xp.newaxis, :]
+        amps[:, conjugate_mask] = self.xp.conj(amps[:, conjugate_mask])
 
-        if specific_modes is None:
-            lmodes = self.l_arr_no_mask[mode_indices]
-            mmodes = self.m_arr_no_mask[mode_indices]
-            kmodes = self.k_arr_no_mask[mode_indices]
-            nmodes = self.n_arr_no_mask[mode_indices]
+        if specific_modes is not None:
+            lmodes = modes[:, 0]
+            mmodes = modes[:, 1]
+            kmodes = modes[:, 2]
+            nmodes = modes[:, 3]
+
+            modes = {
+                "l": lmodes,
+                "m": mmodes,
+                "k": kmodes,
+                "n": nmodes,
+            }
+
+            amps_data = AmplitudeResult(
+                modes = modes,
+                amplitudes = amps,
+                which_frequency_modes = 'all',
+                backend = self.backend
+            )
         else:
             lmodes = self.l_arr_no_mask
             mmodes = self.m_arr_no_mask
             kmodes = self.k_arr_no_mask
             nmodes = self.n_arr_no_mask
-        modes = {
-            "l": lmodes,
-            "m": mmodes,
-            "k": kmodes,
-            "n": nmodes,
-        }
-        modes_conj = {
-            "l": lmodes,
-            "m": -mmodes,
-            "k": -kmodes,
-            "n": -nmodes,
-        }
-        phases_conj = (-1) ** (lmodes + kmodes)
+        
+            modes = {
+                "l": lmodes,
+                "m": mmodes,
+                "k": kmodes,
+                "n": nmodes,
+            }
+            modes_conj = {
+                "l": lmodes,
+                "m": -mmodes,
+                "k": -kmodes,
+                "n": -nmodes,
+            }
+            phases_conj = (-1) ** (lmodes + kmodes)
 
-        amps_data = AmplitudeResult(
-            modes = modes,
-            amplitudes = amps,
-            minus_frequency_modes = modes_conj,
-            minus_frequency_mode_prefactors = phases_conj,
-            backend = self.backend
-        )
+            amps_data = AmplitudeResult(
+                modes = modes,
+                amplitudes = amps,
+                which_frequency_modes = 'plus_m',
+                minus_frequency_modes = modes_conj,
+                minus_frequency_mode_prefactors = phases_conj,
+                backend = self.backend
+            )
 
         return amps_data
     

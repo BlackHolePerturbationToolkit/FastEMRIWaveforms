@@ -573,9 +573,14 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase, KerrEccentricEquatorial):
         for elem in [u, w, z]:
             if self.xp.any((elem < 0) | (elem > 1)):
                 raise ValueError("Amplitude interpolant accessed out-of-bounds.")
+            
+        if mode_indices is not None:
+            num_modes_eval = len(mode_indices)
+        else:
+            num_modes_eval = self.num_modes
         
         amps = self.xp.zeros(
-            (region_mask.size, self.num_modes_eval), dtype=self.xp.complex128
+            (region_mask.size, num_modes_eval), dtype=self.xp.complex128
         )
         if self.xp.any(region_mask):
             amps[region_mask, :] = self.interp_A(
