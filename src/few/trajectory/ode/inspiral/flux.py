@@ -417,7 +417,7 @@ class _KerrEccEqFluxBase(InspiralBase):
 
         edge_buffer = -1e-8
 
-        u, w, _, z, in_region_A = _kerrecceq_flux_forward_map(a, p, e, 1.0, pLSO)
+        u, w, _, z, in_region_A = _kerrecceq_flux_forward_map(a * xI, p, e, 1.0, pLSO)
 
         if u < edge_buffer or u > 1 - edge_buffer or np.isnan(u):
             raise ValueError("Interpolation: p out of bounds.")
@@ -442,7 +442,7 @@ class _KerrEccEqFluxBase(InspiralBase):
         if "E" in self.state_vector_labels:
             y1dotPN, y2dotPN = _PN_alt(p, e)
         else:
-            risco = get_separatrix(a, 0.0, 1.0)
+            risco = get_separatrix(a * xI, 0.0, 1.0)
             y1dotPN = _pdot_PN(p, e, risco, pLSO)
             y2dotPN = _edot_PN(p, e, risco, pLSO)
 
