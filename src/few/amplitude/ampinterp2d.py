@@ -611,9 +611,8 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase, KerrEccentricEquatorial):
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
             xI: Cosine of orbital inclination.
-            specific_modes_arr: Indices of modes to be generated (optional; defaults to all modes). Can either
-                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
-                or a 2D array of (l, m, k, n) values.
+            specific_modes_arr: Indices of modes to be generated. If None, all modes are generated. Can either
+                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
 
         Returns:
             Transformed a, p, e, xI, transformation prefactors, and relevant mode indices.
@@ -822,9 +821,8 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase, SchwarzschildEccentric):
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
             xI: Cosine of orbital inclination.
-            specific_modes_arr: Indices of modes to be generated (optional; defaults to all modes). Can either
-                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
-                or a 2D array of (l, m, k, n) values.
+            specific_modes_arr: Indices of modes to be generated. If None, all modes are generated. Can either
+                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
 
         Returns:
             Transformed a, p, e, xI, transformation prefactors, and relevant mode indices.
@@ -960,9 +958,8 @@ class AmpInterpKerrGeneric(AmplitudeLMKNAPEXBase, KerrGeneric):
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
             xI: Cosine of orbital inclination.
-            specific_modes_arr: Indices of modes to be generated (optional; defaults to all modes). Can either
-                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
-                or a 2D array of (l, m, k, n) values.
+            specific_modes_arr: Indices of modes to be generated. If None, all modes are generated. Can either
+                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
 
         Returns:
             Transformed a, p, e, xI, transformation prefactors, and relevant mode indices.

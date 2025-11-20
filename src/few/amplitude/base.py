@@ -3,27 +3,32 @@ from typing import Optional, Union
 
 import numpy as np
 
-from ..utils.baseclasses import ParallelModuleBase
+from ..utils.baseclasses import ParallelModuleBase, ParallelResultBase
+from ..utils.globals import get_backend
 from ..utils.baseclasses import xp_ndarray, BackendLike
 
 @dataclass
-class AmplitudeResult:
+class AmplitudeResultBase:
     modes: dict
     amplitudes: xp_ndarray
+
+@dataclass
+class AmplitudeResultOptional:
     which_frequency_modes: Optional[str] = "plus_m"
     minus_frequency_modes: Optional[dict] = None
     minus_frequency_mode_prefactors: Optional[xp_ndarray] = None
     minus_frequency_symmetry_operator: Optional[callable] = None 
     m0_mask: Optional[xp_ndarray] = None
-    backend: Optional[BackendLike] = None
 
+@dataclass
+class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResultBase):
     """
     Data class to store amplitude data.
     
     Arguments:
-        parameters: Dictionary of parameters used to generate the amplitudes.
         modes: Dictionary of mode indices.
         amplitudes: Array of complex amplitudes.
+        backend: Backend used for computations (optional).
         which_frequency_modes: Designates which modes are included in amplitudes:
             - "all": both plus and minus frequency modes are included in amplitudes.
             - "plus_m": only plus m modes are included in amplitudes, i.e., m >= 0. This is the default.
@@ -33,10 +38,11 @@ class AmplitudeResult:
         minus_frequency_symmetry_operator: Function that applies the minus frequency symmetry to the amplitudes before multiplying by the prefactors (optional). 
                                             By default, this is the complex conjugation operator.
         m0_mask: Mask for m=0 modes (optional).
-        backend: Backend used for computations (optional).
     """
 
     def __post_init__(self):
+        if self.backend is None:
+            self.backend = get_backend('cpu')
         self.xp = self.backend.xp
         self.modes_arr = self.xp.array(list(self.modes.values())).T
         
@@ -301,6 +307,9 @@ class AmplitudeLMKNBase(AmplitudeBase):
     m0sort: xp_ndarray
     """1D Array of sorted mode indices with m=0 first, then m<0, then m>0."""
 
+    mode_arr_no_mask: xp_ndarray
+    """2D Array of mode indices before masking."""
+
     l_arr_no_mask: xp_ndarray
     """1D Array of l values for each mode before masking."""
     m_arr_no_mask: xp_ndarray
@@ -319,6 +328,9 @@ class AmplitudeLMKNBase(AmplitudeBase):
     """Number of modes with m == 0."""
     num_m_1_up: int
     """Number of modes with m > 0."""
+
+    mode_arr: xp_ndarray
+    """2D Array of mode indices including negative m modes."""
 
     l_arr: xp_ndarray
     """1D Array of l values for each mode."""
@@ -391,6 +403,8 @@ class AmplitudeLMKNBase(AmplitudeBase):
         # sorts the mode indexes
         md = self.xp.asarray(md).T[:, m0sort].astype(self.xp.int32)
 
+        self.mode_arr_no_mask = md.T
+
         # store l m and n values
         self.l_arr_no_mask = md[0]
         self.m_arr_no_mask = md[1]
@@ -422,6 +436,10 @@ class AmplitudeLMKNBase(AmplitudeBase):
         self.n_arr = self.xp.concatenate(
             [self.n_arr_no_mask, self.n_arr_no_mask[self.m0mask]]
         )
+
+        self.mode_arr = self.xp.asarray(
+            [self.l_arr, self.m_arr, self.k_arr, self.n_arr]
+        ).T
 
         # mask for m >= 0
         self.m_zero_up_mask = self.m_arr >= 0
@@ -520,17 +538,18 @@ class AmplitudeLMKNBase(AmplitudeBase):
             specific_modes: Optional[Union[list, xp_ndarray]] = None,
         ) -> xp_ndarray:
         
-        if specific_modes is not None: # if the user has specified modes
+        if specific_modes is None: # if the user has specified modes
+            mode_indices = self.mode_indices.copy()
+        else:
             specific_modes_arr = self.xp.asarray(specific_modes)
 
             if specific_modes_arr.ndim == 1:
                 mode_indices = specific_modes_arr.copy()
                 # Identify requested negative mkn modes, the conjugate relation must be applied at the end
-                conj_mode_mask = mode_indices >= self.num_teuk_modes
-                mode_indices[conj_mode_mask] = self.negative_mode_indices[mode_indices[conj_mode_mask] - self.num_m_1_up]
+                negative_mode_mask = mode_indices >= self.num_teuk_modes
+                mode_indices[negative_mode_mask] = self.negative_mode_indices[mode_indices[negative_mode_mask] - self.num_m_1_up]
 
             elif specific_modes_arr.ndim == 2:
-
                 mode_indices = self.special_index_map_arr[
                     specific_modes_arr[:, 0],
                     specific_modes_arr[:, 1], 
@@ -699,9 +718,8 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
             xI: Cosine of orbital inclination.
-            specific_modes_arr: Indices of modes to be generated (optional; defaults to all modes). Can either
-                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
-                or a 2D array of (l, m, k, n) values.
+            specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
+                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
 
         Returns:
             Transformed a, p, e, xI, prefactors, modes, mode indices, and conjugate mask.
@@ -744,9 +762,8 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
             xI: Cosine of orbital inclination.
-            specific_modes: Indices of modes to be generated (optional; defaults to all modes). Can either
-                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
-                or a 2D array of (l, m, k, n) values.
+            specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
+                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
         
         Returns:
             An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
@@ -838,9 +855,8 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
 
         Args:
             parameters: Dictionary containing the orbital parameters 'a', 'p', 'e', and 'xI'.
-            specific_modes: Indices of modes to be generated (optional; defaults to all modes). Can either
-                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
-                or a 2D array of (l, m, k, n) values.
+            specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
+                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
 
         Returns:
             An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
@@ -867,9 +883,8 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
             parameters: Dictionary containing the orbital parameters, e.g., 'a', 'p', 'e', and 'xI'.
             *args: Added to create future flexibility when calling different
                 amplitude modules. Transfers directly into get_amplitudes function.
-            specific_modes: Indices of modes to be generated (optional; defaults to all modes). Can either
-                be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode (l[i1], m[i1], k[i1], n[i1]), etc., 
-                or a 2D array of (l, m, k, n) values.
+            specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
+                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
             **kwargs (dict, placeholder): Added to create flexibility when calling different
                 amplitude modules.
 

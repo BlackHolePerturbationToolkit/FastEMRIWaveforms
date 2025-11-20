@@ -8,6 +8,7 @@ a common interface and pass information related to each model.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import types
 from typing import Optional, Sequence, TypeVar, Union
 
@@ -25,6 +26,10 @@ xp_ndarray = TypeVar("xp_ndarray")
 BackendLike = Union[str, Backend, None]
 """Type hint to declare a backend in constructor."""
 
+@dataclass
+class ParallelResultBase:
+    backend: Backend
+    """Base class for results produced by parallel modules."""
 
 class ParallelModuleBase(Citable):
     """

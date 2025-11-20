@@ -1,15 +1,16 @@
 # Online mode selection for FastEMRIWaveforms Packages
 
-from dataclasses import dataclass
+from dataclasses import dataclass, KW_ONLY
 from typing import Optional, Union
 
 import numpy as np
 
-from ..amplitude.base import AmplitudeResult
+from ..amplitude.base import AmplitudeResultBase, AmplitudeResult
 from ..trajectory.inspiral import EvolveTrajectory
 from ..trajectory.result import TrajectoryResult
-from .baseclasses import BackendLike, ParallelModuleBase, xp_ndarray
-from .globals import get_logger
+from .baseclasses import ParallelModuleBase, ParallelResultBase
+from .baseclasses import BackendLike, xp_ndarray
+from .globals import get_logger, get_backend
 from .ylm import GetYlms
 
 
@@ -22,10 +23,17 @@ def get_mode_frequencies(f_phi, f_theta, f_r, m, k, n):
 
 
 @dataclass
-class ModeResult(AmplitudeResult):
-    ylms: Optional[xp_ndarray] = None
+class ModeResultBase:
+    ylms: xp_ndarray
+
+@dataclass
+class ModeResultOptional:
     estimated_mode_snr2: Optional[xp_ndarray] = None
     sort_indices: Optional[xp_ndarray] = None
+
+@dataclass
+class ModeResult(ModeResultOptional, AmplitudeResult, ParallelResultBase, ModeResultBase, AmplitudeResultBase):
+    pass
 
 
 class ModeGenerator(ParallelModuleBase):
@@ -63,7 +71,7 @@ class ModeGenerator(ParallelModuleBase):
             provided, it will return those modes combined into a
             single waveform.
             Default is 'threshold'.
-        include_minus_mkn: If True, then include :math:`(-m, -k, -n)` mode when
+        include_minus_modes: If True, then include :math:`(-m, -k, -n)` mode when
             computing a :math:`(m, k, n)` mode. This only affects modes if :code:`mode_selection`
             is a list of specific modes when the class is called. If True, this list of modes
             provided at call time must only contain :math:`m\geq 0`. Default is True.
@@ -81,11 +89,7 @@ class ModeGenerator(ParallelModuleBase):
             sennsitivity is used to weight the mode values when determining which
             modes to keep. **Note**: if the sensitivity function is provided,
             and GPUs are used, then this function must accept CuPy arrays as input.
-        modeinds_map: Map of mode indices to Teukolsky amplitude data.
-            This is a 4D array of shape (l, m, k, n) that maps the mode indices
-            to one-dimensional indices from the amplitude module output.
-            This is used to efficiently select the modes from the amplitude module output.
-            By default this is obtained from the supplied amplitude module.
+
         **kwargs: Optional keyword arguments for the base class:
             :class:`few.utils.baseclasses.ParallelModuleBase`.
 
@@ -95,11 +99,10 @@ class ModeGenerator(ParallelModuleBase):
         self,
         amplitude_generator: object,
         ylm_generator: Optional[object] = None,
-        mode_selection: Union[str, list, np.ndarray] = "threshold",
-        include_minus_mkn: Optional[bool] = True,
+        mode_selection: Union[str, list, xp_ndarray] = "threshold",
+        include_minus_modes: Optional[bool] = True,
         mode_selection_threshold: float = 1e-5,
         sensitivity_fn: Optional[object] = None,
-        modeinds_map: Optional[np.ndarray] = None,
         force_backend: BackendLike = None,
         **kwargs,
     ):
@@ -112,14 +115,17 @@ class ModeGenerator(ParallelModuleBase):
         else:
             self.ylm_generator = ylm_generator
 
-        self.l_arr = self.amplitude_generator.l_arr_no_mask
-        """array: l-mode indices for each mode index, given by amplitude module."""
+        # self.l_arr = self.amplitude_generator.l_arr_no_mask
+        # """array: l-mode indices for each mode index, given by amplitude module."""
+        # self.m_arr = self.amplitude_generator.m_arr_no_mask
+        # """array: m-mode indices for each mode index, given by amplitude module."""
+        # self.k_arr = self.amplitude_generator.k_arr_no_mask
+        # """array: k-mode indices for each mode index, given by amplitude module."""
+        # self.n_arr = self.amplitude_generator.n_arr_no_mask
+        # """array: n-mode indices for each mode index, given by amplitude module."""
+
+        self.mode_arr = self.amplitude_generator.mode_arr_no_mask
         self.m_arr = self.amplitude_generator.m_arr_no_mask
-        """array: m-mode indices for each mode index, given by amplitude module."""
-        self.k_arr = self.amplitude_generator.k_arr_no_mask
-        """array: k-mode indices for each mode index, given by amplitude module."""
-        self.n_arr = self.amplitude_generator.n_arr_no_mask
-        """array: n-mode indices for each mode index, given by amplitude module."""
 
         self.unique_l = self.amplitude_generator.unique_l
         self.unique_m = self.amplitude_generator.unique_m
@@ -129,19 +135,18 @@ class ModeGenerator(ParallelModuleBase):
 
         # store information releated to m values
         # the order is m = 0, m > 0, m < 0
-        m0mask = self.m_arr != 0
-        self.m0mask = m0mask
+        self.m0mask = self.amplitude_generator.m0mask
         """array: Mask for m=0 modes."""
-        self.num_m_zero_up = len(m0mask)
+        self.num_m_zero_up = len(self.m0mask)
         r"""int: Number of modes with :math:`m\geq0`."""
-        self.num_m_1_up = len(self.xp.arange(len(m0mask))[m0mask])
+        self.num_m_1_up = len(self.xp.arange(len(self.m0mask))[self.m0mask])
         r"""int: Number of modes with :math:`m\geq1`."""
-        self.num_m0 = len(self.xp.arange(len(m0mask))[~m0mask])
+        self.num_m0 = len(self.xp.arange(len(self.m0mask))[~self.m0mask])
         """int: Number of modes with :math:`m=0`."""
         self.sensitivity_fn = sensitivity_fn
         """object: sensitivity generating function for power-weighting."""
 
-        self.include_minus_mkn = include_minus_mkn
+        self.include_minus_modes = include_minus_modes
         """bool: Whether to include modes with m < 0 in the output."""
         """Note that the module always outputs m>=0 Teukolsky amplitudes, but +m and -m Ylms.
         Instead m<0 Teukolsky amplitudes are included in the mode sum via mode symmetry.
@@ -174,28 +179,28 @@ class ModeGenerator(ParallelModuleBase):
                 raise ValueError("Mode selection has duplicate modes.")
 
             # Check if m < 0 modes are included. Warn user of potential errors this might cause if true.
-            self.mode_arr = self.xp.asarray(self.mode_selection)
-            if self.xp.any(self.mode_arr[:, 1] < 0):
+            self.mode_select_arr = self.xp.asarray(self.mode_selection)
+            if self.xp.any(self.mode_select_arr[:, 1] < 0):
                 get_logger().warning(
-                    "(ModeGenerator) Warning: Only supports mode_selection with m < 0 if include_minus_mkn = False. May lead to error during evaluation."
+                    "(ModeGenerator) Warning: Only supports mode_selection with m < 0 if include_minus_modes = False. May lead to error during evaluation."
                 )
                 self.negative_m_flag = True
-            if self.xp.any(self.xp.abs(self.mode_arr[:, 1]) > self.mode_arr[:, 0]):
+            if self.xp.any(self.xp.abs(self.mode_select_arr[:, 1]) > self.mode_select_arr[:, 0]):
                 raise ValueError("Mode selection has unphysical |m| > l mode(s).")
-            if self.xp.any(self.mode_arr[:, 0] < 2):
+            if self.xp.any(self.mode_select_arr[:, 0] < 2):
                 raise ValueError("Mode selection has unphysical l < 2 mode(s).")
 
         else:
-            self.mode_arr = None
+            self.mode_select_arr = None
 
         self.mode_selection_threshold = mode_selection_threshold
         """float: Target mismatch threshold for mode selection. Modes will be selected such that the mismatch is approximately equal to this value."""
 
-        if modeinds_map is None:
-            self.modeinds_map = self.amplitude_generator.index_map_arr
-        else:
-            self.modeinds_map = self.xp.asarray(modeinds_map)
-            assert self.modeinds_map.ndim == 4, "Modeinds map must be a 4D array."
+        # if modeinds_map is None:
+        #     self.modeinds_map = self.amplitude_generator.index_map_arr
+        # else:
+        #     self.modeinds_map = self.xp.asarray(modeinds_map)
+        #     assert self.modeinds_map.ndim == 4, "Modeinds map must be a 4D array."
 
     @classmethod
     def supported_backends(cls):
@@ -205,18 +210,18 @@ class ModeGenerator(ParallelModuleBase):
         self,
         mode_selection,
         mode_selection_threshold,
-        include_minus_mkn,
+        include_minus_modes,
     ):
-        if include_minus_mkn is None:
-            include_minus_mkn = self.include_minus_mkn
+        if include_minus_modes is None:
+            include_minus_modes = self.include_minus_modes
 
         # If mode_selection is None, default to values specified at instantiation
         if mode_selection is None:
             mode_selection = self.mode_selection
-            mode_arr = self.mode_arr
-            if self.negative_m_flag and include_minus_mkn:
+            mode_arr = self.mode_select_arr
+            if self.negative_m_flag and include_minus_modes:
                 raise ValueError(
-                    "Only supports mode_selection with m >= 0 when include_minus_mkn = True."
+                    "Only supports mode_selection with m >= 0 when include_minus_modes = True."
                 )
 
         # if it is a string, check if it is 'all' or 'eps'. If so, return all modes
@@ -248,10 +253,10 @@ class ModeGenerator(ParallelModuleBase):
                 raise ValueError("Mode selection has duplicate modes.")
 
             mode_arr = self.xp.asarray(mode_selection)
-            if include_minus_mkn:
+            if include_minus_modes:
                 if self.xp.any(mode_arr[:, 1] < 0):
                     raise ValueError(
-                        "Only supports mode_selection with m >= 0 when include_minus_mkn = True."
+                        "Only supports mode_selection with m >= 0 when include_minus_modes = True."
                     )
             if self.xp.any(self.xp.abs(mode_arr[:, 1]) > mode_arr[:, 0]):
                 raise ValueError("Mode selection has unphysical |m| > l mode(s).")
@@ -263,21 +268,20 @@ class ModeGenerator(ParallelModuleBase):
         if mode_selection_threshold is None:
             mode_selection_threshold = self.mode_selection_threshold
 
-        if not include_minus_mkn and not isinstance(mode_selection, list):
+        if not include_minus_modes and not isinstance(mode_selection, list):
             get_logger().warning(
-                "(ModeGenerator) Warning: Overriding include_minus_mkn to True as mode_selection is not a list."
+                "(ModeGenerator) Warning: Overriding include_minus_modes to True as mode_selection is not a list."
             )
 
-        return mode_selection, mode_selection_threshold, include_minus_mkn, mode_arr
+        return mode_selection, mode_selection_threshold, include_minus_modes, mode_arr
 
     def __call__(
         self,
         parameters: Union[dict, TrajectoryResult],
         theta,
         phi,
-        online_mode_selection_args: Optional[dict] = None,
         mode_selection: Optional[Union[str, list, np.ndarray]] = None,
-        include_minus_mkn: Optional[bool] = None,
+        include_minus_modes: Optional[bool] = None,
         mode_selection_threshold: float = None,
     ) -> ModeResult:
         r"""Call to sort and filer teukolsky modes.
@@ -293,10 +297,6 @@ class ModeGenerator(ParallelModuleBase):
                 the time samples :code:`'t'`.
             theta: Polar source-frame viewing angle.
             phi: Azimuthal source-frame viewing angle.
-            online_mode_selection_args: Dictionary of arguments necessary to
-                determine the mode frequencies along the trajectory. This should
-                contain the keys 'f_phi', 'f_theta', and 'f_r', which are
-                the fundamental frequencies of the modes along the trajectory.
             mode_selection: Determines the type of mode
                 filtering to perform. If None, use default mode filtering provided
                 by :code:`mode_selector`. If 'all', it will run all modes without
@@ -304,12 +304,11 @@ class ModeGenerator(ParallelModuleBase):
                 threshold value set by :code:`mode_selection_threshold`. If a list of tuples (or lists) of
                 mode indices (e.g. [(:math:`l_1,m_1,k_1,n_1`), (:math:`l_2,m_2,k_2,n_2`)]) is
                 provided, it will return those modes combined into a
-                single waveform. If :code:`include_minus_mkn = True`, we require that :math:`m \geq 0` for this list.
+                single waveform. If :code:`include_minus_modes = True`, we require that :math:`m \geq 0` for this list.
                 Default is None.
-            modeinds_map: Map of mode indices to Teukolsky amplitude data. Only required if :code:`mode_selection` is a list of specific mode.
-                Default is None.
-            include_minus_mkn: If True, then include :math:`(-m, -k, -n)` mode when
-                computing a :math:`(m, k, n)` mode. This only affects modes if :code:`mode_selection`
+            include_minus_modes: If True, then include minus frequency modes with plus frequency
+                modes, e.g., :math:`(-m, -k, -n)` mode when computing a :math:`(m, k, n)` mode. 
+                This only affects modes if :code:`mode_selection`
                 is a list of specific modes. Default is True.
             mode_selection_threshold: Target waveform mismatch used
                 to determine the contributing modes. Lowering this value will
@@ -322,9 +321,9 @@ class ModeGenerator(ParallelModuleBase):
         """
 
         # set defaults, check inputs are consistent, etc.
-        mode_selection, mode_selection_threshold, include_minus_mkn, mode_arr = (
+        mode_selection, mode_selection_threshold, include_minus_modes, mode_arr = (
             self._set_defaults_and_check_inputs(
-                mode_selection, mode_selection_threshold, include_minus_mkn
+                mode_selection, mode_selection_threshold, include_minus_modes
             )
         )
 
@@ -357,28 +356,23 @@ class ModeGenerator(ParallelModuleBase):
             )
 
         # if mode selection is a list, compute only these modes for efficiency
-        elif isinstance(mode_selection, list):
-            try:
-                keep_modes = self.modeinds_map[
-                    mode_arr[:, 0], mode_arr[:, 1], mode_arr[:, 2], mode_arr[:, 3]
-                ]
-            except IndexError:
-                raise ValueError("Mode selection indices are out of bounds.")
-
-            # pass array of mode indexes (most efficient, returns an array)
-            amp_data = self.amplitude_generator(parameters, specific_modes=keep_modes)
+        elif isinstance(mode_selection, list) or isinstance(mode_selection, self.xp.ndarray):
+            # get teuk modes only for the desired modes
+            amp_data = self.amplitude_generator(parameters, specific_modes=mode_selection)
             teuk_modes = amp_data.amplitudes
 
             # get ylms, only for the desired modes (needs to include -m modes in general, so we pass the kwarg)
             ylms_out = self.ylm_generator(
-                mode_arr[:, 0], mode_arr[:, 1], theta, phi, include_minus_m=True
+                amp_data.get("l"), amp_data.get("m"), theta, phi, include_minus_m=True
             )
 
-            # if include_minus_mkn is False, we need to zero out the latter half of this array
-            if not include_minus_mkn:
+            # if include_minus_modes is False, we need to zero out the latter half of this array
+            if not include_minus_modes:
                 # zero out the -m modes
                 # ylms[keep_modes >= self.num_m_zero_up] = 0.0 + 0.0j
                 ylms_out[teuk_modes.shape[1] :] = 0.0 + 0.0j
+            else:
+                assert self.xp.all(amp_data.get("m") >= 0), "ModeGenerator only supports m >= 0 when include_minus_modes = True."
 
             modes_out = amp_data.modes
 
@@ -415,12 +409,12 @@ class ModeGenerator(ParallelModuleBase):
 
                 mode_freqs = self.xp.abs(
                     get_mode_frequencies(
-                        online_mode_selection_args["f_phi"],
-                        online_mode_selection_args["f_theta"],
-                        online_mode_selection_args["f_r"],
-                        self.m_arr,
-                        self.k_arr,
-                        self.n_arr,
+                        parameters.get("f_phi"),
+                        parameters.get("f_theta"),
+                        parameters.get("f_r"),
+                        amp_data.get("m"),
+                        amp_data.get("k"),
+                        amp_data.get("n"),
                     )
                 )
                 mode_psds = self.sensitivity_fn(mode_freqs.flatten()).reshape(
@@ -429,6 +423,8 @@ class ModeGenerator(ParallelModuleBase):
 
             # duration of each trajectory segment, used to estimate the SNR per segment
             t = parameters.get("t")
+            if t is None:
+                raise ValueError("Trajectory time samples 't' must be provided in parameters.")
             node_times = self.xp.diff(t)
 
             mode_snr2_ests = ((power / mode_psds)[:-1] * node_times[:, None]).sum(0)
@@ -466,8 +462,8 @@ class ModeGenerator(ParallelModuleBase):
             )
 
             # find minus mkn modes that need to be removed
-            if include_minus_mkn:  # if true then we do not want to exclude any modes
-                exclude_minus_mkn = []
+            if include_minus_modes:  # if true then we do not want to exclude any modes
+                exclude_minus_modes = []
             else:
                 # check if the mode_selection array includes both (m,k,n) and (-m,-k,-n) modes
                 # if it does, we keep all of these modes and only search for (m,k,n) modes without
@@ -483,7 +479,7 @@ class ModeGenerator(ParallelModuleBase):
                     0
                 ] + len(keep_modes)
                 # concatenate the two arrays
-                exclude_minus_mkn = self.xp.concatenate(
+                exclude_minus_modes = self.xp.concatenate(
                     [exclude_positive, exclude_negative]
                 )
 
@@ -498,7 +494,7 @@ class ModeGenerator(ParallelModuleBase):
             ylms_out = ylms[ylmkeep]
 
             # throw out minus mkn modes if required
-            ylms_out[exclude_minus_mkn] = 0.0 + 0.0j
+            ylms_out[exclude_minus_modes] = 0.0 + 0.0j
 
             # setup up mode values that have been kept
             modes_out = {key: val[keep_modes] for key, val in amp_data.modes.items()}
@@ -508,6 +504,7 @@ class ModeGenerator(ParallelModuleBase):
                 amplitudes=teuk_modes[:, keep_modes],
                 ylms=ylms_out,
                 modes=modes_out,
+                backend = self.backend,
                 estimated_mode_snr2=mode_snr2_ests[inds_keep],
                 sort_indices=inv_inds,
             )
