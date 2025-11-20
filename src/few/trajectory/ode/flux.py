@@ -92,6 +92,10 @@ class _SchwarzEccFluxBase(InspiralBase):
         dist = mult * min(abs(dist_p), abs(dist_e))
         return dist
 
+    @property
+    def separatrix_buffer_dist_grid(self):
+        return 0.05
+
     def get_forcing_functions(
         self, p: float, e: float, Omega_phi: float, pLSO: float = None
     ) -> tuple[float]:
@@ -355,9 +359,10 @@ class _KerrEccEqFluxBase(InspiralBase):
         }
         return bounds
 
-    def _min_p(self, e, xI, a):
+    def _min_p(self, e, xI, a, p_sep=None):
         z = z_of_a(a * xI)
-        p_sep = get_separatrix(a, e, xI)
+        if p_sep is None:
+            p_sep = get_separatrix(a, e, xI)
 
         if w_of_euz_flux(e, 0.0, z) > 1:
             u_min = u_where_w_is_unity(e, z, kind="flux")
@@ -410,14 +415,14 @@ class _KerrEccEqFluxBase(InspiralBase):
         e: float,
         xI: float = 1,
         a: float = 0,
-        pLSO: Optional[float] = None,
+        p_sep: Optional[float] = None,
     ) -> tuple[float]:
-        if pLSO is None:
-            pLSO = get_separatrix(a, e, xI)
-
         edge_buffer = -1e-8
 
-        u, w, _, z, in_region_A = _kerrecceq_flux_forward_map(a * xI, p, e, 1.0, pLSO)
+        if p_sep is None:
+            p_sep = get_separatrix(a, e, xI)
+
+        u, w, _, z, in_region_A = _kerrecceq_flux_forward_map(a * xI, p, e, 1.0, p_sep)
 
         if u < edge_buffer or u > 1 - edge_buffer or np.isnan(u):
             raise ValueError("Interpolation: p out of bounds.")
@@ -443,8 +448,8 @@ class _KerrEccEqFluxBase(InspiralBase):
             y1dotPN, y2dotPN = _PN_alt(p, e)
         else:
             risco = get_separatrix(a * xI, 0.0, 1.0)
-            y1dotPN = _pdot_PN(p, e, risco, pLSO)
-            y2dotPN = _edot_PN(p, e, risco, pLSO)
+            y1dotPN = _pdot_PN(p, e, risco, p_sep)
+            y2dotPN = _edot_PN(p, e, risco, p_sep)
 
         return y1dot * y1dotPN, y2dot * y2dotPN, 0.0
 

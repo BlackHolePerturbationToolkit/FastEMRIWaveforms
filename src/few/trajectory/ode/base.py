@@ -191,6 +191,14 @@ class ODEBase(ABC):
         Modifications must be performed *in-place* on the input `ydot` array.
         """
 
+    def cache(self, state_vector: np.ndarray):
+        """
+        Subclass users can override this function to implement caching of
+        quantities that are expensive to compute and are used multiple times
+        during ODE evaluation.
+        This function is called before `evaluate_rhs` when this class is called.
+        """
+
     def _evaluate_rhs_wrap(
         self, state_vector: np.ndarray, rhs: np.ndarray, **kwargs
     ) -> np.ndarray:
@@ -201,25 +209,26 @@ class ODEBase(ABC):
         self,
         state_vector: Union[list, np.ndarray],
         rhs: Optional[np.ndarray] = None,
-        **kwargs: Optional[dict],
     ) -> np.ndarray:
         state_vector = np.asarray(state_vector, dtype=float)
         assert state_vector.size == self.num_state_elements, (
             f"Input array must have length {self.num_state_elements}, got {state_vector.size}."
         )
 
+        self.cache(state_vector)
+
         if self.check_bounds:
             self.check_state_element_bounds(state_vector)
 
         if rhs is None:
-            rhs = np.zeros(self.num_state_elements, dtype=float)
+            rhs = np.zeros(self.num_state_elements, dtype=state_vector.dtype)
 
-        rhs = self._evaluate_rhs_wrap(state_vector, rhs, **kwargs)
+        rhs = self._evaluate_rhs_wrap(state_vector, rhs)
 
         if self.integrate_backwards:
             rhs *= -1.0
 
-        self.modify_rhs(rhs, state_vector, **kwargs)
+        self.modify_rhs(rhs, state_vector)
 
         return rhs
 
@@ -240,7 +249,7 @@ class MultiscaleBinaryODEBase(ODEBase):
 
     @property
     def state_vector_labels(self) -> list[str]:
-        return ["p", "e", "xI", "Phi_phi", "Phi_r", "Phi_theta"]
+        return ["p", "e", "xI", "Phi_phi", "Phi_theta", "Phi_r"]
 
     @property
     def phase_labels(self) -> list[str]:
@@ -287,6 +296,10 @@ class InspiralBase(MultiscaleBinaryODEBase):
         A value of 0 would mean that the trajectory terminates at the separatrix.
         Defaults to 0.05.
         """
+
+    def cache(self, state_vector: np.ndarray):
+        p, e, xI = self.get_pex(state_vector)
+        self.p_sep_cache = get_separatrix(self.parameters.get("a", 0.0), e, xI)
 
     def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
         p, e, xI = self.get_pex(state_vector)
