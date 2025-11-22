@@ -31,6 +31,12 @@ class TrajectoryResult:
                 "Both t_dense and state_vector_dense must be provided, or neither."
             )
 
+    def __len__(self) -> int:
+        """
+        The number of points in the trajectory.
+        """
+        return self.npoints
+
     @property
     def has_ODE_solver_solution(self) -> bool:
         """
