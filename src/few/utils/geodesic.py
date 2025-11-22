@@ -2,14 +2,15 @@ from math import acos, cos, pow, sqrt
 from typing import Union
 
 import numpy as np
-from numba import cuda, njit
+from numba import cuda
 
 from ..utils.constants import PI
 from ..utils.elliptic import EllipE, EllipK, EllipPi
+from ..utils.numba import cuda_jit, cuda_jit_no_cache, jit, jit_no_cache
 from ..utils.utility import _brentq_jit, _solveCubic
 
 
-@njit(fastmath=False)
+@jit
 def _ELQ_to_pex_kernel_inner(a, E, Lz, Q):
     # implements the mapping from orbit integrals
     # (E, Lz, Q) to orbit geometry (p, e, xI).  Also provides the
@@ -98,7 +99,7 @@ def _ELQ_to_pex_kernel_inner(a, E, Lz, Q):
     return p, e, xI
 
 
-@njit(fastmath=False)
+@jit
 def _ELQ_to_pex_kernel(p, e, xI, a, E, Lz, Q):
     for i in range(len(p)):
         p[i], e[i], xI[i] = _ELQ_to_pex_kernel_inner(a[i], E[i], Lz[i], Q[i])
@@ -154,7 +155,7 @@ def ELQ_to_pex(
     return (p, e, x)
 
 
-@njit(fastmath=False)
+@jit
 def _KerrGeoRadialRoots(a, p, e, En, Q):
     r1 = p / (1 - e)
     r2 = p / (1 + e)
@@ -166,7 +167,7 @@ def _KerrGeoRadialRoots(a, p, e, En, Q):
     return r1, r2, r3, r4
 
 
-@njit(fastmath=False)
+@jit
 def _KerrGeoMinoFrequencies_kernel(a, p, e, x):
     M = 1.0
 
@@ -258,7 +259,7 @@ def _KerrGeoMinoFrequencies_kernel(a, p, e, x):
     return CapitalGamma, CapitalUpsilonPhi, abs(CapitalUpsilonTheta), CapitalUpsilonR
 
 
-@njit(fastmath=False)
+@jit
 def _KerrCircularMinoFrequencies_kernel(a, p):
     CapitalUpsilonR = sqrt(
         (
@@ -282,7 +283,7 @@ def _KerrCircularMinoFrequencies_kernel(a, p):
     return CapitalGamma, CapitalUpsilonPhi, CapitalUpsilonTheta, CapitalUpsilonR
 
 
-@njit(fastmath=False)
+@jit
 def _SchwarzschildGeoCoordinateFrequencies_kernel(p, e):
     qty = sqrt(4 * e / (p - 6.0 + 2 * e))
     EllipE_eval = EllipE(qty)
@@ -347,7 +348,7 @@ def _SchwarzschildGeoCoordinateFrequencies_kernel(p, e):
     return OmegaPhi, OmegaPhi, OmegaR
 
 
-@njit(fastmath=False)
+@jit
 def _KerrGeoEquatorialMinoFrequencies_kernel(a, p, e, x):
     M = 1.0
 
@@ -426,7 +427,7 @@ def _KerrGeoEquatorialMinoFrequencies_kernel(a, p, e, x):
     return CapitalGamma, CapitalUpsilonPhi, abs(CapitalUpsilonTheta), CapitalUpsilonr
 
 
-@njit(fastmath=False)
+@jit
 def _KerrGeoCoordinateFrequencies_kernel_inner(a, p, e, x):
     if a != 0:
         if e > 0 or abs(x) < 1:
@@ -450,7 +451,7 @@ def _KerrGeoCoordinateFrequencies_kernel_inner(a, p, e, x):
         return sgnx * OmegaPhi, OmegaPhi, OmegaR
 
 
-@njit(fastmath=False)
+@jit
 def _KerrGeoCoordinateFrequencies_kernel_cpu(OmegaPhi, OmegaTheta, OmegaR, a, p, e, x):
     for i in range(len(OmegaPhi)):
         OmegaPhi[i], OmegaTheta[i], OmegaR[i] = (
@@ -458,7 +459,7 @@ def _KerrGeoCoordinateFrequencies_kernel_cpu(OmegaPhi, OmegaTheta, OmegaR, a, p,
         )
 
 
-@cuda.jit
+@cuda_jit
 def _KerrGeoCoordinateFrequencies_kernel_gpu(OmegaPhi, OmegaTheta, OmegaR, a, p, e, x):
     i = cuda.grid(1)
     if i < OmegaPhi.size:
@@ -535,22 +536,22 @@ def get_fundamental_frequencies(
     return (OmegaPhi, OmegaTheta, OmegaR)
 
 
-@njit(fastmath=False)
+@jit
 def _P(r, a, En, xi):
     return En * r * r - a * xi
 
 
-@njit(fastmath=False)
+@jit
 def _deltaP(r, a, En, xi, deltaEn, deltaxi):
     return deltaEn * r * r - xi / r - a * deltaxi
 
 
-@njit(fastmath=False)
+@jit
 def _deltaRt(r, am1, a0, a1, a2):
     return am1 / r + a0 + r * (a1 + r * a2)
 
 
-@njit(fastmath=False)
+@jit
 def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
     M = 1.0
     En = _KerrGeoEnergy(a, p, e, x)
@@ -830,7 +831,7 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
     return deltaOmegaPhi, deltaOmegaR
 
 
-@njit(fastmath=False)
+@jit
 def _KerrEqSpinFrequenciesCorrections_kernel(OmegaPhi, OmegaTheta, OmegaR, a, p, e, x):
     for i in range(len(OmegaPhi)):
         OmegaPhi[i], OmegaR[i] = _KerrEqSpinFrequenciesCorrections_kernel_inner(
@@ -896,49 +897,49 @@ def get_fundamental_frequencies_spin_corrections(
     return (OmegaPhi, OmegaTheta, OmegaR)
 
 
-@njit(fastmath=False)
+@jit
 def _CapitalDelta(r, a):
     return (r * r) - 2.0 * r + (a * a)
 
 
-@njit(fastmath=False)
+@jit
 def _f(r, a, zm):
     return (r * r * r * r) + (a * a) * (r * (r + 2.0) + (zm * zm) * _CapitalDelta(r, a))
 
 
-@njit(fastmath=False)
+@jit
 def _g(r, a, zm):
     return 2.0 * a * r
 
 
-@njit(fastmath=False)
+@jit
 def _h(r, a, zm):
     return r * (r - 2.0) + (zm * zm) / (1.0 - (zm * zm)) * _CapitalDelta(r, a)
 
 
-@njit(fastmath=False)
+@jit
 def _d(r, a, zm):
     return ((r * r) + (a * a) * (zm * zm)) * _CapitalDelta(r, a)
 
 
-@njit(fastmath=False)
+@jit
 def _fdot(r, a, zm):
     zm2 = zm * zm
     return 4.0 * (r * r * r) + (a * a) * (2.0 * r * (1.0 + zm2) + 2.0 * (1 - zm2))
 
 
-@njit(fastmath=False)
+@jit
 def _gdot(r, a, zm):
     return 2.0 * a
 
 
-@njit(fastmath=False)
+@jit
 def _hdot(r, a, zm):
     zm2 = zm * zm
     return 2.0 * (r - 1.0) * (1.0 + zm2 / (1.0 - zm2))
 
 
-@njit(fastmath=False)
+@jit
 def _ddot(r, a, zm):
     a2 = a * a
     zm2 = zm * zm
@@ -947,7 +948,7 @@ def _ddot(r, a, zm):
     )
 
 
-@njit(fastmath=False)
+@jit
 def _KerrGeoEnergy(a, p, e, x):
     zm = sqrt(1.0 - x * x)
     sgnax = 1 if a * x > 0 else -1
@@ -1023,7 +1024,7 @@ def _KerrGeoEnergy(a, p, e, x):
     )
 
 
-@njit(fastmath=False)
+@jit
 def _KerrGeoAngularMomentum(a, p, e, x, En):
     r1 = p / (1 - e)
 
@@ -1043,14 +1044,14 @@ def _KerrGeoAngularMomentum(a, p, e, x, En):
     ) / _h(r1, a, zm)
 
 
-@njit(fastmath=False)
+@jit
 def _KerrGeoCarterConstant(a, p, e, x, En, L):
     zm = sqrt(1 - (x * x))
 
     return (zm * zm) * ((a * a) * (1 - (En * En)) + (L * L) / (1 - (zm * zm)))
 
 
-@njit(fastmath=False)
+@jit
 def _KerrGeoConstantsOfMotion_kernel_inner(a, p, e, x):
     E_out = _KerrGeoEnergy(a, p, e, x)
     L_out = _KerrGeoAngularMomentum(a, p, e, x, E_out)
@@ -1058,7 +1059,7 @@ def _KerrGeoConstantsOfMotion_kernel_inner(a, p, e, x):
     return E_out, L_out, Q_out
 
 
-@njit(fastmath=False)
+@jit
 def _KerrGeoConstantsOfMotion_kernel(E_out, L_out, Q_out, a, p, e, x):
     for i in range(len(p)):
         E_out[i], L_out[i], Q_out[i] = _KerrGeoConstantsOfMotion_kernel_inner(
@@ -1119,7 +1120,7 @@ def get_kerr_geo_constants_of_motion(
     return (E, L, Q)
 
 
-@njit(fastmath=False)
+@jit(signature_or_function="(float64, UniTuple(float64, 3))")
 def _separatrix_polynomial_full(p, args):
     a = args[0]
     e = args[1]
@@ -1266,7 +1267,7 @@ def _separatrix_polynomial_full(p, args):
     )
 
 
-@njit(fastmath=False)
+@jit(signature_or_function="(float64, UniTuple(float64, 2))")
 def _separatrix_polynomial_polar(p, args):
     a = args[0]
     e = args[1]
@@ -1283,7 +1284,7 @@ def _separatrix_polynomial_polar(p, args):
     )
 
 
-@njit(fastmath=False)
+@jit(signature_or_function="(float64, UniTuple(float64, 2))")
 def _separatrix_polynomial_equat(p, args):
     a = args[0]
     e = args[1]
@@ -1294,23 +1295,20 @@ def _separatrix_polynomial_equat(p, args):
     )
 
 
-_POLAR_PSEP_X_LO = 1.0 + sqrt(3.0) + sqrt(3.0 + 2.0 * sqrt(3.0))
-
-
-@njit(fastmath=False)
-def _get_separatrix_kernel_inner(a: float, e: float, x: float, tol: float = 1e-13):
+@jit_no_cache(signature_or_function="(float64, float64, float64, float64)")
+def _get_separatrix_kernel_inner(a: float, e: float, x: float, tol: float):
     if a == 0:
         # Schwarzschild
         return 6 + 2 * e
 
-    elif np.abs(x) == 1.0 and a * x > 0:  # Eccentric Prograde Equatorial
+    elif abs(x) == 1.0 and a * x > 0:  # Eccentric Prograde Equatorial
         x_lo = 1.0 + e
         x_hi = 6.0 + 2.0 * e
 
         p_sep = _brentq_jit(_separatrix_polynomial_equat, x_lo, x_hi, (a, e), tol)
         return p_sep
 
-    elif np.abs(x) == 1.0 and a * x < 0:  # Eccentric Retrograde Equatorial
+    elif abs(x) == 1.0 and a * x < 0:  # Eccentric Retrograde Equatorial
         x_lo = 6 + 2.0 * e
         x_hi = 5 + e + 4 * sqrt(1 + e)
 
@@ -1319,7 +1317,7 @@ def _get_separatrix_kernel_inner(a: float, e: float, x: float, tol: float = 1e-1
 
     else:
         # solve for polar p_sep
-        x_lo = _POLAR_PSEP_X_LO
+        x_lo = 1.0 + sqrt(3.0) + sqrt(3.0 + 2.0 * sqrt(3.0))
         x_hi = 8.0
 
         polar_p_sep = _brentq_jit(_separatrix_polynomial_polar, x_lo, x_hi, (a, e), tol)
@@ -1346,21 +1344,23 @@ def _get_separatrix_kernel_inner(a: float, e: float, x: float, tol: float = 1e-1
         return p_sep
 
 
-@njit(fastmath=False)
+@jit_no_cache(
+    signature_or_function="(float64[:], float64[:], float64[:], float64[:], float64)"
+)
 def _get_separatrix_kernel_cpu(
-    p_sep: np.ndarray, a: np.ndarray, e: np.ndarray, x: np.ndarray, tol: float = 1e-13
+    p_sep: np.ndarray, a: np.ndarray, e: np.ndarray, x: np.ndarray, tol: float
 ):
     for i in range(len(a)):
-        p_sep[i] = _get_separatrix_kernel_inner(a[i], e[i], x[i], tol=tol)
+        p_sep[i] = _get_separatrix_kernel_inner(a[i], e[i], x[i], tol)
 
 
-@cuda.jit
+@cuda_jit_no_cache
 def _get_separatrix_kernel_gpu(
-    p_sep: np.ndarray, a: np.ndarray, e: np.ndarray, x: np.ndarray, tol: float = 1e-13
+    p_sep: np.ndarray, a: np.ndarray, e: np.ndarray, x: np.ndarray, tol: float
 ):
     i = cuda.grid(1)
     if i < len(a):
-        p_sep[i] = _get_separatrix_kernel_inner(a[i], e[i], x[i], tol=tol)
+        p_sep[i] = _get_separatrix_kernel_inner(a[i], e[i], x[i], tol)
 
 
 def get_separatrix(
@@ -1392,7 +1392,7 @@ def get_separatrix(
     """
     # determines shape of input
     if not hasattr(e, "__len__"):
-        return _get_separatrix_kernel_inner(a, e, x, tol=tol)
+        return _get_separatrix_kernel_inner(a, e, x, tol)
 
     if use_gpu:
         import cupy as xp
@@ -1422,6 +1422,6 @@ def get_separatrix(
             separatrix, a_in, e_in, x_in, tol
         )
     else:
-        _get_separatrix_kernel_cpu(separatrix, a_in, e_in, x_in, tol=tol)
+        _get_separatrix_kernel_cpu(separatrix, a_in, e_in, x_in, tol)
 
     return separatrix

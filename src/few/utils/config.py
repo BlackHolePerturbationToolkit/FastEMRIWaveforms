@@ -553,6 +553,7 @@ class Configuration(ConfigConsumer):
     file_extra_paths: List[pathlib.Path]
     file_disabled_tags: Optional[List[str]]
     enabled_backends: Optional[List[str]]
+    numba_jit_cache: bool
 
     @staticmethod
     def config_entries() -> List[ConfigEntry]:
@@ -675,6 +676,17 @@ class Configuration(ConfigConsumer):
                 validate=lambda x: all(v in KNOWN_BACKENDS for v in x)
                 if x is not None
                 else True,
+            ),
+            ConfigEntry(
+                label="numba_jit_cache",
+                description="Whether to enable Numba JIT cache",
+                type=bool,
+                default=True,
+                cli_flags="--numba-jit-cache",
+                cli_kwargs={"action": argparse.BooleanOptionalAction},
+                env_var="NUMBA_JIT_CACHE",
+                cfg_entry="numba-jit-cache",
+                convert=lambda x: userstr_to_bool(x) if isinstance(x, str) else bool(x),
             ),
         ]
 

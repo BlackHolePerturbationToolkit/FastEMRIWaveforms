@@ -4,13 +4,13 @@ from math import acos, cos, sqrt
 from typing import Optional, Union
 
 import numpy as np
-from numba import njit
 from scipy.optimize import brentq
 
 from few.utils.exceptions import TrajectoryOffGridException
 from few.utils.globals import get_first_backend, get_logger
 
 from .constants import PI, YRSID_SI
+from .numba import jit, jit_no_cache
 
 
 def get_overlap(
@@ -95,7 +95,7 @@ def get_mismatch(
     return 1.0 - overlap
 
 
-@njit(fastmath=False)
+@jit(fastmath=False)
 def _solveCubic(A2, A1, A0):
     # Coefficients
     a = 1.0  # coefficient of r^3
@@ -156,7 +156,7 @@ def _solveCubic(A2, A1, A0):
     # cout << "r3: " << *r3 << endl
 
 
-@njit(fastmath=False)
+@jit_no_cache
 def _brentq_jit(f, a, b, args, tol):
     # Machine epsilon for double precision
     eps = 2.220446049250313e-16
@@ -237,6 +237,7 @@ def _brentq_jit(f, a, b, args, tol):
             d = b - a
             e = d
 
+
 def get_at_t(
     traj_module: object,
     initial_conditions: np.ndarray,
@@ -258,7 +259,7 @@ def get_at_t(
             output value in the tuple.
         initial_conditions: `y` argument of the trajectory function (its initial state).
         const_args: Dictionary of constant arguments for the trajectory function.
-            Expected to contain at least 'm1' and 'm2'.        
+            Expected to contain at least 'm1' and 'm2'.
         bounds: Minimum and maximum values over which brentq will search for a root.
         t_out: The desired length of time for the waveform.
         index_of_interest: Index where to insert the new values in
@@ -278,7 +279,9 @@ def get_at_t(
     if solver_kwargs is None:
         solver_kwargs = {}
 
-    def get_time_root(val, traj, initial_conditions, const_args, traj_kwargs, t_out, ind_interest):
+    def get_time_root(
+        val, traj, initial_conditions, const_args, traj_kwargs, t_out, ind_interest
+    ):
         """
         Function with one root at T = t_outp, for brentq input.
         """
@@ -286,7 +289,7 @@ def get_at_t(
             const_args[ind_interest] = val
         else:
             initial_conditions[ind_interest] = val
-        
+
         traj_kwargs["T"] = t_out * 2.0
         out = traj(initial_conditions, const_args, **traj_kwargs)
         try:
@@ -298,8 +301,15 @@ def get_at_t(
         get_time_root,
         bounds[0],
         bounds[1],
-        args=(traj_module, initial_conditions, const_args, traj_kwargs, t_out, index_of_interest),
-        **solver_kwargs
+        args=(
+            traj_module,
+            initial_conditions,
+            const_args,
+            traj_kwargs,
+            t_out,
+            index_of_interest,
+        ),
+        **solver_kwargs,
     )
     return root
 
@@ -364,10 +374,10 @@ def get_p_at_t(
 
     if bounds[0] is None:
         general_min_p = traj_module.func.min_p(
-                    initial_conditions[1],
-                    x=initial_conditions[2],
-                    a=const_args.get('a', 0.0),
-                )
+            initial_conditions[1],
+            x=initial_conditions[2],
+            a=const_args.get("a", 0.0),
+        )
         if not enforce_schwarz_sep:
             bounds[0] = general_min_p
         else:
@@ -375,7 +385,7 @@ def get_p_at_t(
 
     if bounds[1] is None:
         bounds[1] = traj_module.func.max_p(
-            initial_conditions[1], x=initial_conditions[2], a=const_args.get('a', 0.0)
+            initial_conditions[1], x=initial_conditions[2], a=const_args.get("a", 0.0)
         )
     # Adding a buffer to prevent starting trajectories on the separatrix
     bounds[0] += lower_bound_buffer
@@ -403,7 +413,15 @@ def get_p_at_t(
             # Increase lower bound and try again
             bounds[0] += 1e-2
 
-    root = get_at_t(traj_module, initial_conditions, const_args, bounds, t_out, ind_of_interest, **kwargs)
+    root = get_at_t(
+        traj_module,
+        initial_conditions,
+        const_args,
+        bounds,
+        t_out,
+        ind_of_interest,
+        **kwargs,
+    )
     return root
 
 
@@ -456,16 +474,27 @@ def get_m2_at_t(
     if bounds[0] is None:
         bounds[0] = 1e-1
     if bounds[1] is None:
-        bounds[1] = const_args['m1']
+        bounds[1] = const_args["m1"]
 
     # Check bounds
-    for (bound, sign) in zip(bounds, [1, -1]):
-        const_args['m2'] = bound
-        t, y = traj_module(initial_conditions, const_args, T=t_out * 1.001, **traj_kwargs)
+    for bound, sign in zip(bounds, [1, -1]):
+        const_args["m2"] = bound
+        t, y = traj_module(
+            initial_conditions, const_args, T=t_out * 1.001, **traj_kwargs
+        )
         if sign * (t[-1] - t_out * YRSID_SI) <= 0:
             raise ValueError("No solution found within the bounds for secondary mass.")
 
-    root = get_at_t(traj_module, initial_conditions, const_args, bounds, t_out, 'm2', traj_kwargs=traj_kwargs, **kwargs)
+    root = get_at_t(
+        traj_module,
+        initial_conditions,
+        const_args,
+        bounds,
+        t_out,
+        "m2",
+        traj_kwargs=traj_kwargs,
+        **kwargs,
+    )
     return root
 
 

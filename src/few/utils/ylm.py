@@ -6,16 +6,16 @@ from math import pi as PI
 from typing import Optional, Union
 
 import numpy as np
-from numba import njit
 
 # base classes
 from ..utils.baseclasses import ParallelModuleBase
+from .numba import jit
 
 I = 1j
 
 
 # fmt: off
-@njit(fastmath=False)
+@jit
 def _ylm_kernel_inner(
     l: int,
     m: int,
@@ -265,7 +265,7 @@ def _ylm_kernel_inner(
 # fmt: on
 
 
-@njit(fastmath=False)
+@jit
 def _ylm_kernel(
     out: np.ndarray, l: np.ndarray, m: np.ndarray, theta: float, phi: float
 ):
@@ -323,7 +323,7 @@ class GetYlms(ParallelModuleBase):
         """
         if include_minus_m is None:
             include_minus_m = self.include_minus_m
-        
+
         if isinstance(l_in, int) or isinstance(m_in, int):
             assert isinstance(l_in, int) and isinstance(m_in, int)
             ylm_pos = _ylm_kernel_inner(l_in, m_in, theta, phi)

@@ -5,7 +5,6 @@ from typing import Optional, Union
 import h5py
 import numpy as np
 from multispline.spline import BicubicSpline, TricubicSpline
-from numba import njit
 
 from ...utils.exceptions import TrajectoryOffGridException
 from ...utils.geodesic import (
@@ -29,6 +28,7 @@ from ...utils.mappings.kerrecceq import (
     w_of_euz_flux,
     z_of_a,
 )
+from ...utils.numba import jit, jit_no_cache
 from ...utils.utility import _brentq_jit
 from .base import InspiralBase
 
@@ -40,7 +40,7 @@ PMAX_SCHW = 47.6
 EMAX_SCHW = 0.755
 
 
-@njit
+@jit
 def _Edot_PN(e, yPN):
     return (
         (96 + 292 * pow(e, 2) + 37 * pow(e, 4))
@@ -49,7 +49,7 @@ def _Edot_PN(e, yPN):
     )
 
 
-@njit
+@jit
 def _Ldot_PN(e, yPN):
     return (
         (4 * (8 + 7 * pow(e, 2))) / (5.0 * pow(-1 + pow(e, 2), 2)) * pow(yPN, 7.0 / 2.0)
@@ -170,7 +170,7 @@ class SchwarzEccFluxELQ(_SchwarzEccFluxBase):
         return ELQ_to_pex(0.0, y[0], y[1], y[2])
 
 
-@njit
+@jit
 def _PN_alt(p, e):
     """
     https://arxiv.org/pdf/2201.07044.pdf
@@ -182,7 +182,7 @@ def _PN_alt(p, e):
     return Edot, Ldot
 
 
-@njit
+@jit_no_cache
 def _emax_w(e, args):
     """
     Function for root-finding the maximum e-value on the domain for a given a, p, xI = 1.
@@ -190,13 +190,13 @@ def _emax_w(e, args):
     a = args[0]
     p = args[1]
     z = args[2]
-    psep = _get_separatrix_kernel_inner(a, e, 1)
+    psep = _get_separatrix_kernel_inner(a, e, 1, 1e-13)
     u = u_of_p_flux(p, psep)
     w = w_of_euz_flux(e, u, z)
     return w - 1
 
 
-@njit
+@jit
 def _emax_sep(e, args):
     """
     Function for foot-finding the e-value on the separatrix for a given a, p, xI.
@@ -204,18 +204,18 @@ def _emax_sep(e, args):
     a = args[0]
     p = args[1]
     xI = args[2]
-    psep = _get_separatrix_kernel_inner(a, e, xI)
+    psep = _get_separatrix_kernel_inner(a, e, xI, 1e-13)
     return p - psep
 
 
-@njit
+@jit
 def _pdot_PN(p, e, risco, p_sep):
     return (8.0 * (1.0 - (e * e)) ** 1.5 * (8.0 + 7.0 * (e * e))) / (
         5.0 * p * (((p - risco) * (p - risco)) - ((-risco + p_sep) * (-risco + p_sep)))
     )
 
 
-@njit
+@jit
 def _edot_PN(p, e, risco, p_sep):
     return (((1.0 - (e * e)) ** 1.5) * (304.0 + 121.0 * (e * e))) / (
         15.0

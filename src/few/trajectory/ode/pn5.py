@@ -2,12 +2,12 @@ from math import cosh, log, pow, sinh, sqrt
 from typing import Union
 
 import numpy as np
-from numba import njit
 
 from few.utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
 
 from ...utils.geodesic import get_fundamental_frequencies, get_separatrix
 from ...utils.mappings.pn import Y_to_xI
+from ...utils.numba import jit
 from .base import InspiralBase
 
 #    PostNewtonian fluxes (5PN, e^10; arbitrary inclinations)
@@ -113,7 +113,7 @@ class PN5(InspiralBase):
 # /*-*-*-*-*-*-*-*-*-*-*-* External functions (can be refered by other source files) *-*-*-*-*-*-*-*-*-*-*-*/
 
 
-@njit
+@jit
 def dEdt8H_5PNe10(q, p, e, Y, Nv, ne):
     nv = Nv
 
@@ -522,7 +522,7 @@ def dEdt8H_5PNe10(q, p, e, Y, Nv, ne):
     return tmp1
 
 
-@njit
+@jit
 def dLdt8H_5PNe10(q, p, e, Y, Nv, ne):
     nv = Nv
 
@@ -786,7 +786,7 @@ def dLdt8H_5PNe10(q, p, e, Y, Nv, ne):
     return tmp1
 
 
-@njit
+@jit
 def dCdt8H_5PNe10(q, p, e, Y, Nv, ne):
     nv = Nv
 
@@ -1138,7 +1138,7 @@ def dCdt8H_5PNe10(q, p, e, Y, Nv, ne):
     return tmp1
 
 
-@njit
+@jit
 def dpdt8H_5PNe10(q, p, e, Y, Nv, ne):
     nv = Nv
 
@@ -1484,7 +1484,7 @@ def dpdt8H_5PNe10(q, p, e, Y, Nv, ne):
     return tmp1
 
 
-@njit
+@jit
 def dedt8H_5PNe10(q, p, e, Y, Nv, ne):
     nv = Nv
 
@@ -1834,7 +1834,7 @@ def dedt8H_5PNe10(q, p, e, Y, Nv, ne):
     return tmp1
 
 
-@njit
+@jit
 def dYdt8H_5PNe10(q: float, p: float, e: float, Y: float, Nv: int, ne: int):
     nv = Nv
 

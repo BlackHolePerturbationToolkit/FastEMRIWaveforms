@@ -2,9 +2,9 @@ from math import log
 from typing import Optional, Union
 
 import numpy as np
-from numba import njit
 
 from ..geodesic import get_separatrix
+from ..numba import jit
 
 XMIN = 0.05
 AMAX = 0.999
@@ -68,7 +68,7 @@ def kerrecceq_legacy_p_to_u(a, p, e, xI, use_gpu=False):
     return u
 
 
-@njit
+@jit
 def _kerrecceq_flux_forward_map(
     a: float,
     p: float,
@@ -246,7 +246,7 @@ def kerrecceq_backward_map(
         return apex_of_UWYZ(u, w, y, z, is_flux)
 
 
-@njit
+@jit
 def u_of_p(p, pLSO, alpha):
     check_term = (
         np.log(p - pLSO + DELTAPMAX - 2 * DELTAPMIN) - log(DELTAPMAX - DELTAPMIN)
@@ -255,7 +255,7 @@ def u_of_p(p, pLSO, alpha):
     return sgn * (sgn * check_term) ** alpha
 
 
-@njit
+@jit
 def u_of_p_flux(p, pLSO):
     check_term = (
         np.log(p - pLSO + DELTAPMAX - 2 * DELTAPMIN) - log(DELTAPMAX - DELTAPMIN)
@@ -266,36 +266,36 @@ def u_of_p_flux(p, pLSO):
         return check_term**ALPHA_FLUX
 
 
-@njit
+@jit
 def y_of_x(x):
     return (x - XMIN) / (1 - XMIN)
 
 
-@njit
+@jit
 def chi_of_a(a):
     return (1 - a) ** (1 / 3)
 
 
-@njit
+@jit
 def chi2_of_a(a):
     return (1 - a) ** (2 / 3)
 
 
-@njit
+@jit
 def z_of_a(a):
     chimax = chi_of_a(AMIN)
     chimin = chi_of_a(AMAX)
     return (chi_of_a(a) - chimin) / (chimax - chimin)
 
 
-@njit
+@jit
 def z2_of_a(a):
     chimax = chi2_of_a(AMIN)
     chimin = chi2_of_a(AMAX)
     return (chi2_of_a(a) - chimin) / (chimax - chimin)
 
 
-@njit
+@jit
 def Secc_of_uz(
     u,
     z,
@@ -306,70 +306,70 @@ def Secc_of_uz(
     return ESEP + (EMAX - ESEP) * sgn * np.sqrt(sgn * check_part)
 
 
-@njit
+@jit
 def w_of_euz(e, u, z, beta):
     return e / Secc_of_uz(u, z, beta)
 
 
-@njit
+@jit
 def w_of_euz_flux(e, u, z):
     return e / Secc_of_uz(u, z, BETA_FLUX)
 
 
-@njit
+@jit
 def p_of_u(u, pLSO, alpha):
     return (pLSO + DELTAPMIN) + (DELTAPMAX - DELTAPMIN) * (
         np.exp(u ** (1 / alpha) * log(2)) - 1
     )
 
 
-@njit
+@jit
 def p_of_u_flux(u, pLSO):
     return (pLSO + DELTAPMIN) + (DELTAPMAX - DELTAPMIN) * (
         np.exp(u ** (1 / ALPHA_FLUX) * log(2)) - 1
     )
 
 
-@njit
+@jit
 def x_of_y(y):
     return y * (1 - XMIN) + XMIN
 
 
-@njit
+@jit
 def a_of_chi2(chi):
     return 1 - chi ** (1.5)
 
 
-@njit
+@jit
 def a_of_z2(z):
     chimax = chi2_of_a(AMIN)
     chimin = chi2_of_a(AMAX)
     return a_of_chi2(chimin + z * (chimax - chimin))
 
 
-@njit
+@jit
 def a_of_chi(chi):
     return 1 - chi**3
 
 
-@njit
+@jit
 def a_of_z(z):
     chimax = chi_of_a(AMIN)
     chimin = chi_of_a(AMAX)
     return a_of_chi(chimin + z * (chimax - chimin))
 
 
-@njit
+@jit
 def e_of_uwz(u, w, z, beta):
     return Secc_of_uz(u, z, beta) * w
 
 
-@njit
+@jit
 def e_of_uwz_flux(u, w, z):
     return Secc_of_uz(u, z, BETA_FLUX) * w
 
 
-@njit
+@jit
 def u_where_w_is_unity(e, z, kind="flux"):
     if kind == "flux":
         beta = BETA_FLUX
@@ -387,7 +387,7 @@ def u_where_w_is_unity(e, z, kind="flux"):
     return inside_root ** (1 / beta)
 
 
-@njit
+@jit
 def _uwyz_of_apex_kernel(
     a,
     p,
@@ -433,14 +433,14 @@ def apex_of_uwyz(
 # # Region B
 
 
-@njit
+@jit
 def U_of_p_flux(p, pLSO):
     return ((DELTAPMIN_REGIONB) ** (-0.5) - (p - pLSO) ** (-0.5)) / (
         (DELTAPMIN_REGIONB) ** (-0.5) - (PMAX_REGIONB - pLSO) ** (-0.5)
     )
 
 
-@njit
+@jit
 def p_of_U_flux(U, pLSO):
     return (
         (DELTAPMIN_REGIONB) ** (-0.5)
@@ -448,53 +448,53 @@ def p_of_U_flux(U, pLSO):
     ) ** (-2) + pLSO
 
 
-@njit
+@jit
 def U_of_p_amplitude(p, pLSO):
     pc = pLSO + DPC_REGIONB
     return (pc ** (-0.5) - p ** (-0.5)) / (pc ** (-0.5) - (PMAX_REGIONB + pc) ** (-0.5))
 
 
-@njit
+@jit
 def p_of_U_amplitude(U, pLSO):
     pc = pLSO + DPC_REGIONB
     return (pc ** (-0.5) - U * (pc ** (-0.5) - (PMAX_REGIONB + pc) ** (-0.5))) ** (-2)
 
 
-@njit
+@jit
 def W_of_e(e):
     return e / EMAX_REGIONB
 
 
-@njit
+@jit
 def e_of_W(w):
     return w * EMAX_REGIONB
 
 
-@njit
+@jit
 def Y_of_x(x):
     return y_of_x(x)
 
 
-@njit
+@jit
 def x_of_Y(y):
     return x_of_y(y)
 
 
-@njit
+@jit
 def Z_of_a(a):
     chimax = chi_of_a(AMIN_REGIONB)
     chimin = chi_of_a(AMAX_REGIONB)
     return (chi_of_a(a) - chimin) / (chimax - chimin)
 
 
-@njit
+@jit
 def a_of_Z(z):
     chimax = chi_of_a(AMIN_REGIONB)
     chimin = chi_of_a(AMAX_REGIONB)
     return a_of_chi(chimin + z * (chimax - chimin))
 
 
-@njit
+@jit
 def _UWYZ_of_apex_kernel(
     a,
     p,

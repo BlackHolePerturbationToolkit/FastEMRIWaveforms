@@ -1,14 +1,13 @@
 from math import sqrt
 
-from numba import njit
-
 from ..geodesic import (
     _KerrGeoAngularMomentum,
     _KerrGeoEnergy,
 )
+from ..numba import jit
 
 
-@njit
+@jit
 def _schwarz_jac_kernel(p, e, Edot, Ldot):
     pdot = (
         -2
@@ -39,7 +38,7 @@ def _schwarz_jac_kernel(p, e, Edot, Ldot):
     return pdot, edot
 
 
-@njit
+@jit
 def ELdot_to_PEdot_Jacobian(
     a: float, p: float, ecc: float, xI: float, Edot: float, Lzdot: float
 ):

@@ -2,12 +2,12 @@ from math import sqrt
 from typing import Union
 
 import numpy as np
-from numba import njit
 
 from ..geodesic import get_kerr_geo_constants_of_motion
+from ..numba import jit
 
 
-@njit(fastmath=False)
+@jit
 def _d1(q, p, e, Y):
     p2 = p * p
     q2 = q * q
@@ -23,7 +23,7 @@ def _d1(q, p, e, Y):
         )
 
 
-@njit(fastmath=False)
+@jit
 def _f1(q, p, e, Y):
     p2 = p * p
     q2 = q * q
@@ -42,7 +42,7 @@ def _f1(q, p, e, Y):
         )
 
 
-@njit(fastmath=False)
+@jit
 def _g1(q, p, e, Y):
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _g1")
@@ -52,7 +52,7 @@ def _g1(q, p, e, Y):
         return 2.0 * q * p / (1.0 + e)
 
 
-@njit(fastmath=False)
+@jit
 def _h1(q, p, e, Y):
     q2 = q * q
     p2 = p * p
@@ -76,7 +76,7 @@ def _h1(q, p, e, Y):
         )
 
 
-@njit(fastmath=False)
+@jit
 def _d2(q, p, e, Y):
     q2 = q * q
     p2 = p * p
@@ -94,7 +94,7 @@ def _d2(q, p, e, Y):
         )
 
 
-@njit(fastmath=False)
+@jit
 def _f2(q, p, e, Y):
     q2 = q * q
     p2 = p * p
@@ -113,7 +113,7 @@ def _f2(q, p, e, Y):
         )
 
 
-@njit(fastmath=False)
+@jit
 def _g2(q, p, e, Y):
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _g2")
@@ -123,7 +123,7 @@ def _g2(q, p, e, Y):
         return -2.0 * q * p / (-1.0 + e)
 
 
-@njit(fastmath=False)
+@jit
 def _h2(q, p, e, Y):
     q2 = q * q
     p2 = p * p
@@ -147,7 +147,7 @@ def _h2(q, p, e, Y):
         )
 
 
-@njit(fastmath=False)
+@jit
 def _PN_E(q, p, e, Y):
     d1, f1, g1, h1 = _d1(q, p, e, Y), _f1(q, p, e, Y), _g1(q, p, e, Y), _h1(q, p, e, Y)
     d2, f2, g2, h2 = _d2(q, p, e, Y), _f2(q, p, e, Y), _g2(q, p, e, Y), _h2(q, p, e, Y)
@@ -168,7 +168,7 @@ def _PN_E(q, p, e, Y):
     return sqrt(E_square)
 
 
-@njit(fastmath=False)
+@jit
 def _PN_L(q, p, e, Y):
     E = _PN_E(q, p, e, Y)
     h2 = _h2(q, p, e, Y)
@@ -179,7 +179,7 @@ def _PN_L(q, p, e, Y):
     return rhs_first_term + sgnY * sqrt(rhs_sqrt)
 
 
-@njit(fastmath=False)
+@jit
 def _PN_C(q, p, e, Y):
     L = _PN_L(q, p, e, Y)
     if Y == 1.0:
@@ -188,7 +188,7 @@ def _PN_C(q, p, e, Y):
         return L * L * ((1.0 / (Y * Y)) - 1.0)
 
 
-@njit(fastmath=False)
+@jit
 def _Y_to_xI_kernel_inner(a, p, e, Y):
     if abs(Y) == 1 or Y == 0.0:
         return Y
@@ -206,7 +206,7 @@ def _Y_to_xI_kernel_inner(a, p, e, Y):
     return xI
 
 
-@njit
+@jit
 def _Y_to_xI_kernel(xI, a, p, e, Y):
     for i in range(len(xI)):
         Y_h = Y[i]
