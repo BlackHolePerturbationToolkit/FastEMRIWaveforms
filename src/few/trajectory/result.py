@@ -172,7 +172,7 @@ class TrajectoryResult:
                 )
 
             if self.integrate_backwards and order == 0:
-                for key in self.func.phase_parameter_names:
+                for key in self.rhs.phase_parameter_names:
                     ind = self.evolving_parameter_index(key)
                     result[:, ind] -= (
                         self.state_vector_adaptive[ind, -1]
@@ -186,7 +186,7 @@ class TrajectoryResult:
 
 
 def build_trajectory_result(
-    func: InspiralBase,
+    rhs: InspiralBase,
     t_adaptive: np.ndarray,
     state_vector_adaptive: np.ndarray,
     spline_coeffs: Optional[np.ndarray] = None,
@@ -194,10 +194,10 @@ def build_trajectory_result(
     state_vector_dense: Optional[np.ndarray] = None,
 ) -> TrajectoryResult:
     return TrajectoryResult(
-        parameters=func.parameters.copy(),
-        state_vector_labels=func.state_vector_labels,
-        phase_labels=func.phase_labels,
-        integrate_backwards=func.integrate_backwards,
+        parameters=rhs.parameters.copy(),
+        state_vector_labels=rhs.state_vector_labels,
+        phase_labels=rhs.phase_labels,
+        integrate_backwards=rhs.integrate_backwards,
         t_adaptive=t_adaptive,
         state_vector_adaptive=state_vector_adaptive,
         spline_coeffs=spline_coeffs,

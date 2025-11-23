@@ -412,8 +412,8 @@ class FastKerrEccentricEquatorialFlux(
         if trajectory_kwargs is None:
             trajectory_kwargs = {}
 
-        if "func" not in trajectory_kwargs.keys():
-            trajectory_kwargs["func"] = KerrEccEqFluxPEX
+        if "rhs" not in trajectory_kwargs.keys():
+            trajectory_kwargs["rhs"] = KerrEccEqFluxPEX
 
         # trajectory_kwargs = augment_ODE_func_name(trajectory_kwargs)
 
@@ -558,8 +558,8 @@ class FastSchwarzschildEccentricFlux(
     ):
         if trajectory_kwargs is None:
             trajectory_kwargs = {}
-        if "func" not in trajectory_kwargs.keys():
-            trajectory_kwargs["func"] = SchwarzEccFluxPEX
+        if "rhs" not in trajectory_kwargs.keys():
+            trajectory_kwargs["rhs"] = SchwarzEccFluxPEX
 
         if sum_kwargs is None:
             sum_kwargs = {}
@@ -696,8 +696,8 @@ class FastSchwarzschildEccentricFluxBicubic(
     ):
         if trajectory_kwargs is None:
             trajectory_kwargs = {}
-        if "func" not in trajectory_kwargs.keys():
-            trajectory_kwargs["func"] = SchwarzEccFluxPEX
+        if "rhs" not in trajectory_kwargs.keys():
+            trajectory_kwargs["rhs"] = SchwarzEccFluxPEX
 
         if sum_kwargs is None:
             sum_kwargs = {}
@@ -844,8 +844,8 @@ class SlowSchwarzschildEccentricFlux(
             trajectory_kwargs = {}
         # declare specific properties
         trajectory_kwargs["DENSE_STEPPING"] = 1
-        if "func" not in trajectory_kwargs.keys():
-            trajectory_kwargs["func"] = SchwarzEccFluxPEX
+        if "rhs" not in trajectory_kwargs.keys():
+            trajectory_kwargs["rhs"] = SchwarzEccFluxPEX
 
         SchwarzschildEccentric.__init__(
             self,
@@ -980,8 +980,8 @@ class Pn5AAKWaveform(AAKWaveformBase):
     ):
         if trajectory_kwargs is None:
             trajectory_kwargs = {}
-        if "func" not in trajectory_kwargs.keys():
-            trajectory_kwargs["func"] = PN5
+        if "rhs" not in trajectory_kwargs.keys():
+            trajectory_kwargs["rhs"] = PN5
 
         AAKWaveformBase.__init__(
             self,

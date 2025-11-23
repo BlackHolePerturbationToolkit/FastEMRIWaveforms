@@ -34,7 +34,7 @@ class EvolveTrajectory(TrajectoryBase):
     See the documentation for examples on how to do this.
 
     args:
-        func: Function name for the ode to use in the integration.
+        rhs: Function name for the ode to use in the integration.
             This must be given as a keyword argument, even though it is required. To get inbuilt
             stock options for this argument, check :const:`few.trajectory.ode._STOCK_TRAJECTORY_OPTIONS`.
         integrate_constants_of_motion: If True, the trajectory will integrate the constants of motion (E, L, Q).
@@ -48,14 +48,14 @@ class EvolveTrajectory(TrajectoryBase):
             :class:`few.trajectory.ode`.
 
     Raises:
-        ValueError: :code:`func` kwarg not given or not available.
+        ValueError: :code:`rhs` kwarg not given or not available.
         ValueError: File necessary for ODE not found.
     """
 
     def __init__(
         self,
         *args,
-        func: Union[str, Type[ODEBase]],
+        rhs: Union[str, Type[ODEBase]],
         integrate_constants_of_motion: bool = False,
         convert_to_pex: bool = True,
         **kwargs,
@@ -63,12 +63,12 @@ class EvolveTrajectory(TrajectoryBase):
         TrajectoryBase.__init__(self, *args, **kwargs)
 
         self.integrator = Integrate(
-            func,
+            rhs,
             **kwargs,
         )
         """class: Integrator class for the trajectory."""
 
-        self.func = self.integrator.func
+        self.rhs = self.integrator.rhs
 
         self.specific_kwarg_keys = [
             "t0",
@@ -157,8 +157,8 @@ class EvolveTrajectory(TrajectoryBase):
         # unpack parameters
         const_args = dict(
             zip(
-                self.func.parameter_labels,
-                map(parameters.get, self.func.parameter_labels),
+                self.rhs.parameter_labels,
+                map(parameters.get, self.rhs.parameter_labels),
             )
         )
 
@@ -192,11 +192,11 @@ class EvolveTrajectory(TrajectoryBase):
         t0 /= self.t_conversion_factor
 
         # unpack initial conditions into evolution variables
-        y0 = self.func.state_vector_dict_to_array(parameters, initial=True)
+        y0 = self.rhs.state_vector_dict_to_array(parameters, initial=True)
 
         # flip initial phases if integrating backwards
-        for key in self.func.phase_labels:
-            ind = self.func.state_element_index(key)
+        for key in self.rhs.phase_labels:
+            ind = self.rhs.state_element_index(key)
             y0[ind] /= self.phase_conversion_factor
             if temp_kwargs["integrate_backwards"]:
                 y0[ind] *= -1
@@ -216,14 +216,14 @@ class EvolveTrajectory(TrajectoryBase):
 
         t_out = t_out * self.t_conversion_factor
 
-        for key in self.func.phase_labels:
-            ind = self.func.state_element_index(key)
+        for key in self.rhs.phase_labels:
+            ind = self.rhs.state_element_index(key)
             y_out[ind] *= self.phase_conversion_factor
             if temp_kwargs["integrate_backwards"]:
                 y_out[ind] -= y_out[ind, -1] + y_out[ind, 0]
 
         result = build_trajectory_result(
-            self.func, t_out, y_out, spline_coeffs=self.spline_coeffs
+            self.rhs, t_out, y_out, spline_coeffs=self.spline_coeffs
         )
 
         return result

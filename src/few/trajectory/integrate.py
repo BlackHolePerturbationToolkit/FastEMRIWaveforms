@@ -23,13 +23,13 @@ PERCENT_STEP = 0.25
 MAX_ITER = 1000
 
 
-def digest_func(func):
-    if isinstance(func, str):
+def digest_rhs(rhs):
+    if isinstance(rhs, str):
         try:
-            func = _STOCK_TRAJECTORY_OPTIONS[func]
+            rhs = _STOCK_TRAJECTORY_OPTIONS[rhs]
         except KeyError:
-            raise ValueError(f"The trajectory function {func} could not be found.")
-    return func
+            raise ValueError(f"The trajectory function {rhs} could not be found.")
+    return rhs
 
 
 class Integrate:
@@ -41,7 +41,7 @@ class Integrate:
     defined according to the `few.trajectory.ode` class structure.
 
     Args:
-        func: ODE base function to integrate.
+        rhs: ODE base class defining right-hande side to integrate.
         events: List of events to trigger during integration.
             Each event should be a subclass of `EventBase` and implement the
             `distance_to_boundary` and `action` methods. See the
@@ -49,30 +49,30 @@ class Integrate:
         buffer_length: Initial buffer length for integration. Will adjust itself
             in increments of `buffer_length` if needed.
         max_iter: Maximum number of iterations for the integrator.
-        **kwargs: Keyword arguments for the ODE function, ``func``.
+        **kwargs: Keyword arguments for the ODE RHS class, ``rhs``.
     """
 
     def __init__(
         self,
-        func: Type[ODEBase],
+        rhs: Type[ODEBase],
         events: Optional[list] = None,
         buffer_length: int = 10000,
         max_iter: Optional[int] = None,
         **kwargs,
     ):
         get_logger().debug(
-            "Initializing integrator with func=%s, downsample=%s, buffer_length=%s",
-            func,
+            "Initializing integrator with rhs=%s, downsample=%s, buffer_length=%s",
+            rhs,
             buffer_length,
         )
         self.buffer_length = buffer_length
 
-        func = digest_func(func)
+        rhs = digest_rhs(rhs)
 
-        self.base_func = func
+        self.base_rhs = rhs
 
-        # load func
-        self.func = func(**kwargs)
+        # load rhs
+        self.rhs = rhs(**kwargs)
 
         self.dopr = DOPR853(
             self._dopr_ode_wrap,
@@ -91,7 +91,7 @@ class Integrate:
         self.status = None
 
     def _dopr_ode_wrap(self, t, y, ydot, additionalArgs):
-        self.func(y[:, 0], rhs=ydot[:, 0])
+        self.rhs(y[:, 0], rhs=ydot[:, 0])
         return ydot
 
     def take_step(
@@ -142,7 +142,7 @@ class Integrate:
         # Initialize step size based on the problem's scale
         scale = self.dopr.abstol
 
-        f0 = self.func(y0)
+        f0 = self.rhs(y0)
         interval_length = self.tmax - t0
 
         d0 = np.linalg.norm(y0 / scale) / self.nparams**0.5
@@ -160,7 +160,7 @@ class Integrate:
         # It is possible for the trajectory to have already stepped past any boundaries, leading to error
         # In this case it is hard to determine a good step size, so we just return the first estimate for h0
         try:
-            f1 = self.func(y1)
+            f1 = self.rhs(y1)
         except ValueError:
             return h0
 
@@ -404,7 +404,7 @@ class Integrate:
         self.dopr.abstol = err
         self.dopr.fix_step = DENSE_STEPPING
         self.integrate_backwards = integrate_backwards
-        self.func.integrate_backwards = integrate_backwards
+        self.rhs.integrate_backwards = integrate_backwards
 
         if max_step_size is None:
             self.max_step_size = lambda y: np.inf
@@ -430,9 +430,9 @@ class Integrate:
             self.h_init = self.dt
 
         self.stopping_distance_func = (
-            self.func.distance_to_reverse_boundary
+            self.rhs.distance_to_reverse_boundary
             if self.integrate_backwards
-            else self.func.distance_to_forward_boundary
+            else self.rhs.distance_to_forward_boundary
         )
         self.status = None
 
@@ -666,7 +666,7 @@ class Integrate:
         self.dt = dt
 
         # Update RHS const_args
-        self.func.set_parameters(const_args)
+        self.rhs.set_parameters(const_args)
 
         # update settings, reset counters and tune initial step size
         self.initialize_integrator(t0, y0, **kwargs)
