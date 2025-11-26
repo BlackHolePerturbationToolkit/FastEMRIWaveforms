@@ -45,7 +45,8 @@ class TrajectoryBase(Citable, abc.ABC):
         DENSE_STEPPING: bool = False,
         buffer_length: int = 1000,
         upsample: bool = False,
-        err: float = 1e-11,
+        abstol: float = 1e-11,
+        reltol: float = 0.0,
         fix_t: bool = False,
         integrate_backwards: bool = False,
         max_step_size: Optional[float] = None,
@@ -118,7 +119,8 @@ class TrajectoryBase(Citable, abc.ABC):
 
         # add call kwargs to kwargs dictionary
         kwargs["buffer_length"] = buffer_length
-        kwargs["err"] = err
+        kwargs["abstol"] = abstol
+        kwargs["reltol"] = reltol
         kwargs["DENSE_STEPPING"] = DENSE_STEPPING
         kwargs["integrate_backwards"] = integrate_backwards
         kwargs["in_coordinate_time"] = in_coordinate_time
