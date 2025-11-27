@@ -353,6 +353,7 @@ class ModeGenerator(ParallelModuleBase):
                 amplitudes=teuk_modes_out,
                 ylms=ylms_out,
                 modes=modes_out,
+                backend = self.backend,
             )
 
         # if mode selection is a list, compute only these modes for efficiency
@@ -380,6 +381,7 @@ class ModeGenerator(ParallelModuleBase):
                 amplitudes=teuk_modes,
                 ylms=ylms_out,
                 modes=modes_out,
+                backend = self.backend,
             )
 
         else:

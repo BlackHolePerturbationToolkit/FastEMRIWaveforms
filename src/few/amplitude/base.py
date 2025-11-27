@@ -89,6 +89,14 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
                 out[tuple(mode)] = amp
         return out
     
+    @property
+    def all_amplitudes(self) -> xp_ndarray:
+        return self.get_all_amplitudes()
+    
+    @property
+    def all_modes(self) -> xp_ndarray:
+        return self.get_all_modes()
+    
     def get(self, name: str) -> xp_ndarray | float:
         """
         Get a specific parameter.
@@ -159,15 +167,19 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         return store
 
     def get_amplitudes(self, 
-            modes: Union[list, xp_ndarray]
+            modes: Optional[Union[list, xp_ndarray]] = None
         ) -> Union[float, xp_ndarray]:
         """Get amplitude for specific mode.
 
         Args:
-            modes: Mode index array, (e.g.,  [l, m, k, n]) or an array of mode indices (e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2]]).
+            modes: Optional. If None, return amplitudes. Otherwise, mode index array, (e.g.,  [l, m, k, n]) or an array of mode indices (e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2]]).
         Returns:
             Amplitude for the specified modes.
         """
+        
+        if modes is None:
+            return self.amplitudes
+        
         modes = self.xp.asarray(modes)
         idx_num = modes.shape[-1]
         if idx_num != len(self.mode_index_names):
@@ -214,8 +226,8 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         elif self.which_frequency_modes == "plus_m":
             return self.xp.concatenate((
                 self.amplitudes,
-                self.get_minus_frequency_amplitudes()[~self.m0_mask]
-            ))
+                self.get_minus_frequency_amplitudes()[:, ~self.m0_mask]
+            ), axis = -1)
         elif self.which_frequency_modes == "plus_frequency":
             return self.xp.concatenate((
                 self.amplitudes,
@@ -240,6 +252,7 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
                 self.modes_arr,
                 self.minus_frequency_modes_arr
             ))
+            
     
     def __call__(
             self, 
