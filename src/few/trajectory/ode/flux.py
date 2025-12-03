@@ -79,7 +79,7 @@ class _SchwarzEccFluxBase(InspiralBase):
         }
         return bounds
 
-    def distance_to_reverse_boundary(self, state_vector):
+    def distance_to_outer_grid_boundary(self, state_vector):
         p, e, xI = self.get_pex(state_vector)
         dist_p = 3.817 - np.log((p - 2.0 * e - 2.1))
         dist_e = 0.75 - e
@@ -196,7 +196,7 @@ def _emax_w(e, args):
     return w - 1
 
 
-@jit
+@jit_no_cache
 def _emax_sep(e, args):
     """
     Function for foot-finding the e-value on the separatrix for a given a, p, xI.
@@ -393,7 +393,7 @@ class _KerrEccEqFluxBase(InspiralBase):
                 )
         return emax
 
-    def distance_to_reverse_boundary(self, state_vector):
+    def distance_to_outer_grid_boundary(self, state_vector):
         p, e, xI = self.get_pex(state_vector)
         e_max = self._max_e(p, xI, self.parameters["a"])
 
