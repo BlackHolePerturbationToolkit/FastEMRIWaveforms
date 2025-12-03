@@ -301,16 +301,5 @@ class InspiralBase(MultiscaleBinaryODEBase):
         p, e, xI = self.get_pex(state_vector)
         self.p_sep_cache = get_separatrix(self.parameters.get("a", 0.0), e, xI)
 
-    def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
-        p, e, xI = self.get_pex(state_vector)
-
-        # get the separatrix value at this new step
-        if not self.enforce_schwarz_sep:
-            p_sep = get_separatrix(self.parameters.get("a", 0.0), e, xI)
-        else:
-            p_sep = 6 + 2 * e
-
-        return p - (p_sep + self.separatrix_buffer_dist)  # we want this to go to zero
-
-    def distance_to_reverse_boundary(self, state_vector: np.ndarray) -> float:
+    def distance_to_outer_grid_boundary(self, state_vector: np.ndarray) -> float:
         return 1e100
