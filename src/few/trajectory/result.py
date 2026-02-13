@@ -64,10 +64,7 @@ class TrajectoryResult:
         The spline coefficients corresponding to the phase parameters only.
         """
         if self.has_ODE_solver_solution:
-            inds = [
-                self.evolving_parameter_index(name)
-                for name in self.phase_parameter_names
-            ]
+            inds = [self.state_element_index(name) for name in self.phase_labels]
             return self.spline_coeffs[:, inds, :].copy()
         else:
             return None
@@ -172,8 +169,8 @@ class TrajectoryResult:
                 )
 
             if self.integrate_backwards and order == 0:
-                for key in self.rhs.phase_parameter_names:
-                    ind = self.evolving_parameter_index(key)
+                for key in self.rhs.phase_labels:
+                    ind = self.state_element_index(key)
                     result[:, ind] -= (
                         self.state_vector_adaptive[ind, -1]
                         + self.state_vector_adaptive[ind, 0]

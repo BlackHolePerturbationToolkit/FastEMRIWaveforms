@@ -21,6 +21,7 @@ from ...utils.mappings.kerrecceq import (
     EMAX,
     PMAX_REGIONB,
     _kerrecceq_flux_forward_map,
+    apex_of_UWYZ,
     apex_of_uwyz,
     p_of_u_flux,
     u_of_p_flux,
@@ -254,13 +255,17 @@ class _KerrEccEqFluxBase(InspiralBase):
 
         with h5py.File(file_path, "r") as fluxData:
             (self.y1dot_interp_A, self.y2dot_interp_A) = (
-                self._get_interpolants_for_region(fluxData["regionA"], downsample_inner)
+                self._get_interpolants_for_region(
+                    fluxData["regionA"], downsample_inner, regionA=True
+                )
             )
             (self.y1dot_interp_B, self.y2dot_interp_B) = (
-                self._get_interpolants_for_region(fluxData["regionB"], downsample_outer)
+                self._get_interpolants_for_region(
+                    fluxData["regionB"], downsample_outer, regionA=False
+                )
             )
 
-    def _get_interpolants_for_region(self, fluxRegion, downsample):
+    def _get_interpolants_for_region(self, fluxRegion, downsample, regionA=True):
         u = np.linspace(0, 1, fluxRegion.attrs["NU"])[:: downsample[0]]
         w = np.linspace(0, 1, fluxRegion.attrs["NW"])[:: downsample[1]]
         z = np.linspace(0, 1, fluxRegion.attrs["NZ"])[:: downsample[2]]
@@ -268,9 +273,15 @@ class _KerrEccEqFluxBase(InspiralBase):
         ugrid, wgrid, zgrid = np.asarray(np.meshgrid(u, w, z, indexing="ij")).reshape(
             3, -1
         )
-        agrid, pgrid, egrid, xgrid = apex_of_uwyz(
-            ugrid, wgrid, np.ones_like(zgrid), zgrid
-        )
+
+        if regionA:
+            agrid, pgrid, egrid, xgrid = apex_of_uwyz(
+                ugrid, wgrid, np.ones_like(zgrid), zgrid
+            )
+        else:
+            agrid, pgrid, egrid, xgrid = apex_of_UWYZ(
+                ugrid, wgrid, np.ones_like(zgrid), zgrid, True
+            )
 
         Edot = fluxRegion["Edot"][()][
             :: downsample[0],
