@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import Optional, Union
+from abc import ABC, abstractmethod
 
 import numpy as np
 
@@ -258,14 +259,14 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
             self, 
             modes: Union[list, xp_ndarray, str]
         ) -> Union[float, xp_ndarray]:
-        if modes == "all":
-            return self.get_all_amplitudes()
+        if isinstance(modes, str) and modes == "all":
+             return self.get_all_amplitudes()
         elif isinstance(modes, str):
             raise ValueError("If modes is a string, it must be 'all'.")
         
         return self.get_amplitudes(modes)
 
-class AmplitudeBase(ParallelModuleBase):
+class AmplitudeBase(ABC, ParallelModuleBase):
     r"""Base class used for amplitude modules.
 
     This class provides a common flexible interface to various amplitude
@@ -275,11 +276,11 @@ class AmplitudeBase(ParallelModuleBase):
     def __init__(self, force_backend: BackendLike = None):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-    @classmethod
+    @abstractmethod
     def get_amplitudes(self, *args, **kwargs):
         """Amplitude Generator
 
-        @classmethod that requires a child class to have a get_amplitudes method.
+        Method to generate amplitudes. This method must be implemented in child classes.
 
         raises:
             NotImplementedError: The child class does not have this method.
