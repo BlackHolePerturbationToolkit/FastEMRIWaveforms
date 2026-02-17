@@ -108,8 +108,8 @@ class EventGroupBase(Citable):
         Returns:
             Array of distances to all events.
         """
-        distances_to_events = self.event_distance_functions(
-            t, y, spline_info, integrator
+        distances_to_events = np.atleast_1d(
+            self.event_distance_functions(t, y, spline_info, integrator)
         )
         if indices is not None:
             distances_to_events = distances_to_events[indices]
@@ -138,7 +138,6 @@ class EventGroupBase(Citable):
             (self.distances_to_events * self.previous_distances_to_events) < 0
         )[0]
 
-    @abstractmethod
     def action(
         self,
         t: float,
@@ -149,7 +148,8 @@ class EventGroupBase(Citable):
     ) -> Tuple[float, np.ndarray]:
         """
         The action associated with the event `idx` of the group, modifying the state
-        vector. The user must implement this method when defining a new event group.
+        vector. The user should implement this method when defining a new event group.
+        Terminal events cannot modify the state vector.
 
         Args:
             t: Time.
@@ -167,7 +167,7 @@ class EventGroupBase(Citable):
         Returns:
             new state vector
         """
-        raise NotImplementedError
+        return y
 
     def apply_action(
         self,

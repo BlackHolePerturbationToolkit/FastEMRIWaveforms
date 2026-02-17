@@ -6,12 +6,11 @@ import numpy as np
 
 from ..utils.citations import REFERENCE
 from ..utils.constants import MTSUN_SI
-from ..utils.geodesic import (
-    get_fundamental_frequencies,
-)
+from ..utils.geodesic import get_fundamental_frequencies, get_separatrix
 
 # Python imports
 from .base import TrajectoryBase
+from .event import EventGroupBase
 from .integrate import Integrate
 from .ode.base import ODEBase
 from .result import TrajectoryResult, build_trajectory_result
@@ -37,10 +36,17 @@ class EvolveTrajectory(TrajectoryBase):
         rhs: Function name for the ode to use in the integration.
             This must be given as a keyword argument, even though it is required. To get inbuilt
             stock options for this argument, check :const:`few.trajectory.ode._STOCK_TRAJECTORY_OPTIONS`.
-        integrate_constants_of_motion: If True, the trajectory will integrate the constants of motion (E, L, Q).
-            Default is False.
-        convert_to_pex: Convert the output from ELQ to pex coordinates (only used if integrating constants of motion).
-            Default is True.
+        events: A list of event group classes (subclassed from
+            :class:`few.trajectory.event.EventGroupBase`) to use as stopping
+            conditions during the integration. Default is ``None``.
+        include_default_stopping_condition: If ``True``, include the default
+            stopping condition for inspirals, which stops the integration when
+            the separatrix (plus some buffer distance) is reached on forwards integration,
+            or the grid boundary is reached on backwards integration. Default is ``True``.
+        error_on_grid_boundary: If ``True``, raise an error if the trajectory
+            reaches the data grid boundary during backwards integration (if applicable).
+            The grid boundary is defined by the `distance_to_outer_grid_boundary` method of the
+            ODE class. Default is ``False``.
         *args: Any arguments for parent
             class :class:`few.trajectory.base.TrajectoryBase`
         **kwargs: Any keyword arguments for the integrator and ODE classes in
@@ -56,14 +62,26 @@ class EvolveTrajectory(TrajectoryBase):
         self,
         *args,
         rhs: Union[str, Type[ODEBase]],
-        integrate_constants_of_motion: bool = False,
-        convert_to_pex: bool = True,
+        events: list[Type[EventGroupBase]] = None,
+        include_default_stopping_condition: bool = True,
+        error_on_grid_boundary: bool = False,
         **kwargs,
     ):
         TrajectoryBase.__init__(self, *args, **kwargs)
 
+        if events is None:
+            events = []
+
+        if include_default_stopping_condition:
+            events.append(
+                SeparatrixGridDefaultStoppingCondition(
+                    error_on_grid_boundary=error_on_grid_boundary
+                )
+            )
+
         self.integrator = Integrate(
             rhs,
+            events=events,
             **kwargs,
         )
         """class: Integrator class for the trajectory."""
@@ -83,10 +101,6 @@ class EvolveTrajectory(TrajectoryBase):
             "max_step_size",
         ]
         """dict: Specific keywords that need to transferred to the trajectory function that can be adjusted with each call."""
-
-        self.integrate_constants_of_motion = integrate_constants_of_motion
-
-        self.convert_to_pex = convert_to_pex
 
     @classmethod
     def module_references(cls) -> list[REFERENCE]:
@@ -204,17 +218,6 @@ class EvolveTrajectory(TrajectoryBase):
 
         t_out, y_out = self.integrator(t0, y0, const_args, **temp_kwargs)
 
-        # TODO: best way to handle this?
-        # if self.integrate_constants_of_motion and self.convert_to_pex:
-        #     out_ELQ = y_out.copy()
-        #     pex = ELQ_to_pex(const_args['a'], *y_out[:3])
-        #     y_out[0] = pex[0]
-        #     y_out[1] = pex[1]
-        #     if self.convert_Y:
-        #         y_out[2] = out_ELQ[:, 2] / np.sqrt(out_ELQ[:, 2] ** 2 + out_ELQ[:, 3])
-        #     else:
-        #         y_out[2] = pex[2]
-
         t_out = t_out * self.t_conversion_factor
 
         for key in self.rhs.phase_labels:
@@ -228,6 +231,43 @@ class EvolveTrajectory(TrajectoryBase):
         )
 
         return result
+
+
+class SeparatrixGridDefaultStoppingCondition(EventGroupBase):
+    """
+    The default stopping condition event group that stops integration when triggered.
+    For forward integration, this occurs when the separatrix, plus some buffer distance, is reached.
+    For backward integration, this occurs when the grid boundary is reached, unless this is
+    explicitly disabled by passing `error_on_grid_boundary=True` to this function (via integrator kwarg).
+    """
+
+    def __init__(self, error_on_grid_boundary: bool = False):
+        self.error_on_grid_boundary = error_on_grid_boundary
+
+    @property
+    def is_terminal(self) -> bool:
+        return True
+
+    def event_distance_functions(self, t, y, spline_info, integrator):
+        if integrator.integrate_backwards:
+            dist = integrator.rhs.distance_to_outer_grid_boundary(y)
+            if dist < 0 and integrator.error_on_grid_boundary:
+                raise ValueError(
+                    "Trajectory reached the grid boundary during backwards integration."
+                )
+            return dist
+        else:
+            p, e, xI = integrator.rhs.get_pex(y)
+
+            # get the separatrix value at this new step
+            if not integrator.rhs.enforce_schwarz_sep:
+                p_sep = get_separatrix(integrator.rhs.parameters.get("a", 0.0), e, xI)
+            else:
+                p_sep = 6 + 2 * e
+
+            return p - (
+                p_sep + integrator.rhs.separatrix_buffer_dist
+            )  # we want this to go to zero
 
 
 def get_0PA_frequencies(

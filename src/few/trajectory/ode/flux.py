@@ -21,6 +21,7 @@ from ...utils.mappings.kerrecceq import (
     EMAX,
     PMAX_REGIONB,
     _kerrecceq_flux_forward_map,
+    apex_of_UWYZ,
     apex_of_uwyz,
     p_of_u_flux,
     u_of_p_flux,
@@ -79,7 +80,7 @@ class _SchwarzEccFluxBase(InspiralBase):
         }
         return bounds
 
-    def distance_to_reverse_boundary(self, state_vector):
+    def distance_to_outer_grid_boundary(self, state_vector):
         p, e, xI = self.get_pex(state_vector)
         dist_p = 3.817 - np.log((p - 2.0 * e - 2.1))
         dist_e = 0.75 - e
@@ -196,7 +197,7 @@ def _emax_w(e, args):
     return w - 1
 
 
-@jit
+@jit_no_cache
 def _emax_sep(e, args):
     """
     Function for foot-finding the e-value on the separatrix for a given a, p, xI.
@@ -254,13 +255,17 @@ class _KerrEccEqFluxBase(InspiralBase):
 
         with h5py.File(file_path, "r") as fluxData:
             (self.y1dot_interp_A, self.y2dot_interp_A) = (
-                self._get_interpolants_for_region(fluxData["regionA"], downsample_inner)
+                self._get_interpolants_for_region(
+                    fluxData["regionA"], downsample_inner, regionA=True
+                )
             )
             (self.y1dot_interp_B, self.y2dot_interp_B) = (
-                self._get_interpolants_for_region(fluxData["regionB"], downsample_outer)
+                self._get_interpolants_for_region(
+                    fluxData["regionB"], downsample_outer, regionA=False
+                )
             )
 
-    def _get_interpolants_for_region(self, fluxRegion, downsample):
+    def _get_interpolants_for_region(self, fluxRegion, downsample, regionA=True):
         u = np.linspace(0, 1, fluxRegion.attrs["NU"])[:: downsample[0]]
         w = np.linspace(0, 1, fluxRegion.attrs["NW"])[:: downsample[1]]
         z = np.linspace(0, 1, fluxRegion.attrs["NZ"])[:: downsample[2]]
@@ -268,9 +273,15 @@ class _KerrEccEqFluxBase(InspiralBase):
         ugrid, wgrid, zgrid = np.asarray(np.meshgrid(u, w, z, indexing="ij")).reshape(
             3, -1
         )
-        agrid, pgrid, egrid, xgrid = apex_of_uwyz(
-            ugrid, wgrid, np.ones_like(zgrid), zgrid
-        )
+
+        if regionA:
+            agrid, pgrid, egrid, xgrid = apex_of_uwyz(
+                ugrid, wgrid, np.ones_like(zgrid), zgrid
+            )
+        else:
+            agrid, pgrid, egrid, xgrid = apex_of_UWYZ(
+                ugrid, wgrid, np.ones_like(zgrid), zgrid, True
+            )
 
         Edot = fluxRegion["Edot"][()][
             :: downsample[0],
@@ -393,7 +404,7 @@ class _KerrEccEqFluxBase(InspiralBase):
                 )
         return emax
 
-    def distance_to_reverse_boundary(self, state_vector):
+    def distance_to_outer_grid_boundary(self, state_vector):
         p, e, xI = self.get_pex(state_vector)
         e_max = self._max_e(p, xI, self.parameters["a"])
 
