@@ -3,7 +3,7 @@ from typing import Union
 
 import numpy as np
 
-from ..geodesic import get_kerr_geo_constants_of_motion
+from ...trajectory.geodesic import get_kerr_geo_constants_of_motion
 from ..numba import jit
 
 

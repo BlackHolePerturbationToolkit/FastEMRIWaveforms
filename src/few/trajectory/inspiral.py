@@ -6,7 +6,7 @@ import numpy as np
 
 from ..utils.citations import REFERENCE
 from ..utils.constants import MTSUN_SI
-from ..utils.geodesic import get_fundamental_frequencies, get_separatrix
+from ..trajectory.geodesic import get_fundamental_frequencies, get_separatrix
 
 # Python imports
 from .base import TrajectoryBase

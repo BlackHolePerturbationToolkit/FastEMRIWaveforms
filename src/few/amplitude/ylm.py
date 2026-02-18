@@ -9,7 +9,7 @@ import numpy as np
 
 # base classes
 from ..utils.baseclasses import ParallelModuleBase
-from .numba import jit
+from ..utils.numba import jit
 
 I = 1j
 

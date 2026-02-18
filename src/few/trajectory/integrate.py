@@ -7,7 +7,7 @@ from scipy.optimize import brentq
 
 # Python imports
 from ..utils.globals import get_logger
-from .dopr853 import (
+from ..trajectory.dopr853 import (
     DOPR853,
     evaluate_single_dense_output_given_coefficients,
     rescale_spline_coefficients_to_new_interval,

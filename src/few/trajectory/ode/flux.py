@@ -7,7 +7,7 @@ import numpy as np
 from multispline.spline import BicubicSpline, TricubicSpline
 
 from ...utils.exceptions import TrajectoryOffGridException
-from ...utils.geodesic import (
+from ...trajectory.geodesic import (
     ELQ_to_pex,
     _get_separatrix_kernel_inner,
     get_fundamental_frequencies,

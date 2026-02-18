@@ -3,7 +3,7 @@ from typing import Optional, Union
 
 import numpy as np
 
-from ..geodesic import get_separatrix
+from ...trajectory.geodesic import get_separatrix
 from ..numba import jit
 
 XMIN = 0.05

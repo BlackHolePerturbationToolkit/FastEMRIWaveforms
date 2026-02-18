@@ -12,7 +12,7 @@ from ..utils.baseclasses import (
 )
 from ..utils.citations import REFERENCE
 from ..utils.constants import MTSUN_SI
-from ..utils.geodesic import get_fundamental_frequencies
+from ..trajectory.geodesic import get_fundamental_frequencies
 from .base import SummationBase
 
 # for special functions

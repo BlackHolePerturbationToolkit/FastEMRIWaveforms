@@ -1,6 +1,6 @@
 from math import sqrt
 
-from ..geodesic import (
+from ...trajectory.geodesic import (
     _KerrGeoAngularMomentum,
     _KerrGeoEnergy,
 )

@@ -10,7 +10,7 @@ from ..utils.globals import get_logger
 from ..utils.mappings.schwarzecc import (
     schwarzecc_p_to_y,
 )
-from ..utils.ylm import GetYlms
+from ..amplitude.ylm import GetYlms
 
 TrajectoryModule = TypeVar("TrajectoryModule", bound=ParallelModuleBase)
 """Used for type hinting the Trajectory generator classes."""

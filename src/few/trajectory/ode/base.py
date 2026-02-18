@@ -8,7 +8,7 @@ from typing import Optional, Union
 import numpy as np
 from multispline.spline import BicubicSpline, CubicSpline, TricubicSpline
 
-from ...utils.geodesic import get_separatrix
+from ...trajectory.geodesic import get_separatrix
 
 
 class ODEBase(ABC):

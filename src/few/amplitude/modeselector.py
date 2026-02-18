@@ -8,9 +8,9 @@ import numpy as np
 from ..amplitude.base import AmplitudeResultBase, AmplitudeResult
 from ..trajectory.inspiral import EvolveTrajectory
 from ..trajectory.result import TrajectoryResult
-from .baseclasses import ParallelModuleBase, ParallelResultBase
-from .baseclasses import BackendLike, xp_ndarray
-from .globals import get_logger, get_backend
+from ..utils.baseclasses import ParallelModuleBase, ParallelResultBase
+from ..utils.baseclasses import BackendLike, xp_ndarray
+from ..utils.globals import get_logger, get_backend
 from .ylm import GetYlms
 
 

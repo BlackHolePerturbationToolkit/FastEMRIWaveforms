@@ -21,7 +21,7 @@ from ..utils.baseclasses import (
     xp_ndarray,
 )
 from ..utils.citations import REFERENCE
-from ..utils.geodesic import get_separatrix
+from ..trajectory.geodesic import get_separatrix
 from ..utils.mappings.kerrecceq import kerrecceq_forward_map
 from ..utils.mappings.schwarzecc import schwarzecc_p_to_y
 from .base import AmplitudeLMKNAPEXBase
