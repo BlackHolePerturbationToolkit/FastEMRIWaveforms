@@ -1503,6 +1503,8 @@ coeff_data_sm2 = [[1.5450968080927583, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 [7.095632683859973e8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]
 COEFF_TABLE_SM2 = np.array(coeff_data_sm2, dtype=np.float64)
 
+COEFF_TABLE_S012 = [COEFF_TABLE_SM0, COEFF_TABLE_SM1, COEFF_TABLE_SM2]
+
 # TODO: add coeff tables to GPU if cupy available
 
 @jit
@@ -1524,15 +1526,16 @@ def _sm2_ylm_kernel_inner(
     m: int,
     theta: float,
     phi: float,
+    coeff_table = COEFF_TABLE_SM2,
     ) -> complex:
 
     if m < 0:
         sgn = -1 if (l - 2) % 2 else 1
-        return sgn * _sm2_ylm_kernel_inner(l, -m, PI - theta, -phi)
+        return sgn * _sm2_ylm_kernel_inner(l, -m, PI - theta, -phi, coeff_table)
 
     if l >= 2 and l <= 30 and abs(m) <= l:
         lm_idx = l * (l + 1) // 2 + m - 3
-        temp = evaluate_harmonic(theta, lm_idx, COEFF_TABLE_SM2) * pow(cos(theta / 2.), m + 2) * pow(sin(theta / 2.), abs(m - 2))
+        temp = evaluate_harmonic(theta, lm_idx, coeff_table) * pow(cos(theta / 2.), m + 2) * pow(sin(theta / 2.), abs(m - 2))
     else:
         raise ValueError("(l, m) > 30 are not supported.")
 
@@ -1547,15 +1550,16 @@ def _sm1_ylm_kernel_inner(
     m: int,
     theta: float,
     phi: float,
+    coeff_table = COEFF_TABLE_SM1,
     ) -> complex:
 
     if m < 0:
         sgn = -1 if (l - 1) % 2 else 1
-        return sgn * _sm1_ylm_kernel_inner(l, -m, PI - theta, -phi)
+        return sgn * _sm1_ylm_kernel_inner(l, -m, PI - theta, -phi, coeff_table)
 
     if l >= 1 and l <= 30 and abs(m) <= l:
         lm_idx = l * (l + 1) // 2 + m - 1
-        temp = evaluate_harmonic(theta, lm_idx, COEFF_TABLE_SM1) * pow(cos(theta / 2.), m + 1) * pow(sin(theta / 2.), abs(m - 1))
+        temp = evaluate_harmonic(theta, lm_idx, coeff_table) * pow(cos(theta / 2.), m + 1) * pow(sin(theta / 2.), abs(m - 1))
     else:
         raise ValueError("(l, m) > 30 are not supported.")
 
@@ -1570,15 +1574,16 @@ def _sm0_ylm_kernel_inner(
     m: int,
     theta: float,
     phi: float,
+    coeff_table = COEFF_TABLE_SM0,
     ) -> complex:
 
     if m < 0:
         sgn = -1 if l % 2 else 1
-        return sgn * _sm0_ylm_kernel_inner(l, -m, PI - theta, -phi)
+        return sgn * _sm0_ylm_kernel_inner(l, -m, PI - theta, -phi, coeff_table)
 
     if l >= 0 and l <= 30 and abs(m) <= l:
         lm_idx = l * (l + 1) // 2 + m
-        temp = evaluate_harmonic(theta, lm_idx, COEFF_TABLE_SM0) * pow(cos(theta / 2.), m) * pow(sin(theta / 2.), abs(m))
+        temp = evaluate_harmonic(theta, lm_idx, coeff_table) * pow(cos(theta / 2.), m) * pow(sin(theta / 2.), abs(m))
     else:
         raise ValueError("(l, m) > 30 are not supported.")
 
@@ -1590,9 +1595,10 @@ def _sp1_ylm_kernel_inner(
     m: int,
     theta: float,
     phi: float, 
+    coeff_table = COEFF_TABLE_SM1,
 ) -> complex :
     sgn = 1 if l % 2 == 0 else -1
-    return sgn * _sm1_ylm_kernel_inner(l, m, PI - theta, PI + phi)
+    return sgn * _sm1_ylm_kernel_inner(l, m, PI - theta, PI + phi, coeff_table)
 
 @jit
 def _sp2_ylm_kernel_inner(
@@ -1600,9 +1606,10 @@ def _sp2_ylm_kernel_inner(
     m: int,
     theta: float,
     phi: float, 
+    coeff_table = COEFF_TABLE_SM2,
 ) -> complex :
     sgn = 1 if l % 2 == 0 else -1
-    return sgn * _sm2_ylm_kernel_inner(l, m, PI - theta, PI + phi)    
+    return sgn * _sm2_ylm_kernel_inner(l, m, PI - theta, PI + phi, coeff_table)    
 
 
 @jit 
@@ -1612,17 +1619,18 @@ def _yslm_kernel_inner(
     m: int,
     theta: float,
     phi: float, 
+    coeff_table = COEFF_TABLE_S012,
 ) -> complex :
     if s == 0:
-        temp = _sm0_ylm_kernel_inner(l, m, theta, phi)
+        temp = _sm0_ylm_kernel_inner(l, m, theta, phi, coeff_table[0])
     elif s == -1:
-        temp = _sm1_ylm_kernel_inner(l, m, theta, phi)
+        temp = _sm1_ylm_kernel_inner(l, m, theta, phi, coeff_table[1])
     elif s == -2:
-        temp = _sm2_ylm_kernel_inner(l, m, theta, phi)
+        temp = _sm2_ylm_kernel_inner(l, m, theta, phi, coeff_table[2])
     elif s == 1:
-        temp = _sp1_ylm_kernel_inner(l, m, theta, phi)
+        temp = _sp1_ylm_kernel_inner(l, m, theta, phi, coeff_table[1])
     elif s == 2:
-        temp = _sp2_ylm_kernel_inner(l, m, theta, phi)
+        temp = _sp2_ylm_kernel_inner(l, m, theta, phi, coeff_table[2])
     else:
         raise ValueError("Only |s| = 0, 1, or 2 are supported.")
 
@@ -1630,29 +1638,29 @@ def _yslm_kernel_inner(
 
 @jit
 def _yslm_kernel(
-    out: np.ndarray, s: int, l: np.ndarray, m: np.ndarray, theta: float, phi: float
+    out: np.ndarray, s: int, l: np.ndarray, m: np.ndarray, theta: float, phi: float, coeff_table = COEFF_TABLE_S012
 ):
     for k in range(len(out)):
-        out[k] = _yslm_kernel_inner(s, l[k], m[k], theta, phi)
+        out[k] = _yslm_kernel_inner(s, l[k], m[k], theta, phi, coeff_table)
 
     return out
 
 @jit
 def _yslm_kernel_angles(
-    out: np.ndarray, s: int, l: int, m: int, theta: np.ndarray, phi: np.ndarray
+    out: np.ndarray, s: int, l: int, m: int, theta: np.ndarray, phi: np.ndarray, coeff_table = COEFF_TABLE_S012
 ):
     for k in range(len(out)):
-        out[k] = _yslm_kernel_inner(s, l, m, theta[k], phi[k])
+        out[k] = _yslm_kernel_inner(s, l, m, theta[k], phi[k], coeff_table)
 
     return out
 
 @jit
 def _yslm_kernel_2d(
-    out: np.ndarray, s: int, l: np.ndarray, m: np.ndarray, theta: np.ndarray, phi: np.ndarray
+    out: np.ndarray, s: int, l: np.ndarray, m: np.ndarray, theta: np.ndarray, phi: np.ndarray, coeff_table = COEFF_TABLE_S012
 ):
     for k in range(out.shape[0]):
         for j in range(out.shape[1]):
-            out[k, j] = _yslm_kernel_inner(s, l[k], m[k], theta[j], phi[j])
+            out[k, j] = _yslm_kernel_inner(s, l[k], m[k], theta[j], phi[j], coeff_table)
 
     return out
 
@@ -1687,14 +1695,14 @@ def Yslm(
 
     if isinstance(l, int) and isinstance(m, int):
         if isinstance(theta, float) and isinstance(phi, float):
-            return _yslm_kernel_inner(s, l, m, theta, phi)
+            return _yslm_kernel_inner(s, l, m, theta, phi, coeff_table=COEFF_TABLE_S012)
         else:
             theta = np.asarray(theta)
             phi = np.asarray(phi)
             if theta.shape != phi.shape:
                 raise ValueError("Input arrays theta and phi must have the same shape.")
             out = np.empty_like(theta, dtype=np.complex128)
-            return _yslm_kernel_angles(out, s, l, m, theta, phi)
+            return _yslm_kernel_angles(out, s, l, m, theta, phi, coeff_table=COEFF_TABLE_S012)
     else:
         l = np.asarray(l)
         m = np.asarray(m)
@@ -1702,11 +1710,11 @@ def Yslm(
             raise ValueError("Input arrays l and m must have the same shape.")
         if isinstance(theta, float) and isinstance(phi, float):
             out = np.empty_like(l, dtype=np.complex128)
-            return _yslm_kernel(out, s, l, m, theta, phi)
+            return _yslm_kernel(out, s, l, m, theta, phi, coeff_table=COEFF_TABLE_S012)
         else:
             theta = np.asarray(theta)
             phi = np.asarray(phi)
             if theta.shape != phi.shape:
                 raise ValueError("Input arrays theta and phi must have the same shape.")
             out = np.empty((l.shape[0], theta.shape[0]), dtype=np.complex128)
-            return _yslm_kernel_2d(out, s, l, m, theta, phi)
+            return _yslm_kernel_2d(out, s, l, m, theta, phi, coeff_table=COEFF_TABLE_S012)

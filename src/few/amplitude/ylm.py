@@ -10,7 +10,7 @@ import numpy as np
 # base classes
 from ..utils.baseclasses import ParallelModuleBase
 from ..utils.numba import jit
-from ..utils.harmonic import _sm2_ylm_kernel_inner
+from ..utils.harmonic import COEFF_TABLE_SM2, _sm2_ylm_kernel_inner
 
 I = 1j
 
@@ -267,10 +267,10 @@ def _ylm_kernel_inner(
 
 @jit
 def _ylm_kernel(
-    out: np.ndarray, l: np.ndarray, m: np.ndarray, theta: float, phi: float
+    out: np.ndarray, l: np.ndarray, m: np.ndarray, theta: float, phi: float, coeff_table: np.ndarray
 ):
     for k in range(len(out)):
-        out[k] = _sm2_ylm_kernel_inner(l[k], m[k], theta, phi)
+        out[k] = _sm2_ylm_kernel_inner(l[k], m[k], theta, phi, coeff_table)
 
     return out
 
@@ -325,9 +325,9 @@ class GetYlms(ParallelModuleBase):
 
         if isinstance(l_in, int) or isinstance(m_in, int):
             assert isinstance(l_in, int) and isinstance(m_in, int)
-            ylm_pos = _sm2_ylm_kernel_inner(l_in, m_in, theta, phi)
+            ylm_pos = _sm2_ylm_kernel_inner(l_in, m_in, theta, phi, COEFF_TABLE_SM2)
             if include_minus_m:
-                return ylm_pos, _sm2_ylm_kernel_inner(l_in, -m_in, theta, phi)
+                return ylm_pos, _sm2_ylm_kernel_inner(l_in, -m_in, theta, phi, COEFF_TABLE_SM2)
             else:
                 return ylm_pos
 
@@ -360,5 +360,5 @@ class GetYlms(ParallelModuleBase):
         out = np.zeros(len(l), dtype=np.complex128)
         # get ylm arrays and cast back to cupy if using cupy/GPUs
         return self.xp.asarray(
-            _ylm_kernel(out, l.astype(np.int32), m.astype(np.int32), theta, phi)
+            _ylm_kernel(out, l.astype(np.int32), m.astype(np.int32), theta, phi, COEFF_TABLE_SM2)
         )
