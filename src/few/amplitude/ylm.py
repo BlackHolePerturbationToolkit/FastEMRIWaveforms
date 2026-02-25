@@ -10,9 +10,9 @@ import numpy as np
 # base classes
 from ..utils.baseclasses import ParallelModuleBase
 from ..utils.numba import jit
+from ..utils.harmonic import _sm2_ylm_kernel_inner
 
 I = 1j
-
 
 # fmt: off
 @jit
@@ -270,10 +270,9 @@ def _ylm_kernel(
     out: np.ndarray, l: np.ndarray, m: np.ndarray, theta: float, phi: float
 ):
     for k in range(len(out)):
-        out[k] = _ylm_kernel_inner(l[k], m[k], theta, phi)
+        out[k] = _sm2_ylm_kernel_inner(l[k], m[k], theta, phi)
 
     return out
-
 
 class GetYlms(ParallelModuleBase):
     r"""(-2) Spin-weighted Spherical Harmonics
@@ -326,9 +325,9 @@ class GetYlms(ParallelModuleBase):
 
         if isinstance(l_in, int) or isinstance(m_in, int):
             assert isinstance(l_in, int) and isinstance(m_in, int)
-            ylm_pos = _ylm_kernel_inner(l_in, m_in, theta, phi)
+            ylm_pos = _sm2_ylm_kernel_inner(l_in, m_in, theta, phi)
             if include_minus_m:
-                return ylm_pos, _ylm_kernel_inner(l_in, -m_in, theta, phi)
+                return ylm_pos, _sm2_ylm_kernel_inner(l_in, -m_in, theta, phi)
             else:
                 return ylm_pos
 

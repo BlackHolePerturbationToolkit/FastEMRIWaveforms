@@ -28,11 +28,17 @@ class ModeResultBase:
 
 @dataclass
 class ModeResultOptional:
-    estimated_mode_snr2: Optional[xp_ndarray] = None
-    sort_indices: Optional[xp_ndarray] = None
+    estimated_mode_snr: Optional[xp_ndarray] = None
+    sort_by_snr_indices: Optional[xp_ndarray] = None
 
 @dataclass
 class ModeResult(ModeResultOptional, AmplitudeResult, ParallelResultBase, ModeResultBase, AmplitudeResultBase):
+    """
+    Results from the ModeGenerator class. Contains the teukolsky amplitudes, ylms, mode indices, and optionally 
+    the estimated SNR of each mode and the indices to sort modes by SNR.
+
+    """
+    # no need to define extended functionality here, as the ModeResultOptional dataclass is inherited and provides the optional fields. We just need to inherit from it.
     pass
 
 
@@ -507,8 +513,8 @@ class ModeGenerator(ParallelModuleBase):
                 ylms=ylms_out,
                 modes=modes_out,
                 backend = self.backend,
-                estimated_mode_snr2=mode_snr2_ests[inds_keep],
-                sort_indices=inv_inds,
+                estimated_mode_snr = np.sqrt(mode_snr2_ests[inds_keep]),
+                sort_by_snr_indices = inv_inds,
             )
 
         return mode_data
