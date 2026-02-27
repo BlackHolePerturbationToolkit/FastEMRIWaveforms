@@ -79,12 +79,20 @@ def _ELQ_to_pex_kernel_inner(a, E, Lz, Q):
             sgnB1 = -1.0
 
         rttermmin = sqrt(z2 + z3 - 2.0 * sgnB1 * rtz2z3)
-        # rttermplus = sqrt(z2 + z3 + 2.0 * sgnB1 * rtz2z3)
-        ra = -0.25 * A3 + rtz1 + rttermmin
-        rp = -0.25 * A3 + rtz1 - rttermmin
-        # r3 = -0.25*A3 - rtz1 + rttermplus
-        # r4 = -0.25*A3 - rtz1 - rttermplus
-        #
+        rttermplus = sqrt(z2 + z3 + 2.0 * sgnB1 * rtz2z3)
+        r1 = -0.25 * A3 + rtz1 + rttermmin
+        r2 = -0.25 * A3 + rtz1 - rttermmin
+        # r3 = -0.25 * A3 - rtz1 + rttermplus
+        r4 = -0.25 * A3 - rtz1 - rttermplus
+
+        # check for hyperbolic orbits switching the order of the roots
+        if r2 > r1:
+            ra = r4
+            rp = r1
+        else:
+            ra = r1
+            rp = r2
+
         p = 2.0 * ra * rp / (ra + rp)
         e = (ra - rp) / (ra + rp)
         #
@@ -169,94 +177,80 @@ def _KerrGeoRadialRoots(a, p, e, En, Q):
 
 @jit
 def _KerrGeoMinoFrequencies_kernel(a, p, e, x):
-    M = 1.0
+    # Following Van de Meent 2019
 
     En = _KerrGeoEnergy(a, p, e, x)
     L = _KerrGeoAngularMomentum(a, p, e, x, En)
     Q = _KerrGeoCarterConstant(a, p, e, x, En, L)
 
+    En2 = En * En
+    a2 = a * a
+
     r1, r2, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, Q)
+    z1 = sqrt(1 - (x * x))
+    z2 = sqrt(a2 * (1 - En2) + L**2 / (1 - z1**2))
 
-    zm = 1 - (x * x)
-    a2zp = ((L * L) + (a * a) * (-1 + (En * En)) * (-1 + zm)) / (
-        (-1 + (En * En)) * (-1 + zm)
-    )
+    kr = sqrt((r1 - r2) / (r1 - r3) * (r3 - r4) / (r2 - r4))
+    kz = sqrt(a2 * (1 - En2) * z1**2 / z2**2)
 
-    Epsilon0zp = -(
-        ((L * L) + (a * a) * (-1 + (En * En)) * (-1 + zm)) / ((L * L) * (-1 + zm))
-    )
+    K_kr = EllipK(kr)
+    K_kz = EllipK(kz)
 
-    zmOverZp = zm / (
-        ((L * L) + (a * a) * (-1 + (En * En)) * (-1 + zm))
-        / ((a * a) * (-1 + (En * En)) * (-1 + zm))
-    )
-
-    kr = sqrt((r1 - r2) / (r1 - r3) * (r3 - r4) / (r2 - r4))  # (*Eq.(13)*)
-    kTheta = sqrt(zmOverZp)  # (*Eq.(13)*)
-
-    EllipK_kr = EllipK(kr)
-    EllipK_ktheta = EllipK(kTheta)
-
-    CapitalUpsilonTheta = (PI * L * sqrt(Epsilon0zp)) / (
-        2 * EllipK_ktheta
-    )  # (*Eq.(15)*)
-    CapitalUpsilonR = (PI * sqrt((1 - (En * En)) * (r1 - r3) * (r2 - r4))) / (
-        2 * EllipK_kr
-    )  # (*Eq.(15)*)
-
-    rp = M + sqrt(1.0 - (a * a))
-    rm = M - sqrt(1.0 - (a * a))
+    rp = 1 + sqrt(1 - a2)
+    rm = 1 - sqrt(1 - a2)
 
     hr = (r1 - r2) / (r1 - r3)
-    hp = ((r1 - r2) * (r3 - rp)) / ((r1 - r3) * (r2 - rp))
-    hm = ((r1 - r2) * (r3 - rm)) / ((r1 - r3) * (r2 - rm))
+    hp = hr * (r3 - rp) / (r2 - rp)
+    hm = hr * (r3 - rm) / (r2 - rm)
 
-    # (*Eq. (21)*)
-    EllipPi_hr_kr = EllipPi(hr, kr)
-    EllipPi_hp_kr = EllipPi(hp, kr)
-    EllipPi_hm_kr = EllipPi(hm, kr)
+    Upsilon_r = PI / (2 * K_kr) * sqrt((1 - En2) * (r1 - r3) * (r2 - r4))
+    Upsilon_z = PI * z2 / (2 * K_kz)
 
-    CapitalUpsilonPhi = (2 * CapitalUpsilonTheta) / (PI * sqrt(Epsilon0zp)) * EllipPi(
-        zm, kTheta
-    ) + (2 * a * CapitalUpsilonR) / (
-        PI * (rp - rm) * sqrt((1 - (En * En)) * (r1 - r3) * (r2 - r4))
-    ) * (
-        (2 * M * En * rp - a * L)
-        / (r3 - rp)
-        * (EllipK_kr - (r2 - r3) / (r2 - rp) * EllipPi_hp_kr)
-        - (2 * M * En * rm - a * L)
-        / (r3 - rm)
-        * (EllipK_kr - (r2 - r3) / (r2 - rm) * EllipPi_hm_kr)
-    )
-    CapitalGamma = (
-        4 * 1.0 * En
-        + (2 * a2zp * En * CapitalUpsilonTheta)
-        / (PI * L * sqrt(Epsilon0zp))
-        * (EllipK_ktheta - EllipE(kTheta))
-        + (2 * CapitalUpsilonR)
-        / (PI * sqrt((1 - (En * En)) * (r1 - r3) * (r2 - r4)))
+    Pi_hp_kr = EllipPi(hp, kr)
+    Pi_hm_kr = EllipPi(hm, kr)
+
+    Upsilon_tr = (4 + a2) * En + En * (
+        0.5
         * (
-            En
-            / 2
-            * (
-                (r3 * (r1 + r2 + r3) - r1 * r2) * EllipK_kr
-                + (r2 - r3) * (r1 + r2 + r3 + r4) * EllipPi_hr_kr
-                + (r1 - r3) * (r2 - r4) * EllipE(kr)
-            )
-            + 2 * M * En * (r3 * EllipK_kr + (r2 - r3) * EllipPi_hr_kr)
-            + (2 * M)
-            / (rp - rm)
-            * (
-                ((4 * 1.0 * En - a * L) * rp - 2 * M * (a * a) * En)
-                / (r3 - rp)
-                * (EllipK_kr - (r2 - r3) / (r2 - rp) * EllipPi_hp_kr)
-                - ((4 * 1.0 * En - a * L) * rm - 2 * M * (a * a) * En)
-                / (r3 - rm)
-                * (EllipK_kr - (r2 - r3) / (r2 - rm) * EllipPi_hm_kr)
-            )
+            (4 + r1 + r2 + r3) * r3
+            - r1 * r2
+            + (r1 - r3) * (r2 - r4) * EllipE(kr) / K_kr
+            + (4 + r1 + r2 + r3 + r4) * (r2 - r3) * EllipPi(hr, kr) / K_kr
+        )
+        + 2
+        / (rp - rm)
+        * (
+            ((4 - a * L / En) * rp - 2 * a2)
+            / (r3 - rp)
+            * (1 - (r2 - r3) / (r2 - rp) * Pi_hp_kr / K_kr)
+            - ((4 - a * L / En) * rm - 2 * a2)
+            / (r3 - rm)
+            * (1 - (r2 - r3) / (r2 - rm) * Pi_hm_kr / K_kr)
         )
     )
-    return CapitalGamma, CapitalUpsilonPhi, abs(CapitalUpsilonTheta), CapitalUpsilonR
+    if abs(x) == 1:
+        Upsilon_tz = -a2 * En
+    else:
+        Upsilon_tz = -a2 * En + (En * Q / (1 - En2) / z1**2) * (1 - EllipE(kz) / K_kz)
+
+    Upsilon_t = Upsilon_tr + Upsilon_tz
+
+    Upsilon_phir = (
+        a
+        / (rp - rm)
+        * (
+            (2 * En * rp - a * L)
+            / (r3 - rp)
+            * (1 - (r2 - r3) / (r2 - rp) * Pi_hp_kr / K_kr)
+            - (2 * En * rm - a * L)
+            / (r3 - rm)
+            * (1 - (r2 - r3) / (r2 - rm) * Pi_hm_kr / K_kr)
+        )
+    )
+    Upsilon_phiz = L / K_kz * EllipPi(z1**2, kz)
+    Upsilon_phi = Upsilon_phir + Upsilon_phiz
+
+    return Upsilon_t, Upsilon_phi, Upsilon_z, Upsilon_r
 
 
 @jit
@@ -349,96 +343,12 @@ def _SchwarzschildGeoCoordinateFrequencies_kernel(p, e):
 
 
 @jit
-def _KerrGeoEquatorialMinoFrequencies_kernel(a, p, e, x):
-    M = 1.0
-
-    En = _KerrGeoEnergy(a, p, e, x)
-    L = _KerrGeoAngularMomentum(a, p, e, x, En)
-
-    r1, r2, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, 0.0)
-
-    # Epsilon0 = (a * a) * (1 - (En * En)) / (L * L)
-    # a2zp = ((L * L) + (a * a) * (-1 + (En * En)) * (-1)) / ((-1 + (En * En)) * (-1))
-    Epsilon0zp = -(((L * L) + (a * a) * (-1 + (En * En)) * (-1)) / ((L * L) * (-1)))
-
-    zp = (a * a) * (1 - (En * En)) + (L * L)
-
-    kr = sqrt((r1 - r2) / (r1 - r3) * (r3 - r4) / (r2 - r4))  # (*Eq.(13)*)
-
-    EllK = EllipK(kr)
-    CapitalUpsilonr = (PI * sqrt((1 - (En * En)) * (r1 - r3) * (r2))) / (
-        2 * EllK
-    )  # (*Eq.(15)*)
-    CapitalUpsilonTheta = x * pow(zp, 0.5)  # (*Eq.(15)*)
-
-    rp = M + sqrt(1.0 - (a * a))
-    rm = M - sqrt(1.0 - (a * a))
-
-    hr = (r1 - r2) / (r1 - r3)
-    hp = ((r1 - r2) * (r3 - rp)) / ((r1 - r3) * (r2 - rp))
-    hm = ((r1 - r2) * (r3 - rm)) / ((r1 - r3) * (r2 - rm))
-
-    EllipPi_hr_kr = EllipPi(hr, kr)
-    EllipPi_hp_kr = EllipPi(hp, kr)
-    EllipPi_hm_kr = EllipPi(hm, kr)
-
-    prob1 = (2 * M * En * rp - a * L) * (EllK - (r2 - r3) / (r2 - rp) * EllipPi_hp_kr)
-
-    # This term is zero when r3 - rp == 0.0
-    if abs(prob1) != 0.0:
-        prob1 = prob1 / (r3 - rp)
-    CapitalUpsilonPhi = (CapitalUpsilonTheta) / (sqrt(Epsilon0zp)) + (
-        2 * a * CapitalUpsilonr
-    ) / (PI * (rp - rm) * sqrt((1 - (En * En)) * (r1 - r3) * (r2 - r4))) * (
-        prob1
-        - (2 * M * En * rm - a * L)
-        / (r3 - rm)
-        * (EllK - (r2 - r3) / (r2 - rm) * EllipPi_hm_kr)
-    )
-
-    # This term is zero when r3 - rp == 0.0
-    prob2 = ((4 * 1.0 * En - a * L) * rp - 2 * M * (a * a) * En) * (
-        EllK - (r2 - r3) / (r2 - rp) * EllipPi_hp_kr
-    )
-    if abs(prob2) != 0.0:
-        prob2 = prob2 / (r3 - rp)
-
-    CapitalGamma = 4 * 1.0 * En + (2 * CapitalUpsilonr) / (
-        PI * sqrt((1 - (En * En)) * (r1 - r3) * (r2 - r4))
-    ) * (
-        En
-        / 2
-        * (
-            (r3 * (r1 + r2 + r3) - r1 * r2) * EllK
-            + (r2 - r3) * (r1 + r2 + r3 + r4) * EllipPi_hr_kr
-            + (r1 - r3) * (r2 - r4) * EllipE(kr)
-        )
-        + 2 * M * En * (r3 * EllK + (r2 - r3) * EllipPi_hr_kr)
-        + (2 * M)
-        / (rp - rm)
-        * (
-            prob2
-            - ((4 * 1.0 * En - a * L) * rm - 2 * M * (a * a) * En)
-            / (r3 - rm)
-            * (EllK - (r2 - r3) / (r2 - rm) * EllipPi_hm_kr)
-        )
-    )
-
-    return CapitalGamma, CapitalUpsilonPhi, abs(CapitalUpsilonTheta), CapitalUpsilonr
-
-
-@jit
 def _KerrGeoCoordinateFrequencies_kernel_inner(a, p, e, x):
     if a != 0:
-        if e > 0 or abs(x) < 1:
-            if abs(x) < 1:
-                Gamma, UpsilonPhi, UpsilonTheta, UpsilonR = (
-                    _KerrGeoMinoFrequencies_kernel(a, p, e, x)
-                )
-            else:
-                Gamma, UpsilonPhi, UpsilonTheta, UpsilonR = (
-                    _KerrGeoEquatorialMinoFrequencies_kernel(a, p, e, x)
-                )
+        if e > 0:
+            Gamma, UpsilonPhi, UpsilonTheta, UpsilonR = _KerrGeoMinoFrequencies_kernel(
+                a, p, e, x
+            )
         else:
             Gamma, UpsilonPhi, UpsilonTheta, UpsilonR = (
                 _KerrCircularMinoFrequencies_kernel(a * x, p)
@@ -478,7 +388,8 @@ def get_fundamental_frequencies(
     r"""Get dimensionless fundamental frequencies.
 
     Determines fundamental frequencies in generic Kerr from
-    `Schmidt 2002 <https://arxiv.org/abs/gr-qc/0202090>`_.
+    `Schmidt 2002 <https://arxiv.org/abs/gr-qc/0202090>`_, using
+    expressions given in `Van de Meent 2019 <https://arxiv.org/abs/1906.05090>`_.
 
     arguments:
         a: Dimensionless spin of massive
