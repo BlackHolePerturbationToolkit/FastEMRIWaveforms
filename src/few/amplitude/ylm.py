@@ -6,11 +6,12 @@ from math import pi as PI
 from typing import Optional, Union
 
 import numpy as np
+from ..utils.harmonic import Wigner
 
 # base classes
 from ..utils.baseclasses import ParallelModuleBase
 from ..utils.numba import jit
-from ..utils.harmonic import COEFF_TABLE_SM2, _sm2_ylm_kernel_inner
+# from ..utils.harmonic import COEFF_TABLE_SM2, _sm2_ylm_kernel_inner
 
 I = 1j
 
@@ -275,35 +276,40 @@ def _ylm_kernel(
     return out
 
 class GetYlms(ParallelModuleBase):
-    r"""(-2) Spin-weighted Spherical Harmonics
+    r"""Spin-weighted Spherical Harmonics
 
-    The class generates (-2) spin-weighted spherical harmonics,
+    The class generates spin-weighted spherical harmonics,
     :math:`Y_{lm}(\Theta,\phi)`.
 
     args:
+        spin_weight: The spin weight of the spherical harmonics. Default is -2.
         include_minus_m: Set True if only providing :math:`m\geq0`,
             it will return twice the number of requested modes with the second
             half as modes with :math:`m<0` for array inputs of :math:`l,m`. **Warning**: It will also duplicate
             the :math:`m=0` modes. Default is False.
+        lmax: The maximum :math:`l` value to support. Default is 30. Note that the number of modes scales as :math:`\ell_\mathrm{max}^2`, so setting this too high may lead to long runtimes and large memory usage.
         **kwargs: Optional keyword arguments for the base class:
             :class:`few.utils.baseclasses.ParallelModuleBase`.
     """
 
-    def __init__(self, include_minus_m: bool = False, **kwargs: Optional[dict]):
+    def __init__(self, spin_weight: int = -2, include_minus_m: bool = False, lmax: int = 10, **kwargs: Optional[dict]):
         ParallelModuleBase.__init__(self, **kwargs)
+        self.spin_weight = spin_weight
         self.include_minus_m = include_minus_m
+        self.lmax = lmax
+        self.lmin = max(abs(spin_weight), 0)
+        self.wigner = Wigner(lmax, self.lmin)
 
     @classmethod
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
 
-    # These are the spin-weighted spherical harmonics with s=-2
     def __call__(
         self,
         l_in: Union[int, np.ndarray],
         m_in: Union[int, np.ndarray],
-        theta: float,
-        phi: float,
+        theta: Union[float, np.ndarray],
+        phi: Union[float, np.ndarray],
         include_minus_m: Optional[bool] = None,
     ) -> np.ndarray:
         """Call method for Ylms.
@@ -318,16 +324,16 @@ class GetYlms(ParallelModuleBase):
             phi: Azimuthal viewing angle.
 
         Returns:
-            Complex array of Ylm values.
+            Complex array of Ylm values. If theta and phi are arrays, the returned array will have shape `theta.shape + l_in.shape` (or `theta.shape + 2*l_in.shape` if `include_minus_m=True`).
         """
         if include_minus_m is None:
             include_minus_m = self.include_minus_m
 
         if isinstance(l_in, int) or isinstance(m_in, int):
             assert isinstance(l_in, int) and isinstance(m_in, int)
-            ylm_pos = _sm2_ylm_kernel_inner(l_in, m_in, theta, phi, COEFF_TABLE_SM2)
+            ylm_pos = ylms = self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, np.array([l_in]), np.array([m_in]), theta, phi)[0, 0]
             if include_minus_m:
-                return ylm_pos, _sm2_ylm_kernel_inner(l_in, -m_in, theta, phi, COEFF_TABLE_SM2)
+                return ylm_pos, self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, np.array([l_in]), np.array([-m_in]), theta, phi)[0, 0]
             else:
                 return ylm_pos
 
@@ -357,8 +363,8 @@ class GetYlms(ParallelModuleBase):
         except AttributeError:
             pass
 
-        out = np.zeros(len(l), dtype=np.complex128)
+        # out = np.zeros(len(l), dtype=np.complex128)
         # get ylm arrays and cast back to cupy if using cupy/GPUs
         return self.xp.asarray(
-            _ylm_kernel(out, l.astype(np.int32), m.astype(np.int32), theta, phi, COEFF_TABLE_SM2)
+            self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, l, m, theta, phi)
         )
