@@ -3,7 +3,7 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-from ..utils.citations import Citable
+from ...utils.citations import Citable
 
 
 class EventGroupBase(Citable):

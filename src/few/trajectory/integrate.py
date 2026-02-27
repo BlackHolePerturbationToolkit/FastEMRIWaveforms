@@ -5,14 +5,15 @@ from typing import Optional, Tuple, Type
 import numpy as np
 from scipy.optimize import brentq
 
-# Python imports
-from ..utils.globals import get_logger
 from ..trajectory.dopr853 import (
     DOPR853,
     evaluate_single_dense_output_given_coefficients,
     rescale_spline_coefficients_to_new_interval,
 )
-from .event import EventGroupBase
+
+# Python imports
+from ..utils.globals import get_logger
+from .events.base import EventGroupBase
 from .ode import _STOCK_TRAJECTORY_OPTIONS
 from .ode.base import ODEBase
 
@@ -228,7 +229,7 @@ class Integrate:
                 self.log_failed_step(ValueError)
                 continue
 
-            if not self.dense_stepping:
+            if not self.fix_step_size:
                 # prepare output spline information
                 spline_info = self.dopr.prep_evaluate_single(
                     t_old, y_old, h_old, t, y, None
@@ -386,7 +387,7 @@ class Integrate:
         y0,
         abstol: float = 1e-11,
         reltol: float = 0.0,
-        DENSE_STEPPING: bool = False,
+        fix_step_size: bool = False,
         integrate_backwards: bool = False,
         max_step_size: Optional[float] = None,
         **kwargs,
@@ -396,14 +397,14 @@ class Integrate:
         Args:
             abstol: Absolute tolerance of the integrator.
             reltol: Relative tolerance of the integrator.
-            DENSE_STEPPING: If ``True``, use fixed stepping.
+            fix_step_size: If ``True``, use fixed stepping.
             integrate_backwards: If ``True``, integrate backwards.
             **kwargs: For future interoperability.
 
         """
-        self.dopr.abstol = abstol
-        self.dopr.reltol = reltol
-        self.dopr.fix_step = DENSE_STEPPING
+        self.dopr.initialise_integrator(
+            abstol=abstol, reltol=reltol, fix_step_size=fix_step_size
+        )
         self.integrate_backwards = integrate_backwards
         self.rhs.integrate_backwards = integrate_backwards
 
@@ -421,7 +422,7 @@ class Integrate:
         self.bad_num = 0
         self.bad_num_total = 0
 
-        if not self.dense_stepping:
+        if not self.fix_step_size:
             # we do not allow an initial step larger than ~10% of the interval to ensure there are a few steps taken
             # this is necessary for later in waveform generation (computing cubic splines).
             self.h_init = self.tune_initial_step_size(
@@ -442,7 +443,7 @@ class Integrate:
         return self.dopr.abstol
 
     @property
-    def dense_stepping(self) -> bool:
+    def fix_step_size(self) -> bool:
         """If ``True``, trajectory is using fixed stepping."""
         return self.dopr.fix_step
 
@@ -528,7 +529,7 @@ class Integrate:
         spline_info: Optional[np.ndarray],
         stop_check: bool,
     ) -> None:
-        if self.dense_stepping:  # do nothing, last step will be the last regularly-spaced point before termination
+        if self.fix_step_size:  # do nothing, last step will be the last regularly-spaced point before termination
             return
 
         if not stop_check:

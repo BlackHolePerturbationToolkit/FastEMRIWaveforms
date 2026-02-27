@@ -3,11 +3,6 @@ from typing import Optional
 import numpy as np
 from scipy.integrate._ivp import dop853_coefficients
 
-# Tolerances
-rtol = 0.0
-atol = 1e-11
-
-
 # Multiply steps computed from asymptotic behaviour of errors by this.
 SAFETY = 0.9
 
@@ -359,17 +354,10 @@ class DOPR853:
     def __init__(
         self,
         ode,
-        stopping_criterion=None,
-        tmax=1e300,
-        max_step=int(1e6),
         use_gpu=False,
-        read_out_to_cpu=True,
     ):
         self.ode = ode
-        self.stopping_criterion = stopping_criterion
-        self.tmax, self.max_step = tmax, max_step
         self.use_gpu = use_gpu
-        self.read_out_to_cpus = read_out_to_cpu
 
         self.n_stages = n_stages = dop853_coefficients.N_STAGES
         self.order = 8
@@ -386,28 +374,26 @@ class DOPR853:
         self.C_EXTRA = self.xp.asarray(dop853_coefficients.C[n_stages + 1 :])
         self.INTERPOLATOR_POWER = dop853_coefficients.INTERPOLATOR_POWER
         self.fix_step = False
-        self.abstol = atol
-        self.reltol = rtol
 
         self.f = None
 
         self.E53arr = self.xp.array([self.E5, self.E3]).T
 
-    @property
-    def abstol(self):
-        return self._abstol
+        self.initialise_integrator()
 
-    @abstol.setter
-    def abstol(self, abstol):
-        self._abstol = abstol
+    def initialise_integrator(
+        self,
+        abstol=1e-11,
+        reltol=0.0,
+        fix_step_size=False,
+    ):
+        self.abstol = abstol
+        self.reltol = reltol
+        self.fix_step = fix_step_size
 
     @property
     def xp(self):
         return np  # xp if self.use_gpu else np
-
-    @property
-    def xp_read_out(self):
-        return np  # np if self.read_out_to_cpus else xp
 
     def dormandPrinceSteps(
         self,
@@ -471,7 +457,6 @@ class DOPR853:
         x,
         h,
         y,
-        tmax_dimensionless,
         additional_args,
     ):
         xTemp = np.array([x])
@@ -483,7 +468,6 @@ class DOPR853:
             xTemp,
             hTemp,
             solOldTemp,
-            tmax_dimensionless,
             additionalArgsTemp,
             inds=None,
         )
@@ -497,7 +481,6 @@ class DOPR853:
         xTemp,
         hTemp,
         solOldTemp,
-        tmax_dimensionless,
         additionalArgsTemp,
         inds=None,
     ):
