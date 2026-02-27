@@ -23,7 +23,7 @@ authors = [
   { name = "Niels Warburton" },
   { name = "Scott Hughes" },
 ]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 
 classifiers = [
   "Environment :: GPU :: NVIDIA CUDA",
