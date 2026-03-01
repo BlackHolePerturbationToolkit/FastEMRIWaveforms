@@ -351,10 +351,216 @@ def rescale_spline_coefficients_to_new_interval(
 
 
 class DOPR853:
+    def __init__(self, ode, state_vector_length=None):
+        self.ode = ode
+
+        self.n_stages = n_stages = dop853_coefficients.N_STAGES
+        self.order = 8
+        self.error_estimator_order = 7
+        self.error_exponent = -1 / (self.error_estimator_order + 1)
+        self.A = np.asarray(dop853_coefficients.A[:n_stages, :n_stages])
+        self.B = np.asarray(dop853_coefficients.B)
+        self.C = np.asarray(dop853_coefficients.C[:n_stages])
+        self.E3 = np.asarray(dop853_coefficients.E3)
+        self.E5 = np.asarray(dop853_coefficients.E5)
+        self.D = np.asarray(dop853_coefficients.D)
+
+        self.A_EXTRA = np.asarray(dop853_coefficients.A[n_stages + 1 :])
+        self.C_EXTRA = np.asarray(dop853_coefficients.C[n_stages + 1 :])
+        self.INTERPOLATOR_POWER = dop853_coefficients.INTERPOLATOR_POWER
+        self.fix_step = False
+
+        self.E53arr = np.array([self.E5, self.E3]).T
+
+        self.state_vector_length = state_vector_length
+        if state_vector_length is not None:
+            self.K_extended = np.empty(
+                (dop853_coefficients.N_STAGES_EXTENDED, state_vector_length),
+            )
+            self.K = self.K_extended[: self.n_stages + 1]
+            self.F = np.empty(
+                (dop853_coefficients.INTERPOLATOR_POWER, state_vector_length),
+            )
+            self.state_vector_length = -1  # make numeric to enable comparisons later
+
+    def initialise_integrator(
+        self,
+        abstol=1e-11,
+        reltol=0.0,
+        fix_step_size=False,
+        state_vector_length=None,
+    ):
+        self.abstol = abstol
+        self.reltol = reltol
+        self.fix_step = fix_step_size
+
+        assert state_vector_length is not None
+        self.state_vector_length = state_vector_length
+
+    def dormandPrinceSteps(
+        self,
+        x,
+        solOld,
+        h,
+    ):
+        # Create temporary index for use in loops
+
+        # Step 1
+        arg = solOld.copy()
+        xCurrent = x.copy()
+
+        self.ode(xCurrent, arg, self.K[0])
+        for s, (a, c) in enumerate(zip(self.A[1:], self.C[1:]), start=1):
+            dy = (
+                np.dot(
+                    self.K[:s].T,
+                    a[:s],
+                ).T
+                * h
+            )
+            xCurrent = x + c * h
+            arg = solOld + dy
+            self.ode(xCurrent, arg, self.K[s])
+
+        arg = solOld + h * np.dot(self.K[:-1].T, self.B).T
+        xCurrent = x + h
+        self.ode(xCurrent, arg, self.K[-1])
+
+        solOld[:] = arg[:]
+
+    # Error calculation
+    def error(
+        self,
+        solOld,
+        solNew,
+        h,
+    ):
+        scale = self.abstol + np.maximum(np.abs(solOld), np.abs(solNew)) * self.reltol
+
+        err53 = (
+            np.dot(self.K.T, self.E53arr).T / scale
+        )  # element 1 is E5, element 2 is E3
+        err53_norm_2 = np.square(err53).sum(1)
+
+        denom = err53_norm_2[0] + 0.01 * err53_norm_2[1]
+        if denom == 0.0:
+            return 0.0
+
+        return np.abs(h) * err53_norm_2[0] / np.sqrt(denom * scale.shape[0])
+
+    def take_step_single(
+        self,
+        xTemp,
+        hTemp,
+        solOldTemp,
+    ):
+        state_vector_length = solOldTemp.shape[0]
+        if state_vector_length != self.state_vector_length:
+            self.K_extended = np.empty(
+                (dop853_coefficients.N_STAGES_EXTENDED, state_vector_length),
+            )
+            self.K = self.K_extended[: self.n_stages + 1]
+            self.state_vector_length = state_vector_length
+
+        xTemp = xTemp.copy()
+        hOldTemp = hTemp.copy()
+        solNewTemp = solOldTemp.copy()
+
+        self.dormandPrinceSteps(
+            xTemp,
+            solNewTemp,
+            hTemp,
+        )
+
+        if not self.fix_step:
+            error_norm = self.error(
+                solOldTemp,
+                solNewTemp,
+                hTemp,
+            )
+
+            if np.isnan(error_norm) or np.any(np.isnan(solNewTemp)):
+                step_accepted = False
+                hTemp = hOldTemp / 2.0
+            else:
+                factor = SAFETY * error_norm**self.error_exponent
+                factor = min(factor, MAX_FACTOR)
+
+                if self.previous_step_rejected:
+                    factor = min(factor, 1.0)
+
+                step_accepted = error_norm < 1
+                if not step_accepted:
+                    factor = max(factor, MIN_FACTOR)
+                elif error_norm == 0:
+                    factor = MAX_FACTOR
+
+                hTemp *= factor
+                if step_accepted:
+                    solOldTemp[:] = solNewTemp[:]
+                    xTemp += hOldTemp
+
+            self.previous_step_rejected = not step_accepted
+
+        else:  # Not controlling for error so return successes and advance xTemp for all
+            step_accepted = True
+            xTemp += hOldTemp
+            solOldTemp[:] = solNewTemp[:]
+
+        return step_accepted, xTemp, hTemp
+
+    def prep_evaluate_single(self, x0, y0, h0, x1, y1):
+        assert not self.fix_step
+        state_vector_length = y0.shape[0]
+        if state_vector_length != self.state_vector_length:
+            self.F = np.empty(
+                (dop853_coefficients.INTERPOLATOR_POWER, state_vector_length),
+                dtype=y0.dtype,
+            )
+            self.state_vector_length = state_vector_length
+
+        K = self.K_extended
+        h = h0
+
+        f = self.K[-1]
+        for s, (a, c) in enumerate(
+            zip(self.A_EXTRA, self.C_EXTRA), start=self.n_stages + 1
+        ):
+            dy = (
+                np.dot(
+                    K[:s].T,
+                    a[:s],
+                ).T
+                * h
+            )
+            xCurrent = x0 + c * h
+            arg = y0 + dy
+            self.ode(xCurrent, arg, K[s])
+
+        f_old = K[0]
+        delta_y = y1 - y0
+
+        self.F[0] = delta_y
+        self.F[1] = h * f_old - delta_y
+        self.F[2] = 2 * delta_y - h * (f + f_old)
+        self.F[3:] = h * np.matmul(K.T, self.D.T).T
+        return self.F
+
+    def eval(
+        self, t_new: np.ndarray, t_old: np.ndarray, spline_coeffs: np.ndarray, order=0
+    ):
+        assert not self.fix_step
+        return evaluate_dense_output_given_coefficients(
+            t_new, t_old, spline_coeffs, order=order
+        )
+
+
+class DOPR853Batched:
     def __init__(
         self,
         ode,
         use_gpu=False,
+        state_vector_length=None,  # not used
     ):
         self.ode = ode
         self.use_gpu = use_gpu
@@ -375,8 +581,6 @@ class DOPR853:
         self.INTERPOLATOR_POWER = dop853_coefficients.INTERPOLATOR_POWER
         self.fix_step = False
 
-        self.f = None
-
         self.E53arr = self.xp.array([self.E5, self.E3]).T
 
         self.initialise_integrator()
@@ -386,10 +590,12 @@ class DOPR853:
         abstol=1e-11,
         reltol=0.0,
         fix_step_size=False,
+        state_vector_length=None,
     ):
         self.abstol = abstol
         self.reltol = reltol
         self.fix_step = fix_step_size
+        self.state_vector_length = state_vector_length
 
     @property
     def xp(self):
@@ -400,7 +606,6 @@ class DOPR853:
         x,
         solOld,
         h,
-        additionalArgs,
     ):
         # Create temporary index for use in loops
 
@@ -408,7 +613,7 @@ class DOPR853:
         arg = solOld.copy()
         xCurrent = x.copy()
 
-        self.ode(xCurrent, arg, self.K[0], additionalArgs)
+        self.ode(xCurrent, arg, self.K[0])
         for s, (a, c) in enumerate(zip(self.A[1:], self.C[1:]), start=1):
             dy = (
                 self.xp.dot(
@@ -419,11 +624,11 @@ class DOPR853:
             )
             xCurrent = x + c * h
             arg = solOld + dy
-            self.ode(xCurrent, arg, self.K[s], additionalArgs)
+            self.ode(xCurrent, arg, self.K[s])
 
         arg = solOld + h * self.xp.dot(self.K[:-1].T, self.B).T
         xCurrent = x + h
-        self.ode(xCurrent, arg, self.K[-1], additionalArgs)
+        self.ode(xCurrent, arg, self.K[-1])
 
         solOld[:] = arg[:]
 
@@ -457,18 +662,15 @@ class DOPR853:
         x,
         h,
         y,
-        additional_args,
     ):
         xTemp = np.array([x])
         hTemp = np.array([h])
         solOldTemp = np.array([y.copy()]).T
-        additionalArgsTemp = np.array([additional_args])
 
         flagSuccess = self.take_step(
             xTemp,
             hTemp,
             solOldTemp,
-            additionalArgsTemp,
             inds=None,
         )
 
@@ -481,7 +683,6 @@ class DOPR853:
         xTemp,
         hTemp,
         solOldTemp,
-        additionalArgsTemp,
         inds=None,
     ):
         hOldTemp = hTemp.copy()
@@ -501,7 +702,6 @@ class DOPR853:
             xTemp,
             solNewTemp,
             hTemp,
-            additionalArgsTemp,
         )
 
         if not self.fix_step:
@@ -544,7 +744,7 @@ class DOPR853:
 
         return step_accepted
 
-    def prep_evaluate_single(self, x0, y0, h0, x1, y1, additionalArgs):
+    def prep_evaluate_single(self, x0, y0, h0, x1, y1):
         assert not self.fix_step
 
         x0_tmp = np.array([x0])
@@ -553,13 +753,11 @@ class DOPR853:
         x1_tmp = np.array([x1])
         y1_tmp = y1[:, None].copy()
 
-        spline_output = self.prep_evaluate(
-            x0_tmp, y0_tmp, h0_tmp, x1_tmp, y1_tmp, additionalArgs
-        )
+        spline_output = self.prep_evaluate(x0_tmp, y0_tmp, h0_tmp, x1_tmp, y1_tmp)
 
         return spline_output[:, :, 0]
 
-    def prep_evaluate(self, x0, y0, h0, x1, y1, additionalArgs):
+    def prep_evaluate(self, x0, y0, h0, x1, y1):
         assert not self.fix_step
         nODE = y0.shape[0]
         numSysTemp = y0.shape[1]
@@ -579,7 +777,7 @@ class DOPR853:
             )
             xCurrent = x0 + c * h
             arg = y0 + dy
-            self.ode(xCurrent, arg, K[s], additionalArgs)
+            self.ode(xCurrent, arg, K[s])
 
         F = self.xp.empty(
             (dop853_coefficients.INTERPOLATOR_POWER, nODE, numSysTemp), dtype=y0.dtype

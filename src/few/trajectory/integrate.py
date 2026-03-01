@@ -7,6 +7,7 @@ from scipy.optimize import brentq
 
 from ..trajectory.dopr853 import (
     DOPR853,
+    DOPR853Batched,
     evaluate_single_dense_output_given_coefficients,
     rescale_spline_coefficients_to_new_interval,
 )
@@ -55,6 +56,7 @@ class Integrate:
         events: Optional[list[EventGroupBase]] = None,
         buffer_length: int = 10000,
         max_iter: Optional[int] = None,
+        batched: bool = False,
         **kwargs,
     ):
         get_logger().debug(
@@ -71,13 +73,16 @@ class Integrate:
         # load rhs
         self.rhs = rhs(**kwargs)
 
-        self.dopr = DOPR853(
-            self._dopr_ode_wrap,
-            stopping_criterion=None,  # stopping_criterion,
-            tmax=1e9,
-            max_step=1e6,
-        )
-
+        self.batched = batched
+        if not batched:
+            self.dopr = DOPR853(
+                self._dopr_ode_wrap, state_vector_length=self.rhs.num_state_elements
+            )
+        else:
+            self.dopr = DOPR853Batched(
+                self._dopr_ode_wrap, state_vector_length=self.rhs.num_state_elements
+            )
+        #
         if max_iter is None:
             self.max_iter = buffer_length
         else:
@@ -99,8 +104,11 @@ class Integrate:
         if len(self.events) == 0:
             self.events = None
 
-    def _dopr_ode_wrap(self, t, y, ydot, additionalArgs):
-        self.rhs(y[:, 0], rhs=ydot[:, 0])
+    def _dopr_ode_wrap(self, t, y, ydot):
+        if self.batched:
+            self.rhs(y[:, 0], rhs=ydot[:, 0])
+        else:
+            self.rhs(y, rhs=ydot)
         return ydot
 
     def take_step(
@@ -117,7 +125,7 @@ class Integrate:
             (new time, new step size, new position)
 
         """
-        return self.dopr.take_step_single(t, h, y, self.tmax, None)
+        return self.dopr.take_step_single(t, h, y)
 
     def log_failed_step(self, lastError: Exception):
         """Add to and check failed step count.
@@ -196,8 +204,8 @@ class Integrate:
         """
 
         # store initial values
-        t = t_prev = t0
-        h = self.h_init
+        t = t_prev = np.array(t0)
+        h = np.array(self.h_init)
 
         y_prev = y0.copy()
         y = y0.copy()
@@ -231,9 +239,7 @@ class Integrate:
 
             if not self.fix_step_size:
                 # prepare output spline information
-                spline_info = self.dopr.prep_evaluate_single(
-                    t_old, y_old, h_old, t, y, None
-                )
+                spline_info = self.dopr.prep_evaluate_single(t_old, y_old, h_old, t, y)
             else:
                 spline_info = None
 
@@ -403,7 +409,10 @@ class Integrate:
 
         """
         self.dopr.initialise_integrator(
-            abstol=abstol, reltol=reltol, fix_step_size=fix_step_size
+            abstol=abstol,
+            reltol=reltol,
+            fix_step_size=fix_step_size,
+            state_vector_length=len(y0),
         )
         self.integrate_backwards = integrate_backwards
         self.rhs.integrate_backwards = integrate_backwards

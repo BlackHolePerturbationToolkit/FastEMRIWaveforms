@@ -42,7 +42,7 @@ class TrajectoryBase(Citable, abc.ABC):
         T: float = 1.0,
         new_t: Optional[np.ndarray] = None,
         spline_kwargs: Optional[dict] = None,
-        DENSE_STEPPING: bool = False,
+        fix_step_size: bool = False,
         buffer_length: int = 1000,
         upsample: bool = False,
         abstol: float = 1e-11,
@@ -72,7 +72,7 @@ class TrajectoryBase(Citable, abc.ABC):
             spline_kwargs: If using upsampling, spline_kwargs
                 provides the kwargs desired for scipy.interpolate.CubicSpline.
                 Default is {}.
-            DENSE_STEPPING: If True, the trajectory used in the
+            fix_step_size: If True, the trajectory used in the
                 integrator will be densely stepped at steps of :obj:`dt`. If False,
                 the integrator will determine its stepping. Default is False.
             buffer_length: Sets the allocation of memory for
@@ -107,10 +107,8 @@ class TrajectoryBase(Citable, abc.ABC):
             ValueError: If input parameters are not allowed in this model.
 
         """
-        if DENSE_STEPPING and upsample:
-            raise NotImplementedError(
-                "DENSE_STEPPING and upsample cannot both be True."
-            )
+        if fix_step_size and upsample:
+            raise NotImplementedError("fix_step_size and upsample cannot both be True.")
 
         if spline_kwargs is None:
             spline_kwargs = {}
@@ -121,7 +119,7 @@ class TrajectoryBase(Citable, abc.ABC):
         kwargs["buffer_length"] = buffer_length
         kwargs["abstol"] = abstol
         kwargs["reltol"] = reltol
-        kwargs["DENSE_STEPPING"] = DENSE_STEPPING
+        kwargs["fix_step_size"] = fix_step_size
         kwargs["integrate_backwards"] = integrate_backwards
         kwargs["in_coordinate_time"] = in_coordinate_time
         kwargs["T"] = T
