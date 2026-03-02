@@ -82,27 +82,13 @@ class Integrate:
             self.dopr = DOPR853Batched(
                 self._dopr_ode_wrap, state_vector_length=self.rhs.num_state_elements
             )
-        #
+
         if max_iter is None:
             self.max_iter = buffer_length
         else:
             self.max_iter = max_iter
 
-        self.terminal_events = []
-        self.non_terminal_events = []
-        for event in events or []:
-            if event.is_terminal:
-                self.terminal_events.append(event)
-            else:
-                self.non_terminal_events.append(event)
-        self.events = self.terminal_events + self.non_terminal_events
-
-        if len(self.terminal_events) == 0:
-            self.terminal_events = None
-        if len(self.non_terminal_events) == 0:
-            self.non_terminal_events = None
-        if len(self.events) == 0:
-            self.events = None
+        self.events = events
 
     def _dopr_ode_wrap(self, t, y, ydot):
         if self.batched:
