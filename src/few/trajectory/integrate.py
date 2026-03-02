@@ -377,7 +377,7 @@ class Integrate:
         self,
         t0,
         y0,
-        abstol: float = 1e-11,
+        abstol: float = 1e-10,
         reltol: float = 0.0,
         fix_step_size: bool = False,
         integrate_backwards: bool = False,

@@ -587,7 +587,7 @@ class DOPR853Batched:
 
     def initialise_integrator(
         self,
-        abstol=1e-11,
+        abstol=1e-10,
         reltol=0.0,
         fix_step_size=False,
         state_vector_length=None,
