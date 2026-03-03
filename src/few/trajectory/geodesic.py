@@ -62,7 +62,12 @@ def _ELQ_to_pex_kernel_inner(a, E, Lz, Q):
         #
         rtQnr = sqrt(C2 * C2 / 9.0 - C1 / 3.0)
         Rnr = C2 * (C2 * C2 / 27.0 - C1 / 6.0) + C0 / 2.0
-        theta = acos(Rnr / (rtQnr * rtQnr * rtQnr))
+
+        qty = Rnr / (rtQnr * rtQnr * rtQnr)
+        if qty + 1 < 1e-13:  # occurs for near-spherical orbits, works down to e ~ 1e-6
+            theta = PI
+        else:
+            theta = acos(Rnr / (rtQnr * rtQnr * rtQnr))
         #
         # zN = cubic zero N
         #
@@ -345,7 +350,7 @@ def _SchwarzschildGeoCoordinateFrequencies_kernel(p, e):
 @jit
 def _KerrGeoCoordinateFrequencies_kernel_inner(a, p, e, x):
     if a != 0:
-        if e > 0:
+        if e > 0 or abs(x) != 1:
             Gamma, UpsilonPhi, UpsilonTheta, UpsilonR = _KerrGeoMinoFrequencies_kernel(
                 a, p, e, x
             )
