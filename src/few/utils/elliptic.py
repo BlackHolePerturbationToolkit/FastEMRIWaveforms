@@ -5,7 +5,9 @@ the duplication theorem to compute Carlson's symmetric forms.
 Derived from Carlson's algorithms in the SLATEC library.
 """
 
-from math import acos, acosh, log, sqrt
+from math import acos, acosh, asin, atan, cos, exp, log, pi, sin, sqrt
+
+import numpy as np
 
 from .numba import jit
 
@@ -287,4 +289,145 @@ def EllipPi(n: float, k: float, tol: float = 5e-4) -> float:
     return RF(0.0, y, 1.0, tol=tol) + 1 / 3 * n * RJ(0, y, 1, 1 - n, tol=tol)
 
 
-# TODO: add the incomplete elliptic integrals?
+@jit
+def EllipF(phi: float, k: float, tol: float = 5e-4) -> float:
+    r"""
+    Computes the incomplete elliptic integral of the first kind, :math:`F(\phi, k)`.
+
+    Args:
+        phi: The amplitude, where `phi \in [-pi/2, pi/2]`.
+        k: The elliptic modulus, where `k \in [0, 1]`.
+        tol: Numerical tolerance parameter (defaults to 5e-4)
+
+    Returns:
+        The incomplete elliptic integral :math:`F(\phi, k)`.
+    """
+    if abs(phi) > pi / 2:
+        raise ValueError(
+            "Elliptic integral F(phi, k) valid only for phi in [-pi/2, pi/2]."
+        )
+
+    if k < 0 or k > 1:
+        raise ValueError("Elliptic integral F(phi, k) valid only for k in [0, 1].")
+
+    return sin(phi) * RF(cos(phi) ** 2, 1 - k * k * sin(phi) ** 2, 1, tol=tol)
+
+
+@jit
+def EllipEinc(phi: float, k: float, tol: float = 5e-4) -> float:
+    r"""
+    Computes the incomplete elliptic integral of the second kind, :math:`E(\phi, k)`.
+
+    Args:
+        phi: The amplitude, where `phi \in [-pi/2, pi/2]`.
+        k: The elliptic modulus, where `k \in [0, 1]`.
+        tol: Numerical tolerance parameter (defaults to 5e-4)
+
+    Returns:
+        The incomplete elliptic integral :math:`E(\phi, k)`.
+    """
+    if abs(phi) > pi / 2:
+        raise ValueError(
+            "Elliptic integral E(phi, k) valid only for phi in [-pi/2, pi/2]."
+        )
+
+    if k < 0 or k > 1:
+        raise ValueError("Elliptic integral E(phi, k) valid only for k in [0, 1].")
+
+    y = 1 - k * k * sin(phi) ** 2
+    return sin(phi) * RF(cos(phi) ** 2, y, 1, tol=tol) - 1 / 3 * k**2 * sin(
+        phi
+    ) ** 3 * RD(cos(phi) ** 2, y, 1, tol=tol)
+
+
+@jit
+def EllipPiinc(n: float, phi: float, k: float, tol: float = 5e-4) -> float:
+    r"""
+    Computes the incomplete elliptic integral of the third kind, :math:`\Pi(n, \phi, k)`.
+
+    Args:
+        n: The characteristic.
+        phi: The amplitude, where `phi \in [-pi/2, pi/2]`.
+        k: The elliptic modulus, where `k \in [0, 1]`.
+        tol: Numerical tolerance parameter (defaults to 5e-4)
+
+    Returns:
+        The incomplete elliptic integral :math:`\Pi(n, \phi, k)`.
+    """
+    if abs(phi) > pi / 2:
+        raise ValueError(
+            "Elliptic integral Pi(n, phi, k) valid only for phi in [-pi/2, pi/2]."
+        )
+
+    if k < 0 or k > 1:
+        raise ValueError("Elliptic integral Pi(n, phi, k) valid only for k in [0, 1].")
+
+    y = 1 - k * k * sin(phi) ** 2
+    return sin(phi) * RF(cos(phi) ** 2, y, 1, tol=tol) + 1 / 3 * n * sin(phi) ** 3 * RJ(
+        cos(phi) ** 2, y, 1, 1 - n, tol=tol
+    )
+
+
+@jit
+def Jacobi_am(u, x):
+    r"""
+    Computes the Jacobi amplitude function, :math:`\text{am}(u, x)`.
+
+    Args:
+        u: The argument of the Jacobi amplitude function.
+        x: The parameter, where `x \in [0, 1]`.
+
+    Returns:
+        The Jacobi amplitude function :math:`\text{am}(u, x)`.
+    """
+    if x < 0 or x > 1:
+        raise ValueError(
+            "Jacobi amplitude function am(u, x) valid only for x in [0, 1]."
+        )
+
+    a = np.zeros(31)
+    g = np.zeros(31)
+    c = np.zeros(31)
+
+    if x == 0.0:
+        return u
+
+    k = sqrt(abs(x))
+
+    if k == 1.0:
+        return 2.0 * atan(exp(u)) - pi / 2
+
+    a[0] = 1.0
+    g[0] = sqrt(1 - k * k)
+    c[0] = k
+
+    two_n = 1.0
+    for n in range(30):
+        if abs(a[n] - g[n]) < (a[n] * 1e-14):
+            break
+        two_n += two_n
+        a[n + 1] = 0.5 * (a[n] + g[n])
+        g[n + 1] = sqrt(a[n] * g[n])
+        c[n + 1] = 0.5 * (a[n] - g[n])
+
+    phi = two_n * a[n] * u
+
+    for n in range(n, 0, -1):
+        phi = 0.5 * (phi + asin(c[n] * sin(phi) / a[n]))
+
+    return phi
+
+
+@jit
+def Jacobi_sn(u, x):
+    r"""
+    Computes the Jacobi elliptic function, :math:`\text{sn}(u, x)`.
+
+    Args:
+        u: The argument of the Jacobi elliptic function.
+        x: The parameter, where `x \in [0, 1]`.
+
+    Returns:
+        The Jacobi elliptic function :math:`\text{sn}(u, x)`.
+    """
+    return sin(Jacobi_am(u, x))
