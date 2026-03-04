@@ -355,3 +355,25 @@ references:
         value: 'arXiv:gr-qc/2307.12585'
         description: arXiv preprint of this article
     type: article
+  - abbreviation: "Lynch:2024hco"
+    authors:
+      - family-names: Lynch
+        given-names: Philip
+      - family-names: Burke
+        given-names: Ollie
+    doi: 10.1088/1361-6382/adf02b
+    year: 2025
+    month: 8
+    journal: Classical and Quantum Gravity
+    volume: 42
+    title: >-
+      A note on the conversion of orbital angles for extreme mass ratio inspirals
+    pages: 167001
+    publisher:
+      name: IOP Publishing
+    issn: 1361-6382
+    identifiers:
+      - type: other
+        value: 'arXiv:gr-qc/2411.04955'
+        description: arXiv preprint of this article
+    type: article
