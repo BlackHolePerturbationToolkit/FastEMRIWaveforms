@@ -5,7 +5,7 @@ the duplication theorem to compute Carlson's symmetric forms.
 Derived from Carlson's algorithms in the SLATEC library.
 """
 
-from math import acos, acosh, asin, atan, cos, exp, log, pi, sin, sqrt
+from math import acos, acosh, asin, atan, cos, exp, floor, log, pi, sin, sqrt
 
 import numpy as np
 
@@ -295,22 +295,30 @@ def EllipF(phi: float, k: float, tol: float = 5e-4) -> float:
     Computes the incomplete elliptic integral of the first kind, :math:`F(\phi, k)`.
 
     Args:
-        phi: The amplitude, where `phi \in [-pi/2, pi/2]`.
+        phi: The amplitude.
         k: The elliptic modulus, where `k \in [0, 1]`.
         tol: Numerical tolerance parameter (defaults to 5e-4)
 
     Returns:
         The incomplete elliptic integral :math:`F(\phi, k)`.
     """
-    if abs(phi) > pi / 2:
-        raise ValueError(
-            "Elliptic integral F(phi, k) valid only for phi in [-pi/2, pi/2]."
-        )
 
     if k < 0 or k > 1:
         raise ValueError("Elliptic integral F(phi, k) valid only for k in [0, 1].")
 
-    return sin(phi) * RF(cos(phi) ** 2, 1 - k * k * sin(phi) ** 2, 1, tol=tol)
+    # identify bulk and remainder of the phase
+    remainder = (phi + pi / 2) % pi - pi / 2
+    bulk = floor((phi + pi / 2) / pi)
+
+    if bulk != 0:
+        compl = 2 * bulk * EllipK(k, tol=tol)
+    else:
+        compl = 0
+
+    incompl = sin(remainder) * RF(
+        cos(remainder) ** 2, 1 - k * k * sin(remainder) ** 2, 1, tol=tol
+    )
+    return compl + incompl
 
 
 @jit
@@ -319,25 +327,29 @@ def EllipEinc(phi: float, k: float, tol: float = 5e-4) -> float:
     Computes the incomplete elliptic integral of the second kind, :math:`E(\phi, k)`.
 
     Args:
-        phi: The amplitude, where `phi \in [-pi/2, pi/2]`.
+        phi: The amplitude.
         k: The elliptic modulus, where `k \in [0, 1]`.
         tol: Numerical tolerance parameter (defaults to 5e-4)
 
     Returns:
         The incomplete elliptic integral :math:`E(\phi, k)`.
     """
-    if abs(phi) > pi / 2:
-        raise ValueError(
-            "Elliptic integral E(phi, k) valid only for phi in [-pi/2, pi/2]."
-        )
-
     if k < 0 or k > 1:
         raise ValueError("Elliptic integral E(phi, k) valid only for k in [0, 1].")
 
-    y = 1 - k * k * sin(phi) ** 2
-    return sin(phi) * RF(cos(phi) ** 2, y, 1, tol=tol) - 1 / 3 * k**2 * sin(
-        phi
-    ) ** 3 * RD(cos(phi) ** 2, y, 1, tol=tol)
+    remainder = (phi + pi / 2) % pi - pi / 2
+    bulk = floor((phi + pi / 2) / pi)
+
+    if bulk != 0:
+        compl = 2 * bulk * EllipE(k, tol=tol)
+    else:
+        compl = 0
+
+    y = 1 - k * k * sin(remainder) ** 2
+    incompl = sin(remainder) * RF(
+        cos(remainder) ** 2, y, 1, tol=tol
+    ) - 1 / 3 * k**2 * sin(remainder) ** 3 * RD(cos(remainder) ** 2, y, 1, tol=tol)
+    return compl + incompl
 
 
 @jit
@@ -347,25 +359,30 @@ def EllipPiinc(n: float, phi: float, k: float, tol: float = 5e-4) -> float:
 
     Args:
         n: The characteristic.
-        phi: The amplitude, where `phi \in [-pi/2, pi/2]`.
+        phi: The amplitude.
         k: The elliptic modulus, where `k \in [0, 1]`.
         tol: Numerical tolerance parameter (defaults to 5e-4)
 
     Returns:
         The incomplete elliptic integral :math:`\Pi(n, \phi, k)`.
     """
-    if abs(phi) > pi / 2:
-        raise ValueError(
-            "Elliptic integral Pi(n, phi, k) valid only for phi in [-pi/2, pi/2]."
-        )
 
     if k < 0 or k > 1:
         raise ValueError("Elliptic integral Pi(n, phi, k) valid only for k in [0, 1].")
 
-    y = 1 - k * k * sin(phi) ** 2
-    return sin(phi) * RF(cos(phi) ** 2, y, 1, tol=tol) + 1 / 3 * n * sin(phi) ** 3 * RJ(
-        cos(phi) ** 2, y, 1, 1 - n, tol=tol
-    )
+    remainder = (phi + pi / 2) % pi - pi / 2
+    bulk = floor((phi + pi / 2) / pi)
+
+    if bulk != 0:
+        compl = 2 * bulk * EllipPi(n, k, tol=tol)
+    else:
+        compl = 0
+
+    y = 1 - k * k * sin(remainder) ** 2
+    incompl = sin(remainder) * RF(cos(remainder) ** 2, y, 1, tol=tol) + 1 / 3 * n * sin(
+        remainder
+    ) ** 3 * RJ(cos(remainder) ** 2, y, 1, 1 - n * sin(remainder) ** 2, tol=tol)
+    return compl + incompl
 
 
 @jit
