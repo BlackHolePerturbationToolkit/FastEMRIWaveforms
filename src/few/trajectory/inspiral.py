@@ -3,6 +3,7 @@
 from typing import Type, Union
 
 import numpy as np
+from scipy.optimize import brentq
 
 from ..trajectory.geodesic import get_fundamental_frequencies
 from ..utils.citations import REFERENCE
@@ -153,9 +154,8 @@ class EvolveTrajectory(TrajectoryBase):
         parameters: dict[float],
         **kwargs,
     ) -> TrajectoryResult:
-        r"""Generate the inspiral.
-
-        This is the function for calling the creation of the trajectory.
+        r"""
+        Construct the trajectory by integrating the ODE system with the specified parameters and integration settings.
 
         args:
             parameters: Dictionary of parameters for the trajectory.
@@ -198,7 +198,8 @@ class EvolveTrajectory(TrajectoryBase):
 
         # convert inputs according to whether they are in coordinate time
         temp_kwargs["T"] = temp_kwargs["T"] / self.t_conversion_factor
-        temp_kwargs["dt"] = temp_kwargs["dt"] / self.t_conversion_factor
+        if temp_kwargs["dt"] is not None:
+            temp_kwargs["dt"] = temp_kwargs["dt"] / self.t_conversion_factor
         temp_kwargs["max_step_size"] = (
             temp_kwargs["max_step_size"] / self.t_conversion_factor
         )
@@ -272,3 +273,29 @@ def get_0PA_frequencies(
     OmegaR = OmegaR / (M * MTSUN_SI)
 
     return (OmegaPhi, OmegaTheta, OmegaR)
+
+
+def get_inspiral_parameters_at_minimum_eccentricity(rhs, result):
+    """Get inspiral parameters at minimum eccentricity.
+
+    This is useful for setting the initial conditions for the trajectory when
+    starting at the minimum eccentricity.
+
+    args:
+        rhs: ODE function for the trajectory.
+        result: TrajectoryResult object containing the trajectory data.
+
+    returns:
+        Dictionary of parameters at minimum eccentricity.
+    """
+
+    # TODO: handle e = 0.0
+
+    def minfunc(t):
+        traj_here = result(t)[:, 0]
+        edot_here = rhs(traj_here)[rhs.state_element_index("e")]
+        return edot_here
+
+    t_min = brentq(minfunc, result.t[0], result.t[-1])
+    traj_min = result(t_min)[:, 0]
+    return t_min, traj_min

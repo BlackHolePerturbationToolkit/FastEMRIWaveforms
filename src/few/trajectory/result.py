@@ -19,23 +19,9 @@ class TrajectoryResult:
     state_vector_labels: list[str]
     phase_labels: list[str]
     integrate_backwards: bool
-    t_adaptive: np.ndarray
-    state_vector_adaptive: np.ndarray
+    t: np.ndarray
+    state_vector: np.ndarray
     spline_coeffs: Optional[np.ndarray] = None
-    t_dense: Optional[np.ndarray] = None
-    state_vector_dense: Optional[np.ndarray] = None
-
-    def __post_init__(self):
-        if self.t_dense is not None or self.state_vector_dense is not None:
-            assert self.t_dense is not None and self.state_vector_dense is not None, (
-                "Both t_dense and state_vector_dense must be provided, or neither."
-            )
-
-    def __len__(self) -> int:
-        """
-        The number of points in the trajectory.
-        """
-        return self.npoints
 
     @property
     def has_ODE_solver_solution(self) -> bool:
@@ -56,7 +42,17 @@ class TrajectoryResult:
         """
         The number of points in the trajectory.
         """
-        return self.t_adaptive.size
+        return self.t.size
+
+    def __len__(self) -> int:
+        return self.npoints
+
+    @property
+    def y(self) -> np.ndarray:
+        """
+        The state vector trajectory.
+        """
+        return self.state_vector
 
     @property
     def spline_phase_coeffs(self) -> np.ndarray:
@@ -81,6 +77,17 @@ class TrajectoryResult:
         """
         return self.state_vector_labels.index(label)
 
+    def __getitem__(self, label: str) -> np.ndarray | float:
+        return self.get(label)
+
+    def __getattr__(self, label: str) -> np.ndarray | float:
+        try:
+            return self.get(label)
+        except ValueError:
+            raise AttributeError(
+                f"{label} not found in parameters or state vector, and is not an attribute of the TrajectoryResult."
+            )
+
     def get(
         self, label: str, indices: np.ndarray = None, order: int = 0
     ) -> np.ndarray | float:
@@ -88,7 +95,7 @@ class TrajectoryResult:
         Get a parameter value or state vector component trajectory from the ODE result.
 
         Parameters are returned as floats, while state vector components
-        are returned as arrays (corresponding to the adaptive time-steps of the solution).
+        are returned as arrays (corresponding to the time points of the solution).
         """
 
         if label in self.parameters:
@@ -98,12 +105,12 @@ class TrajectoryResult:
             if order == 0:
                 if indices is None:
                     indices = np.arange(self.npoints)
-                return self.state_vector_adaptive[idx, indices]
+                return self.state_vector[idx, indices]
             else:
                 if self.spline_coeffs is not None:
                     return dense_output_at_indices(
                         self.spline_coeffs,
-                        t=self.t_adaptive,
+                        t=self.t,
                         indices=indices,
                         parameter_indices=[
                             idx,
@@ -142,8 +149,8 @@ class TrajectoryResult:
         """
         if not hasattr(self, "_spline_interpolant"):
             self._spline_interpolant = CubicSplineInterpolant(
-                t=self.t_adaptive,
-                y_all=self.state_vector_adaptive,
+                t=self.t,
+                y_all=self.state_vector,
             )
         return self._spline_interpolant
 
@@ -160,20 +167,19 @@ class TrajectoryResult:
 
         if self.has_ODE_solver_solution:
             t_new = np.atleast_1d(t_new)
-            t_in_mask = (t_new >= 0.0) & (t_new <= self.t_adaptive.max())
+            t_in_mask = (t_new >= 0.0) & (t_new <= self.t.max())
 
             result = np.zeros((t_new.size, self.num_state_elements)) + np.nan
             if np.any(t_in_mask):
                 result[t_in_mask, :] = evaluate_dense_output_given_coefficients(
-                    t_new[t_in_mask], self.t_adaptive, self.spline_coeffs, order=order
+                    t_new[t_in_mask], self.t, self.spline_coeffs, order=order
                 )
 
             if self.integrate_backwards and order == 0:
                 for key in self.rhs.phase_labels:
                     ind = self.state_element_index(key)
                     result[:, ind] -= (
-                        self.state_vector_adaptive[ind, -1]
-                        + self.state_vector_adaptive[ind, 0]
+                        self.state_vector[ind, -1] + self.state_vector[ind, 0]
                     )
 
             return result.T
@@ -181,23 +187,31 @@ class TrajectoryResult:
             spl = self._get_spline_interpolant()
             return spl(t_new, deriv_order=order)
 
+    def __call__(self, t_new: np.ndarray, order: int = 0) -> np.ndarray:
+        """Evaluate the continuous solution at new time points.
+
+        args:
+            t_new: New time points at which to evaluate the solution.
+            order: Derivative order of the spline to evaluate. Defaults to 0.
+
+        returns:
+            Evaluated spline at new time points.
+        """
+        return self.interpolate_solution(t_new, order=order)
+
 
 def build_trajectory_result(
     rhs: InspiralBase,
-    t_adaptive: np.ndarray,
-    state_vector_adaptive: np.ndarray,
+    t: np.ndarray,
+    state_vector: np.ndarray,
     spline_coeffs: Optional[np.ndarray] = None,
-    t_dense: Optional[np.ndarray] = None,
-    state_vector_dense: Optional[np.ndarray] = None,
 ) -> TrajectoryResult:
     return TrajectoryResult(
         parameters=rhs.parameters.copy(),
-        state_vector_labels=rhs.state_vector_labels,
-        phase_labels=rhs.phase_labels,
+        state_vector_labels=rhs.state_vector_labels.copy(),
+        phase_labels=rhs.phase_labels.copy(),
         integrate_backwards=rhs.integrate_backwards,
-        t_adaptive=t_adaptive,
-        state_vector_adaptive=state_vector_adaptive,
+        t=t,
+        state_vector=state_vector,
         spline_coeffs=spline_coeffs,
-        t_dense=t_dense,
-        state_vector_dense=state_vector_dense,
     )
