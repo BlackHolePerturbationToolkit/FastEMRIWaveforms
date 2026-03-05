@@ -181,6 +181,11 @@ def _KerrGeoRadialRoots(a, p, e, En, Q):
 
 
 @jit
+def _KerrGeoPolarRoots(a, x, En, Lz):
+    return ((1 - x**2) ** 0.5, (a**2 * (1 - En**2) + Lz**2 / x**2) ** 0.5)
+
+
+@jit
 def _KerrGeoMinoFrequencies_kernel(a, p, e, x):
     # Following Van de Meent 2019
 
@@ -1341,3 +1346,63 @@ def get_separatrix(
         _get_separatrix_kernel_cpu(separatrix, a_in, e_in, x_in, tol)
 
     return separatrix
+
+
+@jit
+def RadialDarwinFrequency(a, p, e, x, En, L, Q, psi, chi):
+    _, _, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, Q)
+
+    r = p / (1 + e * cos(psi))
+    zm = sqrt(1 - x * x)
+    z = zm * cos(chi)
+
+    Delta = r * r + a * a - 2 * r
+    varpi = sqrt(r * r + a * a)
+
+    F = En * varpi * varpi - a * L
+
+    dtdlambda = (F * pow(varpi, 2) / Delta - En * pow(a, 2) * (1 - pow(z, 2))) + a * L
+
+    p3 = r3 * (1 - e)
+    p4 = r4 * (1 + e)
+
+    dpsidlambda = (1 / (1 - e * e)) * sqrt(
+        (1 - En * En)
+        * ((p - p3) - e * (p + p3 * cos(psi)))
+        * ((p - p4) + e * (p - p4 * cos(psi)))
+    )
+    return dpsidlambda / dtdlambda
+
+
+@jit
+def PolarDarwinFrequency(a, p, e, x, En, L, psi, chi):
+    r = p / (1 + e * cos(psi))
+    zm, zp = _KerrGeoPolarRoots(a, x, En, L)
+    z = zm * cos(chi)
+    beta = a * a * (1 - En * En)
+
+    Delta = r * r + a * a - 2 * r
+    varpi = sqrt(r * r + a * a)
+
+    F = En * varpi * varpi - a * L
+
+    dtdlambda = (F * pow(varpi, 2) / Delta - En * pow(a, 2) * (1 - pow(z, 2))) + a * L
+    dchidlambda = sqrt(zp * zp - beta * z * z)
+
+    return dchidlambda / dtdlambda
+
+
+@jit
+def AzimuthalDarwinFrequency(a, p, e, x, En, L, psi, chi):
+    r = p / (1 + e * cos(psi))
+    zm = sqrt(1 - x * x)
+    z = zm * cos(chi)
+
+    Delta = r * r + a * a - 2 * r
+    varpi = sqrt(r * r + a * a)
+    F = En * varpi * varpi - a * L
+
+    dtdlambda = (F * pow(varpi, 2) / Delta - En * pow(a, 2) * (1 - pow(z, 2))) + a * L
+    dphidlambda = F * a / Delta + L / (1 - z * z) - a * En
+
+    return dphidlambda / dtdlambda
