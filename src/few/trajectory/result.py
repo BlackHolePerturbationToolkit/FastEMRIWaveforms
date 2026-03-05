@@ -4,6 +4,7 @@ from typing import Optional
 import numpy as np
 
 from ..summation.interpolatedmodesum import CubicSplineInterpolant
+from ..utils.citations import REFERENCE
 from .conversions import (
     PolarQuasiKeplerianSol,
     RadialQuasiKeplerianSol,
@@ -14,7 +15,7 @@ from .ode.base import InspiralBase
 
 
 @dataclass
-class TrajectoryResult:
+class TrajectoryResult[Citable]:
     """
     Stores the result of an ODE integration in a consistent format for downstream use.
     Also provides access to continuous interpolation of the solution, if it is available.
@@ -27,6 +28,11 @@ class TrajectoryResult:
     t: np.ndarray
     state_vector: np.ndarray
     spline_coeffs: Optional[np.ndarray] = None
+
+    @classmethod
+    def module_references(cls) -> list[REFERENCE]:
+        """Return citations related to this module"""
+        return [REFERENCE.ANGLE_CONVERSION]
 
     @property
     def has_ODE_solver_solution(self) -> bool:
