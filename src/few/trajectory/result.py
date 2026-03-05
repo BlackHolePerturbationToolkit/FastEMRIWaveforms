@@ -4,6 +4,11 @@ from typing import Optional
 import numpy as np
 
 from ..summation.interpolatedmodesum import CubicSplineInterpolant
+from .conversions import (
+    PolarQuasiKeplerianSol,
+    RadialQuasiKeplerianSol,
+    boyer_lindquist_phases_to_darwin_phases,
+)
 from .dopr853 import dense_output_at_indices, evaluate_dense_output_given_coefficients
 from .ode.base import InspiralBase
 
@@ -153,6 +158,57 @@ class TrajectoryResult:
                 y_all=self.state_vector,
             )
         return self._spline_interpolant
+
+    def convert_to_boyer_lindquist(self, time: np.ndarray):
+        """
+        Convert the Boyer-Lindquist phases in the solution to Darwin phases, and compute the Boyer-Lindquist coordinates.
+
+        Sets the following attributes of this `TrajectoryResult`:
+            - `darwin_angles`, containing (psi, chi, phi)
+            - `bl_coordinates`, containing (t, r, theta, phi)
+            - `cartesian_coordinates`, containing (t, x, y, z)
+
+        Parameters:
+            time: The time points at which to compute the Boyer-Lindquist coordinates and Darwin phases.
+        """
+
+        traj_new = self.interpolate_solution(time)
+
+        (p, e, x, Phi_phi, Phi_theta, Phi_r) = (
+            traj_new[self.state_element_index("p"), :],
+            traj_new[self.state_element_index("e"), :],
+            traj_new[self.state_element_index("xI"), :],
+            traj_new[self.state_element_index("Phi_phi"), :],
+            traj_new[self.state_element_index("Phi_theta"), :],
+            traj_new[self.state_element_index("Phi_r"), :],
+        )
+
+        psi, chi, phi = boyer_lindquist_phases_to_darwin_phases(
+            np.full_like(p, self.get("a")),
+            p,
+            e,
+            x,
+            Phi_phi,
+            Phi_theta,
+            Phi_r,
+        )
+
+        self.darwin_angles = np.array([psi, chi, phi])
+
+        r = RadialQuasiKeplerianSol(
+            p,
+            e,
+            psi,
+        )
+
+        theta = np.acos(PolarQuasiKeplerianSol(x, chi))
+
+        self.bl_coordinates = np.array([time, r, theta, phi])
+
+        x = r * np.sin(theta) * np.cos(phi)
+        y = r * np.sin(theta) * np.sin(phi)
+        z = r * np.cos(theta)
+        self.cartesian_coordinates = np.array([time, x, y, z])
 
     def interpolate_solution(self, t_new: np.ndarray, order: int = 0) -> np.ndarray:
         """Evaluate the continuous solution at new time points.

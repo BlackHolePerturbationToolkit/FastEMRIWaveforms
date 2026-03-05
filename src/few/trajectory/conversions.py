@@ -52,7 +52,7 @@ def RadialMinoTimeSol(a, p, e, En, Q, qr):
 
 @jit
 def RadialQuasiKeplerianSol(p, e, psi):
-    return p / (1 + e * cos(psi))
+    return p / (1 + e * np.cos(psi))
 
 
 @jit
@@ -65,7 +65,7 @@ def PolarMinoTimeSol(a, x, En, Lz, qz):
 
 @jit
 def PolarQuasiKeplerianSol(x, chi):
-    return (1 - x**2) ** 0.5 * cos(chi)
+    return (1 - x**2) ** 0.5 * np.cos(chi)
 
 
 @jit
@@ -312,7 +312,7 @@ def MinoPhasestoBoyerLindquistPhases(a, p, e, x, En, L, Q, qr, qz, qphi):
     return Phi_phi, Phi_theta, Phi_r
 
 
-# @jit
+@jit
 def darwin_phases_to_boyer_lindquist_phases(a, p, e, x, psi, chi, phi):
     En, L, Q = _KerrGeoConstantsOfMotion_kernel_inner(a, p, e, x)
 
@@ -355,7 +355,9 @@ def boyer_lindquist_phases_to_mino_phases(
     return qr, qz, qphi
 
 
-def boyer_lindquist_phases_to_darwin_phases(a, p, e, x, Phi_phi, Phi_theta, Phi_r):
+def _boyer_lindquist_phases_to_darwin_phases_inner(
+    a, p, e, x, Phi_phi, Phi_theta, Phi_r
+):
     En, L, Q = _KerrGeoConstantsOfMotion_kernel_inner(a, p, e, x)
 
     # First convert to Mino Phases
@@ -367,3 +369,18 @@ def boyer_lindquist_phases_to_darwin_phases(a, p, e, x, Phi_phi, Phi_theta, Phi_
     chi = PolarMinoPhaseToDarwinPhase(a, x, En, L, qz)
     phi = AzimuthalMinoPhaseToCoordinate(a, p, e, x, En, L, Q, qr, qz, qphi)
     return psi, chi, phi
+
+
+def boyer_lindquist_phases_to_darwin_phases(a, p, e, x, Phi_phi, Phi_theta, Phi_r):
+    psi_out = np.zeros_like(Phi_phi)
+    chi_out = np.zeros_like(Phi_phi)
+    phi_out = np.zeros_like(Phi_phi)
+
+    for i in range(len(Phi_phi)):
+        psi_out[i], chi_out[i], phi_out[i] = (
+            _boyer_lindquist_phases_to_darwin_phases_inner(
+                a[i], p[i], e[i], x[i], Phi_phi[i], Phi_theta[i], Phi_r[i]
+            )
+        )
+
+    return psi_out, chi_out, phi_out
