@@ -8,6 +8,7 @@ from scipy.optimize import brentq
 from ..trajectory.geodesic import get_fundamental_frequencies
 from ..utils.citations import REFERENCE
 from ..utils.constants import MTSUN_SI
+from ..utils.inputs import populate_dict_with_mass_parameters
 
 # Python imports
 from .base import TrajectoryBase
@@ -177,17 +178,7 @@ class EvolveTrajectory(TrajectoryBase):
             )
         )
 
-        # TODO: ensure all mass parameters are present with a utility function. The below does this for now
-
-        m1 = const_args["m1"]
-        m2 = const_args["m2"]
-
-        mu = m1 * m2 / (m1 + m2)
-        M = m1 + m2
-
-        const_args["nu"] = mu / M
-        const_args["mu"] = mu
-        const_args["M"] = M
+        const_args = populate_dict_with_mass_parameters(const_args)
 
         if temp_kwargs["in_coordinate_time"]:
             self.t_conversion_factor = const_args["M"] * MTSUN_SI / const_args["nu"]
