@@ -2,10 +2,11 @@
 Efficient implementations of complete elliptic integrals, obtained by applying
 the duplication theorem to compute Carlson's symmetric forms.
 
-Derived from Carlson's algorithms in the SLATEC library.
+Largely derived from Carlson's algorithms in the SLATEC library. The RJ algorithm
+is based upon that of the scipy special function `elliprj`.
 """
 
-from math import acos, acosh, asin, atan, cos, exp, floor, log, pi, sin, sqrt
+from math import acos, acosh, asin, atan, atanh, cos, exp, floor, log, pi, sin, sqrt
 
 import numpy as np
 
@@ -13,7 +14,7 @@ from .numba import jit
 
 
 @jit
-def RF(x: float, y: float, z: float, tol: float = 5e-4) -> float:
+def RF(x: float, y: float, z: float, tol: float = 5e-4, max_iter: int = 100) -> float:
     r"""
     Computes the Carlson symmetric form of the
     elliptic integral of the first kind, :math:`R_F`.
@@ -23,6 +24,7 @@ def RF(x: float, y: float, z: float, tol: float = 5e-4) -> float:
         y: Second argument, :math:`y >= 0`.
         z: Third argument, :math:`z >= 0`.
         tol: Numerical tolerance parameter (defaults to 5e-4)
+        max_iter: Maximum number of iterations (defaults to 100)
 
     Returns:
         The Carlson symmetric form :math:`R_F`.
@@ -33,7 +35,11 @@ def RF(x: float, y: float, z: float, tol: float = 5e-4) -> float:
     c3 = 1.0 / 14.0
 
     maxval = 1000
+    iternum = 0
     while maxval > tol:
+        if iternum > max_iter:
+            raise RuntimeError(f"RF did not converge after {max_iter} iterations")
+
         xroot = sqrt(x)
         yroot = sqrt(y)
         zroot = sqrt(z)
@@ -49,6 +55,8 @@ def RF(x: float, y: float, z: float, tol: float = 5e-4) -> float:
         zdev = 2.0 - (mu + z) / mu
         maxval = max(abs(xdev), abs(ydev), abs(zdev))
 
+        iternum += 1
+
     # Taylor expansion
     e2 = xdev * ydev - zdev * zdev
     e3 = xdev * ydev * zdev
@@ -59,7 +67,7 @@ def RF(x: float, y: float, z: float, tol: float = 5e-4) -> float:
 
 
 @jit
-def RC(x: float, y: float) -> float:
+def RC(x: float, y: float, difftol: float = 1e-8) -> float:
     r"""
     Computes the reduced Carlson symmetric form of the
     elliptic integral of the first kind, :math:`R_C`.
@@ -70,6 +78,7 @@ def RC(x: float, y: float) -> float:
     Args:
         x: First argument, :math:`x >= 0`.
         y: Second argument, :math:`y >= 0`.
+        difftol: Numerical tolerance parameter for determining whether to use an expansion around zero (defaults to 1e-8)
 
     Returns:
         The Carlson symmetric form :math:`R_J`.
@@ -77,18 +86,20 @@ def RC(x: float, y: float) -> float:
 
     diff = x - y
     # These bounds may need adjustment depending on the precision
-    if diff < -1e-8:
+    if diff < -difftol:
         return acos(sqrt(x / y)) / sqrt(-diff)
-    elif diff > 1e-8:
+    elif diff > difftol:
         return acosh(sqrt(x / y)) / sqrt(diff)
     else:
         return 1 / sqrt(y)
 
 
 @jit
-def RJ(x: float, y: float, z: float, p: float, tol: float = 5e-4) -> float:
+def RJ(
+    x: float, y: float, z: float, p: float, tol: float = 1e-5, max_iter: int = 100
+) -> float:
     r"""
-    Computes the Carlson symmetric form of the
+    Computes the Carlson symetric form of the
     elliptic integral of the second kind, :math:`R_J`.
 
     No more than one of :math:`(x, y, z)` may be equal to zero.
@@ -98,61 +109,126 @@ def RJ(x: float, y: float, z: float, p: float, tol: float = 5e-4) -> float:
         y: Second argument, :math:`y >= 0`.
         z: Third argument, :math:`z >= 0`.
         p: Fourth argument, :math:`p > 0`.
-        tol: Numerical tolerance parameter (defaults to 5e-4)
+        tol: Numerical tolerance parameter (defaults to 1e-8)
+        max_iter: Maximum number of iterations (defaults to 100)
 
     Returns:
-        The Carlson symmetric form :math:`R_J`.
+        The Carlson symetric form :math:`R_J`.
     """
-    # Taylor expansion coefficients
-    c1 = 3.0 / 14.0
-    c2 = 1.0 / 3.0
-    c3 = 3.0 / 22.0
-    c4 = 3.0 / 26.0
 
-    sigma = 0.0
-    power4 = 1.0
+    Am = (x + y + z + p + p) / 5.0
+    delta = (p - x) * (p - y) * (p - z)
 
-    maxval = 1000
-    while maxval > tol:
-        xroot = sqrt(x)
-        yroot = sqrt(y)
-        zroot = sqrt(z)
-        lamda = xroot * (yroot + zroot) + yroot * zroot
-        alfa = (p * (xroot + yroot + zroot) + xroot * yroot * zroot) ** 2
-        beta = p * (p + lamda) ** 2
+    xx = Am - x
+    yy = Am - y
+    zz = Am - z
 
-        sigma += power4 * RC(alfa, beta)
+    fterm = max(abs(xx), abs(yy), abs(zz), abs(Am - p)) / (tol / 5.0) ** 0.25
 
-        power4 *= 0.25
-        x = (x + lamda) * 0.25
-        y = (y + lamda) * 0.25
-        z = (z + lamda) * 0.25
-        p = (p + lamda) * 0.25
+    d4m = 1.0
 
-        mu = (x + y + z + 2 * p) * 0.2
-        xdev = (mu - x) / mu
-        ydev = (mu - y) / mu
-        zdev = (mu - z) / mu
-        pdev = (mu - p) / mu
-        maxval = max(abs(xdev), abs(ydev), abs(zdev), abs(pdev))
+    # seed sm
+    prm = sqrt(p)
+    sx, sy, sz = sqrt(x), sqrt(y), sqrt(z)
+    lam = sx * sz + sy * sx + sz * sy
+    dm = (prm + sx) * (prm + sy) * (prm + sz)
+    sm = dm * 0.5
 
-    # Taylor expansion
-    ea = xdev * (ydev + zdev) + ydev * zdev
-    eb = xdev * ydev * zdev
-    ec = pdev**2
-    e2 = ea - 3.0 * ec
-    e3 = eb + 2.0 * pdev * (ea - ec)
+    q = 0.25
 
-    s1 = 1.0 + e2 * (-c1 + 0.75 * c3 * e2 - 1.5 * c4 * e3)
-    s2 = eb * (0.5 * c2 + pdev * (-c3 - c3 + pdev * c4))
-    s3 = pdev * ea * (c2 - pdev * c3) - c2 * pdev * ec
-    drj = 3.0 * sigma + power4 * (s1 + s2 + s3) / (mu * sqrt(mu))
+    Am = (Am + lam) * q
+    x = (x + lam) * q
+    y = (y + lam) * q
+    z = (z + lam) * q
+    p = (p + lam) * q
+    xx = xx * q
+    yy = yy * q
+    zz = zz * q
+    d4m = d4m * q
+    fterm = fterm * q
 
-    return drj
+    aAm = abs(Am)
+
+    iternum = 0
+    errtmp = max(abs(xx), abs(yy), abs(zz), abs(Am - p))
+    # while not (aAm > fterm and aAm > max(abs(xx), abs(yy), abs(zz), abs(Am - p))):
+    while aAm <= fterm or aAm <= errtmp:
+        if iternum > max_iter:
+            raise RuntimeError(f"RJ did not converge after {max_iter} iterations")
+
+        rm = sm * (sqrt(delta * d4m / (sm * sm) + 1.0) + 1.0)
+
+        prm = sqrt(p)
+        sx, sy, sz = sqrt(x), sqrt(y), sqrt(z)
+        lam = sx * sz + sy * sx + sz * sy
+        dm = (prm + sx) * (prm + sy) * (prm + sz)
+
+        sm = (rm * dm - delta * (d4m * d4m)) * 0.5 / (dm + rm * d4m)
+
+        Am = (Am + lam) * q
+        x = (x + lam) * q
+        y = (y + lam) * q
+        z = (z + lam) * q
+        p = (p + lam) * q
+        xx = xx * q
+        yy = yy * q
+        zz = zz * q
+        d4m = d4m * q
+        fterm = fterm * q
+
+        aAm = abs(Am)
+        errtmp = max(abs(xx), abs(yy), abs(zz), abs(Am - p))
+
+        iternum += 1
+
+    # Recompute centroid
+    Am = (x + y + z + p + p) / 5.0
+
+    xx /= Am
+    yy /= Am
+    zz /= Am
+
+    pp = -0.5 * (xx + yy + zz)
+    pp2 = pp * pp
+    xyz = xx * yy * zz
+
+    # Elementary symmetric polynomials E_n
+    e2 = xx * yy + zz * xx + yy * zz - 3.0 * pp2
+    e3 = xyz + 2.0 * pp * (e2 + 2.0 * pp2)
+    e4 = (2.0 * xyz + (e2 + 3.0 * pp2) * pp) * pp
+    e5 = xyz * pp2
+
+    # 7th-degree series coefficients (from DLMF 19.36.2)
+    series = (
+        1.0
+        - 3.0 / 14.0 * e2
+        + 1.0 / 6.0 * e3
+        + 9.0 / 88.0 * e2 * e2
+        - 3.0 / 22.0 * e4
+        - 9.0 / 52.0 * e2 * e3
+        + 3.0 / 26.0 * e5
+        - 1.0 / 16.0 * e2 * e2 * e2
+        + 3.0 / 40.0 * e3 * e3
+        + 3.0 / 20.0 * e2 * e4
+        + 45.0 / 272.0 * e2 * e2 * e3
+        - 9.0 / 68.0 * (e3 * e4 + e2 * e5)
+    )
+
+    t2 = delta * d4m / (sm * sm)
+    if abs(t2) < 1e-15:
+        atan_term = 1.0
+    elif t2 < 0.0:
+        s = sqrt(-t2)
+        atan_term = atanh(s) / s
+    else:
+        s = sqrt(t2)
+        atan_term = atan(s) / s
+
+    return d4m / Am ** (3 / 2) * series + 3.0 * atan_term / sm
 
 
 @jit
-def RD(x: float, y: float, z: float, tol: float = 5e-4) -> float:
+def RD(x: float, y: float, z: float, tol: float = 5e-4, max_iter: int = 100) -> float:
     r"""
     Computes the reduced Carlson symmetric form of the
     elliptic integral of the second kind, :math:`R_D`.
@@ -164,6 +240,7 @@ def RD(x: float, y: float, z: float, tol: float = 5e-4) -> float:
         y: Second argument, :math:`y >= 0`.
         z: Third argument, :math:`z > 0`.
         tol: Numerical tolerance parameter (defaults to 5e-4)
+        max_iter: Maximum number of iterations (defaults to 100)
 
     Returns:
         The Carlson symmetric form :math:`R_D`.
@@ -179,7 +256,11 @@ def RD(x: float, y: float, z: float, tol: float = 5e-4) -> float:
     power4 = 1.0
 
     maxval = 1000
+    iternum = 0
     while maxval > tol:
+        if iternum > max_iter:
+            raise RuntimeError(f"RD did not converge after {max_iter} iterations")
+
         xroot = sqrt(x)
         yroot = sqrt(y)
         zroot = sqrt(z)
@@ -198,6 +279,8 @@ def RD(x: float, y: float, z: float, tol: float = 5e-4) -> float:
         zdev = (mu - z) / mu
         maxval = max(abs(xdev), abs(ydev), abs(zdev))
 
+        iternum += 1
+
     # Taylor expansion
     ea = xdev * ydev
     eb = zdev**2
@@ -214,7 +297,7 @@ def RD(x: float, y: float, z: float, tol: float = 5e-4) -> float:
 
 
 @jit
-def EllipK(k: float, tol: float = 5e-4) -> float:
+def EllipK(k: float, tol: float = 5e-4, max_iter: int = 100) -> float:
     r"""
     Computes the complete elliptic integral of the first kind, :math:`K(k)`.
 
@@ -224,6 +307,7 @@ def EllipK(k: float, tol: float = 5e-4) -> float:
     Args:
         k: The elliptic modulus, where `k \in [0, 1]`.
         tol: Numerical tolerance parameter (defaults to 5e-4)
+        max_iter: Maximum number of iterations (defaults to 100)
 
     Returns:
         The complete elliptic integral :math:`K(k)`.
@@ -242,7 +326,7 @@ def EllipK(k: float, tol: float = 5e-4) -> float:
 
 
 @jit
-def EllipE(k: float, tol: float = 5e-4) -> float:
+def EllipE(k: float, tol: float = 5e-4, max_iter: int = 100) -> float:
     r"""
     Computes the complete elliptic integral of the second kind, :math:`E(k)`.
 
@@ -252,6 +336,7 @@ def EllipE(k: float, tol: float = 5e-4) -> float:
     Args:
         k: The elliptic modulus, where `k \in [0, 1]`.
         tol: Numerical tolerance parameter (defaults to 5e-4)
+        max_iter: Maximum number of iterations (defaults to 100)
 
     Returns:
         The complete elliptic integral :math:`E(k)`.
@@ -271,7 +356,7 @@ def EllipE(k: float, tol: float = 5e-4) -> float:
 
 
 @jit
-def EllipPi(n: float, k: float, tol: float = 5e-4) -> float:
+def EllipPi(n: float, k: float, tol: float = 5e-4, max_iter: int = 100) -> float:
     r"""
     Computes the complete elliptic integral of the third kind, :math:`\Pi(n, k)`.
 
@@ -279,6 +364,7 @@ def EllipPi(n: float, k: float, tol: float = 5e-4) -> float:
         n: The characteristic.
         k: The elliptic modulus, where `k \in [0, 1]`.
         tol: Numerical tolerance parameter (defaults to 5e-4)
+        max_iter: Maximum number of iterations (defaults to 100)
 
     Returns:
         The complete elliptic integral :math:`\Pi(n, k)`.
@@ -290,7 +376,7 @@ def EllipPi(n: float, k: float, tol: float = 5e-4) -> float:
 
 
 @jit
-def EllipF(phi: float, k: float, tol: float = 5e-4) -> float:
+def EllipF(phi: float, k: float, tol: float = 5e-4, max_iter: int = 100) -> float:
     r"""
     Computes the incomplete elliptic integral of the first kind, :math:`F(\phi, k)`.
 
@@ -298,6 +384,7 @@ def EllipF(phi: float, k: float, tol: float = 5e-4) -> float:
         phi: The amplitude.
         k: The elliptic modulus, where `k \in [0, 1]`.
         tol: Numerical tolerance parameter (defaults to 5e-4)
+        max_iter: Maximum number of iterations (defaults to 100)
 
     Returns:
         The incomplete elliptic integral :math:`F(\phi, k)`.
@@ -322,7 +409,7 @@ def EllipF(phi: float, k: float, tol: float = 5e-4) -> float:
 
 
 @jit
-def EllipEinc(phi: float, k: float, tol: float = 5e-4) -> float:
+def EllipEinc(phi: float, k: float, tol: float = 5e-4, max_iter: int = 100) -> float:
     r"""
     Computes the incomplete elliptic integral of the second kind, :math:`E(\phi, k)`.
 
@@ -330,6 +417,7 @@ def EllipEinc(phi: float, k: float, tol: float = 5e-4) -> float:
         phi: The amplitude.
         k: The elliptic modulus, where `k \in [0, 1]`.
         tol: Numerical tolerance parameter (defaults to 5e-4)
+        max_iter: Maximum number of iterations (defaults to 100)
 
     Returns:
         The incomplete elliptic integral :math:`E(\phi, k)`.
@@ -353,7 +441,9 @@ def EllipEinc(phi: float, k: float, tol: float = 5e-4) -> float:
 
 
 @jit
-def EllipPiinc(n: float, phi: float, k: float, tol: float = 5e-4) -> float:
+def EllipPiinc(
+    n: float, phi: float, k: float, tol: float = 5e-4, max_iter: int = 100
+) -> float:
     r"""
     Computes the incomplete elliptic integral of the third kind, :math:`\Pi(n, \phi, k)`.
 
@@ -362,6 +452,7 @@ def EllipPiinc(n: float, phi: float, k: float, tol: float = 5e-4) -> float:
         phi: The amplitude.
         k: The elliptic modulus, where `k \in [0, 1]`.
         tol: Numerical tolerance parameter (defaults to 5e-4)
+        max_iter: Maximum number of iterations (defaults to 100)
 
     Returns:
         The incomplete elliptic integral :math:`\Pi(n, \phi, k)`.
@@ -386,13 +477,15 @@ def EllipPiinc(n: float, phi: float, k: float, tol: float = 5e-4) -> float:
 
 
 @jit
-def Jacobi_am(u, x):
+def Jacobi_am(u, x, tol: float = 1e-14, max_iter: int = 30):
     r"""
     Computes the Jacobi amplitude function, :math:`\text{am}(u, x)`.
 
     Args:
         u: The argument of the Jacobi amplitude function.
         x: The parameter, where `x \in [0, 1]`.
+        tol: Numerical tolerance parameter for convergence of the AGM (defaults to 1e-14)
+        max_iter: Maximum number of iterations for the AGM (defaults to 30)
 
     Returns:
         The Jacobi amplitude function :math:`\text{am}(u, x)`.
@@ -402,9 +495,9 @@ def Jacobi_am(u, x):
             "Jacobi amplitude function am(u, x) valid only for x in [0, 1]."
         )
 
-    a = np.zeros(31)
-    g = np.zeros(31)
-    c = np.zeros(31)
+    a = np.zeros(max_iter + 1)
+    g = np.zeros(max_iter + 1)
+    c = np.zeros(max_iter + 1)
 
     if x == 0.0:
         return u
@@ -419,8 +512,8 @@ def Jacobi_am(u, x):
     c[0] = k
 
     two_n = 1.0
-    for n in range(30):
-        if abs(a[n] - g[n]) < (a[n] * 1e-14):
+    for n in range(max_iter):
+        if abs(a[n] - g[n]) < (a[n] * tol):
             break
         two_n += two_n
         a[n + 1] = 0.5 * (a[n] + g[n])
@@ -436,15 +529,17 @@ def Jacobi_am(u, x):
 
 
 @jit
-def Jacobi_sn(u, x):
+def Jacobi_sn(u, x, tol: float = 1e-14, max_iter: int = 30):
     r"""
-    Computes the Jacobi elliptic function, :math:`\text{sn}(u, x)`.
+    Computes the Jacobi elliptic sine function, :math:`\text{sn}(u, x)`.
 
     Args:
         u: The argument of the Jacobi elliptic function.
         x: The parameter, where `x \in [0, 1]`.
+        tol: Numerical tolerance parameter for convergence of the AGM (defaults to 1e-14)
+        max_iter: Maximum number of iterations for the AGM (defaults to 30)
 
     Returns:
-        The Jacobi elliptic function :math:`\text{sn}(u, x)`.
+        The Jacobi elliptic sine function :math:`\text{sn}(u, x)`.
     """
-    return sin(Jacobi_am(u, x))
+    return sin(Jacobi_am(u, x, tol, max_iter))
