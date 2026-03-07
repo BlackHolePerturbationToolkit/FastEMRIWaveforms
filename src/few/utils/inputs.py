@@ -7,6 +7,19 @@ MASS_PARAMETERS_LABELS = ("m1", "m2", "mu", "M", "Mc")
 
 
 def populate_dict_with_mass_parameters(params: dict) -> dict:
+    """
+    Given a dictionary of mass parameters, populate the dictionary with all other mass parameters that can be derived from the provided ones.
+
+    Parameters
+    ----------
+    params : dict
+        A dictionary containing at least one of the mass ratio parameters {q, nu, epsilon} and at least two of the unit-ful mass parameters {m1, m2, mu, M, Mc}.
+
+    Returns
+    -------
+    dict
+        The input dictionary with all mass parameters populated.
+    """
     mr_label_matches = np.asarray(
         [key in params for key in MASS_RATIO_LABELS], dtype=bool
     )
@@ -70,6 +83,8 @@ def populate_dict_with_mass_parameters(params: dict) -> dict:
     else:
         if "m1" in params:
             if "m2" in params:
+                if params["m1"] >= params["m2"]:
+                    raise ValueError("m2 should not be the larger of the two masses.")
                 params["mu"], params["M"] = m1m2_to_muM(params["m1"], params["m2"])
                 params["Mc"] = (params["mu"] ** (3.0 / 5.0)) * (
                     params["M"] ** (2.0 / 5.0)
