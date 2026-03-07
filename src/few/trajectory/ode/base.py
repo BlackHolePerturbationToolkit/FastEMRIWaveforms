@@ -6,7 +6,6 @@ from abc import ABC, abstractmethod
 from typing import Optional, Union
 
 import numpy as np
-from multispline.spline import BicubicSpline, CubicSpline, TricubicSpline
 
 from ...trajectory.geodesic import get_separatrix
 
@@ -16,17 +15,35 @@ class ODEBase(ABC):
     A baseclass for handling the evaluation of ODE derivatives by the integrator.
     """
 
-    def __init__(self, *args, integrate_backwards=False, check_bounds=True, **kwargs):
+    parameters: dict
+    """A dictionary of static parameters for this model. These parameters do not enter the RHS of the ODE as dynamic variables,
+    for example the component masses (at adiabatic order). They can however be adjusted during integrator event handling.
+    These parameters are set using the `set_parameters` method.
+    """
+
+    def __init__(
+        self,
+        *args,
+        integrate_backwards=False,
+        check_domain_bounds=True,
+        check_error_bounds=False,
+        **kwargs,
+    ):
         """
         Initializes the ODEBase class.
         Arguments:
             integrate_backwards: If True, the ODE corresponds to integrating backwards in time.
                 Defaults to False.
-            check_bounds: If True, the ODE will check parameter bounds at each evaluation.
-                Defaults to True.
+            check_domain_bounds: If True, the ODE will check if the initial conditions are within the
+                domain of validity of the model. This is done by passing `first_eval=True` to the call method
+                of the ODE class. Defaults to True.
+            check_error_bounds: If True, the ODE will check if the state vector is within error bounds, if any are defined.
+                    These wider bounds are used to determine whether the system is in a regime where the model should be evaluated.
+                    This is done at each evaluation of the ODE class. Defaults to False.
         """
         self.integrate_backwards = integrate_backwards
-        self.check_bounds = check_bounds
+        self.check_domain_bounds = check_domain_bounds
+        self.check_error_bounds = check_error_bounds
 
     @property
     @abstractmethod
@@ -68,6 +85,7 @@ class ODEBase(ABC):
     def get_parameter_bounds(self, parameters: dict) -> dict:
         """
         The user can implement this function to define parameter bounds.
+        Parameter bounds can be made to be conditional on the parameters themselves.
 
         Arguments:
             parameters: A dictionary of parameters.
@@ -81,7 +99,7 @@ class ODEBase(ABC):
     def check_parameter_bounds(self, parameters: dict):
         """
         This function checks that parameters are within bounds, if any are defined.
-        This is called whenever parameters are set.
+        This is called whenever parameters are set, if the `check_domain_bounds` attribute is set to True.
 
         Arguments:
             parameters: A dictionary of parameters.
@@ -96,12 +114,17 @@ class ODEBase(ABC):
                         f"Parameter '{key}' with value {value} is out of bounds ({min_bound}, {max_bound})"
                     )
 
-    def get_state_element_bound(
+    def get_state_element_domain_of_validity_bounds(
         self, state_vector: np.ndarray, label: str
     ) -> np.ndarray:
         """
-        This function returns the bounds for a state vector component, if any are defined.
+        This function returns the domain of validity bounds for a state vector component, if any are defined.
         The user can implement this function to define state vector bounds.
+        These bounds are used to determine whether the *initial conditions* of an ODE integration
+        are in a regime where the model is expected to be valid.
+
+        If any parameter is out of bounds,
+        a ValueError will be raised on the initial evaluation of the ODE rhs if the `check_domain_bounds` attribute is set to True.
 
         Arguments:
             state_vector: State vector array.
@@ -112,16 +135,65 @@ class ODEBase(ABC):
         """
         return None
 
-    def check_state_element_bounds(self, state_vector: np.ndarray):
+    def check_state_element_domain_of_validity_bounds(self, state_vector: np.ndarray):
         """
-        This function checks that the state_vector is within bounds, if any are defined.
-        This is called at each evaluation of the ODE class.
+        This function checks the domain of validity bounds for each state vector component, if any are defined.
+        These bounds are used to determine whether the *initial conditions* of an ODE integration
+        are in a regime where the model is expected to be valid.
+
+        If any parameter is out of bounds, a ValueError will be raised on the initial evaluation of the ODE rhs
+        if the `check_domain_bounds` attribute is set to True.
+
+        This check is called at each evaluation of the ODE class if the `check_domain_bounds` attribute
+        is set to True.
 
         Arguments:
             state_vector: State vector as an array.
         """
         for i, key in enumerate(self.state_vector_labels):
-            bounds = self.get_state_element_bound(state_vector, key)
+            bounds = self.get_state_element_domain_of_validity_bounds(state_vector, key)
+            if bounds is not None:
+                min_bound, max_bound = bounds
+                value = state_vector[i]
+                if not (min_bound <= value <= max_bound):
+                    raise ValueError(
+                        f"State vector component '{key}' with value {value} is out of bounds ({min_bound}, {max_bound})"
+                    )
+
+    def get_state_element_error_bounds(
+        self, state_vector: np.ndarray, label: str
+    ) -> np.ndarray:
+        """
+        This function returns the error bounds for a state vector component, if any are defined.
+        The user can implement this function to define state vector bounds.
+
+        If any parameter is out of bounds, the system is considered to be in an unphysical regime
+        and a ValueError will be raised upon evaluation of the RHS
+        if the `check_error_bounds` attribute is set to True.
+
+        Arguments:
+            state_vector: State vector array.
+            label: The label of the state vector component to get bounds for.
+
+        Returns:
+            A tuple of (min, max) bounds, or None if no bounds are defined.
+        """
+        return None
+
+    def check_state_element_error_bounds(self, state_vector: np.ndarray):
+        """
+        This function checks that the state_vector is within error bounds, if any are defined.
+        If any state vector component is out of bounds, a ValueError is raised.
+
+        This check is called at each evaluation of the ODE class if the `check_error_bounds` attribute
+        is set to True. Note that this can be computationally expensive, so it is not recommended to set
+        `check_error_bounds` to True as part of intensive analyses.
+
+        Arguments:
+            state_vector: State vector as an array.
+        """
+        for i, key in enumerate(self.state_vector_labels):
+            bounds = self.get_state_element_error_bounds(state_vector, key)
             if bounds is not None:
                 min_bound, max_bound = bounds
                 value = state_vector[i]
@@ -137,7 +209,7 @@ class ODEBase(ABC):
         Arguments:
             parameters: A dictionary of parameters.
         """
-        if self.check_bounds:
+        if self.check_domain_bounds:
             self.check_parameter_bounds(parameters)
         self.parameters = parameters
 
@@ -195,7 +267,7 @@ class ODEBase(ABC):
         """
         Subclass users can override this function to implement caching of
         quantities that are expensive to compute and are used multiple times
-        during ODE evaluation.
+        during the evaluation of the ODE rhs.
         This function is called before `evaluate_rhs` when this class is called.
         """
 
@@ -209,7 +281,19 @@ class ODEBase(ABC):
         self,
         state_vector: Union[list, np.ndarray],
         rhs: Optional[np.ndarray] = None,
+        first_eval: bool = False,
     ) -> np.ndarray:
+        """
+        This function evaluates the right-hand side of the ODE at the given state vector.
+
+        Arguments:
+            state_vector: A list or array of state vector components, ordered according to `state_vector_labels`.
+            rhs: An optional array to store the output of the ODE evaluation. If None, a new array will be created.
+            first_eval: A boolean indicating whether this is the first evaluation of the ODE. This is used to determine whether to check domain bounds.
+
+        Returns:
+            An array of the same shape as `state_vector` containing the evaluated ODE right-hand side.
+        """
         state_vector = np.asarray(state_vector, dtype=float)
         assert state_vector.size == self.num_state_elements, (
             f"Input array must have length {self.num_state_elements}, got {state_vector.size}."
@@ -217,7 +301,10 @@ class ODEBase(ABC):
 
         self.cache(state_vector)
 
-        if self.check_bounds:
+        if first_eval and self.check_domain_bounds:
+            self.check_state_element_domain_of_validity_bounds(state_vector)
+
+        if self.check_error_bounds:
             self.check_state_element_bounds(state_vector)
 
         if rhs is None:
@@ -261,21 +348,13 @@ class MultiscaleBinaryODEBase(ODEBase):
         """
         return ["Phi_phi", "Phi_theta", "Phi_r"]
 
-    def __getstate__(self):
-        # TODO this is quite hacky but more elegant than what we had before. Will break
-        # if the user adds their own unpickleable things to the class.
-        state = self.__dict__.copy()
-        for key in list(state.keys()):
-            if isinstance(state[key], (CubicSpline, BicubicSpline, TricubicSpline)):
-                state.pop(key)
-        return state
-
-    def __setstate__(self, state):
-        self.__init__()
-        self.__dict__.update(state)
-
 
 class InspiralBase(MultiscaleBinaryODEBase):
+    """
+    A further-specialized baseclass for inspiral trajectories, which includes some additional attributes and methods relevant for inspirals
+    under the quasi-Keplerian parameterisation.
+    """
+
     def __init__(
         self, *args, enforce_schwarz_sep=False, separatrix_buffer_dist=0.05, **kwargs
     ):
@@ -297,8 +376,30 @@ class InspiralBase(MultiscaleBinaryODEBase):
         Defaults to 0.05.
         """
 
+    def get_pex(self, state_vector: np.ndarray) -> tuple[float, float, float]:
+        """
+        This function returns the p, e, and xI values from the state vector.
+
+        By default, this function assumes p, e and xI are explicitly defined by the model. If they
+        are instead a function of the state vector for a given model, the user can define this
+        mapping here.
+
+        Arguments:
+            state_vector: A state vector array.
+
+        Returns:
+            p, e, xI: The p, e, and xI values from the state vector.
+        """
+        p = state_vector[self.state_element_index("p")]
+        e = state_vector[self.state_element_index("e")]
+        xI = state_vector[self.state_element_index("xI")]
+        return p, e, xI
+
+    def get_parameter_bounds(self, parameters: dict) -> dict:
+        return dict(m1=(0.0, np.inf), m2=(0.0, np.inf), a=(-1, 1))
+
     def cache(self, state_vector: np.ndarray):
-        p, e, xI = self.get_pex(state_vector)
+        _, e, xI = self.get_pex(state_vector)
         self.p_sep_cache = get_separatrix(self.parameters.get("a", 0.0), e, xI)
 
     def distance_to_outer_grid_boundary(self, state_vector: np.ndarray) -> float:

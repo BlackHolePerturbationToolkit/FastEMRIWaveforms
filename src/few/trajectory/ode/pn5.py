@@ -1,3 +1,15 @@
+"""
+PostNewtonian fluxes (5PN, e^10; arbitrary inclinations)
+
+-- N. Sago and R. Fujita:
+    PTEP 2015 (2015) no.7, 073E03; arXiv:1505.01600 (4PN, e^6)
+    unpublished (5PN, e^10)
+
+30th Jan. 2019; R. Fujita (original)
+11th Feb. 2020; Sis (fixed the "-" sign in the Newtonian factors)
+07th Apr. 2025; J. Mathews (Ammended fluxes of p,e and L and C with previously missing term. See Changelog on Black Hole Perturbation Club)
+"""
+
 from math import cosh, log, pow, sinh, sqrt
 from typing import Union
 
@@ -10,45 +22,81 @@ from ...utils.mappings.pn import Y_to_xI
 from ...utils.numba import jit
 from .base import InspiralBase
 
-#    PostNewtonian fluxes (5PN, e^10; arbitrary inclinations)
 
-#    -- N. Sago and R. Fujita:
-#        PTEP 2015 (2015) no.7, 073E03; arXiv:1505.01600 (4PN, e^6)
-#        unpublished (5PN, e^10)
+class PN5Fallback:
+    """
+    A fallback class for the PN5 fluxes, which can be used when numerical interpolants are out of bounds.
 
-#    30th Jan. 2019; R. Fujita (original)
-#    11th Feb. 2020; Sis (fixed the "-" sign in the Newtonian factors)
-#    07th Apr. 2025; J. Mathews (Ammended fluxes of p,e and L and C with previously missing term. See Changelog on Black Hole Perturbation Club)
+    This probably doesn't need to be a class...
+    """
+
+    def __call__(self, a, p, e, Y, convention="peY"):
+        if abs(a) < 1e-6:
+            a = 1e-6
+        if abs(Y) == 1:
+            Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
+            Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
+
+            if convention == "peY":
+                y1dot, y2dot = ELdot_to_PEdot_Jacobian(
+                    abs(a), p, e, np.sign(a), Edot, Lzdot
+                )
+            elif convention == "ELQ":
+                y1dot, y2dot = Edot, Lzdot
+            else:
+                raise ValueError(
+                    f"Unknown fallback convention {convention}. Supported conventions are 'peY' and 'ELQ'."
+                )
+
+            return y1dot, y2dot
+
+        else:
+            if convention == "peY":
+                y1dot = dpdt8H_5PNe10(a, p, e, Y, 10, 10)
+                y2dot = dedt8H_5PNe10(a, p, e, Y, 10, 8)
+                y3dot = dYdt8H_5PNe10(a, p, e, Y, 7, 10)
+            elif convention == "ELQ":
+                y1dot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
+                y2dot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
+                y3dot = dCdt8H_5PNe10(a, p, e, Y, 10, 10)
+            else:
+                raise ValueError(
+                    f"Unknown fallback convention {convention}. Supported conventions are 'peY' and 'ELQ'."
+                )
+
+            return y1dot, y2dot, y3dot
 
 
 class PN5(InspiralBase):
-    def get_state_element_bound(self, state_vector, key):
-        if key == "p":
+    def get_state_element_error_bounds(self, state_vector, label):
+        if label == "p":
             e = state_vector[self.state_element_index("e")]
-            x = state_vector[self.state_element_index("x")]
+            a = self.parameters["a"]
+            p = state_vector[self.state_element_index("p")]
+            x = Y_to_xI(a, p, e, state_vector[self.state_element_index("Y")])
             return (
-                get_separatrix(self.parameters["a"], e, x)
-                + self.separatrix_buffer_dist,
+                get_separatrix(a, e, x),
                 np.inf,
             )
-        elif key == "e":
+        elif label == "e":
             return (0.0, 1.0)
-        elif key == "Y":
+        elif label == "Y":
             return (-1.0, 1.0)
-        elif "Phi" in key:
+        elif "Phi" in label:
             return (-np.inf, np.inf)
         else:
-            raise ValueError(f"Unknown evolving parameter {key}.")
+            raise ValueError(f"Unknown evolving parameter {label}.")
 
-    def set_static_parameters(self, parameters: dict):
-        """
-        This function sets the static parameters of the model.
+    def get_state_element_domain_of_validity_bounds(self, state_vector, label):
+        bounds = self.get_state_element_error_bounds(state_vector, label)
+        if label == "p":
+            return (bounds[0] + self.separatrix_buffer_dist, np.inf)
+        else:
+            return bounds
 
-        Arguments:
-            parameters: A dictionary of parameters.
-        """
-        if self.check_bounds:
-            self.check_static_parameter_bounds(parameters)
+    def set_parameters(self, parameters: dict):
+        if self.check_domain_bounds or self.check_error_bounds:
+            self.check_parameter_bounds(parameters)
         if parameters["a"] < 1e-6:
             from few import get_logger
 
@@ -56,42 +104,11 @@ class PN5(InspiralBase):
                 "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
             )
             parameters["a"] = 1e-6
-        self.static_parameters = parameters
+        self.parameters = parameters
 
-    def set_args(self, args):
-        if args["a"] < 1e-6:
-            from few import get_logger
-
-            get_logger().warning(
-                "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
-            )
-            args["a"] = 1e-6
-        return super().set_args(args)
-
-    def isvalid_pex(
-        self,
-        p=20,
-        e=0,
-        x=1,
-        a=0,
-        p_buffer=[0, 0],
-        e_buffer=[0, 0],
-        x_buffer=[0, 0],
-        a_buffer=[0, 0],
-    ):
-        self.isvalid_x(x, x_buffer=x_buffer)
-        self.isvalid_e(e, e_buffer=e_buffer)
-        self.isvalid_a(a, a_buffer=a_buffer)
-        pmin, pmax = self.bounds_p(e, x, a, p_buffer=p_buffer)
-        assert p >= pmin and p <= pmax, (
-            f"Interpolation: p out of bounds. Must be between {pmin} and {pmax}."
-        )
-
-    def evaluate_rhs(
-        self, y: Union[list[float], np.ndarray]
-    ) -> list[Union[float, np.ndarray]]:
+    def evaluate_rhs(self, y: np.ndarray) -> list[Union[float, np.ndarray]]:
         p, e, Y = y[:3]
-        a = self.static_parameters["a"]
+        a = self.parameters["a"]
         xI = Y_to_xI(a, p, e, Y)
         if Y == 1:
             Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)

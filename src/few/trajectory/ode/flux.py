@@ -1,37 +1,29 @@
 from abc import abstractmethod
-from math import pow
 from typing import Optional, Union
 
-import h5py
 import numpy as np
-from multispline.spline import BicubicSpline, TricubicSpline
 
-from ...utils.exceptions import TrajectoryOffGridException
 from ...trajectory.geodesic import (
     ELQ_to_pex,
     _get_separatrix_kernel_inner,
     get_fundamental_frequencies,
     get_separatrix,
 )
-from ...utils.globals import get_file_manager
-from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
 from ...utils.mappings.kerrecceq import (
     AMAX,
     DELTAPMIN,
     EMAX,
     PMAX_REGIONB,
-    _kerrecceq_flux_forward_map,
-    apex_of_UWYZ,
-    apex_of_uwyz,
     p_of_u_flux,
     u_of_p_flux,
     u_where_w_is_unity,
     w_of_euz_flux,
     z_of_a,
 )
-from ...utils.numba import jit, jit_no_cache
+from ...utils.numba import jit_no_cache
 from ...utils.utility import _brentq_jit
 from .base import InspiralBase
+from .interpolant import KerrEccEqFluxInterpolant, SchwarzEccFluxInterpolant
 
 PMAX = PMAX_REGIONB
 PISCO_MIN = get_separatrix(AMAX, 0, 1)
@@ -39,22 +31,6 @@ PISCO_MIN = get_separatrix(AMAX, 0, 1)
 PISCO_MIN_SCHW = get_separatrix(0, 0, 1) + 1e-5
 PMAX_SCHW = 47.6
 EMAX_SCHW = 0.755
-
-
-@jit
-def _Edot_PN(e, yPN):
-    return (
-        (96 + 292 * pow(e, 2) + 37 * pow(e, 4))
-        / (15.0 * pow(1 - pow(e, 2), 3.5))
-        * pow(yPN, 5)
-    )
-
-
-@jit
-def _Ldot_PN(e, yPN):
-    return (
-        (4 * (8 + 7 * pow(e, 2))) / (5.0 * pow(-1 + pow(e, 2), 2)) * pow(yPN, 7.0 / 2.0)
-    )
 
 
 class _SchwarzEccFluxBase(InspiralBase):
@@ -65,15 +41,13 @@ class _SchwarzEccFluxBase(InspiralBase):
     def __init__(self, *args, separatrix_buffer_dist=0.1, **kwargs):
         super().__init__(*args, separatrix_buffer_dist=separatrix_buffer_dist, **kwargs)
         # construct the BicubicSpline object from the expected file
-        fp = "FluxNewMinusPNScaled_fixed_y_order.dat"
-        data = np.loadtxt(get_file_manager().get_file(fp))
-        x = np.unique(data[:, 0])
-        y = np.unique(data[:, 1])
+        self.flux_interpolant = SchwarzEccFluxInterpolant(**kwargs)
 
-        self.Edot_interp = BicubicSpline(x, y, data[:, 2].reshape(33, 50).T)
-        self.Ldot_interp = BicubicSpline(x, y, data[:, 3].reshape(33, 50).T)
+    @property
+    def separatrix_buffer_dist_grid(self) -> float:
+        return 0.05
 
-    def get_parameter_bounds(self, parameters):
+    def get_parameter_bounds(self, parameters: dict) -> dict:
         bounds = {
             "m1": (0.0, np.inf),
             "m2": (0.0, np.inf),
@@ -81,80 +55,85 @@ class _SchwarzEccFluxBase(InspiralBase):
         return bounds
 
     def distance_to_outer_grid_boundary(self, state_vector):
-        p, e, xI = self.get_pex(state_vector)
-        dist_p = 3.817 - np.log((p - 2.0 * e - 2.1))
-        dist_e = 0.75 - e
+        if self.flux_interpolant.fallback is not None:
+            p, e, xI = self.get_pex(state_vector)
+            dist_p = 3.817 - np.log((p - 2.0 * e - 2.1))
+            dist_e = 0.75 - e
 
-        if dist_p < 0 or dist_e < 0:
-            mult = -1
+            if dist_p < 0 or dist_e < 0:
+                mult = -1
+            else:
+                mult = 1
+
+            dist = mult * min(abs(dist_p), abs(dist_e))
+            return dist
         else:
-            mult = 1
-
-        dist = mult * min(abs(dist_p), abs(dist_e))
-        return dist
-
-    @property
-    def separatrix_buffer_dist_grid(self):
-        return 0.05
+            return 1e100
 
     def get_forcing_functions(
-        self, p: float, e: float, Omega_phi: float, pLSO: float = None
+        self, p: float, e: float, Omega_phi: float
     ) -> tuple[float]:
-        if pLSO is None:
-            pLSO = 6.0 + 2.0 * e
-
-        y1 = np.log((p - 2.0 * e - 2.1))
-        yPN = Omega_phi ** (2 / 3)
-
-        Edot_PN = _Edot_PN(e, yPN)
-        Ldot_PN = _Ldot_PN(e, yPN)
-
-        Edot = -(self.Edot_interp(y1, e) * yPN**6 + Edot_PN)
-        Ldot = -(self.Ldot_interp(y1, e) * yPN ** (9 / 2) + Ldot_PN)
-
         if "E" in self.state_vector_labels:
-            return Edot, Ldot, 0.0
+            y1dot, y2dot = self.flux_interpolant(
+                p,
+                e,
+                Omega_phi,
+                convention="EL",
+                fallback_args=(0.0, p, e, 1.0),
+                fallback_kwargs={"convention": "ELQ"},
+            )
         else:
-            pdot, edot = ELdot_to_PEdot_Jacobian(0.0, p, e, 1.0, Edot, Ldot)
-            return pdot, edot, 0.0
+            y1dot, y2dot = self.flux_interpolant(
+                p,
+                e,
+                Omega_phi,
+                convention="pe",
+                fallback_args=(0.0, p, e, 1.0),
+                fallback_kwargs={"convention": "peY"},
+            )
+
+        return y1dot, y2dot, 0.0
 
     @abstractmethod
-    def get_pex(self, state_vector: Union[list[float], np.ndarray]) -> tuple[float]:
+    def get_pex(self, state_vector: np.ndarray) -> tuple[float]:
         pass
 
-    def evaluate_rhs(
-        self, state_vector: Union[list[float], np.ndarray]
-    ) -> list[Union[float, np.ndarray]]:
-        p, e, xI = self.get_pex(state_vector)
-        p_sep = 6 + 2 * e
-
-        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(
-            self.parameters.get("a", 0.0), p, e, xI
-        )
-
-        y1dot, y2dot, y3dot = self.get_forcing_functions(p, e, Omega_phi, pLSO=p_sep)
-
-        return [y1dot, y2dot, y3dot, Omega_phi, Omega_theta, Omega_r]
+    def evaluate_rhs(self, state_vector: np.ndarray) -> tuple[Union[float, np.ndarray]]:
+        p, e, _ = self.get_pex(state_vector)
+        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(0.0, p, e, 1.0)
+        y1dot, y2dot, y3dot = self.get_forcing_functions(p, e, Omega_phi)
+        return y1dot, y2dot, y3dot, Omega_phi, Omega_theta, Omega_r
 
 
 class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
-    def get_state_element_bound(self, state_vector, key):
-        if key == "p":
-            e = state_vector[self.state_element_index("e")]
-            return (
-                6 + 2 * e + self.separatrix_buffer_dist,
-                PMAX_SCHW + 2.0 * e,
-            )
-        elif key == "e":
-            return (0.0, EMAX_SCHW)
-        elif key == "xI":
-            return (1.0, 1.0)
-        elif "Phi" in key:
-            return (-np.inf, np.inf)
-        else:
-            raise ValueError(f"Unknown evolving parameter {key}.")
+    def get_state_element_error_bounds(self, state_vector, label):
+        if self.flux_interpolant.fallback is None:
+            if label == "p":
+                e = state_vector[self.state_element_index("e")]
+                return (
+                    6 + 2 * e + self.separatrix_buffer_dist_grid,
+                    PMAX_SCHW + 2.0 * e,
+                )
+            elif label == "e":
+                return (0.0, EMAX_SCHW)
+            elif label == "xI":
+                return (1.0, 1.0)
+            else:
+                return None
 
-    def get_pex(self, y: Union[list[float], np.ndarray]) -> tuple[float]:
+    def get_state_element_domain_of_validity_bounds(self, state_vector, label):
+        if self.flux_interpolant.fallback is None:
+            bounds = self.get_state_element_error_bounds(state_vector, label)
+            if label == "p":
+                bounds = (
+                    bounds[0]
+                    - self.separatrix_buffer_dist_grid
+                    + self.separatrix_buffer_dist,
+                    bounds[1],
+                )
+            return bounds
+
+    def get_pex(self, y: np.ndarray) -> tuple[float]:
         return y[0], y[1], y[2]
 
 
@@ -167,20 +146,8 @@ class SchwarzEccFluxELQ(_SchwarzEccFluxBase):
     def state_vector_labels(self) -> list[str]:
         return ["E", "L", "Q", "Phi_phi", "Phi_theta", "Phi_r"]
 
-    def get_pex(self, y: Union[list[float], np.ndarray]) -> tuple[float]:
+    def get_pex(self, y: np.ndarray) -> tuple[float]:
         return ELQ_to_pex(0.0, y[0], y[1], y[2])
-
-
-@jit
-def _PN_alt(p, e):
-    """
-    https://arxiv.org/pdf/2201.07044.pdf
-    eq 91
-    """
-    oneme2 = (1 - e**2) ** 1.5
-    Edot = 32.0 / 5.0 * p ** (-5) * oneme2 * (1 + 73 / 24 * e**2 + 37 / 96 * e**4)
-    Ldot = 32.0 / 5.0 * p ** (-7 / 2) * oneme2 * (1 + 7.0 / 8.0 * e**2)
-    return Edot, Ldot
 
 
 @jit_no_cache
@@ -209,22 +176,6 @@ def _emax_sep(e, args):
     return p - psep
 
 
-@jit
-def _pdot_PN(p, e, risco, p_sep):
-    return (8.0 * (1.0 - (e * e)) ** 1.5 * (8.0 + 7.0 * (e * e))) / (
-        5.0 * p * (((p - risco) * (p - risco)) - ((-risco + p_sep) * (-risco + p_sep)))
-    )
-
-
-@jit
-def _edot_PN(p, e, risco, p_sep):
-    return (((1.0 - (e * e)) ** 1.5) * (304.0 + 121.0 * (e * e))) / (
-        15.0
-        * (p * p)
-        * (((p - risco) * (p - risco)) - ((-risco + p_sep) * (-risco + p_sep)))
-    )
-
-
 class _KerrEccEqFluxBase(InspiralBase):
     """
     Kerr eccentric equatorial flux ODE class.
@@ -241,126 +192,17 @@ class _KerrEccEqFluxBase(InspiralBase):
         self, *args, downsample=None, separatrix_buffer_dist=2 * DELTAPMIN, **kwargs
     ):
         super().__init__(*args, separatrix_buffer_dist=separatrix_buffer_dist, **kwargs)
-
-        fp = "KerrEccEqFluxData.h5"
-
-        if downsample is None:
-            downsample = [(1, 1, 1), (1, 1, 1)]
-
-        downsample_inner = downsample[0]
-        downsample_outer = downsample[1]
-
-        fm = get_file_manager()
-        file_path = fm.get_file(fp)
-
-        with h5py.File(file_path, "r") as fluxData:
-            (self.y1dot_interp_A, self.y2dot_interp_A) = (
-                self._get_interpolants_for_region(
-                    fluxData["regionA"], downsample_inner, regionA=True
-                )
-            )
-            (self.y1dot_interp_B, self.y2dot_interp_B) = (
-                self._get_interpolants_for_region(
-                    fluxData["regionB"], downsample_outer, regionA=False
-                )
-            )
-
-    def _get_interpolants_for_region(self, fluxRegion, downsample, regionA=True):
-        u = np.linspace(0, 1, fluxRegion.attrs["NU"])[:: downsample[0]]
-        w = np.linspace(0, 1, fluxRegion.attrs["NW"])[:: downsample[1]]
-        z = np.linspace(0, 1, fluxRegion.attrs["NZ"])[:: downsample[2]]
-
-        ugrid, wgrid, zgrid = np.asarray(np.meshgrid(u, w, z, indexing="ij")).reshape(
-            3, -1
+        self.flux_interpolant = KerrEccEqFluxInterpolant(
+            downsample=downsample, **kwargs
         )
 
-        if regionA:
-            agrid, pgrid, egrid, xgrid = apex_of_uwyz(
-                ugrid, wgrid, np.ones_like(zgrid), zgrid
-            )
-        else:
-            agrid, pgrid, egrid, xgrid = apex_of_UWYZ(
-                ugrid, wgrid, np.ones_like(zgrid), zgrid, True
-            )
-
-        Edot = fluxRegion["Edot"][()][
-            :: downsample[0],
-            :: downsample[1],
-            :: downsample[2],
-        ]
-        Ldot = fluxRegion["Ldot"][()][
-            :: downsample[0],
-            :: downsample[1],
-            :: downsample[2],
-        ]
-
-        if "E" in self.state_vector_labels:
-            EdotPN, LdotPN = _PN_alt(pgrid, egrid)
-            EdotPN = EdotPN.reshape(u.size, w.size, z.size)
-            LdotPN = LdotPN.reshape(u.size, w.size, z.size)
-
-            return (
-                TricubicSpline(u, w, z, Edot / EdotPN),
-                TricubicSpline(u, w, z, Ldot / LdotPN),
-            )
-        else:
-            # calculate pdot and edot from Edot and Ldot
-            Edothere = (Edot).flatten()
-            Ldothere = (Ldot).flatten()
-            xgrid = np.sign(agrid)
-            xgrid[xgrid == 0] = 1
-
-            Ldothere = Ldothere * xgrid
-            agrid = np.abs(agrid)
-
-            out_pdot_edot = np.asarray(
-                [
-                    ELdot_to_PEdot_Jacobian(
-                        agrid[i],
-                        pgrid[i],
-                        egrid[i],
-                        xgrid[i],
-                        Edothere[i],
-                        Ldothere[i],
-                    )
-                    for i in range(Edothere.size)
-                ]
-            )
-
-            # check whether there are no nans in the output and Edot and Ldot
-            if (
-                np.isnan(out_pdot_edot).any()
-                or np.isnan(Edot).any()
-                or np.isnan(Ldot).any()
-            ):
-                raise ValueError("Interpolation: nans in pdot, edot or Edot, Ldot.")
-
-            pdot = out_pdot_edot[:, 0].reshape(u.size, w.size, z.size)
-            edot = out_pdot_edot[:, 1].reshape(u.size, w.size, z.size)
-
-            risco = get_separatrix(
-                agrid.flatten(), np.zeros_like(agrid.flatten()), xgrid.flatten()
-            )
-            psep = get_separatrix(agrid.flatten(), egrid.flatten(), xgrid.flatten())
-            pdot_pn = _pdot_PN(pgrid.flatten(), egrid.flatten(), risco, psep).reshape(
-                u.size, w.size, z.size
-            )
-            edot_pn = _edot_PN(pgrid.flatten(), egrid.flatten(), risco, psep).reshape(
-                u.size, w.size, z.size
-            )
-
-            return (
-                TricubicSpline(u, w, z, pdot / pdot_pn),
-                TricubicSpline(u, w, z, edot / edot_pn),
-            )
+    @property
+    def separatrix_buffer_dist_grid(self) -> float:
+        return DELTAPMIN
 
     @property
     def parameter_labels(self) -> list[str]:
         return ["m1", "m2", "a"]
-
-    @property
-    def separatrix_buffer_dist_grid(self):
-        return DELTAPMIN
 
     def get_parameter_bounds(self, parameters):
         bounds = {
@@ -370,7 +212,12 @@ class _KerrEccEqFluxBase(InspiralBase):
         }
         return bounds
 
-    def _min_p(self, e, xI, a, p_sep=None):
+    def _min_p(self, e, xI, a, p_sep=None, grid_bound=False):
+        if grid_bound:
+            sep_buffer = self.separatrix_buffer_dist_grid
+        else:
+            sep_buffer = self.separatrix_buffer_dist
+
         z = z_of_a(a * xI)
         if p_sep is None:
             p_sep = get_separatrix(a, e, xI)
@@ -380,10 +227,15 @@ class _KerrEccEqFluxBase(InspiralBase):
         else:
             u_min = 0.0
 
-        return max(p_of_u_flux(u_min, p_sep), p_sep + self.separatrix_buffer_dist)
+        return max(p_of_u_flux(u_min, p_sep), p_sep + sep_buffer)
 
-    def _max_e(self, p, xI, a):
-        p_sep_min_buffer = get_separatrix(a, 0, xI) + self.separatrix_buffer_dist
+    def _max_e(self, p, xI, a, grid_bound=False):
+        if grid_bound:
+            sep_buffer = self.separatrix_buffer_dist_grid
+        else:
+            sep_buffer = self.separatrix_buffer_dist
+
+        p_sep_min_buffer = get_separatrix(a, 0, xI) + sep_buffer
         if p < p_sep_min_buffer:
             raise ValueError(
                 f"Interpolation: p out of bounds. Must be greater than innermost stable circular orbit + buffer = {p_sep_min_buffer}."
@@ -399,9 +251,7 @@ class _KerrEccEqFluxBase(InspiralBase):
 
             # if you lie below the separatrix, then you are limited by the max e-value on the separatrix
             if get_separatrix(a, emax, xI) > p:
-                emax = _brentq_jit(
-                    _emax_sep, 0, emax, (a, p - self.separatrix_buffer_dist, xI), tol
-                )
+                emax = _brentq_jit(_emax_sep, 0, emax, (a, p - sep_buffer, xI), tol)
         return emax
 
     def distance_to_outer_grid_boundary(self, state_vector):
@@ -422,85 +272,75 @@ class _KerrEccEqFluxBase(InspiralBase):
 
     def get_forcing_functions(
         self,
+        a: float,
         p: float,
         e: float,
-        xI: float = 1,
-        a: float = 0,
+        xI: float,
         p_sep: Optional[float] = None,
     ) -> tuple[float]:
-        edge_buffer = -1e-8
-
-        if p_sep is None:
-            p_sep = get_separatrix(a, e, xI)
-
-        u, w, _, z, in_region_A = _kerrecceq_flux_forward_map(a * xI, p, e, 1.0, p_sep)
-
-        if u < edge_buffer or u > 1 - edge_buffer or np.isnan(u):
-            raise ValueError("Interpolation: p out of bounds.")
-        if w < edge_buffer:
-            raise TrajectoryOffGridException("Interpolation: e out of bounds.")
-        if w > 1 - edge_buffer:
-            if self.integrate_backwards:
-                raise ValueError("Interpolation: e out of bounds.")
-            else:
-                raise TrajectoryOffGridException("Interpolation: e out of bounds.")
-
-        if z < edge_buffer or z > 1 - edge_buffer:
-            raise TrajectoryOffGridException("Interpolation: a out of bounds.")
-
-        if in_region_A:
-            y1dot = -self.y1dot_interp_A(u, w, z)
-            y2dot = -self.y2dot_interp_A(u, w, z)
-        else:
-            y1dot = -self.y1dot_interp_B(u, w, z)
-            y2dot = -self.y2dot_interp_B(u, w, z)
-
         if "E" in self.state_vector_labels:
-            y1dotPN, y2dotPN = _PN_alt(p, e)
+            y1dot, y2dot = self.flux_interpolant(
+                a,
+                p,
+                e,
+                xI,
+                p_sep=p_sep,
+                convention="EL",
+                fallback_args=(a, p, e, xI),
+                fallback_kwargs={"convention": "ELQ"},
+            )
         else:
-            risco = get_separatrix(a * xI, 0.0, 1.0)
-            y1dotPN = _pdot_PN(p, e, risco, p_sep)
-            y2dotPN = _edot_PN(p, e, risco, p_sep)
+            y1dot, y2dot = self.flux_interpolant(
+                a,
+                p,
+                e,
+                xI,
+                p_sep=p_sep,
+                convention="pe",
+                fallback_args=(a, p, e, xI),
+                fallback_kwargs={"convention": "peY"},
+            )
 
-        return y1dot * y1dotPN, y2dot * y2dotPN, 0.0
+        return y1dot, y2dot, 0.0
 
-    def evaluate_rhs(
-        self, y: Union[list[float], np.ndarray]
-    ) -> list[Union[float, np.ndarray]]:
+    def evaluate_rhs(self, y: np.ndarray) -> tuple[Union[float, np.ndarray]]:
         a = self.parameters["a"]
         p, e, xI = self.get_pex(y)
         Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(a, p, e, xI)
-        y1dot, y2dot, y3dot = self.get_forcing_functions(p, e, xI, a=a)
+        y1dot, y2dot, y3dot = self.get_forcing_functions(
+            a, p, e, xI, p_sep=self.p_sep_cache
+        )
         return [y1dot, y2dot, y3dot, Omega_phi, Omega_theta, Omega_r]
 
 
 class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
-    def get_pex(self, y: Union[list[float], np.ndarray]) -> tuple[float]:
+    def get_pex(self, y: np.ndarray) -> tuple[float]:
         return y[0], y[1], y[2]
 
-    def get_state_element_bound(self, state_vector, key):
-        if key == "p":
-            min_p = self._min_p(
-                state_vector[self.state_element_index("e")],
-                state_vector[self.state_element_index("xI")],
-                self.parameters["a"],
-            )
+    def _error_bounds(self, state_vector, label, grid=False):
+        p, e, xI = self.get_pex(state_vector)
+        a = self.parameters["a"]
+
+        if label == "p":
+            min_p = self._min_p(e, xI, a, grid_bound=grid)
             return (min_p, PMAX)
 
-        elif key == "e":
-            emax = self._max_e(
-                state_vector[self.state_element_index("p")],
-                state_vector[self.state_element_index("xI")],
-                self.parameters["a"],
-            )
+        elif label == "e":
+            emax = self._max_e(p, xI, a, grid_bound=grid)
             return (0.0, emax)
 
-        elif key == "xI":
+        elif label == "xI":
             return (1.0, 1.0)
-        elif "Phi" in key:
-            return (-np.inf, np.inf)
         else:
-            raise ValueError(f"Unknown evolving parameter {key}.")
+            return None
+
+    def get_state_element_error_bounds(self, state_vector, label):
+        if self.flux_interpolant.fallback is None:
+            return self._error_bounds(state_vector, label, grid=True)
+
+    def get_state_element_domain_of_validity_bounds(self, state_vector, label):
+        if self.flux_interpolant.fallback is None:
+            return self._error_bounds(state_vector, label, grid=False)
 
 
 class KerrEccEqFluxELQ(_KerrEccEqFluxBase):
@@ -512,5 +352,5 @@ class KerrEccEqFluxELQ(_KerrEccEqFluxBase):
     def state_vector_labels(self) -> list[str]:
         return ["E", "L", "Q", "Phi_phi", "Phi_theta", "Phi_r"]
 
-    def get_pex(self, y: Union[list[float], np.ndarray]) -> tuple[float]:
+    def get_pex(self, y: np.ndarray) -> tuple[float]:
         return ELQ_to_pex(self.parameters["a"], y[0], y[1], y[2])

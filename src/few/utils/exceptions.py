@@ -93,3 +93,7 @@ class FileManagerDisabledAccess(FileManagerException):
 ### Trajectory-related exceptions
 class TrajectoryOffGridException(Exception):
     """Exception raised when a trajectory goes off-grid (except for the lower boundary in p)."""
+
+
+class FluxInterpolantOutofBoundsException(Exception):
+    """Exception raised when a flux interpolant class is given out-of-bounds parameters."""
