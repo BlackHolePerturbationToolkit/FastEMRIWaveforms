@@ -199,6 +199,9 @@ class Integrate:
         # add the first point
         self.save_point(t0, y)
 
+        # call once at this first point to ensure things set up, and to check the domain of validity
+        self.rhs(y.copy(), first_eval=True)
+
         # run
         niter = 0
         while True:
