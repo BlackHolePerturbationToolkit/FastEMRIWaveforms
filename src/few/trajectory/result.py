@@ -190,7 +190,7 @@ class TrajectoryResult[Citable]:
         )
 
         psi, chi, phi = boyer_lindquist_phases_to_darwin_phases(
-            np.full_like(p, self.get("a")),
+            np.full_like(p, self.parameters.get("a", 0.0)),
             p,
             e,
             x,
