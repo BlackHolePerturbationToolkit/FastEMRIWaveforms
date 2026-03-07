@@ -83,7 +83,7 @@ def populate_dict_with_mass_parameters(params: dict) -> dict:
     else:
         if "m1" in params:
             if "m2" in params:
-                if params["m1"] >= params["m2"]:
+                if params["m1"] < params["m2"]:
                     raise ValueError("m2 should not be the larger of the two masses.")
                 params["mu"], params["M"] = m1m2_to_muM(params["m1"], params["m2"])
                 params["Mc"] = (params["mu"] ** (3.0 / 5.0)) * (
