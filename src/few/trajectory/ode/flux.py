@@ -41,7 +41,9 @@ class _SchwarzEccFluxBase(InspiralBase):
     def __init__(self, *args, separatrix_buffer_dist=0.1, **kwargs):
         super().__init__(*args, separatrix_buffer_dist=separatrix_buffer_dist, **kwargs)
         # construct the BicubicSpline object from the expected file
-        self.flux_interpolant = SchwarzEccFluxInterpolant(**kwargs)
+        self.flux_interpolant = SchwarzEccFluxInterpolant(
+            separatrix_buffer_dist=self.separatrix_buffer_dist_grid, **kwargs
+        )
 
     @property
     def separatrix_buffer_dist_grid(self) -> float:
@@ -80,7 +82,7 @@ class _SchwarzEccFluxBase(InspiralBase):
                 Omega_phi,
                 convention="EL",
                 fallback_args=(0.0, p, e, 1.0),
-                fallback_kwargs={"convention": "ELQ"},
+                fallback_kwargs={"convention": "ELQ", "p_sep": 6 + 2 * e},
             )
         else:
             y1dot, y2dot = self.flux_interpolant(
@@ -89,7 +91,7 @@ class _SchwarzEccFluxBase(InspiralBase):
                 Omega_phi,
                 convention="pe",
                 fallback_args=(0.0, p, e, 1.0),
-                fallback_kwargs={"convention": "peY"},
+                fallback_kwargs={"convention": "peY", "p_sep": 6 + 2 * e},
             )
 
         return y1dot, y2dot, 0.0
@@ -193,7 +195,8 @@ class _KerrEccEqFluxBase(InspiralBase):
     ):
         super().__init__(*args, separatrix_buffer_dist=separatrix_buffer_dist, **kwargs)
         self.flux_interpolant = KerrEccEqFluxInterpolant(
-            downsample=downsample, **kwargs
+            downsample=downsample,
+            separatrix_buffer_dist=self.separatrix_buffer_dist_grid,
         )
 
     @property
@@ -287,7 +290,7 @@ class _KerrEccEqFluxBase(InspiralBase):
                 p_sep=p_sep,
                 convention="EL",
                 fallback_args=(a, p, e, xI),
-                fallback_kwargs={"convention": "ELQ"},
+                fallback_kwargs={"convention": "ELQ", "p_sep": p_sep},
             )
         else:
             y1dot, y2dot = self.flux_interpolant(
@@ -298,7 +301,7 @@ class _KerrEccEqFluxBase(InspiralBase):
                 p_sep=p_sep,
                 convention="pe",
                 fallback_args=(a, p, e, xI),
-                fallback_kwargs={"convention": "peY"},
+                fallback_kwargs={"convention": "peY", "p_sep": p_sep},
             )
 
         return y1dot, y2dot, 0.0

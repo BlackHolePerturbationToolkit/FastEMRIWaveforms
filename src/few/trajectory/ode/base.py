@@ -305,7 +305,7 @@ class ODEBase(ABC):
             self.check_state_element_domain_of_validity_bounds(state_vector)
 
         if self.check_error_bounds:
-            self.check_state_element_bounds(state_vector)
+            self.check_state_element_error_bounds(state_vector)
 
         if rhs is None:
             rhs = np.zeros(self.num_state_elements, dtype=state_vector.dtype)

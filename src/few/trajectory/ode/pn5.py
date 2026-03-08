@@ -30,9 +30,23 @@ class PN5Fallback:
     This probably doesn't need to be a class...
     """
 
-    def __call__(self, a, p, e, Y, convention="peY"):
+    def __init__(self, separatrix_buffer_dist=None):
+        if separatrix_buffer_dist is None:
+            separatrix_buffer_dist = 0.0
+        self.separatrix_buffer_dist = separatrix_buffer_dist
+
+    def __call__(self, a, p, e, Y, convention="peY", p_sep=None):
         if abs(a) < 1e-6:
             a = 1e-6
+
+        if p_sep is None:
+            p_sep = get_separatrix(a, e, Y)
+
+        if p < p_sep + self.separatrix_buffer_dist:
+            raise ValueError(
+                "p too close to separatrix for PN5 fallback to be applied."
+            )
+
         if abs(Y) == 1:
             Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
             Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)

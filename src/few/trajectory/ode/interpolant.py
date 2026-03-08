@@ -119,9 +119,14 @@ def _ELdot_PN(e, yPN):
 
 
 class SchwarzEccFluxInterpolant(FluxInterpolantBase):
-    def __init__(self, fallback: Optional[Callable] = PN5Fallback):
+    def __init__(
+        self,
+        fallback: Optional[Callable] = PN5Fallback,
+        separatrix_buffer_dist: float = None,
+        **kwargs,
+    ):
         if fallback is not None:
-            fallback = PN5Fallback()
+            fallback = PN5Fallback(separatrix_buffer_dist=separatrix_buffer_dist)
         super().__init__(fallback=fallback)
 
         from ...utils.globals import get_file_manager
@@ -189,9 +194,15 @@ def _edot_PN(p, e, risco, p_sep):
 
 
 class KerrEccEqFluxInterpolant(FluxInterpolantBase):
-    def __init__(self, downsample=None, fallback: Optional[Callable] = PN5Fallback):
+    def __init__(
+        self,
+        downsample=None,
+        fallback: Optional[Callable] = PN5Fallback,
+        separatrix_buffer_dist=None,
+        **kwargs,
+    ):
         if fallback is not None:
-            fallback = PN5Fallback()
+            fallback = PN5Fallback(separatrix_buffer_dist=separatrix_buffer_dist)
         super().__init__(fallback=fallback)
 
         from ...utils.globals import get_file_manager
