@@ -324,7 +324,7 @@ class Integrate:
                         args=(event_group, dT, t_prev, y_prev, spline_info, ii),
                         maxiter=MAX_ITER,
                         xtol=INNER_THRESHOLD,
-                        rtol=1e-13,
+                        rtol=1e-15,
                         disp=True,
                     )
                     if (
