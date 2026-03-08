@@ -26,11 +26,16 @@ from .base import InspiralBase
 class PN5Fallback:
     """
     A fallback class for the PN5 fluxes, which can be used when numerical interpolants are out of bounds.
-
-    This probably doesn't need to be a class...
     """
 
     def __init__(self, separatrix_buffer_dist=None):
+        """
+        Initialize the PN5Fallback class.
+
+        Parameters:
+            separatrix_buffer_dist: A buffer distance from the separatrix in which the fallback is valid.
+            If None, no buffer is applied (fallback is valid for all bound orbits).
+        """
         if separatrix_buffer_dist is None:
             separatrix_buffer_dist = 0.0
         self.separatrix_buffer_dist = separatrix_buffer_dist
