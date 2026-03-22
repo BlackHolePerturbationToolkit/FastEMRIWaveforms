@@ -1,11 +1,10 @@
 # Pn5-based Generic Kerr trajectory module for Fast EMRI Waveforms
 
-from typing import Type, Union
+from typing import Optional, Type, Union
 
 import numpy as np
 from scipy.optimize import brentq
 
-from ..trajectory.geodesic import get_fundamental_frequencies
 from ..utils.citations import REFERENCE
 from ..utils.constants import MTSUN_SI
 from ..utils.inputs import populate_dict_with_mass_parameters
@@ -13,8 +12,9 @@ from ..utils.inputs import populate_dict_with_mass_parameters
 # Python imports
 from .base import TrajectoryBase
 from .events import EventGroupBase, SeparatrixGridDefaultStoppingCondition
+from .geodesic import get_fundamental_frequencies
 from .integrate import Integrate
-from .ode.base import ODEBase
+from .ode.base import MultiscaleBinaryODEBase
 from .result import TrajectoryResult, build_trajectory_result
 
 
@@ -37,7 +37,7 @@ class EvolveTrajectory(TrajectoryBase):
     args:
         rhs: Function name for the ode to use in the integration.
             This must be given as a keyword argument, even though it is required. To get inbuilt
-            stock options for this argument, check :const:`few.trajectory.ode._STOCK_TRAJECTORY_OPTIONS`.
+            stock options for this argument, check :const:`few.trajectory.ode.STOCK_TRAJECTORY_OPTIONS`.
         events: A list of event group classes (subclassed from
             :class:`few.trajectory.event.EventGroupBase`) to use as stopping
             conditions during the integration. Default is ``None``.
@@ -63,8 +63,8 @@ class EvolveTrajectory(TrajectoryBase):
     def __init__(
         self,
         *args,
-        rhs: Union[str, Type[ODEBase]],
-        events: list[Type[EventGroupBase]] = None,
+        rhs: Union[str, Type[MultiscaleBinaryODEBase]],
+        events: Optional[list[EventGroupBase]] = None,
         include_default_stopping_condition: bool = True,
         error_on_grid_boundary: bool = False,
         **kwargs,
@@ -215,7 +215,9 @@ class EvolveTrajectory(TrajectoryBase):
         for key in self.rhs.phase_labels:
             ind = self.rhs.state_element_index(key)
             y_out[ind] *= self.phase_conversion_factor
-            if temp_kwargs["integrate_backwards"]:
+            if temp_kwargs[
+                "integrate_backwards"
+            ]:  # TODO once waveform build updated: sort out back / forward match
                 y_out[ind] -= y_out[ind, -1] + y_out[ind, 0]
 
         result = build_trajectory_result(

@@ -8,6 +8,7 @@ from typing import Optional, Union
 import numpy as np
 
 from ...trajectory.geodesic import get_separatrix
+from ...utils.definitions import COMMON_DEFINITIONS
 
 
 class ODEBase(ABC):
@@ -57,6 +58,10 @@ class ODEBase(ABC):
         raise NotImplementedError
 
     @property
+    def initial_state_vector_labels(self) -> list:
+        return [lb + "0" for lb in self.state_vector_labels]
+
+    @property
     @abstractmethod
     def parameter_labels(self) -> list[str]:
         """
@@ -73,6 +78,13 @@ class ODEBase(ABC):
         """
         return len(self.state_vector_labels)
 
+    @property
+    def num_parameters(self) -> int:
+        """
+        An integer describing the number of parameters for this model.
+        """
+        return len(self.parameter_labels)
+
     @abstractmethod
     def evaluate_rhs(self, y: np.ndarray, **kwargs) -> np.ndarray:
         """
@@ -82,7 +94,7 @@ class ODEBase(ABC):
         """
         raise NotImplementedError
 
-    def get_parameter_bounds(self, parameters: dict) -> dict:
+    def get_parameter_bounds(self, parameters: dict) -> dict | None:
         """
         The user can implement this function to define parameter bounds.
         Parameter bounds can be made to be conditional on the parameters themselves.
@@ -116,7 +128,7 @@ class ODEBase(ABC):
 
     def get_state_element_domain_of_validity_bounds(
         self, state_vector: np.ndarray, label: str
-    ) -> np.ndarray:
+    ) -> np.ndarray | None:
         """
         This function returns the domain of validity bounds for a state vector component, if any are defined.
         The user can implement this function to define state vector bounds.
@@ -162,7 +174,7 @@ class ODEBase(ABC):
 
     def get_state_element_error_bounds(
         self, state_vector: np.ndarray, label: str
-    ) -> np.ndarray:
+    ) -> np.ndarray | None:
         """
         This function returns the error bounds for a state vector component, if any are defined.
         The user can implement this function to define state vector bounds.
@@ -231,7 +243,8 @@ class ODEBase(ABC):
         """
         if initial:
             return np.asarray(
-                [parameters[key + "0"] for key in self.state_vector_labels], dtype=float
+                [parameters[key] for key in self.initial_state_vector_labels],
+                dtype=float,
             )
         else:
             return np.asarray(
@@ -252,7 +265,7 @@ class ODEBase(ABC):
             The index of the state vector component.
         """
         if initial:
-            self.state_vector_labels.index(label.rstrip("0"))
+            return self.state_vector_labels.index(label[:-1])
         else:
             return self.state_vector_labels.index(label)
 
@@ -277,10 +290,37 @@ class ODEBase(ABC):
         rhs[:] = self.evaluate_rhs(state_vector, **kwargs)[:]
         return rhs
 
+    def _repr_html_(self):
+        return (
+            f"""
+            <h3><i>{self.__class__.__name__}</i>: RHS of ODE defined by a {self.num_state_elements}-component state vector and {self.num_parameters} parameters.</h3>
+            State vector components:<ol>
+            """
+            + "".join(
+                [
+                    f"<li><code>{label}</code> : {COMMON_DEFINITIONS.get(label, 'Not defined')}"
+                    for label in self.state_vector_labels
+                ]
+            )
+            + """
+            </ol>Parameters:<ol>
+            """
+            + "".join(
+                [
+                    f"<li><code>{label}</code> : {COMMON_DEFINITIONS.get(label, 'Not defined')}"
+                    for label in self.parameter_labels
+                ]
+            )
+            + """
+            </ol>
+            """
+        )
+
     def __call__(
         self,
         state_vector: Union[list, np.ndarray],
         rhs: Optional[np.ndarray] = None,
+        parameters: Optional[dict] = None,
         first_eval: bool = False,
     ) -> np.ndarray:
         """
@@ -289,6 +329,7 @@ class ODEBase(ABC):
         Arguments:
             state_vector: A list or array of state vector components, ordered according to `state_vector_labels`.
             rhs: An optional array to store the output of the ODE evaluation. If None, a new array will be created.
+            parameters: An optional dictionary of parameters. If not provided, will use those most previously set.
             first_eval: A boolean indicating whether this is the first evaluation of the ODE. This is used to determine whether to check domain bounds.
 
         Returns:
@@ -298,6 +339,9 @@ class ODEBase(ABC):
         assert state_vector.size == self.num_state_elements, (
             f"Input array must have length {self.num_state_elements}, got {state_vector.size}."
         )
+
+        if parameters is not None:
+            self.set_parameters(parameters)
 
         self.cache(state_vector)
 
@@ -336,7 +380,7 @@ class MultiscaleBinaryODEBase(ODEBase):
 
     @property
     def state_vector_labels(self) -> list[str]:
-        return ["p", "e", "xI", "Phi_phi", "Phi_theta", "Phi_r"]
+        return ["p", "e", "x", "Phi_phi", "Phi_theta", "Phi_r"]
 
     @property
     def phase_labels(self) -> list[str]:
@@ -378,9 +422,9 @@ class InspiralBase(MultiscaleBinaryODEBase):
 
     def get_pex(self, state_vector: np.ndarray) -> tuple[float, float, float]:
         """
-        This function returns the p, e, and xI values from the state vector.
+        This function returns the p, e, and x values from the state vector.
 
-        By default, this function assumes p, e and xI are explicitly defined by the model. If they
+        By default, this function assumes p, e and x are explicitly defined by the model. If they
         are instead a function of the state vector for a given model, the user can define this
         mapping here.
 
@@ -388,19 +432,19 @@ class InspiralBase(MultiscaleBinaryODEBase):
             state_vector: A state vector array.
 
         Returns:
-            p, e, xI: The p, e, and xI values from the state vector.
+            p, e, x: The p, e, and x values from the state vector.
         """
         p = state_vector[self.state_element_index("p")]
         e = state_vector[self.state_element_index("e")]
-        xI = state_vector[self.state_element_index("xI")]
-        return p, e, xI
+        x = state_vector[self.state_element_index("x")]
+        return p, e, x
 
     def get_parameter_bounds(self, parameters: dict) -> dict:
         return dict(m1=(0.0, np.inf), m2=(0.0, np.inf), a=(-1, 1))
 
     def cache(self, state_vector: np.ndarray):
-        _, e, xI = self.get_pex(state_vector)
-        self.p_sep_cache = get_separatrix(self.parameters.get("a", 0.0), e, xI)
+        _, e, x = self.get_pex(state_vector)
+        self.p_sep_cache = get_separatrix(self.parameters.get("a", 0.0), e, x)
 
     def distance_to_outer_grid_boundary(self, state_vector: np.ndarray) -> float:
         return 1e100

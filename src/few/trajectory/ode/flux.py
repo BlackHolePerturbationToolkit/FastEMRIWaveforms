@@ -1,4 +1,3 @@
-from abc import abstractmethod
 from typing import Optional, Union
 
 import numpy as np
@@ -58,7 +57,7 @@ class _SchwarzEccFluxBase(InspiralBase):
 
     def distance_to_outer_grid_boundary(self, state_vector):
         if self.flux_interpolant.fallback is not None:
-            p, e, xI = self.get_pex(state_vector)
+            p, e, x = self.get_pex(state_vector)
             dist_p = 3.817 - np.log((p - 2.0 * e - 2.1))
             dist_e = 0.75 - e
 
@@ -96,15 +95,13 @@ class _SchwarzEccFluxBase(InspiralBase):
 
         return y1dot, y2dot, 0.0
 
-    @abstractmethod
-    def get_pex(self, state_vector: np.ndarray) -> tuple[float]:
-        pass
-
-    def evaluate_rhs(self, state_vector: np.ndarray) -> tuple[Union[float, np.ndarray]]:
+    def evaluate_rhs(
+        self, state_vector: np.ndarray
+    ) -> tuple[float, float, float, float, float, float]:
         p, e, _ = self.get_pex(state_vector)
-        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(0.0, p, e, 1.0)
-        y1dot, y2dot, y3dot = self.get_forcing_functions(p, e, Omega_phi)
-        return y1dot, y2dot, y3dot, Omega_phi, Omega_theta, Omega_r
+        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(0.0, p, e, 1.0)  # type: ignore
+        y1dot, y2dot, y3dot = self.get_forcing_functions(p, e, Omega_phi)  # type: ignore
+        return y1dot, y2dot, y3dot, Omega_phi, Omega_theta, Omega_r  # type: ignore
 
 
 class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
@@ -118,7 +115,7 @@ class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
                 )
             elif label == "e":
                 return (0.0, EMAX_SCHW)
-            elif label == "xI":
+            elif label == "x":
                 return (1.0, 1.0)
             else:
                 return None
@@ -135,7 +132,7 @@ class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
                 )
             return bounds
 
-    def get_pex(self, y: np.ndarray) -> tuple[float]:
+    def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return y[0], y[1], y[2]
 
 
@@ -148,14 +145,14 @@ class SchwarzEccFluxELQ(_SchwarzEccFluxBase):
     def state_vector_labels(self) -> list[str]:
         return ["E", "L", "Q", "Phi_phi", "Phi_theta", "Phi_r"]
 
-    def get_pex(self, y: np.ndarray) -> tuple[float]:
-        return ELQ_to_pex(0.0, y[0], y[1], y[2])
+    def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
+        return ELQ_to_pex(0.0, y[0], y[1], y[2])  # type: ignore
 
 
 @jit_no_cache
 def _emax_w(e, args):
     """
-    Function for root-finding the maximum e-value on the domain for a given a, p, xI = 1.
+    Function for root-finding the maximum e-value on the domain for a given a, p, x = 1.
     """
     a = args[0]
     p = args[1]
@@ -169,12 +166,12 @@ def _emax_w(e, args):
 @jit_no_cache
 def _emax_sep(e, args):
     """
-    Function for foot-finding the e-value on the separatrix for a given a, p, xI.
+    Function for foot-finding the e-value on the separatrix for a given a, p, x.
     """
     a = args[0]
     p = args[1]
-    xI = args[2]
-    psep = _get_separatrix_kernel_inner(a, e, xI, 1e-13)
+    x = args[2]
+    psep = _get_separatrix_kernel_inner(a, e, x, 1e-13)
     return p - psep
 
 
@@ -197,6 +194,7 @@ class _KerrEccEqFluxBase(InspiralBase):
         self.flux_interpolant = KerrEccEqFluxInterpolant(
             downsample=downsample,
             separatrix_buffer_dist=self.separatrix_buffer_dist_grid,
+            **kwargs,
         )
 
     @property
@@ -215,15 +213,15 @@ class _KerrEccEqFluxBase(InspiralBase):
         }
         return bounds
 
-    def _min_p(self, e, xI, a, p_sep=None, grid_bound=False):
+    def _min_p(self, e, x, a, p_sep=None, grid_bound=False):
         if grid_bound:
             sep_buffer = self.separatrix_buffer_dist_grid
         else:
             sep_buffer = self.separatrix_buffer_dist
 
-        z = z_of_a(a * xI)
+        z = z_of_a(a * x)
         if p_sep is None:
-            p_sep = get_separatrix(a, e, xI)
+            p_sep = get_separatrix(a, e, x)
 
         if w_of_euz_flux(e, 0.0, z) > 1:
             u_min = u_where_w_is_unity(e, z, kind="flux")
@@ -232,19 +230,19 @@ class _KerrEccEqFluxBase(InspiralBase):
 
         return max(p_of_u_flux(u_min, p_sep), p_sep + sep_buffer)
 
-    def _max_e(self, p, xI, a, grid_bound=False):
+    def _max_e(self, p, x, a, grid_bound=False):
         if grid_bound:
             sep_buffer = self.separatrix_buffer_dist_grid
         else:
             sep_buffer = self.separatrix_buffer_dist
 
-        p_sep_min_buffer = get_separatrix(a, 0, xI) + sep_buffer
+        p_sep_min_buffer = get_separatrix(a, 0, x) + sep_buffer
         if p < p_sep_min_buffer:
             raise ValueError(
                 f"Interpolation: p out of bounds. Must be greater than innermost stable circular orbit + buffer = {p_sep_min_buffer}."
             )
 
-        p_min = self._min_p(EMAX, xI, a)
+        p_min = self._min_p(EMAX, x, a)
         if p > p_min:
             emax = EMAX
         else:
@@ -253,14 +251,14 @@ class _KerrEccEqFluxBase(InspiralBase):
             emax = _brentq_jit(_emax_w, 0, EMAX, (a, p, z), tol)
 
             # if you lie below the separatrix, then you are limited by the max e-value on the separatrix
-            if get_separatrix(a, emax, xI) > p:
-                emax = _brentq_jit(_emax_sep, 0, emax, (a, p - sep_buffer, xI), tol)
+            if get_separatrix(a, emax, x) > p:
+                emax = _brentq_jit(_emax_sep, 0, emax, (a, p - sep_buffer, x), tol)
         return emax
 
     def distance_to_outer_grid_boundary(self, state_vector):
         if self.flux_interpolant.fallback is not None:
-            p, e, xI = self.get_pex(state_vector)
-            e_max = self._max_e(p, xI, self.parameters["a"])
+            p, e, x = self.get_pex(state_vector)
+            e_max = self._max_e(p, x, self.parameters["a"])
 
             # Subtract a small value to avoid numerical issues at the boundary
             dist_p = (PMAX - 1e-9) - p
@@ -281,7 +279,7 @@ class _KerrEccEqFluxBase(InspiralBase):
         a: float,
         p: float,
         e: float,
-        xI: float,
+        x: float,
         p_sep: Optional[float] = None,
     ) -> tuple[float]:
         if "E" in self.state_vector_labels:
@@ -289,10 +287,10 @@ class _KerrEccEqFluxBase(InspiralBase):
                 a,
                 p,
                 e,
-                xI,
+                x,
                 p_sep=p_sep,
                 convention="EL",
-                fallback_args=(a, p, e, xI),
+                fallback_args=(a, p, e, x),
                 fallback_kwargs={"convention": "ELQ", "p_sep": p_sep},
             )
         else:
@@ -300,10 +298,10 @@ class _KerrEccEqFluxBase(InspiralBase):
                 a,
                 p,
                 e,
-                xI,
+                x,
                 p_sep=p_sep,
                 convention="pe",
-                fallback_args=(a, p, e, xI),
+                fallback_args=(a, p, e, x),
                 fallback_kwargs={"convention": "peY", "p_sep": p_sep},
             )
 
@@ -311,10 +309,10 @@ class _KerrEccEqFluxBase(InspiralBase):
 
     def evaluate_rhs(self, y: np.ndarray) -> tuple[Union[float, np.ndarray]]:
         a = self.parameters["a"]
-        p, e, xI = self.get_pex(y)
-        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(a, p, e, xI)
+        p, e, x = self.get_pex(y)
+        Omega_phi, Omega_theta, Omega_r = get_fundamental_frequencies(a, p, e, x)
         y1dot, y2dot, y3dot = self.get_forcing_functions(
-            a, p, e, xI, p_sep=self.p_sep_cache
+            a, p, e, x, p_sep=self.p_sep_cache
         )
         return [y1dot, y2dot, y3dot, Omega_phi, Omega_theta, Omega_r]
 
@@ -324,18 +322,18 @@ class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
         return y[0], y[1], y[2]
 
     def _error_bounds(self, state_vector, label, grid=False):
-        p, e, xI = self.get_pex(state_vector)
+        p, e, x = self.get_pex(state_vector)
         a = self.parameters["a"]
 
         if label == "p":
-            min_p = self._min_p(e, xI, a, grid_bound=grid)
+            min_p = self._min_p(e, x, a, grid_bound=grid)
             return (min_p, PMAX)
 
         elif label == "e":
-            emax = self._max_e(p, xI, a, grid_bound=grid)
+            emax = self._max_e(p, x, a, grid_bound=grid)
             return (0.0, emax)
 
-        elif label == "xI":
+        elif label == "x":
             return (1.0, 1.0)
         else:
             return None

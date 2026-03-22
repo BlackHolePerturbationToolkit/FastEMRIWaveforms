@@ -11,7 +11,7 @@ from .flux import (
 )
 from .pn5 import PN5
 
-_STOCK_TRAJECTORY_OPTIONS = {
+STOCK_TRAJECTORY_OPTIONS = {
     "SchwarzEccFluxPEX": SchwarzEccFluxPEX,
     "SchwarzEccFluxELQ": SchwarzEccFluxELQ,
     "KerrEccEqFluxPEX": KerrEccEqFluxPEX,

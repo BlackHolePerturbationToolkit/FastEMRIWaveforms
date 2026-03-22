@@ -5,3 +5,5 @@ determined by numerical integrators that interpolate over the relevant
 quantities.
 
 """
+
+from .interface import EvolveTrajectory as EvolveTrajectory

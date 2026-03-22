@@ -369,6 +369,7 @@ class DOPR853:
         self.C_EXTRA = np.asarray(dop853_coefficients.C[n_stages + 1 :])
         self.INTERPOLATOR_POWER = dop853_coefficients.INTERPOLATOR_POWER
         self.fix_step = False
+        self.previous_step_rejected = False
 
         self.E53arr = np.array([self.E5, self.E3]).T
 
@@ -393,6 +394,7 @@ class DOPR853:
         self.abstol = abstol
         self.reltol = reltol
         self.fix_step = fix_step_size
+        self.previous_step_rejected = False
 
         assert state_vector_length is not None
         self.state_vector_length = state_vector_length
@@ -596,6 +598,7 @@ class DOPR853Batched:
         self.reltol = reltol
         self.fix_step = fix_step_size
         self.state_vector_length = state_vector_length
+        self.previous_step_rejected = None
 
     @property
     def xp(self):

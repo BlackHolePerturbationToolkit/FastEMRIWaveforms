@@ -21,7 +21,7 @@ class TrajectoryBase(Citable, abc.ABC):
 
     @classmethod
     @abc.abstractmethod
-    def get_trajectory(self, *args, **kwargs) -> TrajectoryResult:
+    def get_trajectory(cls, *args, **kwargs) -> TrajectoryResult:
         """Trajectory Generator
 
         @classmethod that requires a child class to have a get_trajectory method.

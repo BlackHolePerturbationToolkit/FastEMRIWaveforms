@@ -18,72 +18,9 @@ import numpy as np
 from few.utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
 
 from ...trajectory.geodesic import get_fundamental_frequencies, get_separatrix
-from ...utils.mappings.pn import Y_to_xI
+from ...utils.mappings.pn import Y_to_x
 from ...utils.numba import jit
 from .base import InspiralBase
-
-
-class PN5Fallback:
-    """
-    A fallback class for the PN5 fluxes, which can be used when numerical interpolants are out of bounds.
-    """
-
-    def __init__(self, separatrix_buffer_dist=None):
-        """
-        Initialize the PN5Fallback class.
-
-        Parameters:
-            separatrix_buffer_dist: A buffer distance from the separatrix in which the fallback is valid.
-            If None, no buffer is applied (fallback is valid for all bound orbits).
-        """
-        if separatrix_buffer_dist is None:
-            separatrix_buffer_dist = 0.0
-        self.separatrix_buffer_dist = separatrix_buffer_dist
-
-    def __call__(self, a, p, e, Y, convention="peY", p_sep=None):
-        if abs(a) < 1e-6:
-            a = 1e-6
-
-        if p_sep is None:
-            p_sep = get_separatrix(a, e, Y)
-
-        if p < p_sep + self.separatrix_buffer_dist:
-            raise ValueError(
-                "p too close to separatrix for PN5 fallback to be applied."
-            )
-
-        if abs(Y) == 1:
-            Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
-            Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
-
-            if convention == "peY":
-                y1dot, y2dot = ELdot_to_PEdot_Jacobian(
-                    abs(a), p, e, np.sign(a), Edot, Lzdot
-                )
-            elif convention == "ELQ":
-                y1dot, y2dot = Edot, Lzdot
-            else:
-                raise ValueError(
-                    f"Unknown fallback convention {convention}. Supported conventions are 'peY' and 'ELQ'."
-                )
-
-            return y1dot, y2dot
-
-        else:
-            if convention == "peY":
-                y1dot = dpdt8H_5PNe10(a, p, e, Y, 10, 10)
-                y2dot = dedt8H_5PNe10(a, p, e, Y, 10, 8)
-                y3dot = dYdt8H_5PNe10(a, p, e, Y, 7, 10)
-            elif convention == "ELQ":
-                y1dot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
-                y2dot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
-                y3dot = dCdt8H_5PNe10(a, p, e, Y, 10, 10)
-            else:
-                raise ValueError(
-                    f"Unknown fallback convention {convention}. Supported conventions are 'peY' and 'ELQ'."
-                )
-
-            return y1dot, y2dot, y3dot
 
 
 class PN5(InspiralBase):
@@ -92,7 +29,7 @@ class PN5(InspiralBase):
             e = state_vector[self.state_element_index("e")]
             a = self.parameters["a"]
             p = state_vector[self.state_element_index("p")]
-            x = Y_to_xI(a, p, e, state_vector[self.state_element_index("Y")])
+            x = Y_to_x(a, p, e, state_vector[self.state_element_index("Y")])
             return (
                 get_separatrix(a, e, x),
                 np.inf,
@@ -128,7 +65,7 @@ class PN5(InspiralBase):
     def evaluate_rhs(self, y: np.ndarray) -> list[Union[float, np.ndarray]]:
         p, e, Y = y[:3]
         a = self.parameters["a"]
-        xI = Y_to_xI(a, p, e, Y)
+        x = Y_to_x(a, p, e, Y)
         if Y == 1:
             Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
             Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
@@ -141,7 +78,7 @@ class PN5(InspiralBase):
             edot = dedt8H_5PNe10(a, p, e, Y, 10, 8)
             Ydot = dYdt8H_5PNe10(a, p, e, Y, 7, 10)
 
-        frequencies = get_fundamental_frequencies(a, p, e, xI)
+        frequencies = get_fundamental_frequencies(a, p, e, x)
 
         return [pdot, edot, Ydot, frequencies[0], frequencies[1], frequencies[2]]
 

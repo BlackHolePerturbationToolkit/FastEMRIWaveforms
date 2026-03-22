@@ -13,7 +13,7 @@ from ..utils.utility import _brentq_jit, _solveCubic
 @jit
 def _ELQ_to_pex_kernel_inner(a, E, Lz, Q):
     # implements the mapping from orbit integrals
-    # (E, Lz, Q) to orbit geometry (p, e, xI).  Also provides the
+    # (E, Lz, Q) to orbit geometry (p, e, x).  Also provides the
     # roots r3 and r4 of the Kerr radial geodesic function.
 
     # Scott A. Hughes (sahughes@mit.edu) code extracted from Gremlin
@@ -31,9 +31,9 @@ def _ELQ_to_pex_kernel_inner(a, E, Lz, Q):
         e = (ra - rp) / (ra + rp)
 
         if Lz > 0.0:
-            xI = 1.0
+            x = 1.0
         else:
-            xI = -1.0
+            x = -1.0
 
     else:  # non-equatorial
         a2 = a * a
@@ -107,15 +107,15 @@ def _ELQ_to_pex_kernel_inner(a, E, Lz, Q):
         denomsqr = QpLz2ma2omE2 + sqrt(
             QpLz2ma2omE2 * QpLz2ma2omE2 - 4.0 * Lz * Lz * a2 * E2m1
         )
-        xI = sqrt(2.0) * Lz / sqrt(denomsqr)
+        x = sqrt(2.0) * Lz / sqrt(denomsqr)
 
-    return p, e, xI
+    return p, e, x
 
 
 @jit
-def _ELQ_to_pex_kernel(p, e, xI, a, E, Lz, Q):
+def _ELQ_to_pex_kernel(p, e, x, a, E, Lz, Q):
     for i in range(len(p)):
-        p[i], e[i], xI[i] = _ELQ_to_pex_kernel_inner(a[i], E[i], Lz[i], Q[i])
+        p[i], e[i], x[i] = _ELQ_to_pex_kernel_inner(a[i], E[i], Lz[i], Q[i])
 
 
 def ELQ_to_pex(
@@ -458,13 +458,13 @@ def get_fundamental_frequencies(
 
 
 @jit
-def _P(r, a, En, xi):
-    return En * r * r - a * xi
+def _P(r, a, En, x):
+    return En * r * r - a * x
 
 
 @jit
-def _deltaP(r, a, En, xi, deltaEn, deltaxi):
-    return deltaEn * r * r - xi / r - a * deltaxi
+def _deltaP(r, a, En, x, deltaEn, deltax):
+    return deltaEn * r * r - x / r - a * deltax
 
 
 @jit
@@ -476,55 +476,55 @@ def _deltaRt(r, am1, a0, a1, a2):
 def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
     M = 1.0
     En = _KerrGeoEnergy(a, p, e, x)
-    xi = _KerrGeoAngularMomentum(a, p, e, x, En) - a * En
+    x = _KerrGeoAngularMomentum(a, p, e, x, En) - a * En
 
     # get radial roots
     r1, r2, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, 0.0)
 
     deltaEn = (
-        xi
+        x
         * (
             -(a * (En * En) * (r1 * r1) * (r2 * r2))
-            - En * (r1 * r1) * (r2 * r2) * xi
-            + (a * a) * En * ((r1 * r1) + r1 * r2 + (r2 * r2)) * xi
-            + a * ((r1 * r1) + r1 * (-2 + r2) + (-2 + r2) * r2) * (xi * xi)
+            - En * (r1 * r1) * (r2 * r2) * x
+            + (a * a) * En * ((r1 * r1) + r1 * r2 + (r2 * r2)) * x
+            + a * ((r1 * r1) + r1 * (-2 + r2) + (-2 + r2) * r2) * (x * x)
         )
     ) / (
         (r1 * r1)
         * (r2 * r2)
         * (
             a * (En * En) * r1 * r2 * (r1 + r2)
-            + En * ((r1 * r1) * (-2 + r2) + r1 * (-2 + r2) * r2 - 2 * (r2 * r2)) * xi
-            + 2 * a * (xi * xi)
+            + En * ((r1 * r1) * (-2 + r2) + r1 * (-2 + r2) * r2 - 2 * (r2 * r2)) * x
+            + 2 * a * (x * x)
         )
     )
 
-    deltaxi = (
+    deltax = (
         ((r1 * r1) + r1 * r2 + (r2 * r2))
-        * xi
-        * (En * (r2 * r2) - a * xi)
-        * (-(En * (r1 * r1)) + a * xi)
+        * x
+        * (En * (r2 * r2) - a * x)
+        * (-(En * (r1 * r1)) + a * x)
     ) / (
         (r1 * r1)
         * (r2 * r2)
         * (
             a * (En * En) * r1 * r2 * (r1 + r2)
-            + En * ((r1 * r1) * (-2 + r2) + r1 * (-2 + r2) * r2 - 2 * (r2 * r2)) * xi
-            + 2 * a * (xi * xi)
+            + En * ((r1 * r1) * (-2 + r2) + r1 * (-2 + r2) * r2 - 2 * (r2 * r2)) * x
+            + 2 * a * (x * x)
         )
     )
 
-    am1 = (-2 * a * (xi * xi)) / (r1 * r2)
+    am1 = (-2 * a * (x * x)) / (r1 * r2)
     a0 = (
         -2
         * En
         * (
-            -(a * deltaxi)
+            -(a * deltax)
             + deltaEn * (r1 * r1)
             + deltaEn * r1 * r2
             + deltaEn * (r2 * r2)
         )
-        + 2 * (a * deltaEn + deltaxi) * xi
+        + 2 * (a * deltaEn + deltax) * x
     )
     a1 = -2 * deltaEn * En * (r1 + r2)
     a2 = -2 * deltaEn * En
@@ -544,29 +544,29 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
     Pihmkr = EllipPi(hm, kr)
     Pihpkr = EllipPi(hp, kr)
 
-    Vtr3 = a * xi + (((a * a) + (r3 * r3)) * _P(r3, a, En, xi)) / _CapitalDelta(r3, a)
-    deltaVtr3 = a * deltaxi + (r3 * r3 + a * a) / _CapitalDelta(r3, a) * _deltaP(
-        r3, a, En, xi, deltaEn, deltaxi
+    Vtr3 = a * x + (((a * a) + (r3 * r3)) * _P(r3, a, En, x)) / _CapitalDelta(r3, a)
+    deltaVtr3 = a * deltax + (r3 * r3 + a * a) / _CapitalDelta(r3, a) * _deltaP(
+        r3, a, En, x, deltaEn, deltax
     )
 
     deltaIt1 = (
         2
         * (
             (deltaEn * Pihrkr * (r2 - r3) * (4 + r1 + r2 + r3)) / 2.0
-            + (Ekr * (r1 - r3) * (deltaEn * r1 * r2 * r3 + 2 * xi)) / (2.0 * r1 * r3)
+            + (Ekr * (r1 - r3) * (deltaEn * r1 * r2 * r3 + 2 * x)) / (2.0 * r1 * r3)
             + (
                 (r2 - r3)
                 * (
                     (
                         Pihmkr
                         * ((a * a) + (rm * rm))
-                        * _deltaP(rm, a, En, xi, deltaEn, deltaxi)
+                        * _deltaP(rm, a, En, x, deltaEn, deltax)
                     )
                     / ((r2 - rm) * (r3 - rm))
                     - (
                         Pihpkr
                         * ((a * a) + (rp * rp))
-                        * _deltaP(rp, a, En, xi, deltaEn, deltaxi)
+                        * _deltaP(rp, a, En, x, deltaEn, deltax)
                     )
                     / ((r2 - rp) * (r3 - rp))
                 )
@@ -588,7 +588,7 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
             + En
             * pow(r3, 5)
             * (-2 * a0 - am1 + r3 * (a1 * (-4 + r3) + 2 * a2 * (-3 + r3) * r3))
-            + 2 * pow(a, 3) * (2 * am1 + a0 * r3 - a2 * pow(r3, 3)) * xi
+            + 2 * pow(a, 3) * (2 * am1 + a0 * r3 - a2 * pow(r3, 3)) * x
             + 2
             * a
             * r3
@@ -596,7 +596,7 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
                 am1 * (-6 + 4 * r3)
                 + r3 * (2 * a1 * (-1 + r3) * r3 + a2 * pow(r3, 3) + a0 * (-4 + 3 * r3))
             )
-            * xi
+            * x
         )
         / ((r3 * r3) * pow(r3 - rm, 2) * pow(r3 - rp, 2))
     )
@@ -613,14 +613,14 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
             (
                 Pihmkr
                 * ((a * a) + (rm * rm))
-                * _P(rm, a, En, xi)
+                * _P(rm, a, En, x)
                 * _deltaRt(rm, am1, a0, a1, a2)
             )
             / ((r2 - rm) * pow(r3 - rm, 2) * rm)
             - (
                 Pihpkr
                 * ((a * a) + (rp * rp))
-                * _P(rp, a, En, xi)
+                * _P(rp, a, En, x)
                 * _deltaRt(rp, am1, a0, a1, a2)
             )
             / ((r2 - rp) * pow(r3 - rp, 2) * rp)
@@ -630,7 +630,7 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
     cE = (
         Ekr
         * (
-            (2 * am1 * (-r1 + r3) * xi) / (a * r1)
+            (2 * am1 * (-r1 + r3) * x) / (a * r1)
             + (r2 * Vtr3 * _deltaRt(r3, am1, a0, a1, a2)) / (r2 - r3)
         )
     ) / (r3 * r3)
@@ -648,9 +648,9 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
             + (
                 (r2 - r3)
                 * (
-                    (Pihmkr * ((a * a) + (rm * rm)) * _P(rm, a, En, xi))
+                    (Pihmkr * ((a * a) + (rm * rm)) * _P(rm, a, En, x))
                     / ((r2 - rm) * (r3 - rm))
-                    - (Pihpkr * ((a * a) + (rp * rp)) * _P(rp, a, En, xi))
+                    - (Pihpkr * ((a * a) + (rp * rp)) * _P(rp, a, En, x))
                     / ((r2 - rp) * (r3 - rp))
                 )
             )
@@ -659,22 +659,22 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
         )
     ) / sqrt((1 - (En * En)) * (r1 - r3) * (r2 - r4))
 
-    VPhir3 = xi + a / _CapitalDelta(r3, a) * _P(r3, a, En, xi)
-    deltaVPhir3 = deltaxi + a / _CapitalDelta(r3, a) * _deltaP(
-        r3, a, En, xi, deltaEn, deltaxi
+    VPhir3 = x + a / _CapitalDelta(r3, a) * _P(r3, a, En, x)
+    deltaVPhir3 = deltax + a / _CapitalDelta(r3, a) * _deltaP(
+        r3, a, En, x, deltaEn, deltax
     )
 
     deltaIPhi1 = (
         2
         * (
-            (Ekr * (r1 - r3) * xi) / (a * r1 * r3)
+            (Ekr * (r1 - r3) * x) / (a * r1 * r3)
             + (
                 a
                 * (r2 - r3)
                 * (
-                    (Pihmkr * _deltaP(rm, a, En, xi, deltaEn, deltaxi))
+                    (Pihmkr * _deltaP(rm, a, En, x, deltaEn, deltax))
                     / ((r2 - rm) * (r3 - rm))
-                    - (Pihpkr * _deltaP(rp, a, En, xi, deltaEn, deltaxi))
+                    - (Pihpkr * _deltaP(rp, a, En, x, deltaEn, deltax))
                     / ((r2 - rp) * (r3 - rp))
                 )
             )
@@ -699,8 +699,8 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
             - pow(a, 3) * En * r3 * (am1 - (r3 * r3) * (a1 + 2 * a2 * r3))
             - (a * a)
             * (am1 * (-4 + r3) - 2 * a0 * r3 - (a1 + 2 * a2 * (-1 + r3)) * pow(r3, 3))
-            * xi
-            - pow(-2 + r3, 2) * r3 * (3 * am1 + r3 * (2 * a0 + a1 * r3)) * xi
+            * x
+            - pow(-2 + r3, 2) * r3 * (3 * am1 + r3 * (2 * a0 + a1 * r3)) * x
         )
     ) / ((r3 * r3) * pow(r3 - rm, 2) * pow(r3 - rp, 2))
 
@@ -709,9 +709,9 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
             a
             * (r2 - r3)
             * (
-                (Pihmkr * _P(rm, a, En, xi) * _deltaRt(rm, am1, a0, a1, a2))
+                (Pihmkr * _P(rm, a, En, x) * _deltaRt(rm, am1, a0, a1, a2))
                 / ((r2 - rm) * pow(r3 - rm, 2) * rm)
-                - (Pihpkr * _P(rp, a, En, xi) * _deltaRt(rp, am1, a0, a1, a2))
+                - (Pihpkr * _P(rp, a, En, x) * _deltaRt(rp, am1, a0, a1, a2))
                 / ((r2 - rp) * pow(r3 - rp, 2) * rp)
             )
         )
@@ -720,7 +720,7 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
     dE = (
         Ekr
         * (
-            (-2 * am1 * (r1 - r3) * xi) / ((a * a) * r1)
+            (-2 * am1 * (r1 - r3) * x) / ((a * a) * r1)
             + (r2 * VPhir3 * _deltaRt(r3, am1, a0, a1, a2)) / (r2 - r3)
         )
     ) / (r3 * r3)
@@ -737,8 +737,8 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
                 a
                 * (r2 - r3)
                 * (
-                    (Pihmkr * _P(rm, a, En, xi)) / ((r2 - rm) * (r3 - rm))
-                    - (Pihpkr * _P(rp, a, En, xi)) / ((r2 - rp) * (r3 - rp))
+                    (Pihmkr * _P(rm, a, En, x)) / ((r2 - rm) * (r3 - rm))
+                    - (Pihpkr * _P(rp, a, En, x)) / ((r2 - rp) * (r3 - rp))
                 )
             )
             / (-rm + rp)

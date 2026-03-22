@@ -14,7 +14,6 @@ from ...utils.mappings.kerrecceq import (
 )
 from ...utils.numba import jit
 from ..geodesic import get_separatrix
-from .pn5 import PN5Fallback
 
 PMAX_SCHW = 47.6
 EMAX_SCHW = 0.755
@@ -29,7 +28,7 @@ class FluxInterpolantBase(ABC):
     fall-back for calculating fluxes when the parameters are out of bounds (e.g. PN fluxes).
     """
 
-    def __init__(self, fallback: Optional[Callable] = None):
+    def __init__(self, fallback: Optional[Callable] = None, **kwargs):
         self.fallback = fallback
 
     @abstractmethod
@@ -98,11 +97,16 @@ class FluxInterpolantBase(ABC):
         self.__init__()
         self.__dict__.update(state)
 
-    def __call__(self, *args, fallback_args=None, fallback_kwargs=None, **kwargs):
+    def __call__(self, *args, fallback_args=[], fallback_kwargs={}, **kwargs):
         try:
             return self.get_fluxes(*args, **kwargs)
         except FluxInterpolantOutofBoundsException:
-            return self.get_fluxes_from_fallback(*fallback_args, **fallback_kwargs)
+            try:
+                return self.get_fluxes_from_fallback(*fallback_args, **fallback_kwargs)
+            except NotImplementedError:
+                raise ValueError(
+                    "Flux interpolant evaluated out of bounds with no fallback in place."
+                )
 
 
 @jit
@@ -121,12 +125,12 @@ def _ELdot_PN(e, yPN):
 class SchwarzEccFluxInterpolant(FluxInterpolantBase):
     def __init__(
         self,
-        fallback: Optional[Callable] = PN5Fallback,
-        separatrix_buffer_dist: float = None,
+        fallback: Optional[Callable] = None,
+        separatrix_buffer_dist: Optional[float] = None,
         **kwargs,
     ):
         if fallback is not None:
-            fallback = PN5Fallback(separatrix_buffer_dist=separatrix_buffer_dist)
+            fallback = fallback(separatrix_buffer_dist=separatrix_buffer_dist)
         super().__init__(fallback=fallback)
 
         from ...utils.globals import get_file_manager
@@ -197,12 +201,12 @@ class KerrEccEqFluxInterpolant(FluxInterpolantBase):
     def __init__(
         self,
         downsample=None,
-        fallback: Optional[Callable] = PN5Fallback,
+        fallback: Optional[Callable] = None,
         separatrix_buffer_dist=None,
         **kwargs,
     ):
         if fallback is not None:
-            fallback = PN5Fallback(separatrix_buffer_dist=separatrix_buffer_dist)
+            fallback = fallback(separatrix_buffer_dist=separatrix_buffer_dist)
         super().__init__(fallback=fallback)
 
         from ...utils.globals import get_file_manager
@@ -328,11 +332,11 @@ class KerrEccEqFluxInterpolant(FluxInterpolantBase):
         if not (edge_buffer < z < 1 - edge_buffer) or np.isnan(z):
             raise FluxInterpolantOutofBoundsException("Interpolation: a out of bounds.")
 
-    def get_fluxes(self, a, p, e, xI, p_sep=None, convention="pe"):
+    def get_fluxes(self, a, p, e, x, p_sep=None, convention="pe"):
         if p_sep is None:
-            p_sep = get_separatrix(a, e, xI)
+            p_sep = get_separatrix(a, e, x)
 
-        u, w, _, z, in_region_A = _kerrecceq_flux_forward_map(a * xI, p, e, 1.0, p_sep)
+        u, w, _, z, in_region_A = _kerrecceq_flux_forward_map(a * x, p, e, 1.0, p_sep)  #  type: ignore
 
         self.in_interpolant_bounds(u, w, z)
 
@@ -345,7 +349,7 @@ class KerrEccEqFluxInterpolant(FluxInterpolantBase):
                 y1dot = -self.Edot_splB(u, w, z) * EdotPN
                 y2dot = -self.Ldot_splB(u, w, z) * LdotPN
         elif convention == "pe":
-            risco = get_separatrix(a * xI, 0.0, 1.0)
+            risco = get_separatrix(a * x, 0.0, 1.0)
             pdotPN = _pdot_PN(p, e, risco, p_sep)
             edotPN = _edot_PN(p, e, risco, p_sep)
             if in_region_A:

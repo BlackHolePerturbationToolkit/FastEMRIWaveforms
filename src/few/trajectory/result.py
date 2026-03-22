@@ -66,6 +66,17 @@ class TrajectoryResult[Citable]:
         return self.state_vector
 
     @property
+    def initial_state_vector_labels(self) -> list:
+        return [lb + "0" for lb in self.state_vector_labels]
+
+    @property
+    def initial_conditions(self) -> dict:
+        return {
+            self.initial_state_vector_labels[k]: val
+            for k, val in enumerate(self.state_vector[:, 0])
+        }
+
+    @property
     def spline_phase_coeffs(self) -> np.ndarray:
         """
         The spline coefficients corresponding to the phase parameters only.
@@ -144,6 +155,8 @@ class TrajectoryResult[Citable]:
                         raise ValueError(
                             f"Unsupported derivative order {order} for spline evaluation."
                         )
+        elif label in self.initial_state_vector_labels:
+            return self.state_vector[self.state_element_index(label[:-1]), 0]
         else:
             raise ValueError(
                 f"{label} not found in either the parameters or the state vector."
@@ -183,7 +196,7 @@ class TrajectoryResult[Citable]:
         (p, e, x, Phi_phi, Phi_theta, Phi_r) = (
             traj_new[self.state_element_index("p"), :],
             traj_new[self.state_element_index("e"), :],
-            traj_new[self.state_element_index("xI"), :],
+            traj_new[self.state_element_index("x"), :],
             traj_new[self.state_element_index("Phi_phi"), :],
             traj_new[self.state_element_index("Phi_theta"), :],
             traj_new[self.state_element_index("Phi_r"), :],
@@ -238,7 +251,7 @@ class TrajectoryResult[Citable]:
                 )
 
             if self.integrate_backwards and order == 0:
-                for key in self.rhs.phase_labels:
+                for key in self.phase_labels:
                     ind = self.state_element_index(key)
                     result[:, ind] -= (
                         self.state_vector[ind, -1] + self.state_vector[ind, 0]

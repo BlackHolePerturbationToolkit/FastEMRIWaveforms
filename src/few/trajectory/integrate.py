@@ -15,7 +15,7 @@ from ..trajectory.dopr853 import (
 # Python imports
 from ..utils.globals import get_logger
 from .events.base import EventGroupBase
-from .ode import _STOCK_TRAJECTORY_OPTIONS
+from .ode import STOCK_TRAJECTORY_OPTIONS
 from .ode.base import ODEBase
 
 INNER_THRESHOLD = 1e-10
@@ -26,7 +26,7 @@ MAX_ITER = 1000
 def digest_rhs(rhs):
     if isinstance(rhs, str):
         try:
-            rhs = _STOCK_TRAJECTORY_OPTIONS[rhs]
+            rhs = STOCK_TRAJECTORY_OPTIONS[rhs]
         except KeyError:
             raise ValueError(f"The trajectory function {rhs} could not be found.")
     return rhs
@@ -411,8 +411,6 @@ class Integrate:
         else:
             self.max_step_size = max_step_size
 
-        self.dopr.previous_step_rejected = np.zeros(1, dtype=bool)
-
         self.t_cache = np.zeros((self.buffer_length,))
         self.spline_cache = np.zeros((self.buffer_length, self.nparams, 8))
 
@@ -550,7 +548,7 @@ class Integrate:
         y0: np.ndarray,
         const_args: Optional[dict] = None,
         dt: Optional[float] = None,
-        T: Optional[float] = np.inf,
+        T: float = np.inf,
         **kwargs,
     ) -> Tuple[np.ndarray, ...]:
         """
