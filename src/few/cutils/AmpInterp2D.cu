@@ -14,8 +14,9 @@ FEW_INLINE CUDA_CALLABLE_MEMBER void fpbspl(const double* t, int k, double x, in
   double hh[5] = {0};
   h[0] = 1;
   for (j = 1; j <= k; j++) {
-    for (i = 0; i < k; i++)
+    for (i = 0; i < k; i++) {
       hh[i] = h[i];
+    }
     h[0] = 0;
     for (i = 0; i < j; i++) {
       li = l + i;
@@ -68,12 +69,15 @@ void fpbisp(
     te = tx[nkx1];
     l = kx1;
     arg = x;
-    if (arg < tb)
+    if (arg < tb) {
         arg = tb;
-    if (arg > te)
+    }
+    if (arg > te) {
         arg = te;
-    while (!(arg < tx[l] || l == nkx1))
+    }
+    while (!(arg < tx[l] || l == nkx1)) {
         l++;
+    }
     fpbspl(tx, kx, arg, l, wx);
     lx = l - kx1;
 
@@ -83,12 +87,15 @@ void fpbisp(
     te = ty[nky1];
     l = ky1;
     arg = y;
-    if (arg < tb)
+    if (arg < tb) {
       arg = tb;
-    if (arg > te)
+    }
+    if (arg > te) {
       arg = te;
-    while (!(arg < ty[l] || l == nky1))
+    }
+    while (!(arg < ty[l] || l == nky1)) {
       l++;
+    }
     fpbspl(ty, ky, arg, l, wy);
     ly = l - ky1;
 
@@ -97,8 +104,9 @@ void fpbisp(
       sp = 0;
       for (i1 = 0; i1 < kx1; i1++) {
         l2 = l1;
-        for (j1 = 0; j1 < ky1; j1++)
+        for (j1 = 0; j1 < ky1; j1++) {
           sp += c[l2++] * wx[i1] * wy[j1];
+        }
         l1 += nky1;
       }
       *z = sp;
