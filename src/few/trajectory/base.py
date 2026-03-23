@@ -1,5 +1,5 @@
 import abc
-from typing import Optional
+from typing import Optional, Union
 
 import numpy as np
 
@@ -19,21 +19,27 @@ class TrajectoryBase(Citable, abc.ABC):
     def __init__(self, *args, **kwargs):
         pass
 
-    @classmethod
     @abc.abstractmethod
-    def get_trajectory(cls, *args, **kwargs) -> TrajectoryResult:
-        """Trajectory Generator
+    def get_trajectory(
+        self, input_parameters: dict[str, Union[float, np.ndarray]], *args, **kwargs
+    ) -> TrajectoryResult:
+        """
+        Get the trajectory for the given input parameters. This is the main function that should be implemented by each trajectory module.
+        The specific arguments required will depend on the trajectory module being used.
 
-        @classmethod that requires a child class to have a get_trajectory method.
+        Parameters:
+            input_parameters: Dictionary of input parameters for the trajectory.
+            *args: Further arguments passed to the trajectory module.
+            **kwargs: kwargs passed to trajectory module.
 
-        raises:
-            NotImplementedError: The child class does not have this method.
-
+        Returns:
+            TrajectoryResult object containing the trajectory and associated information.
         """
         raise NotImplementedError
 
     def __call__(
         self,
+        input_parameters: dict[str, Union[float, np.ndarray]],
         *args,
         T: float,
         integrate_backwards: bool = False,
@@ -48,13 +54,14 @@ class TrajectoryBase(Citable, abc.ABC):
         buffer_length: int = 1000,
         **kwargs,
     ) -> TrajectoryResult:
-        """Call function for trajectory interface.
-
-        This is the function for calling the creation of the
-        trajectory. Inputs define the output time spacing.
+        """Call function for trajectory interface. Returns a TrajectoryResult object containing the trajectory and associated information.
 
         Parameters:
-            *args: Arguments passed to the trajectory module.
+            input_parameters: Dictionary of input parameters for the trajectory. This should
+                include all necessary parameters to specify the initial state of the system, such as
+                mass ratio, eccentricity, etc. The specific parameters required will
+                depend on the trajectory module being used.
+            *args: Further arguments passed to the trajectory module.
             T: Total observation time in seconds. Sets the maximum time
                 for the integrator to run. Must be specified.
             integrate_backwards: If True, the integrator will
@@ -99,6 +106,7 @@ class TrajectoryBase(Citable, abc.ABC):
         """
 
         return self.get_trajectory(
+            input_parameters,
             *args,
             buffer_length=buffer_length,
             abstol=abstol,

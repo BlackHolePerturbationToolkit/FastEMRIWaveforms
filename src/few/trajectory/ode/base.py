@@ -128,7 +128,7 @@ class ODEBase(ABC):
 
     def get_state_element_domain_of_validity_bounds(
         self, state_vector: np.ndarray, label: str
-    ) -> np.ndarray | None:
+    ) -> tuple[float, float] | None:
         """
         This function returns the domain of validity bounds for a state vector component, if any are defined.
         The user can implement this function to define state vector bounds.
@@ -174,7 +174,7 @@ class ODEBase(ABC):
 
     def get_state_element_error_bounds(
         self, state_vector: np.ndarray, label: str
-    ) -> np.ndarray | None:
+    ) -> tuple[float, float] | None:
         """
         This function returns the error bounds for a state vector component, if any are defined.
         The user can implement this function to define state vector bounds.

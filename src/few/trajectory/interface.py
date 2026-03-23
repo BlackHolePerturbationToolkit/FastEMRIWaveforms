@@ -150,16 +150,103 @@ class EvolveTrajectory(TrajectoryBase):
             temp[:, :, 0] += (y[3:6, -1] + y[3:6, -1])[None, :]
         return temp
 
+    def adjust_input_parameter_for_T(
+        self,
+        input_parameters: dict[str, Union[float, np.ndarray]],
+        T: float,
+        parameter_to_adjust: str,
+        bounds: Optional[tuple[float, float]] = None,
+        add_to_input_parameters: bool = False,
+        solver_kwargs: Optional[dict] = None,
+        **kwargs,
+    ) -> float:
+        """
+        Adjust an input parameter to achieve a desired trajectory duration T. This is performed numerically by
+        root-finding for the value of the input parameter that gives the desired T using `scipy.optimize.brentq`.
+
+        Parameters:
+            input_parameters: Dictionary of input parameters for the trajectory.
+            T: Desired total observation time in seconds.
+            parameter_to_adjust: The input parameter label corresponding to the parameter to adjust during root-finding.
+            bounds: Optional tuple of (lower_bound, upper_bound) for the root finding. If not provided,
+                bounds will attempt to be inferred from the bounds-checking methods of the RHS provided on instantiation
+                of the trajectory solver. If bounds cannot be obtained this way, an error will be raised.
+            add_to_input_parameters: If True, the adjusted parameter value will be added to the input_parameters dictionary. Default is False.
+            solver_kwargs: Optional dictionary of keyword arguments to pass to the root-finding solver. Default is None.
+            **kwargs: Any additional keyword arguments to pass to the trajectory solver during root-finding.
+
+        Returns:
+            The value of the adjusted parameter that gives the desired T.
+        """
+
+        if solver_kwargs is None:
+            solver_kwargs = {}
+
+        T_max_root = T * 2.0  # twice the desired time, to bracket the root
+
+        def get_time_root(value):
+            inputs = input_parameters.copy()
+            inputs[parameter_to_adjust] = value
+            result = self(inputs, T=T_max_root, **kwargs)
+            if len(result) == 0:
+                return -T
+            return result.t[-1] - T
+
+        if parameter_to_adjust not in input_parameters:
+            raise ValueError(
+                f"Parameter to adjust '{parameter_to_adjust}' not found in input parameter dictionary."
+            )
+
+        if bounds is None:
+            if parameter_to_adjust in self.rhs.parameter_labels:
+                rhs_bounds = self.rhs.get_parameter_bounds(input_parameters)
+                if rhs_bounds is not None:
+                    bounds = rhs_bounds[parameter_to_adjust]
+            elif parameter_to_adjust in self.rhs.initial_state_vector_labels:
+                state_vector = self.rhs.state_vector_dict_to_array(
+                    input_parameters, initial=True
+                )
+                rhs_bounds = self.rhs.get_state_element_domain_of_validity_bounds(
+                    state_vector, parameter_to_adjust.rstrip("0")
+                )
+                if rhs_bounds is not None:
+                    bounds = rhs_bounds
+            else:
+                raise ValueError(
+                    f"Parameter to adjust '{parameter_to_adjust}' not found in RHS parameter labels or state vector labels. Cannot perform root finding."
+                )
+
+            if rhs_bounds is None:
+                raise ValueError(
+                    f"ODE class does not provide bounds for parameter '{parameter_to_adjust}'. Please provide bounds for root finding."
+                )
+
+        solver_kwargs["full_output"] = True
+
+        root, result = brentq(
+            get_time_root,
+            bounds[0],  # type: ignore
+            bounds[1],  # type: ignore
+            **solver_kwargs,
+        )
+
+        if result.converged:
+            if add_to_input_parameters:
+                input_parameters[parameter_to_adjust] = root
+            return root
+        else:
+            raise RuntimeError(f"Root finding did not converge. Message: {result.flag}")
+
     def get_trajectory(
         self,
-        parameters: dict[float],
+        input_parameters: dict[str, float],
         **kwargs,
     ) -> TrajectoryResult:
         r"""
-        Construct the trajectory by integrating the ODE system with the specified parameters and integration settings.
+        Construct the trajectory by integrating the ODE system with the specified input parameters and integration settings.
 
         args:
-            parameters: Dictionary of parameters for the trajectory.
+            input_parameters: Dictionary of input parameters for the trajectory.
                 See the documentation of the specific ODE model being used for details.
             **kwargs: Any keyword arguments for the integrator class in
                 :class:`few.trajectory.integrate.Integrate`.
@@ -174,7 +261,7 @@ class EvolveTrajectory(TrajectoryBase):
         const_args = dict(
             zip(
                 self.rhs.parameter_labels,
-                map(parameters.get, self.rhs.parameter_labels),
+                map(input_parameters.get, self.rhs.parameter_labels),
             )
         )
 
@@ -199,7 +286,7 @@ class EvolveTrajectory(TrajectoryBase):
         t0 /= self.t_conversion_factor
 
         # unpack initial conditions into evolution variables
-        y0 = self.rhs.state_vector_dict_to_array(parameters, initial=True)
+        y0 = self.rhs.state_vector_dict_to_array(input_parameters, initial=True)
 
         # flip initial phases if integrating backwards
         for key in self.rhs.phase_labels:
