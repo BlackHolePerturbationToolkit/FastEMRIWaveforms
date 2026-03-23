@@ -5,13 +5,13 @@ from typing import Generic, Optional, Union
 
 import numpy as np
 
-from ..amplitude.ampinterp2d import AmpInterpKerrEccEq, AmpInterpSchwarzEcc
+from ..amplitude.ampinterp import AmpInterpKerrEccEq, AmpInterpSchwarzEcc
 from ..amplitude.romannet import RomanAmplitude
 from ..summation.aakwave import AAKSummation
 from ..summation.directmodesum import DirectModeSum
 from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.interpolatedmodesum import InterpolatedModeSum
-from ..trajectory.inspiral import EvolveTrajectory
+from ..trajectory.interface import EvolveTrajectory
 from ..trajectory.ode import PN5, KerrEccEqFluxPEX, SchwarzEccFluxPEX
 from ..utils.baseclasses import (
     BackendLike,
@@ -371,7 +371,7 @@ class FastKerrEccentricEquatorialFlux(
     flux-based, sparse trajectory. This returns approximately 100 points.
 
     The amplitudes are then determined with
-    :class:`few.amplitude.ampinterp2d.AmpInterp2D` along these sparse
+    :class:`few.amplitude.ampinterp.AmpInterp2D` along these sparse
     trajectories. This gives complex amplitudes for all modes in this model at
     each point in the trajectory. These are then filtered with
     :class:`few.utils.modeselector.ModeGenerator`.

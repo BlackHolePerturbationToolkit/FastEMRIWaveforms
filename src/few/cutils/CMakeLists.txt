@@ -549,3 +549,50 @@ if(FEW_WITH_GPU)
     few_gpu_pyAmpInterp2D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
                                  global.h AmpInterp2D.hh)
 endif()
+
+# ---------------------
+# --- pyAmpInterp3D ---
+# ---------------------
+
+# I. Process pyampinterp3D.pyx into a C++ file
+add_custom_command(
+  OUTPUT "pyampinterp3D.cxx"
+  COMMENT "Cythonize pyampinterp3D.pyx into pyampinterp3D.cxx"
+  COMMAND
+    Python::Interpreter -m cython
+    "${CMAKE_CURRENT_SOURCE_DIR}/pyampinterp3D.pyx" --output-file
+    "${CMAKE_CURRENT_BINARY_DIR}/pyampinterp3D.cxx" -3 -+ --module-name
+    "pyAmpInterp3D" -I "${CMAKE_CURRENT_SOURCE_DIR}"
+  DEPENDS "pyampinterp3D.pyx"
+  VERBATIM)
+
+# II. Declare the CPU backend
+if(FEW_WITH_CPU)
+  add_custom_command(
+    OUTPUT "AmpInterp3D.cxx"
+    COMMENT "Copy AmpInterp3D.cu to AmpInterp3D.cxx"
+    COMMAND
+      ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/AmpInterp3D.cu"
+      "${CMAKE_CURRENT_BINARY_DIR}/AmpInterp3D.cxx"
+    DEPENDS "AmpInterp3D.cu"
+    VERBATIM)
+
+  python_add_library(few_cpu_pyAmpInterp3D MODULE WITH_SOABI pyampinterp3D.cxx
+                     AmpInterp3D.cxx)
+  apply_cpu_backend_common_options(pyAmpInterp3D)
+
+  target_sources(
+    few_cpu_pyAmpInterp3D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
+                                 global.h AmpInterp3D.hh)
+
+endif()
+
+# III. Declare the GPU backend
+if(FEW_WITH_GPU)
+  python_add_library(few_gpu_pyAmpInterp3D MODULE WITH_SOABI pyampinterp3D.cxx
+                     AmpInterp3D.cu)
+  apply_gpu_backend_common_options(pyAmpInterp3D)
+  target_sources(
+    few_gpu_pyAmpInterp3D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
+                                 global.h AmpInterp3D.hh)
+endif()

@@ -34,26 +34,40 @@ void fpbisp(
              int kx, int ky, const double x, int mx,
              const double y, int my)
 {
-  int i, i1, j, j1, kx1, ky1, l, l1, l2, m, nkx1, nky1;
-  double arg, sp, tb, te;
+    // subroutine fpbisp evaluates the b-spline surface at (x,y) using the
+    // stable recurrence relation of de boor and cox. The b-spline surface is
+    // defined by the coefficients c and the knot sequences tx and ty. The
+    // number of coefficients in the x and y directions are given by nx-kx-1 and
+    // ny-ky-1, respectively. The degree of the b-spline surface in the x and y directions are given by kx and ky, respectively. The output
+    // z is the value of the b-spline surface at (x,y).
+
+    // Arguments:
+    // z output value of b-spline surface at (x,y)
+    // tx positions of xknots
+    // nx number of xknots
+    // ty positions of yknots
+    // ny number of yknots
+    // c coefficients
+    // kx degree of b-spline surface in x direction
+    // ky degree of b-spline surface in y direction
+    // x input x coordinate
+    // mx number of input x coordinates (should be 1 for this function)
+    // y input y coordinate
+    // my number of input y coordinates (should be 1 for this function)
+
+    int i, i1, j, j1, kx1, ky1, l, l1, l2, m, nkx1, nky1;
+    double arg, sp, tb, te;
 
     double wx[6] = {0.};
     double wy[6] = {0.};
     int lx, ly;
 
-  //int* lx = new int[mx];
-  //int* ly = new int[my];
-  // mx * kx1 in size
-  //wx = new double*[mx];
-  kx1 = kx + 1;
-  //wx[0] = new double[mx * kx1];
-  //for (i = 1; i < mx; i++)
-  //  wx[i] = &wx[0][i * kx1];
-  nkx1 = nx - kx1;
-  tb = tx[kx1 - 1];
-  te = tx[nkx1];
-  l = kx1;
-  arg = x;
+    kx1 = kx + 1;
+    nkx1 = nx - kx1;
+    tb = tx[kx1 - 1];
+    te = tx[nkx1];
+    l = kx1;
+    arg = x;
     if (arg < tb)
         arg = tb;
     if (arg > te)
@@ -62,19 +76,13 @@ void fpbisp(
         l++;
     fpbspl(tx, kx, arg, l, wx);
     lx = l - kx1;
-    //for (j = 0; j < kx1; ++j)
-    //  wx[j] = h[j];
 
-  ky1 = ky + 1;
-  //wy = new double*[my];
-  //wy[0] = new double[my * ky1];
-  //for (i = 1; i < my; i++)
-  //  wy[i] = &wy[0][i * ky1];
-  nky1 = ny - ky1;
-  tb = ty[ky1 - 1];
-  te = ty[nky1];
-  l = ky1;
-  arg = y;
+    ky1 = ky + 1;
+    nky1 = ny - ky1;
+    tb = ty[ky1 - 1];
+    te = ty[nky1];
+    l = ky1;
+    arg = y;
     if (arg < tb)
       arg = tb;
     if (arg > te)
@@ -82,17 +90,9 @@ void fpbisp(
     while (!(arg < ty[l] || l == nky1))
       l++;
     fpbspl(ty, ky, arg, l, wy);
-    //printf("%d %d %d %d %e %e %e %e %e %e %d\n", i, l, ky1, l - ky1, arg, y[i], tb, te, ty_shared[l], ty_shared[nky1], nky1);
     ly = l - ky1;
-    //for (j = 0; j < ky1; ++j)
-    //  wy[i * ky1 + j] = h[j];
 
-  //m = 0;
-  //for (i = 0; i < mx; i++) {
     l = lx * nky1;
-    //for (i1 = 0; i1 < kx1; i1++)
-      //h[i1] = wx[i][i1];
-    //for (j = 0; j < my; j++) {
       l1 = l + ly;
       sp = 0;
       for (i1 = 0; i1 < kx1; i1++) {
@@ -102,14 +102,6 @@ void fpbisp(
         l1 += nky1;
       }
       *z = sp;
-    //}
-  //}
-  //delete [] wy[0];
-  //delete [] wy;
-  //delete [] wx[0];
-  //delete [] wx;
-  //delete [] ly;
-  //delete [] lx;
 }
 
 CUDA_KERNEL
@@ -187,7 +179,7 @@ void interp2D(double* z, const double* tx, int nx, const double* ty, int ny,
                     &z_temp,
                     tx_shared, nx, ty_shared, ny, c_indiv,
                     kx, ky, x[i], 1,
-                    y[i],1);
+                    y[i], 1);
 
             z[c_i * mx + i] = z_temp;
 

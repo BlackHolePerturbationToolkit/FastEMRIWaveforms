@@ -18,7 +18,7 @@ import numpy as np
 from few.utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
 
 from ...trajectory.geodesic import get_fundamental_frequencies, get_separatrix
-from ...utils.mappings.pn import Y_to_x
+from ...utils.mappings.pn import Y_to_xI
 from ...utils.numba import jit
 from .base import InspiralBase
 
