@@ -5,6 +5,30 @@
 
 #define NUM_THREADS 256
 
+FEW_INLINE CUDA_CALLABLE_MEMBER void fpbspl(const double* t, int k, double x, int l, double* h)
+{
+/*  subroutine fpbspl evaluates the (k+1) non-zero b-splines of
+    degree k at t(l) <= x < t(l+1) using the stable recurrence
+    relation of de boor and cox. */
+  int i, j, li, lj;
+  double f;
+  double hh[5] = {0};
+  h[0] = 1;
+  for (j = 1; j <= k; j++) {
+    for (i = 0; i < k; i++) {
+      hh[i] = h[i];
+    }
+    h[0] = 0;
+    for (i = 0; i < j; i++) {
+      li = l + i;
+      lj = li - j;
+      f = hh[i] / (t[li] - t[lj]);
+      h[i] += f * (t[li] - x);
+      h[i + 1] = f * (x - t[lj]);
+    }
+  }
+}
+
 CUDA_CALLABLE_MEMBER
 void bicubic_bspline_evaluation_subroutine(
     double* z,

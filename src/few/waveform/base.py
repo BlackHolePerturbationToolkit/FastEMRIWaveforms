@@ -6,10 +6,6 @@ from tqdm import tqdm
 from ..utils.baseclasses import BackendLike, ParallelModuleBase, Pn5AAK
 from ..utils.citations import REFERENCE
 from ..utils.constants import MRSUN_SI, Gpc
-from ..utils.globals import get_logger
-from ..utils.mappings.schwarzecc import (
-    schwarzecc_p_to_y,
-)
 from ..amplitude.ylm import GetYlms
 
 TrajectoryModule = TypeVar("TrajectoryModule", bound=ParallelModuleBase)

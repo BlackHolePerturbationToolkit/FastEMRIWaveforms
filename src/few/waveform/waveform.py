@@ -5,7 +5,7 @@ from typing import Generic, Optional, Union
 
 import numpy as np
 
-from ..amplitude.ampinterp import AmpInterpKerrEccEq, AmpInterpSchwarzEcc
+from ..amplitude.models import AmpInterpKerrEccEq, AmpInterpSchwarzEcc
 from ..amplitude.romannet import RomanAmplitude
 from ..summation.aakwave import AAKSummation
 from ..summation.directmodesum import DirectModeSum

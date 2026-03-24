@@ -5,7 +5,7 @@ from typing import Optional, Union
 
 import numpy as np
 
-from ..amplitude.base import AmplitudeResultBase, AmplitudeResult
+from ..amplitude.result import AmplitudeResultBase, AmplitudeResult
 from ..trajectory.interface import EvolveTrajectory
 from ..trajectory.result import TrajectoryResult
 from ..utils.baseclasses import ParallelModuleBase, ParallelResultBase
