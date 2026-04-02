@@ -20,7 +20,7 @@ class SeparatrixGridDefaultStoppingCondition(EventGroupBase):
     def event_distance_functions(self, t, y, spline_info, integrator):
         if integrator.integrate_backwards:
             dist = integrator.rhs.distance_to_outer_grid_boundary(y)
-            if dist < 0 and integrator.error_on_grid_boundary:
+            if dist < 0 and self.error_on_grid_boundary:
                 raise ValueError(
                     "Trajectory reached the grid boundary during backwards integration."
                 )

@@ -176,7 +176,7 @@ class Integrate:
 
         return min(100 * h0, h1, interval_length, h_max)
 
-    def integrate(self, t0: float, y0: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    def integrate(self, t0: float, y0: np.ndarray):
         """Integrate from (t0, y0).
 
         Args:
@@ -256,7 +256,7 @@ class Integrate:
     def _event_distance_wrap(
         self,
         t: float,
-        event: object,
+        event: EventGroupBase,
         dT: float,
         t_prev: float,
         y_prev: np.ndarray,
@@ -270,7 +270,7 @@ class Integrate:
         dist = event.get_distances_to_events(
             t, y, spline_info, self, indices=idx, update_previous=False
         )
-        return dist
+        return dist.item()
 
     def handle_events(
         self, t: float, y: np.ndarray, spline_info: Optional[np.ndarray]

@@ -18,10 +18,10 @@ maxscale = 6.0
 
 
 def dense_output_at_indices(
-    spline_coeffs: np.ndarray,
-    t: Optional[np.ndarray] = None,
-    indices: Optional[np.ndarray] = None,
-    parameter_indices: Optional[np.ndarray] = None,
+    spline_coeffs: np.ndarray[tuple[int, int, int], np.dtype[np.float64]],
+    t: Optional[np.ndarray[tuple[int], np.dtype[np.float64]]] = None,
+    indices: Optional[np.ndarray[tuple[int], np.dtype[np.int64]]] = None,
+    parameter_indices: Optional[np.ndarray[tuple[int], np.dtype[np.int64]]] = None,
     order: int = 0,
 ) -> np.ndarray:
     """
@@ -30,11 +30,11 @@ def dense_output_at_indices(
     still depend on the continuous solution).
 
     Args:
-        spline_coeffs (np.ndarray): The spline coefficients, of shape (nsegments, nparams, 8).
-        t (np.ndarray): The time values corresponding to the spline segments. Must be provided for derivatives.
-        indices (Optional[np.ndarray]): The indices of the spline segments to evaluate. If None, all segments are evaluated.
-        parameter_indices (Optional[np.ndarray]): The parameter indices to evaluate. If None, all parameters are evaluated.
-        order (int): The order of the derivative to compute. Defaults to 0.
+        spline_coeffs: The spline coefficients, of shape (nsegments, nparams, 8).
+        t: The time values corresponding to the spline segments. Must be provided for derivatives.
+        indices (Optional): The indices of the spline segments to evaluate. If None, all segments are evaluated.
+        parameter_indices (Optional): The parameter indices to evaluate. If None, all parameters are evaluated.
+        order: The order of the derivative to compute. Defaults to 0.
     Returns:
         np.ndarray: The evaluated dense output at the specified indices.
     """
@@ -351,6 +351,15 @@ def rescale_spline_coefficients_to_new_interval(
 
 
 class DOPR853:
+    """
+    Dormand-Prince 8(5,3) integrator helper class for solving ODEs and constructing dense output coefficients.
+
+    This class is designed to be used with a callable ODE object that takes the form `f(t, y, dydt)` where `dydt` is an output array
+    that the ODE call fills with the derivatives.
+
+    For use with `few.trajectory.integrate.Integrate` --- as an end user, you should not need to interact with this class directly.
+    """
+
     def __init__(self, ode, state_vector_length=None):
         self.ode = ode
 
@@ -405,9 +414,6 @@ class DOPR853:
         solOld,
         h,
     ):
-        # Create temporary index for use in loops
-
-        # Step 1
         arg = solOld.copy()
         xCurrent = x.copy()
 
@@ -558,6 +564,11 @@ class DOPR853:
 
 
 class DOPR853Batched:
+    """
+    A batched version of DOPR853, which can take multiple steps at once.
+    This is not currently supported but may be implemented in future.
+    """
+
     def __init__(
         self,
         ode,

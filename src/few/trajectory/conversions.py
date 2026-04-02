@@ -39,6 +39,10 @@ def unsignedfmod(x, y):
 
 @jit
 def RadialMinoTimeSol(a, p, e, En, Q, qr):
+    """
+    Radial coordinate as a function of Mino-time phase, qr.
+    Equation (16) of Van de Meent (2020)
+    """
     r1, r2, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, Q)
 
     kr = ((r1 - r2) * (r3 - r4)) / ((r1 - r3) * (r2 - r4))
@@ -52,11 +56,18 @@ def RadialMinoTimeSol(a, p, e, En, Q, qr):
 
 @jit
 def RadialQuasiKeplerianSol(p, e, psi):
+    """
+    Radial coordinate as a function of Darwin phase, psi, by definition.
+    """
     return p / (1 + e * np.cos(psi))
 
 
 @jit
 def PolarMinoTimeSol(a, x, En, Lz, qz):
+    """
+    Polar coordinate as a function of Mino-time phase, qz.
+    Equation (17) of Van de Meent (2020)
+    """
     zm, zp = _KerrGeoPolarRoots(a, x, En, Lz)
     kz = (a**2 * (1 - En**2) * zm**2) / zp**2
     u = (2 * (qz + np.pi / 2) * EllipK(kz**0.5)) / np.pi
@@ -65,11 +76,20 @@ def PolarMinoTimeSol(a, x, En, Lz, qz):
 
 @jit
 def PolarQuasiKeplerianSol(x, chi):
+    """
+    Polar coordinate as a function of Darwin phase, chi, by definition.
+    """
     return (1 - x**2) ** 0.5 * np.cos(chi)
 
 
 @jit
 def DeltaT(a, p, e, x, En, L, Q, qr, qz):
+    """
+    Corrections to the Mino-time phase qt to obtain the Boyer-Lindquist coordinate time t,
+    as a function of the Mino-time phases qr and qz.
+
+    Equations (24,25,26,30,31) of Van de Meent (2020)
+    """
     rp, rm = 1 + (1 - a**2) ** 0.5, 1 - (1 - a**2) ** 0.5
     r1, r2, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, Q)
     zm, zp = _KerrGeoPolarRoots(a, x, En, L)
@@ -147,6 +167,12 @@ def DeltaT(a, p, e, x, En, L, Q, qr, qz):
 
 @jit
 def DeltaPhi(a, p, e, x, En, L, Q, qr, qz):
+    """
+    Corrections to the Mino-time phase qphi to obtain the Boyer-Lindquist coordinate time phi,
+    as a function of the Mino-time phases qr and qz.
+
+    Equations (27,28,29,32,33) of Van de Meent (2020)
+    """
     r1, r2, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, Q)
     kr = (r1 - r2) * (r3 - r4) / (r1 - r3) / (r2 - r4)
 
@@ -189,7 +215,12 @@ def DeltaPhi(a, p, e, x, En, L, Q, qr, qz):
 
 @jit
 def RadialMinoPhaseToDarwinPhase(a, p, e, En, Q, qr):
-    # Radial phases are equivilent in circular orbit limit
+    """
+    Analytically convert radial Mino-time phase to Darwin phase.
+
+    Based on the method of P. Lynch and O. Burke (2025)
+    """
+    # Radial phases are equivalent in circular orbit limit
     if e == 0:
         return qr
 
@@ -210,6 +241,11 @@ def RadialMinoPhaseToDarwinPhase(a, p, e, En, Q, qr):
 
 @jit
 def RadialDarwinPhaseToMinoPhase(a, p, e, x, En, Q, psi):
+    """
+    Analytically convert radial Darwin phase to Mino-time phase.
+
+    Based on the method of P. Lynch and O. Burke (2025)
+    """
     # Radial phases are equivilent in circular orbit limit
     if e == 0:
         return psi
@@ -237,7 +273,12 @@ def RadialDarwinPhaseToMinoPhase(a, p, e, x, En, Q, psi):
 
 @jit
 def PolarMinoPhaseToDarwinPhase(a, x, En, L, qz):
-    # Polar phases are equivilent in equatorial plane
+    """
+    Analytically convert polar Mino-time phase to Darwin phase.
+
+    Based on the method of P. Lynch and O. Burke (2025)
+    """
+    # Polar phases are equivalent in equatorial plane
     if x == 1:
         return qz
 
@@ -259,7 +300,12 @@ def PolarMinoPhaseToDarwinPhase(a, x, En, L, qz):
 
 @jit
 def PolarDarwinPhaseToMinoPhase(a, x, En, L, chi):
-    # Polar phases are equivilent in equatorial plane
+    """
+    Analytically convert polar Darwin phase to Mino-time phase.
+
+    Based on the method of P. Lynch and O. Burke (2025)
+    """
+    # Polar phases are equivalent in equatorial plane
     if x == 1:  # TODO: retrograde?
         return chi
 
@@ -284,22 +330,33 @@ def PolarDarwinPhaseToMinoPhase(a, x, En, L, chi):
 
 @jit
 def AzimuthalMinoPhaseToCoordinate(a, p, e, x, En, L, Q, qr, qz, qphi):
+    """
+    Compute the Boyer-Lindquist azimuthal coordinate phi as a function of the Mino-time phases qr, qz, and qphi.
+    """
     # Return phi coordinate
     return qphi + DeltaPhi(a, p, e, x, En, L, Q, qr, qz)
 
 
 @jit
 def AzimuthalCoordinateToMinoPhase(a, p, e, x, psi, chi, phi):
-    qr = RadialDarwinPhaseToMinoPhase(a, p, e, x, psi)
-    qz = PolarDarwinPhaseToMinoPhase(a, x, chi)
+    """
+    Analytically convert azimuthal Boyer-Lindquist coordinate to Mino-time phase.
 
-    qphi = phi - DeltaPhi(a, p, e, x, qr, qz)
-
+    Based on the method of P. Lynch and O. Burke (2025)
+    """
+    En, L, Q = _KerrGeoConstantsOfMotion_kernel_inner(a, p, e, x)
+    qr = RadialDarwinPhaseToMinoPhase(a, p, e, x, En, Q, psi)
+    qz = PolarDarwinPhaseToMinoPhase(a, x, En, L, chi)
+    qphi = phi - DeltaPhi(a, p, e, x, En, L, Q, qr, qz)
     return qphi
 
 
 @jit
 def MinoPhasestoBoyerLindquistPhases(a, p, e, x, En, L, Q, qr, qz, qphi):
+    """
+    Compute the Boyer-Lindquist coordinate phases (Phi_phi, Phi_theta, Phi_r) as a function of the Mino-time phases qr, qz, and qphi,
+    by change of variable from Mino time to Boyer-Lindquist coordinate time.
+    """
     Dt = DeltaT(a, p, e, x, En, L, Q, qr, qz)
 
     Omega_phi, Omega_theta, Omega_r = _KerrGeoCoordinateFrequencies_kernel_inner(
@@ -314,6 +371,10 @@ def MinoPhasestoBoyerLindquistPhases(a, p, e, x, En, L, Q, qr, qz, qphi):
 
 @jit
 def darwin_phases_to_boyer_lindquist_phases(a, p, e, x, psi, chi, phi):
+    """
+    Compute the Boyer-Lindquist coordinate phases (Phi_phi, Phi_theta, Phi_r) as a function of the Darwin phases psi, chi, and phi,
+    by change of variable from Darwin phase to Mino time, and then from Mino time to Boyer-Lindquist coordinate time.
+    """
     En, L, Q = _KerrGeoConstantsOfMotion_kernel_inner(a, p, e, x)
 
     qr = RadialDarwinPhaseToMinoPhase(a, p, e, x, En, Q, psi)
@@ -339,6 +400,11 @@ def _qrqz_root_func(q, Phi_theta, Phi_r, a, p, e, x, En, L, Q, Omega_theta, Omeg
 def boyer_lindquist_phases_to_mino_phases(
     a, p, e, x, En, L, Q, Phi_phi, Phi_theta, Phi_r
 ):
+    """
+    Convert Boyer-Lindquist coordinate phases to Mino-time phases by root finding.
+
+    Based on the method of P. Lynch and O. Burke (2025)
+    """
     Omega_phi, Omega_theta, Omega_r = _KerrGeoCoordinateFrequencies_kernel_inner(
         a, p, e, x
     )
@@ -372,6 +438,11 @@ def _boyer_lindquist_phases_to_darwin_phases_inner(
 
 
 def boyer_lindquist_phases_to_darwin_phases(a, p, e, x, Phi_phi, Phi_theta, Phi_r):
+    """
+    Convert Boyer-Lindquist coordinate phases to Darwin phases by root finding.
+
+    Based on the method of P. Lynch and O. Burke (2025)
+    """
     psi_out = np.zeros_like(Phi_phi)
     chi_out = np.zeros_like(Phi_phi)
     phi_out = np.zeros_like(Phi_phi)

@@ -150,6 +150,11 @@ class EvolveTrajectory(TrajectoryBase):
             temp[:, :, 0] += (y[3:6, -1] + y[3:6, -1])[None, :]
         return temp
 
+    @property
+    def event_trigger_locations(self) -> dict[str, list]:
+        """Dictionary of event trigger locations for each event group."""
+        return self.integrator.event_trigger_locations
+
     def adjust_input_parameter_for_T(
         self,
         input_parameters: dict[str, Union[float, np.ndarray]],

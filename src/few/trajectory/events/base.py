@@ -64,7 +64,7 @@ class EventGroupBase(Citable):
 
     @abstractmethod
     def event_distance_functions(
-        self, t: float, y: np.ndarray, spline_info: tuple, integrator: object
+        self, t: float, y: np.ndarray, spline_info: tuple | None, integrator: object
     ) -> float:
         """
         Returns the distance to all events at time t and position y, given integrator state.
@@ -90,10 +90,10 @@ class EventGroupBase(Citable):
         self,
         t: float,
         y: np.ndarray,
-        spline_info: tuple,
+        spline_info: tuple | None,
         integrator: object,
         update_previous: bool = True,
-        indices: Optional[np.ndarray] = None,
+        indices: Optional[np.ndarray | int] = None,
     ) -> np.ndarray:
         """
         Compute distance to all events and cache them for sign comparisons.
@@ -142,7 +142,7 @@ class EventGroupBase(Citable):
         self,
         t: float,
         y: np.ndarray,
-        spline_info: tuple,
+        spline_info: tuple | None,
         integrator: object,
         idx: int = 0,
     ) -> Tuple[float, np.ndarray]:
@@ -173,7 +173,7 @@ class EventGroupBase(Citable):
         self,
         t: float,
         y: np.ndarray,
-        spline_info: tuple,
+        spline_info: tuple | None,
         integrator: object,
         idx: int = 0,
     ) -> Tuple[float, np.ndarray]:
