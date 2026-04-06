@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Optional
 
@@ -22,12 +24,21 @@ class TrajectoryResult[Citable]:
     """
 
     parameters: dict[str, float]
+    """Dictionary of parameters used for this trajectory."""
     state_vector_labels: list[str]
+    """Labels for the state vector components."""
     phase_labels: list[str]
+    """Labels for the phase parameters."""
     integrate_backwards: bool
+    """Whether this trajectory was integrated backwards in time."""
     t: np.ndarray
+    """Time points corresponding to the state vector trajectory."""
     state_vector: np.ndarray
+    """State vector should be in the format (n_state_elements, n_time_points)."""
+    event_trigger_locations: Optional[dict[str, list]] = None
+    """Dictionary of event trigger locations for each event group."""
     spline_coeffs: Optional[np.ndarray] = None
+    """Spline coefficients for the continuous solution, if available. Should be in the format output by the DOPRI853 integrator."""
 
     @classmethod
     def module_references(cls) -> list[REFERENCE]:
@@ -111,26 +122,38 @@ class TrajectoryResult[Citable]:
             )
 
     def get(
-        self, label: str, indices: np.ndarray = None, order: int = 0
+        self,
+        label: str,
+        indices: Optional[np.ndarray[tuple[int], np.dtype[np.int64]]] = None,
+        order: int = 0,
+        default: Optional[float | np.ndarray[tuple[int], np.dtype[np.float64]]] = None,
+        cast_to_npoint_array: bool = False,
     ) -> np.ndarray | float:
         """
         Get a parameter value or state vector component trajectory from the ODE result.
 
         Parameters are returned as floats, while state vector components
         are returned as arrays (corresponding to the time points of the solution).
+
+        Arguments:
+            label: The label of the parameter or state vector component to retrieve.
+            indices: Optional array of time point indices to retrieve for state vector components. If None, retrieves all time points.
+            order: Derivative order to evaluate for state vector components. Defaults to 0 (i.e. the state vector itself).
+            default: Default value to return if label is not found in either parameters or state vector. If None, raises ValueError if label is not found.
+            cast_to_npoint_array: If True and the retrieved value is a scalar, cast it to an array of shape (npoints,) with the same value at each time point.
         """
 
         if label in self.parameters:
-            return self.parameters[label]
+            return_value = self.parameters[label]
         elif label in self.state_vector_labels:
             idx = self.state_element_index(label)
             if order == 0:
                 if indices is None:
                     indices = np.arange(self.npoints)
-                return self.state_vector[idx, indices]
+                return_value = self.state_vector[idx, indices]
             else:
                 if self.spline_coeffs is not None:
-                    return dense_output_at_indices(
+                    return_value = dense_output_at_indices(
                         self.spline_coeffs,
                         t=self.t,
                         indices=indices,
@@ -156,11 +179,19 @@ class TrajectoryResult[Citable]:
                             f"Unsupported derivative order {order} for spline evaluation."
                         )
         elif label in self.initial_state_vector_labels:
-            return self.state_vector[self.state_element_index(label[:-1]), 0]
+            return_value = self.state_vector[self.state_element_index(label[:-1]), 0]
         else:
-            raise ValueError(
-                f"{label} not found in either the parameters or the state vector."
-            )
+            if default is not None:
+                return_value = default
+            else:
+                raise ValueError(
+                    f"{label} not found in either the parameters or the state vector."
+                )
+
+        if cast_to_npoint_array and np.isscalar(return_value):
+            return_value = np.full(self.npoints, return_value)
+
+        return return_value
 
     def _get_spline_interpolant(self) -> CubicSplineInterpolant:
         """Get a cubic spline interpolant for the solution as a fallback.
@@ -182,6 +213,9 @@ class TrajectoryResult[Citable]:
         """
         Convert the Boyer-Lindquist phases in the solution to Darwin phases, and compute the Boyer-Lindquist coordinates.
 
+        This function assumes that the trajectory model uses quasi-Keplerian variables (p, e, x) and associated phases (Phi_phi, Phi_theta, Phi_r),
+        which are then converted to Boyer-Lindquist coordinates and Darwin phases. If the trajectory model does not use these variables, this function will not work correctly.
+
         Sets the following attributes of this `TrajectoryResult`:
             - `darwin_angles`, containing (psi, chi, phi)
             - `bl_coordinates`, containing (t, r, theta, phi)
@@ -193,14 +227,12 @@ class TrajectoryResult[Citable]:
 
         traj_new = self.interpolate_solution(time)
 
-        (p, e, x, Phi_phi, Phi_theta, Phi_r) = (
-            traj_new[self.state_element_index("p"), :],
-            traj_new[self.state_element_index("e"), :],
-            traj_new[self.state_element_index("x"), :],
-            traj_new[self.state_element_index("Phi_phi"), :],
-            traj_new[self.state_element_index("Phi_theta"), :],
-            traj_new[self.state_element_index("Phi_r"), :],
-        )
+        p = traj_new.p
+        e = traj_new.get("e", default=0.0, cast_to_npoint_array=True)
+        x = traj_new.get("x", default=1.0, cast_to_npoint_array=True)
+        Phi_phi = traj_new.Phi_phi
+        Phi_theta = traj_new.get("Phi_theta", default=0.0, cast_to_npoint_array=True)
+        Phi_r = traj_new.get("Phi_r", default=0.0, cast_to_npoint_array=True)
 
         psi, chi, phi = boyer_lindquist_phases_to_darwin_phases(
             np.full_like(p, self.parameters.get("a", 0.0)),
@@ -229,7 +261,9 @@ class TrajectoryResult[Citable]:
         z = r * np.cos(theta)
         self.cartesian_coordinates = np.array([time, x, y, z])
 
-    def interpolate_solution(self, t_new: np.ndarray, order: int = 0) -> np.ndarray:
+    def interpolate_solution(
+        self, t_new: np.ndarray, order: int = 0
+    ) -> TrajectoryResult:
         """Evaluate the continuous solution at new time points.
 
         args:
@@ -237,7 +271,7 @@ class TrajectoryResult[Citable]:
             order: Derivative order of the spline to evaluate. Defaults to 0.
 
         returns:
-            Evaluated spline at new time points.
+            TrajectoryResult containing the interpolated solution at new time points.
         """
 
         if self.has_ODE_solver_solution:
@@ -257,12 +291,21 @@ class TrajectoryResult[Citable]:
                         self.state_vector[ind, -1] + self.state_vector[ind, 0]
                     )
 
-            return result.T
+            new_traj = result.T
         else:
             spl = self._get_spline_interpolant()
-            return spl(t_new, deriv_order=order)
+            new_traj = spl(t_new, deriv_order=order)
 
-    def __call__(self, t_new: np.ndarray, order: int = 0) -> np.ndarray:
+        return TrajectoryResult(
+            parameters=self.parameters.copy(),
+            state_vector_labels=self.state_vector_labels.copy(),
+            phase_labels=self.phase_labels.copy(),
+            integrate_backwards=self.integrate_backwards,
+            t=t_new,
+            state_vector=new_traj,
+        )
+
+    def __call__(self, t_new: np.ndarray, order: int = 0) -> TrajectoryResult:
         """Evaluate the continuous solution at new time points.
 
         args:
@@ -270,7 +313,7 @@ class TrajectoryResult[Citable]:
             order: Derivative order of the spline to evaluate. Defaults to 0.
 
         returns:
-            Evaluated spline at new time points.
+            TrajectoryResult containing the interpolated solution at new time points.
         """
         return self.interpolate_solution(t_new, order=order)
 
@@ -280,6 +323,7 @@ def build_trajectory_result(
     t: np.ndarray,
     state_vector: np.ndarray,
     spline_coeffs: Optional[np.ndarray] = None,
+    event_trigger_locations: Optional[dict[str, list]] = None,
 ) -> TrajectoryResult:
     return TrajectoryResult(
         parameters=rhs.parameters.copy(),
@@ -289,4 +333,5 @@ def build_trajectory_result(
         t=t,
         state_vector=state_vector,
         spline_coeffs=spline_coeffs,
+        event_trigger_locations=event_trigger_locations,
     )
