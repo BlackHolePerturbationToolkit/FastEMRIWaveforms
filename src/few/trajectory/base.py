@@ -39,13 +39,14 @@ class TrajectoryBase(Citable, abc.ABC):
 
     def __call__(
         self,
-        input_parameters: dict[str, Union[float, np.ndarray]],
+        input_parameters: dict[str, float]
+        | dict[str, np.ndarray[tuple[int], np.dtype[np.float64]]],
         *args,
         T: float,
         integrate_backwards: bool = False,
         fix_step_size: bool = False,
-        abstol: float = 1e-10,
-        reltol: float = 0.0,
+        abstol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 1e-10,
+        reltol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 0.0,
         in_coordinate_time: bool = True,
         new_t: Optional[np.ndarray] = None,
         dt: Optional[float] = None,
@@ -73,10 +74,17 @@ class TrajectoryBase(Citable, abc.ABC):
                 Decreasing this parameter will give more steps over the
                 trajectory, but at a higher computational cost.
                 This is only used when `fix_step_size` is False.
+                If a single float is given, this will be applied to all state variables, with
+                the tolerance for orbital phase variables being scaled by the symmetric mass ratio.
+                If an array is given, it should have shape (num_state_variables,) and specify
+                the absolute tolerance for each state variable separately.
                 Default is 1e-10.
             reltol: Relative tolerance for integrator.
                 Decreasing this parameter will give more steps over the
                 trajectory, but at a higher computational cost.
+                If a single float is given, this will be applied to all state variables.
+                If an array is given, it should have shape (num_state_variables,) and specify the
+                relative tolerance for each state variable separately.
                 This is only used when `fix_step_size` is False.
                 Default is 0.0 (no relative tolerance).
             in_coordinate_time: If True, the trajectory will be

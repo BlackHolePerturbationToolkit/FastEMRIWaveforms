@@ -126,38 +126,35 @@ class EvolveTrajectory(TrajectoryBase):
     @property
     def trajectory(self):
         temp = self.integrator.y.copy()
-        temp[3:6] *= self.phase_conversion_factor
-        if self.integrate_backwards:
-            temp[3:6, :] -= (temp[3:6, -1] + temp[3:6, 0])[:, None]
+        # temp[3:6] *= self.phase_conversion_factor
+        # if self.integrate_backwards:
+        #     temp[3:6, :] -= (temp[3:6, -1] + temp[3:6, 0])[:, None]
         return temp
 
     @property
     def spline_coeffs(self):
         temp = self.integrator.spline_coeffs.copy()
-        temp[:, 3:6] *= self.phase_conversion_factor
-        if self.integrate_backwards:
-            y = self.trajectory
-            temp[:, 3:6, 0] += (y[3:6, -1] + y[3:6, 0])[None, :]
+        # temp[:, 3:6] *= self.phase_conversion_factor
+        # if self.integrate_backwards:
+        #     y = self.trajectory
+        #     temp[:, 3:6, 0] += (y[3:6, -1] + y[3:6, 0])[None, :]
         return temp
 
     @property
     def spline_phase_coeffs(self):
         temp = (
-            self.integrator.spline_coeffs[:, 3:6].copy() * self.phase_conversion_factor
+            self.integrator.spline_coeffs[
+                :, 3:6
+            ].copy()  # * self.phase_conversion_factor
         )
-        if self.integrate_backwards:
-            y = self.trajectory
-            temp[:, :, 0] += (y[3:6, -1] + y[3:6, -1])[None, :]
+        # if self.integrate_backwards:
+        #     y = self.trajectory
+        #     temp[:, :, 0] += (y[3:6, -1] + y[3:6, -1])[None, :]
         return temp
-
-    @property
-    def event_trigger_locations(self) -> dict[str, list]:
-        """Dictionary of event trigger locations for each event group."""
-        return self.integrator.event_trigger_locations
 
     def adjust_input_parameter_for_T(
         self,
-        input_parameters: dict[str, Union[float, np.ndarray]],
+        input_parameters: dict[str, float],
         T: float,
         parameter_to_adjust: str,
         bounds: Optional[tuple[float, float]] = None,
@@ -184,6 +181,10 @@ class EvolveTrajectory(TrajectoryBase):
             The value of the adjusted parameter that gives the desired T.
         """
 
+        # populate parameters to ensure bounds-checking methods of the RHS can work properly
+        const_args = populate_dict_with_mass_parameters(input_parameters.copy())
+        self.rhs.set_parameters(const_args)
+
         if solver_kwargs is None:
             solver_kwargs = {}
 
@@ -196,11 +197,6 @@ class EvolveTrajectory(TrajectoryBase):
             if len(result) == 0:
                 return -T
             return result.t[-1] - T
-
-        if parameter_to_adjust not in input_parameters:
-            raise ValueError(
-                f"Parameter to adjust '{parameter_to_adjust}' not found in input parameter dictionary."
-            )
 
         if bounds is None:
             if parameter_to_adjust in self.rhs.parameter_labels:
@@ -262,22 +258,22 @@ class EvolveTrajectory(TrajectoryBase):
         # transfer kwargs from parent class
         temp_kwargs = {key: kwargs[key] for key in self.specific_kwarg_keys}
 
-        # unpack parameters
-        const_args = dict(
-            zip(
-                self.rhs.parameter_labels,
-                map(input_parameters.get, self.rhs.parameter_labels),
-            )
-        )
+        # pass all input parameters to the ODE RHS for flexibility
+        const_args = populate_dict_with_mass_parameters(input_parameters.copy())
 
-        const_args = populate_dict_with_mass_parameters(const_args)
+        # set abstol to an array and rescale for the orbital phase variables
+        if isinstance(temp_kwargs["abstol"], (int, float)):
+            temp_kwargs["abstol"] = np.full(
+                self.rhs.num_state_elements, temp_kwargs["abstol"]
+            )
+            for key in self.rhs.phase_labels:
+                ind = self.rhs.state_element_index(key)
+                temp_kwargs["abstol"][ind] /= const_args["nu"]
 
         if temp_kwargs["in_coordinate_time"]:
-            self.t_conversion_factor = const_args["M"] * MTSUN_SI / const_args["nu"]
+            self.t_conversion_factor = const_args["M"] * MTSUN_SI
         else:
-            self.t_conversion_factor = 1 / const_args["nu"]
-
-        self.phase_conversion_factor = 1 / const_args["nu"]
+            self.t_conversion_factor = 1
 
         # convert inputs according to whether they are in coordinate time
         temp_kwargs["T"] = temp_kwargs["T"] / self.t_conversion_factor
@@ -293,27 +289,16 @@ class EvolveTrajectory(TrajectoryBase):
         # unpack initial conditions into evolution variables
         y0 = self.rhs.state_vector_dict_to_array(input_parameters, initial=True)
 
-        # flip initial phases if integrating backwards
-        for key in self.rhs.phase_labels:
-            ind = self.rhs.state_element_index(key)
-            y0[ind] /= self.phase_conversion_factor
-            if temp_kwargs["integrate_backwards"]:
-                y0[ind] *= -1
-
         t_out, y_out = self.integrator(t0, y0, const_args, **temp_kwargs)
 
         t_out = t_out * self.t_conversion_factor
 
-        for key in self.rhs.phase_labels:
-            ind = self.rhs.state_element_index(key)
-            y_out[ind] *= self.phase_conversion_factor
-            if temp_kwargs[
-                "integrate_backwards"
-            ]:  # TODO once waveform build updated: sort out back / forward match
-                y_out[ind] -= y_out[ind, -1] + y_out[ind, 0]
-
         result = build_trajectory_result(
-            self.rhs, t_out, y_out, spline_coeffs=self.spline_coeffs
+            self.rhs,
+            t_out,
+            y_out,
+            spline_coeffs=self.spline_coeffs,
+            event_trigger_locations=self.integrator.event_trigger_locations,
         )
 
         return result
