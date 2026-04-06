@@ -97,3 +97,9 @@ class TrajectoryOffGridException(Exception):
 
 class FluxInterpolantOutofBoundsException(Exception):
     """Exception raised when a flux interpolant class is given out-of-bounds parameters."""
+
+
+class FluxInterpolantOutofBoundsNoFallbackException(Exception):
+    """Exception raised when a flux interpolant class is given out-of-bounds parameters, and a fallback
+    should not be used.
+    """
