@@ -23,7 +23,7 @@ PERCENT_STEP = 0.25
 MAX_ITER = 1000
 
 
-def digest_rhs(rhs):
+def digest_rhs(rhs: Type[ODEBase] | str) -> Type[ODEBase]:
     if isinstance(rhs, str):
         try:
             rhs = STOCK_TRAJECTORY_OPTIONS[rhs]
@@ -47,12 +47,14 @@ class Integrate:
         buffer_length: Initial buffer length for integration. Will adjust
             itself in increments of `buffer_length` if needed.
         max_iter: Maximum number of iterations for the integrator.
+        batched: Whether to use the batched version of the integrator.
+        The batched version is not currently supported.
         **kwargs: Keyword arguments for the ODE RHS class, ``rhs``.
     """
 
     def __init__(
         self,
-        rhs: Type[ODEBase],
+        rhs: Type[ODEBase] | str,
         events: Optional[list[EventGroupBase]] = None,
         buffer_length: int = 10000,
         max_iter: Optional[int] = None,
@@ -60,7 +62,7 @@ class Integrate:
         **kwargs,
     ):
         get_logger().debug(
-            "Initializing integrator with rhs=%s, downsample=%s, buffer_length=%s",
+            "Initializing integrator with rhs=%s, buffer_length=%s",
             rhs,
             buffer_length,
         )
@@ -394,6 +396,7 @@ class Integrate:
             reltol: Relative tolerance of the integrator.
             fix_step_size: If ``True``, use fixed stepping.
             integrate_backwards: If ``True``, integrate backwards.
+            max_step_size: Maximum step size for the integrator. Default is None (no maximum).
             **kwargs: For future interoperability.
 
         """
