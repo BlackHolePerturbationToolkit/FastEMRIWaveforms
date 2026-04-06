@@ -3,12 +3,13 @@ Contains the ODEBase baseclass that handles evaluating the ODE
 """
 
 from abc import ABC, abstractmethod
-from typing import Optional, Union
+from typing import Optional
 
 import numpy as np
 
 from ...trajectory.geodesic import get_separatrix
 from ...utils.definitions import COMMON_DEFINITIONS
+from ...utils.inputs import populate_dict_with_mass_parameters
 
 
 class ODEBase(ABC):
@@ -86,13 +87,25 @@ class ODEBase(ABC):
         return len(self.parameter_labels)
 
     @abstractmethod
-    def evaluate_rhs(self, y: np.ndarray, **kwargs) -> np.ndarray:
+    def evaluate_rhs(self, ydot: np.ndarray, y: np.ndarray):
         """
-        This function evaluates the right-hand side of the ODE at the point y.
+        This function evaluates the right-hand side of the ODE at the point y, placing the results
+        in-place into the ydot array.
 
         An ODE model can be defined by subclassing the ODEBase class and implementing this method.
         """
         raise NotImplementedError
+
+    @property
+    def default_values(self) -> dict[str, float]:
+        """
+        A dictionary of default values for both the parameters and initial conditions of this model.
+        This is used to populate missing values when the ODE is called.
+
+        The user can implement this property to define default values for the parameters and initial conditions of the model.
+        By default, no default values are defined and an empty dictionary is returned.
+        """
+        return {}
 
     def get_parameter_bounds(self, parameters: dict) -> dict | None:
         """
@@ -221,6 +234,7 @@ class ODEBase(ABC):
         Arguments:
             parameters: A dictionary of parameters.
         """
+        parameters = self.default_values | parameters
         if self.check_domain_bounds:
             self.check_parameter_bounds(parameters)
         self.parameters = parameters
@@ -229,7 +243,8 @@ class ODEBase(ABC):
         self, parameters: dict, initial: bool = False
     ) -> np.ndarray:
         """
-        This function converts a dictionary of state vector components to an array.
+        This function converts a dictionary of state vector components to an array,
+        populating default values for any missing components according to the `default_values` property.
         The array is ordered according to the `state_vector_labels` attribute.
 
         Arguments:
@@ -242,14 +257,18 @@ class ODEBase(ABC):
             A state vector array.
         """
         if initial:
-            return np.asarray(
-                [parameters[key] for key in self.initial_state_vector_labels],
-                dtype=float,
-            )
+            temp = [
+                parameters.get(key, self.default_values.get(key))
+                for key in self.initial_state_vector_labels
+            ]
+
         else:
-            return np.asarray(
-                [parameters[key] for key in self.state_vector_labels], dtype=float
-            )
+            temp = [
+                parameters.get(key, self.default_values.get(key + "0"))
+                for key in self.state_vector_labels
+            ]
+
+        return np.asarray(temp, dtype=float)
 
     def state_element_index(self, label: str, initial: bool = False) -> int:
         """
@@ -269,26 +288,13 @@ class ODEBase(ABC):
         else:
             return self.state_vector_labels.index(label)
 
-    def modify_rhs(self, ydot: np.ndarray, y: np.ndarray, **kwargs):
-        """
-        Subclass users can override this function to implement custom modifications
-        to the ODE right-hand side after it has been evaluated by `evaluate_rhs`.
-        Modifications must be performed *in-place* on the input `ydot` array.
-        """
-
-    def cache(self, state_vector: np.ndarray):
+    def cache(self, state_vector: np.ndarray[tuple[int], np.dtype[np.float64]]):
         """
         Subclass users can override this function to implement caching of
         quantities that are expensive to compute and are used multiple times
         during the evaluation of the ODE rhs.
         This function is called before `evaluate_rhs` when this class is called.
         """
-
-    def _evaluate_rhs_wrap(
-        self, state_vector: np.ndarray, rhs: np.ndarray, **kwargs
-    ) -> np.ndarray:
-        rhs[:] = self.evaluate_rhs(state_vector, **kwargs)[:]
-        return rhs
 
     def _repr_html_(self):
         return (
@@ -318,7 +324,7 @@ class ODEBase(ABC):
 
     def __call__(
         self,
-        state_vector: Union[list, np.ndarray],
+        state_vector: np.ndarray[tuple[int], np.dtype[np.float64]] | dict[str, float],
         rhs: Optional[np.ndarray] = None,
         parameters: Optional[dict] = None,
         first_eval: bool = False,
@@ -327,17 +333,24 @@ class ODEBase(ABC):
         This function evaluates the right-hand side of the ODE at the given state vector.
 
         Arguments:
-            state_vector: A list or array of state vector components, ordered according to `state_vector_labels`.
+            state_vector: A dict or array of state vector components, ordered according to `state_vector_labels`.
+                Passing an array is more efficient, but ensure the component order is correct and note that no
+                default values will be populated if they are missing. Passing a dict allows for default values
+                to be populated and is more flexible, but is less efficient.
             rhs: An optional array to store the output of the ODE evaluation. If None, a new array will be created.
             parameters: An optional dictionary of parameters. If not provided, will use those most previously set.
+                It is more efficient to set parameters in advance using the `set_parameters` method rather than passing
+                them at each evaluation of the ODE if using the same parameters for multiple evaluations.
             first_eval: A boolean indicating whether this is the first evaluation of the ODE. This is used to determine whether to check domain bounds.
 
         Returns:
             An array of the same shape as `state_vector` containing the evaluated ODE right-hand side.
         """
-        state_vector = np.asarray(state_vector, dtype=float)
-        assert state_vector.size == self.num_state_elements, (
-            f"Input array must have length {self.num_state_elements}, got {state_vector.size}."
+        if isinstance(state_vector, dict):
+            state_vector = self.state_vector_dict_to_array(state_vector)
+
+        assert len(state_vector) == self.num_state_elements, (
+            f"State vector must have length {self.num_state_elements}, got {len(state_vector)}."
         )
 
         if parameters is not None:
@@ -352,14 +365,12 @@ class ODEBase(ABC):
             self.check_state_element_error_bounds(state_vector)
 
         if rhs is None:
-            rhs = np.zeros(self.num_state_elements, dtype=state_vector.dtype)
+            rhs = np.zeros(self.num_state_elements, dtype=np.float64)
 
-        rhs = self._evaluate_rhs_wrap(state_vector, rhs)
+        self.evaluate_rhs(rhs, state_vector)
 
         if self.integrate_backwards:
             rhs *= -1.0
-
-        self.modify_rhs(rhs, state_vector)
 
         return rhs
 
@@ -374,29 +385,31 @@ class MultiscaleBinaryODEBase(ODEBase):
     See the documentation for examples on how to do this.
     """
 
+    def set_parameters(self, parameters: dict):
+        """
+        This function sets the parameters of the model, and populates the parameters with
+        common variations on mass parameter inputs (e.g. total mass, symmetric mass ratio).
+
+        Arguments:
+            parameters: A dictionary of parameters.
+        """
+        super().set_parameters(parameters)
+        self.parameters = populate_dict_with_mass_parameters(self.parameters)
+
     @property
     def parameter_labels(self) -> list[str]:
         return ["m1", "m2"]
 
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["p", "e", "x", "Phi_phi", "Phi_theta", "Phi_r"]
-
-    @property
-    def phase_labels(self) -> list[str]:
-        """
-        A string defining the phase parameter labels for this model. Used internally
-        to handle retrograde conventions.
-
-        The user can overwrite this property to redefine the phase parameter labels.
-        """
-        return ["Phi_phi", "Phi_theta", "Phi_r"]
-
 
 class InspiralBase(MultiscaleBinaryODEBase):
     """
-    A further-specialized baseclass for inspiral trajectories, which includes some additional attributes and methods relevant for inspirals
-    under the quasi-Keplerian parameterisation.
+    A further-specialized baseclass for inspiral trajectories, which includes some additional attributes and methods
+    relevant for inspirals under the quasi-Keplerian parameterisation (or one connected to it by a transformation).
+    """
+
+    p_sep_cache: Optional[float] = None
+    """
+    Cached value of the separatrix, updated before the RHS is called.
     """
 
     def __init__(
@@ -420,24 +433,52 @@ class InspiralBase(MultiscaleBinaryODEBase):
         Defaults to 0.05.
         """
 
+        if separatrix_buffer_dist < self.separatrix_buffer_dist_grid:
+            raise ValueError(
+                f"""
+                separatrix_buffer_dist={separatrix_buffer_dist:.3e} cannot be smaller than
+                separatrix_buffer_dist_grid={self.separatrix_buffer_dist_grid:.3e}
+                """
+            )
+
+    @property
+    def separatrix_buffer_dist_grid(self) -> float:
+        """
+        The minimum distance from the separatrix at which the RHS can be evaluated without error.
+        Note that this differs from `separatrix_buffer_dist` (which defines the domain of validity).
+
+        Defaults to zero (no minimum distance).
+        """
+        return 0.0
+
+    @property
+    def default_values(self) -> dict[str, float]:
+        return {
+            "Phi_phi0": 0.0,
+            "Phi_theta0": 0.0,
+            "Phi_r0": 0.0,
+        }
+
+    @property
+    def phase_labels(self) -> list[str]:
+        return ["Phi_phi", "Phi_theta", "Phi_r"]
+
+    @property
+    def state_vector_labels(self) -> list[str]:
+        return ["p", "e", "xI", "Phi_phi", "Phi_theta", "Phi_r"]
+
+    @abstractmethod
     def get_pex(self, state_vector: np.ndarray) -> tuple[float, float, float]:
         """
-        This function returns the p, e, and x values from the state vector.
-
-        By default, this function assumes p, e and x are explicitly defined by the model. If they
-        are instead a function of the state vector for a given model, the user can define this
-        mapping here.
+        This function returns the p, e, and x values from the state vector or parameters.
+        As this is model-specific, it must be implemented when subclassing InspiralBase.
 
         Arguments:
             state_vector: A state vector array.
 
         Returns:
-            p, e, x: The p, e, and x values from the state vector.
+            p, e, x: The p, e, and x values from the state vector or parameters.
         """
-        p = state_vector[self.state_element_index("p")]
-        e = state_vector[self.state_element_index("e")]
-        x = state_vector[self.state_element_index("x")]
-        return p, e, x
 
     def get_parameter_bounds(self, parameters: dict) -> dict:
         return dict(m1=(0.0, np.inf), m2=(0.0, np.inf), a=(-1, 1))
@@ -447,4 +488,11 @@ class InspiralBase(MultiscaleBinaryODEBase):
         self.p_sep_cache = get_separatrix(self.parameters.get("a", 0.0), e, x)
 
     def distance_to_outer_grid_boundary(self, state_vector: np.ndarray) -> float:
+        """
+        This function returns the distance to the outer grid boundary for numerical models. This can be
+        used to terminate trajectories integrating backwards in time when they reach the outer boundary of the grid.
+
+        By default, this is set to return a large number, meaning that no outer grid boundary is enforced.
+        The user can overwrite this function to implement a finite outer grid boundary according to a specific model.
+        """
         return 1e100

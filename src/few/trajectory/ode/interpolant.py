@@ -5,9 +5,13 @@ import h5py
 import numpy as np
 from multispline.spline import BicubicSpline, CubicSpline, TricubicSpline
 
-from ...utils.exceptions import FluxInterpolantOutofBoundsException
+from ...utils.exceptions import (
+    FluxInterpolantOutofBoundsException,
+    FluxInterpolantOutofBoundsNoFallbackException,
+)
 from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
 from ...utils.mappings.kerrecceq import (
+    DELTAPMIN,
     _kerrecceq_flux_forward_map,
     apex_of_UWYZ,
     apex_of_uwyz,
@@ -29,7 +33,16 @@ class FluxInterpolantBase(ABC):
     """
 
     def __init__(self, fallback: Optional[Callable] = None, **kwargs):
-        self.fallback = fallback
+        """
+        Initialise the flux interpolant.
+
+        Arguments:
+            fallback: Optional class that can be used to calculate fluxes when the parameters are out of
+            bounds of the interpolant. This should be a callable that takes the same arguments as `get_fluxes` and returns
+            the fluxes in the same order.
+            **kwargs: Additional keyword arguments, for flexibility. Also passed to the fallback when it is instantiated.
+        """
+        self.fallback = fallback(**kwargs) if fallback is not None else None
 
     @abstractmethod
     def get_fluxes(self, *args, **kwargs) -> tuple[Union[float, np.ndarray]]:
@@ -65,7 +78,7 @@ class FluxInterpolantBase(ABC):
         """
         pass
 
-    def get_fluxes_from_fallback(self, *args, **kwargs) -> tuple[float]:
+    def get_fluxes_from_fallback(self, *args, **kwargs) -> tuple[float, ...]:
         """
         Method to return the fluxes from a fall-back method (e.g. PN) for the given parameters.
         This method is used when the parameters are out of bounds of the interpolant.
@@ -95,9 +108,11 @@ class FluxInterpolantBase(ABC):
 
     def __setstate__(self, state):
         self.__init__()
-        self.__dict__.update(state)
+        self.__dict__.update(state)  # type: ignore
 
-    def __call__(self, *args, fallback_args=[], fallback_kwargs={}, **kwargs):
+    def __call__(
+        self, *args, fallback_args=[], fallback_kwargs={}, **kwargs
+    ) -> tuple[float, ...]:
         try:
             return self.get_fluxes(*args, **kwargs)
         except FluxInterpolantOutofBoundsException:
@@ -125,14 +140,9 @@ def _ELdot_PN(e, yPN):
 class SchwarzEccFluxInterpolant(FluxInterpolantBase):
     def __init__(
         self,
-        fallback: Optional[Callable] = None,
-        separatrix_buffer_dist: Optional[float] = None,
         **kwargs,
     ):
-        if fallback is not None:
-            fallback = fallback(separatrix_buffer_dist=separatrix_buffer_dist)
-        super().__init__(fallback=fallback)
-
+        super().__init__(**kwargs)  # call parent constructor to set up fallback
         from ...utils.globals import get_file_manager
 
         fp = "FluxNewMinusPNScaled_fixed_y_order.dat"
@@ -143,7 +153,12 @@ class SchwarzEccFluxInterpolant(FluxInterpolantBase):
         self.Edot_interp = BicubicSpline(x, y, data[:, 2].reshape(33, 50).T)
         self.Ldot_interp = BicubicSpline(x, y, data[:, 3].reshape(33, 50).T)
 
-    def get_fluxes(self, p, e, Omega_phi, convention="pe"):
+        self.separatrix_buffer_dist_grid = 0.05
+        """The buffer distance to the separatrix for the grid of this interpolant."""
+
+    def get_fluxes(
+        self, p: float, e: float, Omega_phi: float, convention: str = "pe"
+    ) -> tuple[float, float]:
         self.in_interpolant_bounds(p, e)
 
         y1 = np.log((p - 2.0 * e - 2.1))
@@ -165,8 +180,22 @@ class SchwarzEccFluxInterpolant(FluxInterpolantBase):
             )
 
     def in_interpolant_bounds(self, p: float, e: float):
-        if e < 0.0 or e > EMAX_SCHW or not (6 + 2 * e < p < PMAX_SCHW + 2.0 * e):
-            raise FluxInterpolantOutofBoundsException()
+        if e < 0.0:
+            raise FluxInterpolantOutofBoundsNoFallbackException(
+                "Interpolation: e below lower bound."
+            )
+        elif e > EMAX_SCHW:
+            raise FluxInterpolantOutofBoundsException(
+                "Interpolation: e above upper bound."
+            )
+        if p < 6 + 2 * e + 0.05:
+            raise FluxInterpolantOutofBoundsNoFallbackException(
+                "Interpolation: p below lower bound."
+            )
+        elif p > PMAX_SCHW + 2.0 * e:
+            raise FluxInterpolantOutofBoundsException(
+                "Interpolation: p above upper bound."
+            )
 
 
 @jit
@@ -200,14 +229,10 @@ def _edot_PN(p, e, risco, p_sep):
 class KerrEccEqFluxInterpolant(FluxInterpolantBase):
     def __init__(
         self,
-        downsample=None,
-        fallback: Optional[Callable] = None,
-        separatrix_buffer_dist=None,
+        downsample: Optional[list[tuple[int, int, int]]] = None,
         **kwargs,
     ):
-        if fallback is not None:
-            fallback = fallback(separatrix_buffer_dist=separatrix_buffer_dist)
-        super().__init__(fallback=fallback)
+        super().__init__(**kwargs)  # call parent constructor to set up fallback
 
         from ...utils.globals import get_file_manager
 
@@ -231,7 +256,15 @@ class KerrEccEqFluxInterpolant(FluxInterpolantBase):
                 fluxData["regionB"], downsample_outer, regionA=False
             )
 
-    def _set_interpolants_for_region(self, fluxRegion, downsample, regionA=True):
+        self.separatrix_buffer_dist_grid = DELTAPMIN
+        """The buffer distance to the separatrix for the grid of this interpolant."""
+
+    def _set_interpolants_for_region(
+        self,
+        fluxRegion: h5py.Group,
+        downsample: list[tuple[int, int, int]],
+        regionA: bool = True,
+    ):
         u = np.linspace(0, 1, fluxRegion.attrs["NU"])[:: downsample[0]]
         w = np.linspace(0, 1, fluxRegion.attrs["NW"])[:: downsample[1]]
         z = np.linspace(0, 1, fluxRegion.attrs["NZ"])[:: downsample[2]]
@@ -323,16 +356,38 @@ class KerrEccEqFluxInterpolant(FluxInterpolantBase):
             self.pdot_splB = TricubicSpline(u, w, z, pdot / pdot_pn)
             self.edot_splB = TricubicSpline(u, w, z, edot / edot_pn)
 
-    def in_interpolant_bounds(self, u, w, z):
+    def in_interpolant_bounds(self, u: float, w: float, z: float):
         edge_buffer = -1e-8
-        if not (edge_buffer < u < 1 - edge_buffer) or np.isnan(u):
-            raise FluxInterpolantOutofBoundsException("Interpolation: p out of bounds.")
-        if not (edge_buffer < w < 1 - edge_buffer) or np.isnan(w):
-            raise FluxInterpolantOutofBoundsException("Interpolation: e out of bounds.")
-        if not (edge_buffer < z < 1 - edge_buffer) or np.isnan(z):
-            raise FluxInterpolantOutofBoundsException("Interpolation: a out of bounds.")
+        if u < edge_buffer:
+            raise FluxInterpolantOutofBoundsNoFallbackException(
+                "Interpolation: p below lower bound."
+            )
+        elif u > 1 - edge_buffer:
+            raise FluxInterpolantOutofBoundsException(
+                "Interpolation: p above upper bound."
+            )
+        if w < edge_buffer:
+            raise FluxInterpolantOutofBoundsNoFallbackException(
+                "Interpolation: e below lower bound."
+            )
+        elif w > 1 - edge_buffer:
+            raise FluxInterpolantOutofBoundsException(
+                "Interpolation: e above upper bound."
+            )
+        if not (edge_buffer < z < 1 - edge_buffer):
+            raise FluxInterpolantOutofBoundsNoFallbackException(
+                "Interpolation: a out of bounds."
+            )
 
-    def get_fluxes(self, a, p, e, x, p_sep=None, convention="pe"):
+    def get_fluxes(
+        self,
+        a: float,
+        p: float,
+        e: float,
+        x: float,
+        p_sep: Optional[float] = None,
+        convention: str = "pe",
+    ) -> tuple[float, float]:
         if p_sep is None:
             p_sep = get_separatrix(a, e, x)
 

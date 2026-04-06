@@ -1,3 +1,5 @@
+from typing import Optional
+
 import numpy as np
 
 from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
@@ -17,29 +19,23 @@ class PN5Fallback:
     A fallback class for the PN5 fluxes, which can be used when numerical interpolants are out of bounds.
     """
 
-    def __init__(self, separatrix_buffer_dist=None):
-        """
-        Initialize the PN5Fallback class.
+    def __init__(self, *args, **kwargs):
+        pass
 
-        Parameters:
-            separatrix_buffer_dist: A buffer distance from the separatrix in which the fallback is valid.
-            If None, no buffer is applied (fallback is valid for all bound orbits).
-        """
-        if separatrix_buffer_dist is None:
-            separatrix_buffer_dist = 0.0
-        self.separatrix_buffer_dist = separatrix_buffer_dist
-
-    def __call__(self, a, p, e, Y, convention="peY", p_sep=None):
+    def __call__(
+        self,
+        a: float,
+        p: float,
+        e: float,
+        Y: float,
+        convention: str = "peY",
+        p_sep: Optional[float] = None,
+    ) -> tuple[float, ...]:
         if abs(a) < 1e-6:
             a = 1e-6
 
         if p_sep is None:
             p_sep = get_separatrix(a, e, Y)
-
-        if p < p_sep + self.separatrix_buffer_dist:
-            raise ValueError(
-                "p too close to separatrix for PN5 fallback to be applied."
-            )
 
         if abs(Y) == 1:  # TODO: examine this, I'm pretty sure it doesn't work properly.
             Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)

@@ -45,7 +45,10 @@ class PN5(InspiralBase):
     def get_state_element_domain_of_validity_bounds(self, state_vector, label):
         bounds = self.get_state_element_error_bounds(state_vector, label)
         if label == "p":
-            return (bounds[0] + self.separatrix_buffer_dist, np.inf)
+            return (
+                bounds[0] + self.separatrix_buffer_dist,
+                1e6,
+            )  # large but finite number for initial condition root-finding to converge
         else:
             return bounds
 
@@ -60,6 +63,18 @@ class PN5(InspiralBase):
             )
             parameters["a"] = 1e-6
         self.parameters = parameters
+
+    @property
+    def parameter_labels(self) -> list[str]:
+        return ["m1", "m2", "a"]
+
+    @property
+    def phase_labels(self) -> list[str]:
+        return ["Phi_phi", "Phi_theta", "Phi_r"]
+
+    @property
+    def state_vector_labels(self) -> list[str]:
+        return ["p", "e", "Y", "Phi_phi", "Phi_theta", "Phi_r"]
 
     def evaluate_rhs(self, y: np.ndarray) -> list[Union[float, np.ndarray]]:
         p, e, Y = y[:3]
@@ -79,7 +94,14 @@ class PN5(InspiralBase):
 
         frequencies = get_fundamental_frequencies(a, p, e, x)
 
-        return [pdot, edot, Ydot, frequencies[0], frequencies[1], frequencies[2]]
+        return [
+            pdot * self.parameters["nu"],
+            edot * self.parameters["nu"],
+            Ydot * self.parameters["nu"],
+            frequencies[0],
+            frequencies[1],
+            frequencies[2],
+        ]
 
 
 # /*-*-*-*-*-*-*-*-*-*-*-* External functions (can be refered by other source files) *-*-*-*-*-*-*-*-*-*-*-*/
