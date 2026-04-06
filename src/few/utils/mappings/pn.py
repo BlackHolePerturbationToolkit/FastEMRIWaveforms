@@ -189,7 +189,7 @@ def _PN_C(q, p, e, Y):
 
 
 @jit
-def _Y_to_xI_kernel_inner(a, p, e, Y):
+def _Y_to_x_kernel_inner(a, p, e, Y):
     if abs(Y) == 1 or Y == 0.0:
         return Y
 
@@ -202,21 +202,21 @@ def _Y_to_xI_kernel_inner(a, p, e, Y):
     E2m1 = (E - 1) * (E + 1.0)
     QpLz2ma2omE2 = Q + Lz2 + a2 * E2m1
     denomsqr = QpLz2ma2omE2 + sqrt(QpLz2ma2omE2 * QpLz2ma2omE2 - 4.0 * Lz2 * a2 * E2m1)
-    xI = sqrt(2.0) * Lz / sqrt(denomsqr)
-    return xI
+    x = sqrt(2.0) * Lz / sqrt(denomsqr)
+    return x
 
 
 @jit
-def _Y_to_xI_kernel(xI, a, p, e, Y):
-    for i in range(len(xI)):
+def _Y_to_x_kernel(x, a, p, e, Y):
+    for i in range(len(x)):
         Y_h = Y[i]
         if Y_h != 0.0:
-            xI[i] = _Y_to_xI_kernel_inner(a[i], p[i], e[i], Y_h)
+            x[i] = _Y_to_x_kernel_inner(a[i], p[i], e[i], Y_h)
         else:
-            xI[i] = 0.0
+            x[i] = 0.0
 
 
-def Y_to_xI(
+def Y_to_x(
     a: Union[float, np.ndarray],
     p: Union[float, np.ndarray],
     e: Union[float, np.ndarray],
@@ -245,7 +245,7 @@ def Y_to_xI(
 
     # determines shape of input
     if not hasattr(p, "__len__"):
-        x = _Y_to_xI_kernel_inner(a, p, e, Y)
+        x = _Y_to_x_kernel_inner(a, p, e, Y)
     else:
         p_in = np.atleast_1d(p)
         e_in = np.atleast_1d(e)
@@ -260,12 +260,12 @@ def Y_to_xI(
         assert len(a_in) == len(e_in)
 
         x = np.empty_like(e_in)
-        _Y_to_xI_kernel(x, a_in, p_in, e_in, Y_in)
+        _Y_to_x_kernel(x, a_in, p_in, e_in, Y_in)
 
     return x
 
 
-def xI_to_Y(
+def x_to_Y(
     a: Union[float, np.ndarray],
     p: Union[float, np.ndarray],
     e: Union[float, np.ndarray],

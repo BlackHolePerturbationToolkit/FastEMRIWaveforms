@@ -20,14 +20,14 @@ ALPHA_AMP = 1.0 / 3.0
 BETA_AMP = 3.0
 
 DPC_REGIONB = DELTAPMAX - 0.001
-PMAX_REGIONB = 200
+PMAX_REGIONB = 200.0
 AMAX_REGIONB = 0.999
 AMIN_REGIONB = -AMAX_REGIONB
 EMAX_REGIONB = 0.9
 DELTAPMIN_REGIONB = 9
 
 
-def kerrecceq_legacy_p_to_u(a, p, e, xI, use_gpu=False):
+def kerrecceq_legacy_p_to_u(a, p, e, x, use_gpu=False):
     """Convert from separation :math:`p` to :math:`y` coordinate
 
     Conversion from the semilatus rectum or separation :math:`p` to :math:`y`.
@@ -52,7 +52,7 @@ def kerrecceq_legacy_p_to_u(a, p, e, xI, use_gpu=False):
     delta_p = 0.05
     alpha = 4.0
 
-    pLSO = get_separatrix(a, e, xI)
+    pLSO = get_separatrix(a, e, x)
     beta = alpha - delta_p
     u = xp.log((p + beta - pLSO) / alpha)
 
@@ -73,20 +73,20 @@ def _kerrecceq_flux_forward_map(
     a: float,
     p: float,
     e: float,
-    xI: float,
+    x: float,
     pLSO: float,
 ):
     """
     A jit-compiled forward mapping for the flux grids, optimised for fast ODE evaluations.
     """
     if p <= pLSO + DELTAPMAX:
-        return *_uwyz_of_apex_kernel(a, p, e, xI, pLSO, ALPHA_FLUX, BETA_FLUX), True
+        return *_uwyz_of_apex_kernel(a, p, e, x, pLSO, ALPHA_FLUX, BETA_FLUX), True
     else:
         return *_UWYZ_of_apex_kernel(
             a,
             p,
             e,
-            xI,
+            x,
             pLSO,
             True,
         ), False
@@ -96,14 +96,14 @@ def kerrecceq_forward_map(
     a: Union[float, np.ndarray],
     p: Union[float, np.ndarray],
     e: Union[float, np.ndarray],
-    xI: Union[float, np.ndarray],
+    x: Union[float, np.ndarray],
     pLSO: Optional[Union[float, np.ndarray]] = None,
     return_mask: bool = False,
     kind: str = "flux",
 ):
     """
     Map from apex coordinates to interpolation coordinates for the KerrEccEq model.
-    This mapping returns the interpolation coordinates (u, w, y, z) corresponding to the apex coordinates (p, e, xI, a).
+    This mapping returns the interpolation coordinates (u, w, y, z) corresponding to the apex coordinates (p, e, x, a).
 
     The interpolation coordinates are defined on the range [0, 1] and refer to either a "close" region A or a "far" region B.
     To also output an array indicating whether each point is in region A or B, set return_mask=True.
@@ -115,7 +115,7 @@ def kerrecceq_forward_map(
         a (float or np.ndarray): Spin parameter of the massive black hole.
         p (float or np.ndarray): Semi-latus rectum of inspiral.
         e (float or np.ndarray): Eccentricity of inspiral.
-        xI (float or np.ndarray): Cosine of inclination of inspiral. Only a value of 1 is supported.
+        x (float or np.ndarray): Cosine of inclination of inspiral. Only a value of 1 is supported.
         pLSO (float or np.ndarray, optional): Separatrix value for the given parameters. If not provided, it will be computed.
         return_mask (bool, optional): If True, return a mask indicating whether the point is in region A or B.
             A value of True corresponds to region A. For kind="flux", a mask is always returned for efficiency.
@@ -124,8 +124,8 @@ def kerrecceq_forward_map(
     """
     xp = np  # TODO: gpu
 
-    if np.any(xI != 1):
-        raise ValueError("Only xI = 1 is supported.")
+    if np.any(x != 1):
+        raise ValueError("Only x = 1 is supported.")
 
     if kind == "flux":
         is_flux = True
@@ -141,7 +141,7 @@ def kerrecceq_forward_map(
     a = xp.atleast_1d(xp.asarray(a))
     p = xp.atleast_1d(xp.asarray(p))
     e = xp.atleast_1d(xp.asarray(e))
-    xI = xp.atleast_1d(xp.asarray(xI))
+    x = xp.atleast_1d(xp.asarray(x))
 
     u = xp.zeros_like(a)
     w = xp.zeros_like(a)
@@ -153,16 +153,16 @@ def kerrecceq_forward_map(
     asign = xp.sign(a)
     asign[asign == 0] = 1
 
-    xI_sep_in = asign * xI
+    x_sep_in = asign * x
 
     # compute separatrix at all points
-    pLSO = get_separatrix(a_sep_in, e, xI_sep_in)
+    pLSO = get_separatrix(a_sep_in, e, x_sep_in)
 
     # handle regions A and B
     near = p <= pLSO + DELTAPMAX
     if xp.any(near):
         out = _uwyz_of_apex_kernel(
-            a[near], p[near], e[near], xI[near], pLSO[near], alpha, beta
+            a[near], p[near], e[near], x[near], pLSO[near], alpha, beta
         )
         u[near] = out[0]
         w[near] = out[1]
@@ -171,7 +171,7 @@ def kerrecceq_forward_map(
 
     far = np.bitwise_not(near)
     if xp.any(far):
-        out = _UWYZ_of_apex_kernel(a[far], p[far], e[far], xI[far], pLSO[far], is_flux)
+        out = _UWYZ_of_apex_kernel(a[far], p[far], e[far], x[far], pLSO[far], is_flux)
         u[far] = out[0]
         w[far] = out[1]
         y[far] = out[2]
@@ -193,7 +193,7 @@ def kerrecceq_backward_map(
 ):
     """
     Map from interpolation coordinates to apex coordinates for the KerrEccEq model.
-    This mapping returns the apex coordinates (a, p, e, xI) corresponding to the interpolation coordinates (u, w, y, z).
+    This mapping returns the apex coordinates (a, p, e, x) corresponding to the interpolation coordinates (u, w, y, z).
 
     There are two sets of interpolation coordinates. Both are defined on the range [0, 1], with one valid in a "close" region A
     and the other in a "far" region B.
@@ -205,7 +205,7 @@ def kerrecceq_backward_map(
         a (float or np.ndarray): Spin parameter of the massive black hole.
         p (float or np.ndarray): Semi-latus rectum of inspiral.
         e (float or np.ndarray): Eccentricity of inspiral.
-        xI (float or np.ndarray): Cosine of inclination of inspiral. Only a value of 1 is supported.
+        x (float or np.ndarray): Cosine of inclination of inspiral. Only a value of 1 is supported.
         pLSO (float or np.ndarray, optional): Separatrix value for the given parameters. If not provided, it will be computed.
         regionA (bool, optional): If True, perform the transformation in RegionA. If False, perform transformation in RegionB.
             Default is True.
@@ -214,7 +214,7 @@ def kerrecceq_backward_map(
     xp = np  # TODO: gpu
 
     if np.any(np.asarray(y) != 1):
-        raise ValueError("Only xI = 1 is supported.")
+        raise ValueError("Only x = 1 is supported.")
 
     is_flux = kind == "flux"
     is_amp = kind == "amplitude"

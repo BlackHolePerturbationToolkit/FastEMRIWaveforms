@@ -40,7 +40,7 @@ def _schwarz_jac_kernel(p, e, Edot, Ldot):
 
 @jit
 def ELdot_to_PEdot_Jacobian(
-    a: float, p: float, ecc: float, xI: float, Edot: float, Lzdot: float
+    a: float, p: float, ecc: float, x: float, Edot: float, Lzdot: float
 ):
     """
     Jacobian transformation of fluxes from (E, Lz) to (p, ecc) coordinates.
@@ -49,7 +49,7 @@ def ELdot_to_PEdot_Jacobian(
         a (float): Spin parameter of the massive black hole.
         p (float): Semi-latus rectum of inspiral.
         ecc (float): Eccentricity of inspiral.
-        xI (float): Cosine of inclination of inspiral. Must have a magnitude of 1.
+        x (float): Cosine of inclination of inspiral. Must have a magnitude of 1.
         Edot (float): Time derivative of orbital energy.
         Lzdot (float): Time derivative of orbital angular momentum.
     """
@@ -57,8 +57,8 @@ def ELdot_to_PEdot_Jacobian(
     if a == 0:
         return _schwarz_jac_kernel(p, ecc, Edot, Lzdot)
 
-    E = _KerrGeoEnergy(a, p, ecc, xI)
-    Lz = _KerrGeoAngularMomentum(a, p, ecc, xI, E)
+    E = _KerrGeoEnergy(a, p, ecc, x)
+    Lz = _KerrGeoAngularMomentum(a, p, ecc, x, E)
 
     Lz2pQ = Lz * Lz
     LzmaE = Lz - a * E
