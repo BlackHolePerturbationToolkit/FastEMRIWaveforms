@@ -15,7 +15,7 @@ from ..trajectory.dopr853 import (
 # Python imports
 from ..utils.globals import get_logger
 from .events.base import EventGroupBase
-from .ode import STOCK_TRAJECTORY_OPTIONS
+from .models import STOCK_TRAJECTORY_OPTIONS
 from .ode.base import ODEBase
 
 INNER_THRESHOLD = 1e-10

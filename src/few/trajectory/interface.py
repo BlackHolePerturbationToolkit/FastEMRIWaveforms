@@ -27,19 +27,17 @@ class EvolveTrajectory(TrajectoryBase):
     integration, a continuous solution is generated that can be evaluated
     at any point in time.
 
-    The trajectory operates on generic ODE functions that are defined in
-    :mod:`few.trajectory.ode`. Flux-based trajectories (which interpolate data grids)
-    can be found in :mod:`few.trajectory.ode.flux`. A generic Post-Newtonian trajectory
-    is also provided in :mod:`few.trajectory.ode.pn5`. Users can subclass
-    :class:`few.trajectory.ode.base.ODEBase` to define their own ODE functions.
+    The trajectory operates on generic ODE functions provided in :mod:`few.trajectory.models`, built
+    on methods defined in :mod:`few.trajectory.ode`.
+    Users can subclass the base class structures defined in :mod:`few.trajectory.ode.base` to define their own ODE functions.
     See the documentation for examples on how to do this.
 
     args:
         rhs: Function name for the ode to use in the integration.
             This must be given as a keyword argument, even though it is required. To get inbuilt
-            stock options for this argument, check :const:`few.trajectory.ode.STOCK_TRAJECTORY_OPTIONS`.
+            stock options for this argument, check :const:`few.trajectory.models.STOCK_TRAJECTORY_OPTIONS`.
         events: A list of event group classes (subclassed from
-            :class:`few.trajectory.event.EventGroupBase`) to use as stopping
+            :class:`few.trajectory.events.EventGroupBase`) to use as stopping
             conditions during the integration. Default is ``None``.
         include_default_stopping_condition: If ``True``, include the default
             stopping condition for inspirals, which stops the integration when

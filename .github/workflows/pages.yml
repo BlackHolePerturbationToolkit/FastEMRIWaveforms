@@ -85,7 +85,9 @@ jobs:
       - name: Run notebook examples
         if: needs.select.outputs.notebooks == 'true'
         run: |
-          jupyter nbconvert --execute --clear-output examples/Trajectory_tutorial.ipynb
+          jupyter nbconvert --execute --clear-output examples/trajectory/basic-operation.ipynb
+          jupyter nbconvert --execute --clear-output examples/trajectory/event-handling.ipynb
+          jupyter nbconvert --execute --clear-output examples/trajectory/custom-models.ipynb
           jupyter nbconvert --execute --clear-output examples/Amplitude_tutorial.ipynb
           jupyter nbconvert --execute --clear-output examples/modeselect.ipynb
           jupyter nbconvert --execute --clear-output examples/modesummation.ipynb

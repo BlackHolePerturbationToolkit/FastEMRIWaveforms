@@ -484,6 +484,14 @@ class InspiralBase(MultiscaleBinaryODEBase):
         return dict(m1=(0.0, np.inf), m2=(0.0, np.inf), a=(-1, 1))
 
     def cache(self, state_vector: np.ndarray):
+        """
+        Caches the value of the separatrix given input state vector.
+
+        Subclass users can override this function to implement caching of
+        quantities that are expensive to compute and are used multiple times
+        during the evaluation of the ODE rhs.
+        This function is called before `evaluate_rhs` when this class is called.
+        """
         _, e, x = self.get_pex(state_vector)
         self.p_sep_cache = get_separatrix(self.parameters.get("a", 0.0), e, x)
 

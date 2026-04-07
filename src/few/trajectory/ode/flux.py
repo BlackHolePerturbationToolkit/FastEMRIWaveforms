@@ -3,7 +3,6 @@ from typing import Optional
 import numpy as np
 
 from ...trajectory.geodesic import (
-    ELQ_to_pex,
     _get_separatrix_kernel_inner,
     get_fundamental_frequencies,
     get_separatrix,
@@ -103,62 +102,6 @@ class _SchwarzEccFluxBase(InspiralBase):
         ydot[1] = y2dot
         ydot[2] = Omega_phi
         ydot[3] = Omega_r
-
-
-class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["p", "e", "Phi_phi", "Phi_r"]
-
-    def get_state_element_error_bounds(
-        self, state_vector: np.ndarray, label: str
-    ) -> Optional[tuple[float, float]]:
-        if self.flux_interpolant.fallback is None:
-            if label == "p":
-                e = state_vector[self.state_element_index("e")]
-                return (
-                    6 + 2 * e + self.flux_interpolant.separatrix_buffer_dist_grid,
-                    PMAX_SCHW + 2.0 * e,
-                )
-            elif label == "e":
-                return (0.0, EMAX_SCHW)
-            else:
-                return None
-
-    def get_state_element_domain_of_validity_bounds(
-        self, state_vector: np.ndarray, label: str
-    ) -> Optional[tuple[float, float]]:
-        if self.flux_interpolant.fallback is None:
-            bounds = self.get_state_element_error_bounds(state_vector, label)
-            if label == "p":
-                bounds = (
-                    bounds[0]  #  type: ignore
-                    - self.flux_interpolant.separatrix_buffer_dist_grid
-                    + self.separatrix_buffer_dist,
-                    bounds[1],  # type: ignore
-                )
-                if self.integrate_backwards:
-                    bounds = (
-                        bounds[0] - 1e-5,  # type: ignore
-                        bounds[1],
-                    )
-            return bounds
-
-    def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
-        return y[0], y[1], 1.0
-
-
-class SchwarzEccFluxELQ(_SchwarzEccFluxBase):
-    """
-    N.B. Bounds checking is not performed for ELQ coordinates.
-    """
-
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["E", "L", "Phi_phi", "Phi_r"]
-
-    def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
-        return ELQ_to_pex(0.0, y[0], y[1], 0.0)  # type: ignore
 
 
 @jit_no_cache
@@ -342,59 +285,3 @@ class _KerrEccEqFluxBase(InspiralBase):
         ydot[1] = y2dot
         ydot[2] = Omega_phi
         ydot[3] = Omega_r
-
-
-class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["p", "e", "Phi_phi", "Phi_r"]
-
-    def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
-        return y[0], y[1], self.parameters["x"]
-
-    def _error_bounds(
-        self, state_vector: np.ndarray, label: str, grid: bool = False
-    ) -> Optional[tuple[float, float]]:
-        p, e, x = self.get_pex(state_vector)
-        a = self.parameters["a"]
-
-        if label == "p":
-            min_p = self._min_p(e, x, a, grid_bound=grid)
-            return (min_p + 1e-8, PMAX)
-
-        elif label == "e":
-            emax = self._max_e(p, x, a, grid_bound=grid)
-            return (0.0, emax)
-
-        elif label == "x":
-            return (1.0, 1.0)
-        else:
-            return None
-
-    def get_state_element_error_bounds(
-        self, state_vector: np.ndarray, label: str
-    ) -> Optional[tuple[float, float]]:
-        if self.flux_interpolant.fallback is None:
-            return self._error_bounds(state_vector, label, grid=True)
-
-    def get_state_element_domain_of_validity_bounds(
-        self, state_vector: np.ndarray, label: str
-    ) -> Optional[tuple[float, float]]:
-        if self.flux_interpolant.fallback is None:
-            bounds = self._error_bounds(state_vector, label, grid=False)
-            if label == "p" and self.integrate_backwards and bounds is not None:
-                bounds = (bounds[0] - 1e-5, bounds[1])
-            return bounds
-
-
-class KerrEccEqFluxELQ(_KerrEccEqFluxBase):
-    """
-    N.B. Bounds checking is not performed for ELQ coordinates.
-    """
-
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["E", "L", "Phi_phi", "Phi_r"]
-
-    def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
-        return ELQ_to_pex(self.parameters["a"], y[0], y[1], 0.0)

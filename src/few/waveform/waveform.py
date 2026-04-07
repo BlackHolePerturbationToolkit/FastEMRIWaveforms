@@ -13,7 +13,7 @@ from ..summation.directmodesum import DirectModeSum
 from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.interpolatedmodesum import InterpolatedModeSum
 from ..trajectory.interface import EvolveTrajectory
-from ..trajectory.ode import PN5, KerrEccEqFluxPEX, SchwarzEccFluxPEX
+from ..trajectory.models import PN5, KerrEccEqFluxPEX, SchwarzEccFluxPEX
 from ..utils.baseclasses import (
     BackendLike,
     KerrEccentricEquatorial,

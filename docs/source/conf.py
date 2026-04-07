@@ -33,15 +33,19 @@ author = "Michael Katz, Alvin Chua, Niels Warburton"
 # The full version, including alpha/beta/rc tags
 release = few.__version__
 
-
 # -- Copy example notebook --
 root_dir = pathlib.Path(__file__).parent.parent.parent
 src_dir = root_dir / "examples"
 trg_dir = root_dir / "docs" / "source" / "tutorial"
 trg_dir.mkdir(parents=True, exist_ok=True)
 
+trg_dir_traj = trg_dir / "trajectory"
+trg_dir_traj.mkdir(parents=True, exist_ok=True)
+
 for example in (
-    "Trajectory_tutorial",
+    "trajectory/basic-operation",
+    "trajectory/event-handling",
+    "trajectory/custom-models",
     "Amplitude_tutorial",
     "modeselect",
     "modesummation",

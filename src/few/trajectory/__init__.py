@@ -1,8 +1,8 @@
 """
-The trajectory package houses modules that turn initial orbital parameters into
-phase-space trajectories (orbital phases and orbital parameters). These are
-determined by numerical integrators that interpolate over the relevant
-quantities.
+The trajectory package provides a framework for integrating the equations of motion of
+compact binary systems, returning phase-space trajectories (orbital phases and orbital parameters) given
+initial conditions. Additional tools are provided for geodesic-related operations, including angle conversion
+routines.
 
 """
 

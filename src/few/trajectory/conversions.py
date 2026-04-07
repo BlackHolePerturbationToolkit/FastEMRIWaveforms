@@ -38,7 +38,9 @@ def unsignedfmod(x, y):
 
 
 @jit
-def RadialMinoTimeSol(a, p, e, En, Q, qr):
+def RadialMinoTimeSol(
+    a: float, p: float, e: float, En: float, Q: float, qr: float
+) -> float:
     """
     Radial coordinate as a function of Mino-time phase, qr.
     Equation (16) of Van de Meent (2020)
@@ -55,7 +57,7 @@ def RadialMinoTimeSol(a, p, e, En, Q, qr):
 
 
 @jit
-def RadialQuasiKeplerianSol(p, e, psi):
+def RadialQuasiKeplerianSol(p: float, e: float, psi: float) -> float:
     """
     Radial coordinate as a function of Darwin phase, psi, by definition.
     """
@@ -63,7 +65,7 @@ def RadialQuasiKeplerianSol(p, e, psi):
 
 
 @jit
-def PolarMinoTimeSol(a, x, En, Lz, qz):
+def PolarMinoTimeSol(a: float, x: float, En: float, Lz: float, qz: float) -> float:
     """
     Polar coordinate as a function of Mino-time phase, qz.
     Equation (17) of Van de Meent (2020)
@@ -75,7 +77,7 @@ def PolarMinoTimeSol(a, x, En, Lz, qz):
 
 
 @jit
-def PolarQuasiKeplerianSol(x, chi):
+def PolarQuasiKeplerianSol(x: float, chi: float) -> float:
     """
     Polar coordinate as a function of Darwin phase, chi, by definition.
     """
@@ -83,7 +85,17 @@ def PolarQuasiKeplerianSol(x, chi):
 
 
 @jit
-def DeltaT(a, p, e, x, En, L, Q, qr, qz):
+def DeltaT(
+    a: float,
+    p: float,
+    e: float,
+    x: float,
+    En: float,
+    L: float,
+    Q: float,
+    qr: float,
+    qz: float,
+) -> float:
     """
     Corrections to the Mino-time phase qt to obtain the Boyer-Lindquist coordinate time t,
     as a function of the Mino-time phases qr and qz.
@@ -166,7 +178,17 @@ def DeltaT(a, p, e, x, En, L, Q, qr, qz):
 
 
 @jit
-def DeltaPhi(a, p, e, x, En, L, Q, qr, qz):
+def DeltaPhi(
+    a: float,
+    p: float,
+    e: float,
+    x: float,
+    En: float,
+    L: float,
+    Q: float,
+    qr: float,
+    qz: float,
+) -> float:
     """
     Corrections to the Mino-time phase qphi to obtain the Boyer-Lindquist coordinate time phi,
     as a function of the Mino-time phases qr and qz.
@@ -214,7 +236,9 @@ def DeltaPhi(a, p, e, x, En, L, Q, qr, qz):
 
 
 @jit
-def RadialMinoPhaseToDarwinPhase(a, p, e, En, Q, qr):
+def RadialMinoPhaseToDarwinPhase(
+    a: float, p: float, e: float, En: float, Q: float, qr: float
+) -> float:
     """
     Analytically convert radial Mino-time phase to Darwin phase.
 
@@ -240,7 +264,9 @@ def RadialMinoPhaseToDarwinPhase(a, p, e, En, Q, qr):
 
 
 @jit
-def RadialDarwinPhaseToMinoPhase(a, p, e, x, En, Q, psi):
+def RadialDarwinPhaseToMinoPhase(
+    a: float, p: float, e: float, x: float, En: float, Q: float, psi: float
+) -> float:
     """
     Analytically convert radial Darwin phase to Mino-time phase.
 
@@ -272,7 +298,9 @@ def RadialDarwinPhaseToMinoPhase(a, p, e, x, En, Q, psi):
 
 
 @jit
-def PolarMinoPhaseToDarwinPhase(a, x, En, L, qz):
+def PolarMinoPhaseToDarwinPhase(
+    a: float, x: float, En: float, L: float, qz: float
+) -> float:
     """
     Analytically convert polar Mino-time phase to Darwin phase.
 
@@ -299,7 +327,9 @@ def PolarMinoPhaseToDarwinPhase(a, x, En, L, qz):
 
 
 @jit
-def PolarDarwinPhaseToMinoPhase(a, x, En, L, chi):
+def PolarDarwinPhaseToMinoPhase(
+    a: float, x: float, En: float, L: float, chi: float
+) -> float:
     """
     Analytically convert polar Darwin phase to Mino-time phase.
 
@@ -329,7 +359,18 @@ def PolarDarwinPhaseToMinoPhase(a, x, En, L, chi):
 
 
 @jit
-def AzimuthalMinoPhaseToCoordinate(a, p, e, x, En, L, Q, qr, qz, qphi):
+def AzimuthalMinoPhaseToCoordinate(
+    a: float,
+    p: float,
+    e: float,
+    x: float,
+    En: float,
+    L: float,
+    Q: float,
+    qr: float,
+    qz: float,
+    qphi: float,
+) -> float:
     """
     Compute the Boyer-Lindquist azimuthal coordinate phi as a function of the Mino-time phases qr, qz, and qphi.
     """
@@ -338,7 +379,9 @@ def AzimuthalMinoPhaseToCoordinate(a, p, e, x, En, L, Q, qr, qz, qphi):
 
 
 @jit
-def AzimuthalCoordinateToMinoPhase(a, p, e, x, psi, chi, phi):
+def AzimuthalCoordinateToMinoPhase(
+    a: float, p: float, e: float, x: float, psi: float, chi: float, phi: float
+) -> float:
     """
     Analytically convert azimuthal Boyer-Lindquist coordinate to Mino-time phase.
 
@@ -352,7 +395,18 @@ def AzimuthalCoordinateToMinoPhase(a, p, e, x, psi, chi, phi):
 
 
 @jit
-def MinoPhasestoBoyerLindquistPhases(a, p, e, x, En, L, Q, qr, qz, qphi):
+def MinoPhasestoBoyerLindquistPhases(
+    a: float,
+    p: float,
+    e: float,
+    x: float,
+    En: float,
+    L: float,
+    Q: float,
+    qr: float,
+    qz: float,
+    qphi: float,
+) -> tuple:
     """
     Compute the Boyer-Lindquist coordinate phases (Phi_phi, Phi_theta, Phi_r) as a function of the Mino-time phases qr, qz, and qphi,
     by change of variable from Mino time to Boyer-Lindquist coordinate time.
@@ -370,7 +424,9 @@ def MinoPhasestoBoyerLindquistPhases(a, p, e, x, En, L, Q, qr, qz, qphi):
 
 
 @jit
-def darwin_phases_to_boyer_lindquist_phases(a, p, e, x, psi, chi, phi):
+def darwin_phases_to_boyer_lindquist_phases(
+    a: float, p: float, e: float, x: float, psi: float, chi: float, phi: float
+) -> tuple[float, float, float]:
     """
     Compute the Boyer-Lindquist coordinate phases (Phi_phi, Phi_theta, Phi_r) as a function of the Darwin phases psi, chi, and phi,
     by change of variable from Darwin phase to Mino time, and then from Mino time to Boyer-Lindquist coordinate time.
@@ -388,7 +444,20 @@ def darwin_phases_to_boyer_lindquist_phases(a, p, e, x, psi, chi, phi):
 
 
 @jit
-def _qrqz_root_func(q, Phi_theta, Phi_r, a, p, e, x, En, L, Q, Omega_theta, Omega_r):
+def _qrqz_root_func(
+    q,
+    Phi_theta: float,
+    Phi_r: float,
+    a: float,
+    p: float,
+    e: float,
+    x: float,
+    En: float,
+    L: float,
+    Q: float,
+    Omega_theta: float,
+    Omega_r: float,
+):
     qr, qz = q
     dT = DeltaT(a, p, e, x, En, L, Q, qr, qz)
 
@@ -398,8 +467,17 @@ def _qrqz_root_func(q, Phi_theta, Phi_r, a, p, e, x, En, L, Q, Omega_theta, Omeg
 
 
 def boyer_lindquist_phases_to_mino_phases(
-    a, p, e, x, En, L, Q, Phi_phi, Phi_theta, Phi_r
-):
+    a: float,
+    p: float,
+    e: float,
+    x: float,
+    En: float,
+    L: float,
+    Q: float,
+    Phi_phi: float,
+    Phi_theta: float,
+    Phi_r: float,
+) -> tuple[float, float, float]:
     """
     Convert Boyer-Lindquist coordinate phases to Mino-time phases by root finding.
 
@@ -422,8 +500,14 @@ def boyer_lindquist_phases_to_mino_phases(
 
 
 def _boyer_lindquist_phases_to_darwin_phases_inner(
-    a, p, e, x, Phi_phi, Phi_theta, Phi_r
-):
+    a: float,
+    p: float,
+    e: float,
+    x: float,
+    Phi_phi: float,
+    Phi_theta: float,
+    Phi_r: float,
+) -> tuple[float, float, float]:
     En, L, Q = _KerrGeoConstantsOfMotion_kernel_inner(a, p, e, x)
 
     # First convert to Mino Phases
@@ -437,7 +521,18 @@ def _boyer_lindquist_phases_to_darwin_phases_inner(
     return psi, chi, phi
 
 
-def boyer_lindquist_phases_to_darwin_phases(a, p, e, x, Phi_phi, Phi_theta, Phi_r):
+Float64Arr = np.ndarray[tuple[int], np.dtype[np.float64]]
+
+
+def boyer_lindquist_phases_to_darwin_phases(
+    a: Float64Arr,
+    p: Float64Arr,
+    e: Float64Arr,
+    x: Float64Arr,
+    Phi_phi: Float64Arr,
+    Phi_theta: Float64Arr,
+    Phi_r: Float64Arr,
+) -> tuple[Float64Arr, Float64Arr, Float64Arr]:
     """
     Convert Boyer-Lindquist coordinate phases to Darwin phases by root finding.
 

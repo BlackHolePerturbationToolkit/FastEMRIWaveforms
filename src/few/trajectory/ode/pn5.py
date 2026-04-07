@@ -11,105 +11,10 @@ PostNewtonian fluxes (5PN, e^10; arbitrary inclinations)
 """
 
 from math import cosh, log, pow, sinh, sqrt
-from typing import Union
 
 import numpy as np
 
-from few.utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
-
-from ...trajectory.geodesic import get_fundamental_frequencies, get_separatrix
-from ...utils.mappings.pn import Y_to_x
 from ...utils.numba import jit
-from .base import InspiralBase
-
-
-class PN5(InspiralBase):
-    def get_state_element_error_bounds(self, state_vector, label):
-        if label == "p":
-            e = state_vector[self.state_element_index("e")]
-            a = self.parameters["a"]
-            p = state_vector[self.state_element_index("p")]
-            x = Y_to_x(a, p, e, state_vector[self.state_element_index("Y")])
-            return (
-                get_separatrix(a, e, x),
-                np.inf,
-            )
-        elif label == "e":
-            return (0.0, 1.0)
-        elif label == "Y":
-            return (-1.0, 1.0)
-        elif "Phi" in label:
-            return (-np.inf, np.inf)
-        else:
-            return None
-
-    def get_state_element_domain_of_validity_bounds(self, state_vector, label):
-        bounds = self.get_state_element_error_bounds(state_vector, label)
-        if label == "p":
-            bounds(
-                bounds[0] + self.separatrix_buffer_dist,
-                1e6,
-            )  # large but finite number for initial condition root-finding to converge
-            if self.integrate_backwards:
-                bounds = (
-                    bounds[0] - 1e-5,  # type: ignore
-                    bounds[1],
-                )
-        return bounds
-
-    def set_parameters(self, parameters: dict):
-        if self.check_domain_bounds or self.check_error_bounds:
-            self.check_parameter_bounds(parameters)
-        if parameters["a"] < 1e-6:
-            from few import get_logger
-
-            get_logger().warning(
-                "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
-            )
-            parameters["a"] = 1e-6
-        self.parameters = parameters
-
-    @property
-    def parameter_labels(self) -> list[str]:
-        return ["m1", "m2", "a"]
-
-    @property
-    def phase_labels(self) -> list[str]:
-        return ["Phi_phi", "Phi_theta", "Phi_r"]
-
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["p", "e", "Y", "Phi_phi", "Phi_theta", "Phi_r"]
-
-    def evaluate_rhs(self, y: np.ndarray) -> list[Union[float, np.ndarray]]:
-        p, e, Y = y[:3]
-        a = self.parameters["a"]
-        x = Y_to_x(a, p, e, Y)
-        if Y == 1:
-            Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
-            Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
-
-            pdot, edot = ELdot_to_PEdot_Jacobian(abs(a), p, e, np.sign(a), Edot, Lzdot)
-            Ydot = 0
-
-        else:
-            pdot = dpdt8H_5PNe10(a, p, e, Y, 10, 10)
-            edot = dedt8H_5PNe10(a, p, e, Y, 10, 8)
-            Ydot = dYdt8H_5PNe10(a, p, e, Y, 7, 10)
-
-        frequencies = get_fundamental_frequencies(a, p, e, x)
-
-        return [
-            pdot * self.parameters["nu"],
-            edot * self.parameters["nu"],
-            Ydot * self.parameters["nu"],
-            frequencies[0],
-            frequencies[1],
-            frequencies[2],
-        ]
-
-
-# /*-*-*-*-*-*-*-*-*-*-*-* External functions (can be refered by other source files) *-*-*-*-*-*-*-*-*-*-*-*/
 
 
 @jit
