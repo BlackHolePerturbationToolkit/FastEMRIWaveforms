@@ -4,20 +4,17 @@ import numpy as np
 from copy import deepcopy
 from typing import Optional, Union, List
 from scipy.interpolate import RectBivariateSpline
-from few.utils.globals import get_logger
-from ..utils.globals import get_file_manager
 
 from ..utils.baseclasses import (
     BackendLike,
-    KerrEccentricEquatorial,
-    SchwarzschildEccentric,
-    KerrGeneric,
+    ParallelModuleBase,
     xp_ndarray,
 )
+from ..utils.globals import get_file_manager, get_logger
 from ..trajectory.geodesic import get_separatrix
 from ..utils.mappings.kerrecceq import kerrecceq_forward_map
 from ..utils.mappings.schwarzecc import schwarzecc_p_to_y
-from .base import AmplitudeLMKNAPEXBase
+from .base import AmplitudeLMKNAPEXBase, DefaultParameterBase
 from .ampinterp import (
     StackedBicubicInterpolator,
     StackedBicubicLinearInterpolator,
@@ -57,7 +54,7 @@ def build_lmkn_mode_box(lmax = 2, kmax = 0, nmax = 0, xp = np):
     md = xp.asarray(md).T[:, m0sort].astype(xp.int32)
     return md.T
 
-class AmpInterpKerrEccEq(KerrEccentricEquatorial, AmplitudeLMKNAPEXBase):
+class AmpInterpKerrEccEq(DefaultParameterBase, AmplitudeLMKNAPEXBase):
     """Calculate Teukolsky amplitudes in the Kerr eccentric equatorial regime with a bicubic spline + linear
     interpolation scheme.
 
@@ -90,7 +87,12 @@ class AmpInterpKerrEccEq(KerrEccentricEquatorial, AmplitudeLMKNAPEXBase):
         force_backend: BackendLike = None,
         **kwargs,
     ):
-        KerrEccentricEquatorial.__init__(self, force_backend=force_backend, **kwargs)
+        DefaultParameterBase.__init__(self,
+            parameter_labels = ["a", "p", "e", "x"],
+            default_values = [None, None, None, 1.0],       
+            force_backend = force_backend, 
+            **kwargs
+        )
         mode_indices = build_lmkn_mode_box(lmax=10, nmax=55, xp=self.xp)
         AmplitudeLMKNAPEXBase.__init__(self, mode_indices=mode_indices, force_backend=force_backend)
 
@@ -154,9 +156,14 @@ class AmpInterpKerrEccEq(KerrEccentricEquatorial, AmplitudeLMKNAPEXBase):
         assert num_modes_A == self.num_modes, "Number of modes in region A must match the number of modes specified by the mode indices."
         self.z_values = self.xp.asarray(z_knots)
 
+    @classmethod
+    def module_references(cls) -> list[REFERENCE]:
+        """Return citations related to this module"""
+        return [REFERENCE.KERR_ECC_EQ] + super().module_references()
+
     def __reduce__(self):
         return (self.__class__, (self.filename, self.downsample_Z))
-
+        
     def _evaluate_amplitudes(
             self,
             a: Union[float, xp_ndarray],
@@ -180,8 +187,6 @@ class AmpInterpKerrEccEq(KerrEccentricEquatorial, AmplitudeLMKNAPEXBase):
             An array of complex mode amplitudes.
         """
         assert self.xp.all(x == 1.0)  # all equatorial orbits with x = 1
-        if not isinstance(a, float):
-            assert self.xp.all(a == a[0]), "All spins must be the same value."
 
         try:
             u, w, y, z, region_mask = kerrecceq_forward_map(
@@ -257,30 +262,8 @@ class AmpInterpKerrEccEq(KerrEccentricEquatorial, AmplitudeLMKNAPEXBase):
             Transformed a, p, e, x, transformation prefactors, and relevant mode indices.
         """
         return self._transform_to_positive_x(a, p, e, x, specific_modes_arr)
-    
-    def get_parameters(self, 
-        parameters: dict
-    ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
-        """
-        Extracts the (a, p, e, x) parameters from the input dictionary. May be useful to override in child classes.
 
-        Args:
-            parameters: Dictionary or related object containing the orbital parameters.
-        Returns:
-            Tuple of (a, p, e, x) arrays.
-        """
-        a = parameters.get("a")
-        p = parameters.get("p")
-        e = parameters.get("e")
-
-        try:
-            x = parameters.get("x")
-        except KeyError:
-            x = self.xp.ones_like(p)
-
-        return (a, p, e, x)
-
-class AmpInterpSchwarzEcc(SchwarzschildEccentric, AmplitudeLMKNAPEXBase):
+class AmpInterpSchwarzEcc(DefaultParameterBase, AmplitudeLMKNAPEXBase):
     """Calculate Teukolsky amplitudes in the Schwarzschild eccentric regime with a bicubic spline interpolation.
 
     When called with arguments :math:`(a, p, e, x)`, these parameters are transformed into a set of
@@ -310,7 +293,12 @@ class AmpInterpSchwarzEcc(SchwarzschildEccentric, AmplitudeLMKNAPEXBase):
         force_backend: BackendLike = None,
         **kwargs,
     ):
-        SchwarzschildEccentric.__init__(self, force_backend=force_backend, **kwargs)
+        DefaultParameterBase.__init__(self,
+            parameter_labels = ["a", "p", "e", "x"],
+            default_values = [0.0, None, None, 1.0],       
+            force_backend=force_backend, 
+            **kwargs
+        )
         mode_indices = build_lmkn_mode_box(lmax=10, nmax=30, xp=self.xp)
         AmplitudeLMKNAPEXBase.__init__(self, mode_indices=mode_indices, force_backend=force_backend)
 
@@ -462,50 +450,23 @@ class AmpInterpSchwarzEcc(SchwarzschildEccentric, AmplitudeLMKNAPEXBase):
             Transformed a, p, e, x, transformation prefactors, and relevant mode indices.
         """
         return self._transform_to_positive_x(a, p, e, x, specific_modes_arr)
-    
-    def get_parameters(self, 
-        parameters: dict
-    ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
-        """
-        Extracts the (a, p, e, x) parameters from the input dictionary. May be useful to override in child classes.
-
-        Args:
-            parameters: Dictionary or related object containing the orbital parameters.
-        Returns:
-            Tuple of (a, p, e, x) arrays.
-        """
-        p = parameters.get("p")
-        e = parameters.get("e")
-
-        try:
-            a = parameters.get("a")
-        except KeyError:
-            a = None
-        
-        if a is None:
-            a = self.xp.zeros_like(p)
-
-        try:
-            x = parameters.get("x")
-        except KeyError:
-            x = None
-
-        if x is None:
-            x = self.xp.ones_like(p)
-
-        return (a, p, e, x)
 
     def __reduce__(self):
         return (self.__class__, (self.filename,))
 
 
-class AmpInterpKerrGeneric(KerrGeneric, AmplitudeLMKNAPEXBase):
+class AmpInterpKerrGeneric(DefaultParameterBase, AmplitudeLMKNAPEXBase):
     def __init__(
         self,
         force_backend = None,
         **kwargs,
     ):
-        KerrGeneric.__init__(self, force_backend=force_backend, **kwargs)
+        DefaultParameterBase.__init__(self,
+            parameter_labels = ["a", "p", "e", "x"],
+            default_values = [0.7, None, None, None],
+            force_backend=force_backend,
+            **kwargs
+        )
         mode_indices = build_lmkn_mode_box(lmax=6, kmax=6, nmax=30, xp=self.xp)
         AmplitudeLMKNAPEXBase.__init__(self, mode_indices=mode_indices, force_backend=force_backend)
 
@@ -609,29 +570,7 @@ class AmpInterpKerrGeneric(KerrGeneric, AmplitudeLMKNAPEXBase):
         mode_indices = self.get_mode_indices(specific_modes_arr)
         return a, p, e, x, self.xp.ones_like(mode_indices), mode_indices
     
-    def get_parameters(self, 
-        parameters: dict
-    ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
-        """
-        Extracts the (a, p, e, x) parameters from the input dictionary. May be useful to override in child classes.
-
-        Args:
-            parameters: Dictionary or related object containing the orbital parameters.
-        Returns:
-            Tuple of (a, p, e, x) arrays.
-        """
-        p = parameters.get("p")
-        e = parameters.get("e")
-        x = parameters.get("x")
-
-        try:
-            a = parameters.get("a")
-        except KeyError:
-            a = self.xp.ones_like(p) * 0.7
-
-        return (a, p, e, x)
-    
-class RomanAmplitude(SchwarzschildEccentric, AmplitudeLMKNAPEXBase):
+class RomanAmplitude(DefaultParameterBase, AmplitudeLMKNAPEXBase):
     """Calculate Teukolsky amplitudes with a ROMAN.
 
     ROMAN stands for reduced-order models with artificial neurons. Please see
@@ -704,7 +643,12 @@ class RomanAmplitude(SchwarzschildEccentric, AmplitudeLMKNAPEXBase):
         pass
 
     def __init__(self, buffer_length=1000, force_backend: BackendLike = None, **kwargs):
-        SchwarzschildEccentric.__init__(self, force_backend=force_backend, **kwargs)
+        DefaultParameterBase.__init__(self,
+            parameter_labels = ["a", "p", "e", "x"],
+            default_values = [0.0, None, None, 1.0],       
+            force_backend=force_backend, 
+            **kwargs
+        )
         mode_indices = build_lmkn_mode_box(lmax=10, nmax=30, xp=self.xp)
         AmplitudeLMKNAPEXBase.__init__(self, mode_indices=mode_indices, force_backend=force_backend)
 
