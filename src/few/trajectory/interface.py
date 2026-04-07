@@ -126,30 +126,11 @@ class EvolveTrajectory(TrajectoryBase):
     @property
     def trajectory(self):
         temp = self.integrator.y.copy()
-        # temp[3:6] *= self.phase_conversion_factor
-        # if self.integrate_backwards:
-        #     temp[3:6, :] -= (temp[3:6, -1] + temp[3:6, 0])[:, None]
         return temp
 
     @property
     def spline_coeffs(self):
         temp = self.integrator.spline_coeffs.copy()
-        # temp[:, 3:6] *= self.phase_conversion_factor
-        # if self.integrate_backwards:
-        #     y = self.trajectory
-        #     temp[:, 3:6, 0] += (y[3:6, -1] + y[3:6, 0])[None, :]
-        return temp
-
-    @property
-    def spline_phase_coeffs(self):
-        temp = (
-            self.integrator.spline_coeffs[
-                :, 3:6
-            ].copy()  # * self.phase_conversion_factor
-        )
-        # if self.integrate_backwards:
-        #     y = self.trajectory
-        #     temp[:, :, 0] += (y[3:6, -1] + y[3:6, -1])[None, :]
         return temp
 
     def adjust_input_parameter_for_T(

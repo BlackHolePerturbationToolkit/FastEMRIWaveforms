@@ -18,6 +18,7 @@ import numpy as np
 from few.utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
 
 from ...trajectory.geodesic import get_fundamental_frequencies, get_separatrix
+from ...utils.mappings.pn import Y_to_x
 from ...utils.numba import jit
 from .base import InspiralBase
 
@@ -40,17 +41,21 @@ class PN5(InspiralBase):
         elif "Phi" in label:
             return (-np.inf, np.inf)
         else:
-            raise ValueError(f"Unknown evolving parameter {label}.")
+            return None
 
     def get_state_element_domain_of_validity_bounds(self, state_vector, label):
         bounds = self.get_state_element_error_bounds(state_vector, label)
         if label == "p":
-            return (
+            bounds(
                 bounds[0] + self.separatrix_buffer_dist,
                 1e6,
             )  # large but finite number for initial condition root-finding to converge
-        else:
-            return bounds
+            if self.integrate_backwards:
+                bounds = (
+                    bounds[0] - 1e-5,  # type: ignore
+                    bounds[1],
+                )
+        return bounds
 
     def set_parameters(self, parameters: dict):
         if self.check_domain_bounds or self.check_error_bounds:

@@ -122,6 +122,10 @@ class FluxInterpolantBase(ABC):
                 raise ValueError(
                     "Flux interpolant evaluated out of bounds with no fallback in place."
                 )
+        except FluxInterpolantOutofBoundsNoFallbackException:
+            raise ValueError(
+                "Flux interpolant evaluated out of bounds with no fallback permitted."
+            )
 
 
 @jit

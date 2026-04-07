@@ -37,8 +37,10 @@ class TrajectoryResult[Citable]:
     """State vector should be in the format (n_state_elements, n_time_points)."""
     event_trigger_locations: Optional[dict[str, list]] = None
     """Dictionary of event trigger locations for each event group."""
-    spline_coeffs: Optional[np.ndarray] = None
-    """Spline coefficients for the continuous solution, if available. Should be in the format output by the DOPRI853 integrator."""
+    spline_coeffs: Optional[np.ndarray[tuple[int, int, int], np.dtype[np.float64]]] = (
+        None
+    )
+    """Spline coefficients for the continuous solution, if available. Should be in the format output by the DOP853 integrator."""
 
     @classmethod
     def module_references(cls) -> list[REFERENCE]:
@@ -87,16 +89,29 @@ class TrajectoryResult[Citable]:
             for k, val in enumerate(self.state_vector[:, 0])
         }
 
-    @property
-    def spline_phase_coeffs(self) -> np.ndarray:
+    def get_spline_phase_coeffs(
+        self, backwards_phase_correction: bool = True
+    ) -> np.ndarray | None:
         """
-        The spline coefficients corresponding to the phase parameters only.
+        Get the spline coefficients corresponding to the phase parameters only.
+
+        Parameters:
+            backwards_phase_correction: If True, and this trajectory was integrated backwards in time,
+            shifts the spline coefficients such that the interpolated solution is
+            consistent with a forward integration from the termination point given the same
+            initial phases. Defaults to True.
         """
-        if self.has_ODE_solver_solution:
-            inds = [self.state_element_index(name) for name in self.phase_labels]
-            return self.spline_coeffs[:, inds, :].copy()
-        else:
+        if self.spline_coeffs is None:
             return None
+        inds = [self.state_element_index(name) for name in self.phase_labels]
+        spline_phase_coeffs = self.spline_coeffs[:, inds, :].copy()
+
+        if backwards_phase_correction and self.integrate_backwards:
+            spline_phase_coeffs[:, :, 0] -= (
+                self.state_vector[inds, -1] + self.state_vector[inds, 0]
+            )[:, None]
+
+        return spline_phase_coeffs
 
     def state_element_index(self, label: str) -> int:
         """
@@ -262,19 +277,23 @@ class TrajectoryResult[Citable]:
         self.cartesian_coordinates = np.array([time, x, y, z])
 
     def interpolate_solution(
-        self, t_new: np.ndarray, order: int = 0
+        self, t_new: np.ndarray, order: int = 0, backwards_phase_correction: bool = True
     ) -> TrajectoryResult:
         """Evaluate the continuous solution at new time points.
 
         args:
             t_new: New time points at which to evaluate the solution.
             order: Derivative order of the spline to evaluate. Defaults to 0.
+            backwards_phase_correction: If True, shifts the phase parameters
+            if this trajectory was integrated backwards in time such that the interpolated solution is
+            consistent with a forward integration from the termination point given the same
+            initial phases. Only applies for `order=0`. Defaults to True.
 
         returns:
             TrajectoryResult containing the interpolated solution at new time points.
         """
 
-        if self.has_ODE_solver_solution:
+        if self.spline_coeffs is not None:
             t_new = np.atleast_1d(t_new)
             t_in_mask = (t_new >= 0.0) & (t_new <= self.t.max())
 
@@ -284,7 +303,7 @@ class TrajectoryResult[Citable]:
                     t_new[t_in_mask], self.t, self.spline_coeffs, order=order
                 )
 
-            if self.integrate_backwards and order == 0:
+            if backwards_phase_correction and self.integrate_backwards and order == 0:
                 for key in self.phase_labels:
                     ind = self.state_element_index(key)
                     result[:, ind] -= (
@@ -305,17 +324,25 @@ class TrajectoryResult[Citable]:
             state_vector=new_traj,
         )
 
-    def __call__(self, t_new: np.ndarray, order: int = 0) -> TrajectoryResult:
+    def __call__(
+        self, t_new: np.ndarray, order: int = 0, backwards_phase_correction: bool = True
+    ) -> TrajectoryResult:
         """Evaluate the continuous solution at new time points.
 
         args:
             t_new: New time points at which to evaluate the solution.
             order: Derivative order of the spline to evaluate. Defaults to 0.
+            backwards_phase_correction: If True, shifts the phase parameters
+            if this trajectory was integrated backwards in time such that the interpolated solution is
+            consistent with a forward integration from the termination point given the same
+            initial phases. Only applies for `order=0`. Defaults to True.
 
         returns:
             TrajectoryResult containing the interpolated solution at new time points.
         """
-        return self.interpolate_solution(t_new, order=order)
+        return self.interpolate_solution(
+            t_new, order=order, backwards_phase_correction=backwards_phase_correction
+        )
 
 
 def build_trajectory_result(

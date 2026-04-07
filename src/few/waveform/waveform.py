@@ -6,6 +6,7 @@ from typing import Generic, Optional, Union
 import numpy as np
 
 from ..amplitude.models import AmpInterpKerrEccEq, AmpInterpSchwarzEcc
+from ..amplitude.modeselector import ModeGenerator
 from ..amplitude.romannet import RomanAmplitude
 from ..summation.aakwave import AAKSummation
 from ..summation.directmodesum import DirectModeSum
@@ -19,8 +20,7 @@ from ..utils.baseclasses import (
     SchwarzschildEccentric,
 )
 from ..utils.constants import MRSUN_SI, Gpc
-from ..utils.mappings.pn import xI_to_Y
-from ..amplitude.modeselector import ModeGenerator
+from ..utils.mappings.pn import x_to_Y
 from .base import AAKWaveformBase, SphericalHarmonicWaveformBase, WaveformModule
 
 # get path to this file
@@ -290,7 +290,7 @@ class GenerateEMRIWaveform(Generic[WaveformModule]):
             and self.waveform_generator.background.lower() == "kerr"
             and self.waveform_generator.needs_Y
         ):
-            x0 = xI_to_Y(a, p0, e0, x0)
+            x0 = x_to_Y(a, p0, e0, x0)
 
         # remove the arguments that are not used in this waveform
         args = tuple([args_all[i] for i in self.args_keep])

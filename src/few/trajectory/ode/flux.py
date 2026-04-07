@@ -137,6 +137,11 @@ class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
                     + self.separatrix_buffer_dist,
                     bounds[1],  # type: ignore
                 )
+                if self.integrate_backwards:
+                    bounds = (
+                        bounds[0] - 1e-5,  # type: ignore
+                        bounds[1],
+                    )
             return bounds
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
@@ -376,7 +381,10 @@ class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
         self, state_vector: np.ndarray, label: str
     ) -> Optional[tuple[float, float]]:
         if self.flux_interpolant.fallback is None:
-            return self._error_bounds(state_vector, label, grid=False)
+            bounds = self._error_bounds(state_vector, label, grid=False)
+            if label == "p" and self.integrate_backwards and bounds is not None:
+                bounds = (bounds[0] - 1e-5, bounds[1])
+            return bounds
 
 
 class KerrEccEqFluxELQ(_KerrEccEqFluxBase):
