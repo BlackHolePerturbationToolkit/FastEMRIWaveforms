@@ -72,7 +72,7 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
             self.m0_mask = ( self.modes["m"] == 0 )
     
     @property
-    def mode_index_names(self) -> list:
+    def mode_labels(self) -> list:
         return list(self.modes.keys())
 
     @property
@@ -182,14 +182,14 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         
         modes = self.xp.asarray(modes)
         idx_num = modes.shape[-1]
-        if idx_num != len(self.mode_index_names):
-            raise ValueError(f"Mode indices must have {len(self.mode_index_names)} entries corresponding to {self.mode_index_names}, but has {idx_num} entries.")
+        if idx_num != len(self.mode_labels):
+            raise ValueError(f"Mode indices must have {len(self.mode_labels)} entries corresponding to {self.mode_labels}, but has {idx_num} entries.")
 
         # if only searching for one mode
         if modes.ndim == 1:
             store = self._get_amplitude(modes)
             if self.xp.all(store == 0.0):
-                raise ValueError(f"Mode {self.mode_index_names} = {modes} not found.")
+                raise ValueError(f"Mode {self.mode_labels} = {modes} not found.")
         # if searching for multiple modes
         elif modes.ndim == 2:
             store = np.zeros((self.amplitudes.shape[0], len(modes)), dtype=self.amplitudes.dtype)
@@ -198,7 +198,7 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
 
             missing_modes_mask = (self.xp.abs(store) == self.xp.inf)[0]
             if self.xp.any(missing_modes_mask):
-                raise ValueError(f"Mode {self.mode_index_names} = {modes[missing_modes_mask]} not found.")
+                raise ValueError(f"Mode {self.mode_labels} = {modes[missing_modes_mask]} not found.")
         else:
             raise ValueError("Modes must be a 1D or 2D list/array.")
         

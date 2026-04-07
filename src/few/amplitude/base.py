@@ -4,8 +4,8 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 
-from ..utils.baseclasses import ParallelModuleBase
-from ..utils.baseclasses import xp_ndarray, BackendLike
+from ..utils.baseclasses import ParallelModuleBase, xp_ndarray, BackendLike
+from ..utils.definitions import COMMON_DEFINITIONS
 from .result import AmplitudeResult
 
 class AmplitudeBase(ABC, ParallelModuleBase):
@@ -17,6 +17,19 @@ class AmplitudeBase(ABC, ParallelModuleBase):
     """
     def __init__(self, force_backend: BackendLike = None):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
+
+    @abstractmethod
+    def get_parameters(self, *args, **kwargs):
+        """Accessor for parameters
+
+        Method to access parameters relevant to the model. 
+        This method must be implemented in child classes.
+
+        raises:
+            NotImplementedError: The child class does not have this method.
+
+        """
+        raise NotImplementedError
 
     @abstractmethod
     def get_amplitudes(self, *args, **kwargs):
@@ -38,6 +51,9 @@ class ModeIndicesLMKN(ParallelModuleBase):
     r"""Class for sorting (l,m,k,n) mode indices.
     """
 
+    mode_labels: list[str] = ["l", "m", "k", "n"]
+    """Labels for the mode indices. Must be in the order of (l, m, k, n)."""
+
     lmax: int
     """Maximum l value for the model."""
 
@@ -50,8 +66,8 @@ class ModeIndicesLMKN(ParallelModuleBase):
     num_modes: int
     """Total number of modes in the model"""
 
-    num_teuk_modes: int
-    """Number of Teukolsky modes in the model."""
+    num_stored_modes: int
+    """Number of stored complex waveform modes in the model."""
 
     m0sort: xp_ndarray
     """1D Array of sorted mode indices with m=0 first, then m<0, then m>0."""
@@ -118,7 +134,7 @@ class ModeIndicesLMKN(ParallelModuleBase):
 
         # total number of modes in the model
         self.num_modes = len(mode_indices)
-        self.num_teuk_modes = self.num_modes
+        self.num_stored_modes = self.num_modes
 
         # mask for m == 0
         m0mask = self.xp.array(
@@ -131,8 +147,8 @@ class ModeIndicesLMKN(ParallelModuleBase):
         # sorts so that order is m=0, m<0, m>0
         self.m0sort = m0sort = self.xp.concatenate(
             [
-                self.xp.arange(self.num_teuk_modes)[m0mask],
-                self.xp.arange(self.num_teuk_modes)[~m0mask],
+                self.xp.arange(self.num_stored_modes)[m0mask],
+                self.xp.arange(self.num_stored_modes)[~m0mask],
             ]
         )
 
@@ -155,7 +171,7 @@ class ModeIndicesLMKN(ParallelModuleBase):
         self.num_m_zero_up = len(self.m_arr_no_mask)
 
         # number of m == 0
-        self.num_m0 = len(self.xp.arange(self.num_teuk_modes)[m0mask])
+        self.num_m0 = len(self.xp.arange(self.num_stored_modes)[m0mask])
 
         # number of m > 0
         self.num_m_1_up = self.num_m_zero_up - self.num_m0
@@ -260,7 +276,7 @@ class ModeIndicesLMKN(ParallelModuleBase):
         # TODO make this more efficient
         # mode indices for all positive m-modes
         self.mode_indices = self.xp.linspace(
-            0, self.num_teuk_modes - 1, self.num_teuk_modes, dtype=int
+            0, self.num_stored_modes - 1, self.num_stored_modes, dtype=int
         )
         # mode indices for all negative m-modes
         self.negative_mode_indices = self.special_index_map_arr[
@@ -270,10 +286,22 @@ class ModeIndicesLMKN(ParallelModuleBase):
             self.n_arr_no_mask,
         ]
 
+    @property
+    def maximum_mode_numbers(self) -> list[int]:
+        """Returns a list of the maximum mode numbers for each mode label."""
+        return [self.lmax, self.m_arr_no_mask.max(), self.kmax, self.nmax]
+
     def get_mode_indices(
             self,
             specific_modes: Optional[Union[list, xp_ndarray]] = None,
         ) -> xp_ndarray:
+        """Returns the mode indices corresponding to the input specific modes. If specific_modes is None, 
+        returns all mode indices.
+        Args:
+            specific_modes: List or array of mode tuples (l, m, k, n) or mode indices to be generated. If None, 
+            all modes are generated. Can either be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the 
+            index of the first mode (l[i1], m[i1], k[i1], n[i1]), i2 is the index of the second mode 
+            (l[i2], m[i2], k[i2], n[i2]), etc. Or a 2D array of mode tuples [[l1, m1, k1, n1], [l2, m2, k2, n2], ...]."""
         
         if specific_modes is None: # if the user has specified modes
             mode_indices = self.mode_indices.copy()
@@ -283,7 +311,7 @@ class ModeIndicesLMKN(ParallelModuleBase):
             if specific_modes_arr.ndim == 1:
                 mode_indices = specific_modes_arr.copy()
                 # Identify requested negative mkn modes, the conjugate relation must be applied at the end
-                negative_mode_mask = mode_indices >= self.num_teuk_modes
+                negative_mode_mask = mode_indices >= self.num_stored_modes
                 mode_indices[negative_mode_mask] = self.negative_mode_indices[mode_indices[negative_mode_mask] - self.num_m_1_up]
 
             elif specific_modes_arr.ndim == 2:
@@ -308,7 +336,7 @@ class ModeIndicesLMKN(ParallelModuleBase):
 class AmplitudeLMKNBase(AmplitudeBase, ModeIndicesLMKN):
     r"""Base class used for amplitude modules that use (l, m, k, n) mode indices.
 
-    The loaded amplitudes are assumed to be Teukolsky amplitudes that correspond to the given 
+    The loaded amplitudes are assumed to be complex waveform amplitudes that correspond to the given 
     (l, m, k, n) modes
     """
 
@@ -320,20 +348,24 @@ class AmplitudeLMKNBase(AmplitudeBase, ModeIndicesLMKN):
 
 class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
     """
-    Base class used for amplitude modules that use (l, m, k, n) mode indices and (a, p, e, xI) parameters.
+    Base class used for amplitude modules that use (l, m, k, n) mode indices and (a, p, e, x) parameters.
 
-    The loaded amplitudes are assumed to be Teukolsky amplitudes that correspond to the given 
+    The loaded amplitudes are assumed to be complex waveform amplitudes that correspond to the given 
     (l, m, k, n) modes provided in the mode_indices parameter and are functions of the parameters:
     and are functions of the parameters:
         a: Dimensionless spin parameter of MBH.
         p: Dimensionless semi-latus rectum.
         e: Eccentricity.
-        xI: Cosine of orbital inclination.
+        x: Cosine of orbital inclination.
     
-    By default, this class assumes that the amplitudes are computed for prograde orbits (a * xI >= 0). If the user
-    provides parameters for retrograde orbits (a * xI < 0), the class will transform the parameters and modes to the
+    By default, this class assumes that the amplitudes are computed for prograde orbits (a * x >= 0). If the user
+    provides parameters for retrograde orbits (a * x < 0), the class will transform the parameters and modes to the
     equivalent prograde configuration using the symmetry relations.
     """
+
+    parameter_labels: list[str] = ["a", "p", "e", "x"]
+    """Names of the parameters used in the model. Must be in the order of (a, p, e, x)."""
+
     def __init__(
         self, 
         mode_indices: xp_ndarray, 
@@ -346,17 +378,17 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
             a: Union[float, xp_ndarray],
             p: Union[float, xp_ndarray],
             e: Union[float, xp_ndarray],
-            xI: Union[float, xp_ndarray],
+            x: Union[float, xp_ndarray],
             mode_indices: Optional[Union[list, xp_ndarray]] = None,
         ) -> xp_ndarray:
         """
-        Subfunction for evaluating Teukolsky amplitudes for a given set of parameters (a,p,e,xI). This function must be implemented in child classes.
+        Subfunction for evaluating complex waveform amplitudes for a given set of parameters (a,p,e,x). This function must be implemented in child classes.
     
         Args:
             a: Dimensionless spin parameter of MBH.
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
-            xI: Cosine of orbital inclination.
+            x: Cosine of orbital inclination.
             mode_indices: Indices of modes to be generated (optional; defaults to all modes). Must be
                 a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode
                 (l[i1], m[i1], k[i1], n[i1]), i2 is the index of the second mode (l[i2], m[i2], k[i2], n[i2]), etc.
@@ -365,43 +397,43 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
         """
         raise NotImplementedError("_evaluate_amplitudes must be implemented in child class.")
     
-    def _transform_to_positive_xI(
+    def _transform_to_positive_x(
             self,
             a: Union[float, xp_ndarray],
             p: Union[float, xp_ndarray],
             e: Union[float, xp_ndarray],
-            xI: Union[float, xp_ndarray],
+            x: Union[float, xp_ndarray],
             specific_modes_arr: Optional[xp_ndarray] = None
         ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
         """
-        Subfunction for transforming modes and parameters to the equivalent set with positive xI.
+        Subfunction for transforming modes and parameters to the equivalent set with positive x.
 
         Args:
             a: Dimensionless spin parameter of MBH.
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
-            xI: Cosine of orbital inclination.
+            x: Cosine of orbital inclination.
             specific_modes_arr: Indices of modes to be generated. If None, all modes are generated. Can either
                 Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
 
         Returns:
-            Transformed a, p, e, xI, prefactors, modes, and mode indices.
+            Transformed a, p, e, x, prefactors, modes, and mode indices.
         """
-        assert self.xp.all(a * xI <= 0.0) or self.xp.all(
-            a * xI >= 0.0
+        assert self.xp.all(a * x <= 0.0) or self.xp.all(
+            a * x >= 0.0
         )  # either all prograde or all retrograde
 
-        # symmetry of flipping the sign of the spin to keep xI positive
-        if self.xp.all(xI < 0.0):
+        # symmetry of flipping the sign of the spin to keep x positive
+        if self.xp.all(x < 0.0):
             m_mode_sign = -1
         else:
             m_mode_sign = 1
 
-        xI_in = self.xp.ones_like(p) * xI
+        x_in = self.xp.ones_like(p) * x
 
-        signed_spin = a * xI_in
+        signed_spin = a * x_in
         a_in = self.xp.ones(p.size) * signed_spin
-        xI_in = self.xp.abs(xI_in)
+        x_in = self.xp.abs(x_in)
         
         if specific_modes_arr is None:
             # Generate all of the m >= 0 modes
@@ -413,24 +445,12 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
         assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
         assert specific_modes_arr.shape[1] == 4, "specific_modes_arr must have shape (num_modes, 4)."
             
-        mode_indices = self.special_index_map_arr[
-            specific_modes_arr[:, 0],
-            m_mode_sign * specific_modes_arr[:, 1],
-            specific_modes_arr[:, 2],
-            specific_modes_arr[:, 3],
-        ]
-        if self.xp.any(mode_indices == -1):
-            failed_mode = specific_modes_arr[
-                self.xp.where(mode_indices == -1)[0][0]
-            ]
-            raise ValueError(
-                f"Could not find mode index ({failed_mode})."
-            )
+        mode_indices = self.get_mode_indices(specific_modes_arr) # get the mode indices for the requested modes
         negative_m_mask = (m_mode_sign * specific_modes_arr[:, 1] < 0) # pick out negative m modes
 
         prefactors = self.xp.ones(mode_indices.shape[0], dtype=self.xp.complex128)
         
-         # factor of (-1)^l for (m, a, xI) -> (-m, -a, -xI) when xI<0
+         # factor of (-1)^l for (m, a, x) -> (-m, -a, -x) when x<0
         if m_mode_sign < 0:
             prefactors *= (-1) ** (
                 specific_modes_arr[:, 0] # l values for negative m modes
@@ -443,51 +463,51 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
         )
         # also need to take the conjugate of these modes
 
-        return a_in, p, e, xI_in, prefactors, specific_modes_arr, mode_indices, negative_m_mask
+        return a_in, p, e, x_in, prefactors, specific_modes_arr, mode_indices, negative_m_mask
     
     def _adjust_parameters_and_mode_indices(
             self,
             a: Union[float, xp_ndarray],
             p: Union[float, xp_ndarray],
             e: Union[float, xp_ndarray],
-            xI: Union[float, xp_ndarray],
+            x: Union[float, xp_ndarray],
             specific_modes_arr: Optional[xp_ndarray] = None
         ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
         """
         Subfunction for transforming parameters and mode indices as needed for evaluation. This function must be implemented in child classes.
-        This may include transforming to positive xI, etc.
+        This may include transforming to positive x, etc.
 
         Args:
             a: Dimensionless spin parameter of MBH.
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
-            xI: Cosine of orbital inclination.
+            x: Cosine of orbital inclination.
             specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
                 Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
 
         Returns:
-            Transformed a, p, e, xI, prefactors, modes, mode indices, and conjugate mask.
+            Transformed a, p, e, x, prefactors, modes, mode indices, and conjugate mask.
         """
-        return self._transform_to_positive_xI(a, p, e, xI, specific_modes_arr)
+        return self._transform_to_positive_x(a, p, e, x, specific_modes_arr)
         
     def get_parameters(
         self, 
         parameters: dict
     ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
         """
-        Extracts the (a, p, e, xI) parameters from the input dictionary. May be useful to override in child classes.
+        Extracts the (a, p, e, x) parameters from the input dictionary. May be useful to override in child classes.
 
         Args:
             parameters: Dictionary or related object containing the orbital parameters.
         Returns:
-            Tuple of (a, p, e, xI) arrays.
+            Tuple of (a, p, e, x) arrays.
         """
         a = parameters.get("a")
         p = parameters.get("p")
         e = parameters.get("e")
-        xI = parameters.get("xI")
+        x = parameters.get("x")
 
-        return (a, p, e, xI)
+        return (a, p, e, x)
 
 
     def get_amplitudes_apex(
@@ -495,17 +515,17 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
             a: Union[float, xp_ndarray],
             p: Union[float, xp_ndarray],
             e: Union[float, xp_ndarray],
-            xI: Union[float, xp_ndarray],
+            x: Union[float, xp_ndarray],
             specific_modes: Optional[Union[list, xp_ndarray]] = None,
         ) -> xp_ndarray:
         """
-        Generate Teukolsky amplitudes for a given set of parameters (a,p,e,x).
+        Generate complex waveform amplitudes for a given set of parameters (a,p,e,x).
 
         Args:
             a: Dimensionless spin parameter of MBH.
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
-            xI: Cosine of orbital inclination.
+            x: Cosine of orbital inclination.
             specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
                 Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
         
@@ -515,9 +535,9 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
         a = self.xp.atleast_1d(a)
         p = self.xp.atleast_1d(p)
         e = self.xp.atleast_1d(e)
-        xI = self.xp.atleast_1d(xI)
+        x = self.xp.atleast_1d(x)
 
-        lengths = [len(arr) for arr in (a, p, e, xI)]
+        lengths = [len(arr) for arr in (a, p, e, x)]
         non_one_lengths = {
             l for l in lengths if l > 1
         }  # Collect lengths greater than 1
@@ -529,11 +549,11 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
         if isinstance(specific_modes, list):
             specific_modes = self.xp.asarray(specific_modes)
 
-        a, p, e, xI, prefactors, modes, mode_indices, conjugate_mask = self._adjust_parameters_and_mode_indices(
-            a, p, e, xI, specific_modes_arr=specific_modes
+        a, p, e, x, prefactors, modes, mode_indices, conjugate_mask = self._adjust_parameters_and_mode_indices(
+            a, p, e, x, specific_modes_arr=specific_modes
         )
 
-        amps = self._evaluate_amplitudes(a, p, e, xI, mode_indices=mode_indices)
+        amps = self._evaluate_amplitudes(a, p, e, x, mode_indices=mode_indices)
         amps *= prefactors[self.xp.newaxis, :]
         amps[:, conjugate_mask] = self.xp.conj(amps[:, conjugate_mask])
 
@@ -595,20 +615,55 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
             **kwargs
         ) -> AmplitudeResult:
         """
-        Generate Teukolsky amplitudes for a given set of parameters.
+        Generate complex waveform amplitudes for a given set of parameters.
 
         Args:
-            parameters: Dictionary containing the orbital parameters 'a', 'p', 'e', and 'xI'.
+            parameters: Dictionary containing the orbital parameters 'a', 'p', 'e', and 'x'.
             specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
                 Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
 
         Returns:
             An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
         """
-        # Because this is the APEX class, we default to an (a, p, e, xI) parametrization
+        # Because this is the APEX class, we default to an (a, p, e, x) parametrization
         apex = self.get_parameters(parameters)
 
         return self.get_amplitudes_apex(*apex, specific_modes=specific_modes)
+    
+    def _repr_html_(self):
+        return (
+            f"""
+            <h3><i>{self.__class__.__name__}</i>: Waveform amplitude generator with {self.num_modes} modes labeled by {len(self.mode_labels)} mode indices and {len(self.parameter_labels)} parameters.</h3>
+            Mode indices:<ol>
+            """
+            + "".join(
+                [
+                    f"<li><code>{label}</code> : {COMMON_DEFINITIONS.get(label, 'Not defined')}"
+                    for label in self.mode_labels
+                ]
+            )
+            + """
+            </ol>Maximum mode numbers:<ol>
+            """
+            + "".join(
+                [
+                    f"<li><code>{label}</code> : {max_num}"
+                    for label, max_num in zip(self.mode_labels, self.maximum_mode_numbers)
+                ]
+            )
+            + """
+            </ol>Parameters:<ol>
+            """
+            + "".join(
+                [
+                    f"<li><code>{label}</code> : {COMMON_DEFINITIONS.get(label, 'Not defined')}"
+                    for label in self.parameter_labels
+                ]
+            )
+            + """
+            </ol>
+            """
+        )
 
     def __call__(
             self, 
@@ -617,14 +672,14 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
             specific_modes: Optional[Union[list, np.ndarray]] = None, 
             **kwargs
         ) -> AmplitudeResult:
-        """Common call for Teukolsky amplitudes
+        """Common call for complex waveform amplitudes
 
         This function takes a time series of orbital parameters stored in a dict
         and returns the complex amplitude of all modes to adiabatic order at
         each step of that trajectory, stored in an :class:`few.amplitude.AmplitudeResult` object
 
         Args:
-            parameters: Dictionary containing the orbital parameters, e.g., 'a', 'p', 'e', and 'xI'.
+            parameters: Dictionary containing the orbital parameters, e.g., 'a', 'p', 'e', and 'x'.
             *args: Added to create future flexibility when calling different
                 amplitude modules. Transfers directly into get_amplitudes function.
             specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either

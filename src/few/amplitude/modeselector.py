@@ -10,7 +10,7 @@ from ..trajectory.interface import EvolveTrajectory
 from ..trajectory.result import TrajectoryResult
 from ..utils.baseclasses import ParallelModuleBase, ParallelResultBase
 from ..utils.baseclasses import BackendLike, xp_ndarray
-from ..utils.globals import get_logger, get_backend
+from ..utils.globals import get_logger
 from .ylm import GetYlms
 
 
@@ -58,7 +58,7 @@ class ModeGenerator(ParallelModuleBase):
     args:
         amplitude_generator: Object that generates the teukolsky amplitudes
             for the modes. This should be an instance of a class that has a
-            :code:`__call__` method that takes the parameters :math:`(a, p, e, xI)`
+            :code:`__call__` method that takes the parameters :math:`(a, p, e, x)`
             and returns the teukolsky amplitudes for the modes.
             It should also have mode-related attributes obtained from subclassing
             `few.utils.baseclasses.SphericalHarmonic`.
@@ -120,15 +120,6 @@ class ModeGenerator(ParallelModuleBase):
             self.ylm_generator = GetYlms()
         else:
             self.ylm_generator = ylm_generator
-
-        # self.l_arr = self.amplitude_generator.l_arr_no_mask
-        # """array: l-mode indices for each mode index, given by amplitude module."""
-        # self.m_arr = self.amplitude_generator.m_arr_no_mask
-        # """array: m-mode indices for each mode index, given by amplitude module."""
-        # self.k_arr = self.amplitude_generator.k_arr_no_mask
-        # """array: k-mode indices for each mode index, given by amplitude module."""
-        # self.n_arr = self.amplitude_generator.n_arr_no_mask
-        # """array: n-mode indices for each mode index, given by amplitude module."""
 
         self.mode_arr = self.amplitude_generator.mode_arr_no_mask
         self.m_arr = self.amplitude_generator.m_arr_no_mask
@@ -528,7 +519,7 @@ def get_selected_modes_from_initial_conditions(
     a: float,
     p0: float,
     e0: float,
-    xI0: float,
+    x0: float,
     theta: float,
     phi: float,
     traj_args: Optional[list] = None,
@@ -548,7 +539,7 @@ def get_selected_modes_from_initial_conditions(
         a: Dimensionless spin parameter of the primary black hole.
         p0: Initial semi-latus rectum of the trajectory.
         e0: Initial eccentricity of the trajectory.
-        xI0: Initial cosine(inclination) for the trajectory.
+        x0: Initial cosine(inclination) for the trajectory.
         theta: Polar source-frame viewing angle.
         phi: Azimuthal source-frame viewing angle.
         traj_args: Additional arguments to pass to the trajectory module.
@@ -564,10 +555,10 @@ def get_selected_modes_from_initial_conditions(
     if mode_selector_kwargs is None:
         mode_selector_kwargs = {}
 
-    y0 = [p0, e0, xI0, 0.0, 0.0, 0.0]  # initial conditions for the trajectory
+    y0 = [p0, e0, x0, 0.0, 0.0, 0.0]  # initial conditions for the trajectory
     const_args = dict(m1=m1, m2=m2)
     t, y = traj_module(y0, const_args, **traj_kwargs)
-    p, e, xI, Phi_phi, Phi_theta, Phi_r = y
+    p, e, x, Phi_phi, Phi_theta, Phi_r = y
 
     freqs = traj_module.interpolate(t, order=1)[:, 3:6] / 2 / np.pi
 
@@ -583,7 +574,7 @@ def get_selected_modes_from_initial_conditions(
             a,
             p,
             e,
-            xI,
+            x,
             theta,
             phi,
             online_mode_selection_args=online_mode_selection_args,
@@ -595,7 +586,7 @@ def get_selected_modes_from_initial_conditions(
             a,
             p,
             e,
-            xI,
+            x,
             theta,
             phi,
             online_mode_selection_args=online_mode_selection_args,

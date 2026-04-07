@@ -16,4 +16,8 @@ COMMON_DEFINITIONS = {
     "m1": "Mass of primary object (solar masses)",
     "m2": "Mass of secondary object (solar masses)",
     "a": "Spin parameter of primary object (dimensionless)",
+    "l": "Angular mode number of spin-weighted spherical harmonics",
+    "m": "Azimuthal mode number of spin-weighted spherical harmonics",
+    "k": "Polar mode number of waveform harmonics",
+    "n": "Radial mode number of waveform harmonics",
 }

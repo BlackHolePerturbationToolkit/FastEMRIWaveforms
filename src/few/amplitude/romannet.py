@@ -12,10 +12,10 @@ from ..utils.baseclasses import BackendLike, SchwarzschildEccentric
 from ..utils.citations import REFERENCE
 from ..utils.globals import get_file_manager
 from ..utils.mappings.schwarzecc import schwarzecc_p_to_y
-from .base import AmplitudeBase
+from .base import AmplitudeLMKNAPEXBase
 
 
-class RomanAmplitude(AmplitudeBase, SchwarzschildEccentric):
+class RomanAmplitude(SchwarzschildEccentric, AmplitudeLMKNAPEXBase):
     """Calculate Teukolsky amplitudes with a ROMAN.
 
     ROMAN stands for reduced-order models with artificial neurons. Please see
@@ -88,8 +88,9 @@ class RomanAmplitude(AmplitudeBase, SchwarzschildEccentric):
         pass
 
     def __init__(self, buffer_length=1000, force_backend: BackendLike = None, **kwargs):
-        AmplitudeBase.__init__(self)
-        SchwarzschildEccentric.__init__(self, **kwargs, force_backend=force_backend)
+        SchwarzschildEccentric.__init__(self, force_backend=force_backend, **kwargs)
+        mode_indices = build_lmkn_mode_box(lmax=10, nmax=30, xp=self.xp)
+        AmplitudeLMKNAPEXBase.__init__(self, mode_indices=mode_indices, force_backend=force_backend)
 
         # check if user has the necessary data
         # if not, the data will automatically download
