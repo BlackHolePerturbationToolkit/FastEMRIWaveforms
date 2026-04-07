@@ -173,7 +173,9 @@ def _brentq_jit(f, a, b, args, tol):
     d = b - a
     e = d
 
-    while True:
+    max_iter = 1000
+
+    for _ in range(max_iter):
         if abs(fc) < abs(fb):
             a = b
             b = c
@@ -233,6 +235,10 @@ def _brentq_jit(f, a, b, args, tol):
             fc = fa
             d = b - a
             e = d
+
+    raise ValueError(
+        "Maximum number of iterations reached in _brentq_jit. Double-check input parameters."
+    )
 
 
 def wrapper(*args, **kwargs):
