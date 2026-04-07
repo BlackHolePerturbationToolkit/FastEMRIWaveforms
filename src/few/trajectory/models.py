@@ -36,8 +36,11 @@ class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
         return ["p", "e", "Phi_phi", "Phi_r"]
 
     def get_state_element_error_bounds(
-        self, state_vector: np.ndarray, label: str
+        self, state_vector: np.ndarray | dict[str, float], label: str
     ) -> Optional[tuple[float, float]]:
+        if isinstance(state_vector, dict):
+            state_vector = self.state_vector_dict_to_array(state_vector)
+
         if self.flux_interpolant.fallback is None:
             if label == "p":
                 e = state_vector[self.state_element_index("e")]
@@ -51,8 +54,11 @@ class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
                 return None
 
     def get_state_element_domain_of_validity_bounds(
-        self, state_vector: np.ndarray, label: str
+        self, state_vector: np.ndarray | dict[str, float], label: str
     ) -> Optional[tuple[float, float]]:
+        if isinstance(state_vector, dict):
+            state_vector = self.state_vector_dict_to_array(state_vector)
+
         if self.flux_interpolant.fallback is None:
             bounds = self.get_state_element_error_bounds(state_vector, label)
             if label == "p":
@@ -114,14 +120,19 @@ class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
             return None
 
     def get_state_element_error_bounds(
-        self, state_vector: np.ndarray, label: str
+        self, state_vector: np.ndarray | dict[str, float], label: str
     ) -> Optional[tuple[float, float]]:
+        if isinstance(state_vector, dict):
+            state_vector = self.state_vector_dict_to_array(state_vector)
+
         if self.flux_interpolant.fallback is None:
             return self._error_bounds(state_vector, label, grid=True)
 
     def get_state_element_domain_of_validity_bounds(
-        self, state_vector: np.ndarray, label: str
+        self, state_vector: np.ndarray | dict[str, float], label: str
     ) -> Optional[tuple[float, float]]:
+        if isinstance(state_vector, dict):
+            state_vector = self.state_vector_dict_to_array(state_vector)
         if self.flux_interpolant.fallback is None:
             bounds = self._error_bounds(state_vector, label, grid=False)
             if label == "p" and self.integrate_backwards and bounds is not None:
@@ -144,6 +155,9 @@ class KerrEccEqFluxELQ(_KerrEccEqFluxBase):
 
 class PN5(InspiralBase):
     def get_state_element_error_bounds(self, state_vector, label):
+        if isinstance(state_vector, dict):
+            state_vector = self.state_vector_dict_to_array(state_vector)
+
         if label == "p":
             e = state_vector[self.state_element_index("e")]
             a = self.parameters["a"]

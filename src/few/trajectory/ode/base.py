@@ -133,11 +133,12 @@ class ODEBase(ABC):
         bounds = self.get_parameter_bounds(parameters)
         if bounds is not None:
             for key, (min_bound, max_bound) in bounds.items():
-                value = parameters[key]
-                if not (min_bound <= value <= max_bound):
-                    raise ValueError(
-                        f"Parameter '{key}' with value {value} is out of bounds ({min_bound}, {max_bound})"
-                    )
+                if key in parameters:
+                    value = parameters[key]
+                    if not (min_bound <= value <= max_bound):
+                        raise ValueError(
+                            f"Parameter '{key}' with value {value} is out of bounds ({min_bound}, {max_bound})"
+                        )
 
     def get_state_element_domain_of_validity_bounds(
         self, state_vector: np.ndarray, label: str
@@ -160,7 +161,9 @@ class ODEBase(ABC):
         """
         return None
 
-    def check_state_element_domain_of_validity_bounds(self, state_vector: np.ndarray):
+    def check_state_element_domain_of_validity_bounds(
+        self, state_vector: np.ndarray | dict[str, float]
+    ):
         """
         This function checks the domain of validity bounds for each state vector component, if any are defined.
         These bounds are used to determine whether the *initial conditions* of an ODE integration
@@ -173,8 +176,11 @@ class ODEBase(ABC):
         is set to True.
 
         Arguments:
-            state_vector: State vector as an array.
+            state_vector: State vector as an array or dictionary.
         """
+        if isinstance(state_vector, dict):
+            state_vector = self.state_vector_dict_to_array(state_vector)
+
         for i, key in enumerate(self.state_vector_labels):
             bounds = self.get_state_element_domain_of_validity_bounds(state_vector, key)
             if bounds is not None:
@@ -205,7 +211,9 @@ class ODEBase(ABC):
         """
         return None
 
-    def check_state_element_error_bounds(self, state_vector: np.ndarray):
+    def check_state_element_error_bounds(
+        self, state_vector: np.ndarray | dict[str, float]
+    ):
         """
         This function checks that the state_vector is within error bounds, if any are defined.
         If any state vector component is out of bounds, a ValueError is raised.
@@ -215,8 +223,11 @@ class ODEBase(ABC):
         `check_error_bounds` to True as part of intensive analyses.
 
         Arguments:
-            state_vector: State vector as an array.
+            state_vector: State vector as an array or dictionary.
         """
+        if isinstance(state_vector, dict):
+            state_vector = self.state_vector_dict_to_array(state_vector)
+
         for i, key in enumerate(self.state_vector_labels):
             bounds = self.get_state_element_error_bounds(state_vector, key)
             if bounds is not None:
@@ -268,7 +279,12 @@ class ODEBase(ABC):
                 for key in self.state_vector_labels
             ]
 
-        return np.asarray(temp, dtype=float)
+        temp_arr = np.asarray(temp, dtype=float)
+        if np.any(np.isnan(temp_arr)):
+            raise ValueError(
+                "State vector contains NaN values; ensure all inputs with no default value are provided."
+            )
+        return temp_arr
 
     def state_element_index(self, label: str, initial: bool = False) -> int:
         """
