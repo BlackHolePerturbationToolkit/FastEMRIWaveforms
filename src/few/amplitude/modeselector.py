@@ -406,14 +406,44 @@ class ModeGenerator(ParallelModuleBase):
             else:
                 # obtain the PSD for each mode in each time segment
 
+                # note that the following code is not generalized to arbitrary mode labels
+                m_arr = amp_data.get("m")
+                k_arr = amp_data.get("k")
+                n_arr = amp_data.get("n")
+
+                # TODO: Fix code so that derivatives are given for the last point
+                if isinstance(parameters, TrajectoryResult):
+                    f_phi = parameters.get("Phi_phi", order = 0)
+                    f_phi[:-1] = parameters.get("Phi_phi", order=1)
+                    f_phi[-1] = f_phi[-2]  # set last value to second to last value to avoid issues with diff and time segments
+                    
+                    if self.xp.any(k_arr != 0):
+                        f_theta = parameters.get("Phi_theta", order = 0)
+                        f_theta[:-1] = parameters.get("Phi_theta", order=1)
+                        f_theta[-1] = f_theta[-2] 
+                    else:
+                        f_theta = parameters.get("Phi_theta", default = 0.0, cast_to_npoint_array=True)
+
+                    if self.xp.any(n_arr != 0):
+                        f_r = parameters.get("Phi_r", order = 0)
+                        f_r[:-1] = parameters.get("Phi_r", order=1)
+                        f_r[-1] = f_r[-2]
+                    else:
+                        f_r = parameters.get("Phi_r", default = 0.0, cast_to_npoint_array=True)
+                    
+                else:
+                    f_phi = parameters.get("f_phi")
+                    f_theta = parameters.get("f_theta")
+                    f_r = parameters.get("f_r")
+
                 mode_freqs = self.xp.abs(
                     get_mode_frequencies(
-                        parameters.get("f_phi"),
-                        parameters.get("f_theta"),
-                        parameters.get("f_r"),
-                        amp_data.get("m"),
-                        amp_data.get("k"),
-                        amp_data.get("n"),
+                        f_phi,
+                        f_theta,
+                        f_r,
+                        m_arr,
+                        k_arr,
+                        n_arr,
                     )
                 )
                 mode_psds = self.sensitivity_fn(mode_freqs.flatten()).reshape(

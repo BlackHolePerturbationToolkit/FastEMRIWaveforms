@@ -667,6 +667,8 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
         return amps_data
     
     def _repr_html_(self):
+        default_parameters = getattr(self, "default_parameters", {})
+
         return (
             f"""
             <h3><i>{self.__class__.__name__}</i>: Waveform amplitude generator with {self.num_modes} modes labeled by {len(self.mode_labels)} mode indices and {len(self.parameter_labels)} parameters.</h3>
@@ -674,16 +676,7 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
             """
             + "".join(
                 [
-                    f"<li><code>{label}</code> : {COMMON_DEFINITIONS.get(label, 'Not defined')}"
-                    for label in self.mode_labels
-                ]
-            )
-            + """
-            </ol>Maximum mode numbers:<ol>
-            """
-            + "".join(
-                [
-                    f"<li><code>{label}</code> : {max_num}"
+                    f"<li><code>{label}</code> : {COMMON_DEFINITIONS.get(label, 'Not defined')} <strong>(model includes up to |{label}| = {max_num})</strong>"
                     for label, max_num in zip(self.mode_labels, self.maximum_mode_numbers)
                 ]
             )
@@ -693,6 +686,11 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
             + "".join(
                 [
                     f"<li><code>{label}</code> : {COMMON_DEFINITIONS.get(label, 'Not defined')}"
+                    + (
+                        f" <strong>(Default value in model: {default_parameters[label]})</strong>"
+                        if label in default_parameters
+                        else ""
+                    )
                     for label in self.parameter_labels
                 ]
             )
@@ -771,11 +769,11 @@ class DefaultParameterBase(ParallelModuleBase):
         """Returns the parameters in the order specified by parameter_labels, filling in default values where necessary."""
         params_out = ()
         for label in self.parameter_labels:
-            if label not in parameters:
+            try:
+                params_out += (parameters[label],)
+            except KeyError:
                 if label not in self.default_parameters:
                     raise ValueError(f"Parameter {label} is required but not provided and does not have a default value.")
                 params_out += (self.default_parameters[label],)
-            else:
-                params_out += (parameters[label],)
             
         return params_out

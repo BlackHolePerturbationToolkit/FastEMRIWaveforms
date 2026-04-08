@@ -331,9 +331,9 @@ class GetYlms(ParallelModuleBase):
 
         if isinstance(l_in, int) or isinstance(m_in, int):
             assert isinstance(l_in, int) and isinstance(m_in, int)
-            ylm_pos = ylms = self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, np.array([l_in]), np.array([m_in]), theta, phi)[0, 0]
+            ylm_pos = self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, np.array([l_in]), np.array([m_in]), theta, phi)[0]
             if include_minus_m:
-                return ylm_pos, self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, np.array([l_in]), np.array([-m_in]), theta, phi)[0, 0]
+                return ylm_pos, self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, np.array([l_in]), np.array([-m_in]), theta, phi)[0]
             else:
                 return ylm_pos
 
