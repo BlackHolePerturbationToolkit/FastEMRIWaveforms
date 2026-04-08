@@ -183,6 +183,11 @@ class EvolveTrajectory(TrajectoryBase):
                 if rhs_bounds is not None:
                     bounds = rhs_bounds[parameter_to_adjust]
             elif parameter_to_adjust in self.rhs.initial_state_vector_labels:
+                # assign numeric value to state vector component in case no default is set.
+                # the value set should not matter, as the bounds on an input should not depend
+                # on the input value, but we still want to check for any other missing inputs
+                input_parameters[parameter_to_adjust] = 0.0
+
                 state_vector = self.rhs.state_vector_dict_to_array(
                     input_parameters, initial=True
                 )
