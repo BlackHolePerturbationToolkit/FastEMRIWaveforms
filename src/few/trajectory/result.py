@@ -151,12 +151,14 @@ class TrajectoryResult[Citable]:
         are returned as arrays (corresponding to the time points of the solution).
 
         Arguments:
-            label: The label of the parameter or state vector component to retrieve.
+            label: The label of the parameter or state vector component to retrieve, or "t" for the time vector.
             indices: Optional array of time point indices to retrieve for state vector components. If None, retrieves all time points.
             order: Derivative order to evaluate for state vector components. Defaults to 0 (i.e. the state vector itself).
             default: Default value to return if label is not found in either parameters or state vector. If None, raises ValueError if label is not found.
             cast_to_npoint_array: If True and the retrieved value is a scalar, cast it to an array of shape (npoints,) with the same value at each time point.
         """
+        if label == "t":
+            return self.t
 
         if label in self.parameters:
             return_value = self.parameters[label]
