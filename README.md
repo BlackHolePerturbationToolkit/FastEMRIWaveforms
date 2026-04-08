@@ -5,9 +5,9 @@
 
 This package contains a highly modular framework for the rapid generation of accurate extreme-mass-ratio inspiral (EMRI) waveforms. FEW combines a variety of separately accessible modules to construct EMRI waveform models for both CPUs and GPUs.
 
-* Generally, the modules fall into four categories: trajectory, amplitudes, summation, and utilities. Please see the [documentation](https://fastemriwaveforms.readthedocs.io/en/latest) for further information on these modules.
-* The code can be found on Github [here](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms).
-* The data necessary for various modules in this package will automatically download the first time it is needed. If you would like to view the data, it can be found on [Zenodo](https://zenodo.org/records/3981654).
+* The modules are organized into four categories: trajectory, amplitudes, summation, and utilities. Refer to the [documentation](https://fastemriwaveforms.readthedocs.io/en/latest) for detailed information.
+* The source code is available on [GitHub](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms).
+* Required data files are automatically downloaded upon first use. These files are also available on [Zenodo](https://zenodo.org/records/3981654).
 * The current and all past code release zip files can also be found on Zenodo [here](https://zenodo.org/records/3969004).
 
 **Please see the [citation](#citation) section below for information on citing FEW.** This package is part of the [Black Hole Perturbation Toolkit](https://bhptoolkit.org/).
@@ -30,7 +30,7 @@ pip install fastemriwaveforms-cuda11x
 pip install fastemriwaveforms-cuda12x
 ```
 
-To know your CUDA version, run the tool `nvidia-smi` in a terminal a check the CUDA version reported in the table header:
+To determine your CUDA version, execute `nvidia-smi` in a terminal and consult the CUDA version reported in the table header:
 
 ```sh
 $ nvidia-smi
@@ -40,8 +40,7 @@ $ nvidia-smi
 ...
 ```
 
-You may also install `fastemriwaveforms` directly using conda (including on Windows)
-as well as its CUDA 12.x plugin (only on Linux). It is strongly advised to:
+Alternatively, you may install `fastemriwaveforms` using conda (supported on Windows, macOS, and Linux), including its CUDA 12.x plugin (Linux only). The following practices are strongly recommended:
 
 1. Ensure that your conda environment makes sole use of the `conda-forge` channel
 2. Install `fastemriwaveforms` directly when building your conda environment, not afterwards
@@ -56,13 +55,13 @@ conda create --name few_cuda -c conda-forge --override-channels python=3.12 fast
 conda activate few_cuda
 ```
 
-Now, in a python file or notebook:
+In a Python file or Jupyter notebook, import the package as follows:
 
 ```py3
 import few
 ```
 
-You may check the currently available backends:
+To verify the available backends, execute:
 
 ```py3
 >>> for backend in ["cpu", "cuda11x", "cuda12x", "cuda", "gpu"]:
@@ -74,11 +73,10 @@ You may check the currently available backends:
  - Backend 'gpu': unavailable
 ```
 
-Note that the `cuda` backend is an alias for either `cuda11x` or `cuda12x`. If any is available, then the `cuda` backend is available.
-Similarly, the `gpu` backend is (for now) an alias for `cuda`.
+Note that the `cuda` backend serves as an alias for either `cuda11x` or `cuda12x`. If either implementation is available, the `cuda` backend is accessible.
+Likewise, the `gpu` backend currently aliases to `cuda`.
 
-If you expected a backend to be available but it is not, run the following command to obtain an error
-message which can guide you to fix this issue:
+If a backend is expected to be available but is not, execute the following command to obtain diagnostic error messages:
 
 ```py3
 >>> import few
@@ -103,8 +101,7 @@ The above exception was the direct cause of the following exception:
 few.cutils.BackendAccessException: Backend 'cuda12x' is unavailable. See previous error messages.
 ```
 
-Once FEW is working and the expected backends are selected, check out the [examples notebooks](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/tree/master/examples/)
-on how to start with this software.
+Once FEW is properly configured and the required backends are available, consult the [example notebooks](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/tree/master/examples/) to begin using the software.
 
 ## Installing from sources
 
@@ -115,30 +112,27 @@ To install this software from source, you will need:
 - A C++ compiler (g++, clang++, ...)
 - A Python version supported by [scikit-build-core](https://github.com/scikit-build/scikit-build-core) (>=3.7 as of Jan. 2025)
 
-Some installation steps require the external library `LAPACK` along with its C-bindings provided by `LAPACKE`.
-If these libraries and their header files (in particular `lapacke.h`) are available on your system, they will be detected
-and used automatically. If they are available on a non-standard location, see below for some options to help detecting them.
-Note that by default, if `LAPACKE` is not available on your system, the installation step will attempt to download its sources
-and add them to the compilation tree. This makes the installation a bit longer but a lot easier.
+Certain installation steps require the external `LAPACK` library and its C bindings (provided by `LAPACKE`).
+If these libraries and their header files (particularly `lapacke.h`) are present on your system, they will be detected and used automatically. For non-standard installation locations, refer to the options below.
+By default, if `LAPACKE` is unavailable, the installation process will automatically download its sources and incorporate them into the compilation. While this extends installation time, it ensures successful compilation.
 
-If you want to enable GPU support in FEW, you will also need the NVIDIA CUDA Compiler `nvcc` in your path as well as
-the [CUDA toolkit](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/index.html) (with, in particular, the
-libraries `CUDA Runtime Library`, `cuBLAS` and `cuSPARSE`).
+To enable GPU support, the NVIDIA CUDA Compiler (`nvcc`) must be available in your system PATH, along with the
+[CUDA toolkit](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/index.html) (including the
+`CUDA Runtime Library`, `cuBLAS`, and `cuSPARSE` libraries).
 
-There are a set of files required for total use of this package. They will download automatically the first time they are needed. Files are generally under 10MB. However, there is a 100MB file needed for the slow waveform and the bicubic amplitude interpolation. This larger file will only download if you run either of those two modules. The files are hosted on the [Black Hole Perturbation Toolkit Download Server](https://download.bhptoolkit.org/few/data).
+A set of supporting data files is required for complete functionality. These files are automatically downloaded upon first use. Most files are under 10 MB; however, a 100 MB file is required for slow-motion waveforms and bicubic amplitude interpolation. This file is downloaded only when these specific modules are executed. All files are hosted on the [Black Hole Perturbation Toolkit Download Server](https://download.bhptoolkit.org/few/data).
 
 ### Installation instructions using conda
 
-We recommend to install FEW using conda in order to have the compilers all within an environment.
-First clone the repo
+We recommend installing FEW via conda to ensure all compilers are contained within a single environment.
+First, clone the repository:
 
 ```
 git clone https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms.git
 cd FastEMRIWaveforms
 ```
 
-Now create an environment (these instructions work for all platforms but some
-adjustements can be needed, refer to the
+Create an environment (these instructions are platform-agnostic; however, platform-specific adjustments may be required—refer to the
 [detailed installation documentation](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html) for more information):
 
 ```
@@ -146,35 +140,35 @@ conda create -n few_env -y -c conda-forge --override-channels |
     cxx-compiler pkgconfig conda-forge/label/lapack_rc::liblapacke
 ```
 
-activate the environment
+Activate the environment:
 
 ```
 conda activate few_env
 ```
 
-Then we can install locally for development:
+Then install the package locally for development:
 ```
 pip install -e '.[dev, testing]'
 ```
 
-### Installation instructions using conda on GPUs and linux
-Below is a quick set of instructions to install the Fast EMRI Waveform package on GPUs and linux.
+### Installation instructions on GPU systems (Linux)
+
+The following instructions describe the installation of FastEMRIWaveforms on GPU systems with Linux:
 
 ```sh
 conda create -n few_env -c conda-forge fastemriwaveforms-cuda12x python=3.12
 conda activate few_env
 ```
 
-Test the installation device by running python
+Verify the installation by executing Python:
 ```python
 import few
 few.get_backend("cuda12x")
 ```
 
-### Running the installation
+### Executing the installation
 
-To start the from-source installation, ensure the pre-requisite are met, clone
-the repository, and then simply run a `pip install` command:
+To initiate a from-source installation, verify that all prerequisites are met, clone the repository, and execute the `pip install` command:
 
 ```sh
 # Clone the repository
@@ -185,18 +179,13 @@ cd FastEMRIWaveforms
 pip install .
 ```
 
-If the installation does not work, first check the [detailed installation
-documentation](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html). If
-it still does not work, please open an issue on the
-[GitHub repository](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/issues)
-or contact the developers through other means.
+If installation fails, consult the [detailed installation documentation](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html). Should the issue persist, open a GitHub issue in the [repository](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/issues) or contact the development team.
 
 
 
-### Running the Tests
+### Running Tests
 
-The tests require a few dependencies which are not installed by default. To install them, add the `[testing]` label to FEW package
-name when installing it. E.g:
+The test suite requires additional dependencies not installed by default. To enable testing, add the `[testing]` label when installing FEW. For example:
 
 ```sh
 # For CPU-only version with testing enabled
@@ -211,7 +200,7 @@ cd FastEMRIWaveforms
 pip install '.[testing]'
 ```
 
-To run the tests, open a terminal in a directory containing the sources of FEW and then run the `unittest` module in `discover` mode:
+To execute the tests, navigate to the FEW source directory in a terminal and run the `unittest` module in discovery mode:
 
 ```sh
 $ git clone https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms.git
@@ -223,11 +212,64 @@ Ran 20 tests in 71.514s
 OK
 ```
 
+### Installation on ARM64 Architecture
+
+Installation failures on ARM64-based systems may result from the build system failing to automatically detect the compiler.
+
+```
+Building wheels for collected packages: fastemriwaveforms
+  Building editable for fastemriwaveforms (pyproject.toml) ... error
+  error: subprocess-exited-with-error
+  
+  × Building editable for fastemriwaveforms (pyproject.toml) did not run successfully.
+  │ exit code: 1
+  ╰─> [19 lines of output]
+      *** scikit-build-core 0.12.2 using CMake 4.3.1 (editable)
+      *** Configuring CMake...
+      2026-04-08 16:53:42,315 - scikit_build_core - WARNING - Unsupported CMAKE_ARGS ignored: -DCMAKE_BUILD_TYPE=Release
+      fatal error: lipo: can't open input file: ninja (No such file or directory)
+      2026-04-08 16:53:43,449 - scikit_build_core - WARNING - Unsupported CMAKE_ARGS ignored: -DCMAKE_BUILD_TYPE=Release
+      loading initial cache file /var/folders/78/stbtx34d7vj939lq8bmh39wrx379gb/T/tmpmu9ql0ir/build/CMakeInit.txt
+      CMake Error at /private/var/folders/78/stbtx34d7vj939lq8bmh39wrx379gb/T/pip-build-env-zkr3orcy/normal/lib/python3.12/site-packages/cmake/data/share/cmake-4.3/Modules/CMakeDetermineCXXCompiler.cmake:47 (message):
+        Could not find the compiler specified in the environment variable CXX:
+      
+        x86_64-apple-darwin13.4.0-clang++.
+      
+      Call Stack (most recent call first):
+        CMakeLists.txt:9 (project)
+      
+      
+      CMake Error: CMAKE_CXX_COMPILER not set, after EnableLanguage
+      -- Configuring incomplete, errors occurred!
+      
+      *** CMake configuration failed
+      [end of output]
+  
+  note: This error originates from a subprocess, and is likely not a problem with pip.
+  ERROR: Failed building editable for fastemriwaveforms
+Failed to build fastemriwaveforms
+error: failed-wheel-build-for-install
+
+× Failed to build installable wheels for some pyproject.toml based projects
+╰─> fastemriwaveforms
+```
+
+A recommended solution is to install the appropriate compilers via conda and configure the environment variables as follows:
+```
+conda install conda-forge::clang_osx-arm64 conda-forge::clangxx_osx-arm64 -y
+export CC=$(which clang)
+export CXX=$(which clang++)
+export CFLAGS="-march=native"
+export CXXFLAGS="-march=native"
+```
+Then retry the installation.
+
+
 ## Contributing
 
 Please read [CONTRIBUTING.md](CONTRIBUTING.md) for details on our code of conduct, and the process for submitting pull requests to us.
 
-If you want to develop FEW and produce documentation, install `few` from source with the `[dev]` label and in `editable` mode:
+To develop FEW and generate documentation, install the package from source in editable mode with the `[dev]` label:
 
 ```
 $ git clone https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms.git
@@ -235,13 +277,13 @@ $ cd FastEMRIWaveforms
 pip install -e '.[dev, testing]'
 ```
 
-This will install necessary packages for building the documentation (`sphinx`, `pypandoc`, `sphinx_rtd_theme`, `nbsphinx`) and to run the tests.
+This command installs the requisite packages for documentation generation (`sphinx`, `pypandoc`, `sphinx_rtd_theme`, `nbsphinx`) and test execution.
 
-The documentation source files are in `docs/source`. To compile the documentation locally, change to the `docs` directory and run `make html`.
+Documentation source files are located in `docs/source`. To compile the documentation locally, navigate to the `docs` directory and execute `make html`.
 
 ## Versioning
 
-We use [SemVer](http://semver.org/) for versioning. For the versions available, see the [tags on this repository](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/tags).
+The project adheres to [Semantic Versioning](http://semver.org/). All available versions are listed in the [repository tags](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/tags).
 
 ## Contributors
 
@@ -253,10 +295,10 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## Citation
 
-Please make sure to cite FEW papers and the FEW software on [Zenodo](https://zenodo.org/records/3969004).
-We provide a set of prepared references in [PAPERS.bib](PAPERS.bib). There are other papers that require citation based on the classes used. For most classes this applies to, you can find these by checking the `citation` attribute for that class.  All references are detailed in the [CITATION.cff](CITATION.cff) file.
+When using FEW, cite both the associated publications and the software itself on [Zenodo](https://zenodo.org/records/3969004).
+Prepared references are provided in [PAPERS.bib](PAPERS.bib). Additional papers may require citation depending on specific classes employed. For such instances, consult the `citation` attribute of the relevant class. A comprehensive list of all citations is maintained in the [CITATION.cff](CITATION.cff) file.
 
 ## Acknowledgments
 
-* This research resulting in this code was supported by National Science Foundation under grant DGE-0948017 and the Chateaubriand Fellowship from the Office for Science \& Technology of the Embassy of France in the United States.
-* It was also supported in part through the computational resources and staff contributions provided for the Quest/Grail high performance computing facility at Northwestern University.
+* This research was supported by the National Science Foundation under grant DGE-0948017 and the Chateaubriand Fellowship from the Office for Science & Technology of the Embassy of France in the United States.
+* Additional support was provided through computational resources and staff contributions from the Quest/Grail high-performance computing facility at Northwestern University.
