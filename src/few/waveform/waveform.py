@@ -6,7 +6,7 @@
 # import numpy as np
 
 # from ..amplitude.models import AmpInterpKerrEccEq, AmpInterpSchwarzEcc, RomanAmplitude
-# from ..amplitude.modeselector import ModeGenerator
+# from ..amplitude.modegenerator import ModeGenerator
 # from ..summation.aakwave import AAKSummation
 # from ..summation.directmodesum import DirectModeSum
 # from ..summation.fdinterp import FDInterpolatedModeSum
