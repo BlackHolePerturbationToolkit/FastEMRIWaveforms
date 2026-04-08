@@ -5,9 +5,9 @@
 
 This package contains a highly modular framework for the rapid generation of accurate extreme-mass-ratio inspiral (EMRI) waveforms. FEW combines a variety of separately accessible modules to construct EMRI waveform models for both CPUs and GPUs.
 
-* The modules are organized into four categories: trajectory, amplitudes, summation, and utilities. Refer to the [documentation](https://fastemriwaveforms.readthedocs.io/en/latest) for detailed information.
-* The source code is available on [GitHub](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms).
-* Required data files are automatically downloaded upon first use. These files are also available on [Zenodo](https://zenodo.org/records/3981654).
+* Generally, the modules fall into four categories: trajectory, amplitudes, summation, and utilities. Please see the [documentation](https://fastemriwaveforms.readthedocs.io/en/latest) for further information on these modules.
+* The code can be found on Github [here](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms).
+* The data necessary for various modules in this package will automatically download the first time it is needed. If you would like to view the data, it can be found on [Zenodo](https://zenodo.org/records/3981654).
 * The current and all past code release zip files can also be found on Zenodo [here](https://zenodo.org/records/3969004).
 
 **Please see the [citation](#citation) section below for information on citing FEW.** This package is part of the [Black Hole Perturbation Toolkit](https://bhptoolkit.org/).
@@ -30,7 +30,7 @@ pip install fastemriwaveforms-cuda11x
 pip install fastemriwaveforms-cuda12x
 ```
 
-To determine your CUDA version, execute `nvidia-smi` in a terminal and consult the CUDA version reported in the table header:
+To know your CUDA version, run the tool `nvidia-smi` in a terminal a check the CUDA version reported in the table header:
 
 ```sh
 $ nvidia-smi
@@ -73,10 +73,11 @@ To verify the available backends, execute:
  - Backend 'gpu': unavailable
 ```
 
-Note that the `cuda` backend serves as an alias for either `cuda11x` or `cuda12x`. If either implementation is available, the `cuda` backend is accessible.
-Likewise, the `gpu` backend currently aliases to `cuda`.
+Note that the `cuda` backend is an alias for either `cuda11x` or `cuda12x`. If any is available, then the `cuda` backend is available.
+Similarly, the `gpu` backend is (for now) an alias for `cuda`.
 
-If a backend is expected to be available but is not, execute the following command to obtain diagnostic error messages:
+If you expected a backend to be available but it is not, run the following command to obtain an error
+message which can guide you to fix this issue:
 
 ```py3
 >>> import few
@@ -300,5 +301,5 @@ Prepared references are provided in [PAPERS.bib](PAPERS.bib). Additional papers 
 
 ## Acknowledgments
 
-* This research was supported by the National Science Foundation under grant DGE-0948017 and the Chateaubriand Fellowship from the Office for Science & Technology of the Embassy of France in the United States.
-* Additional support was provided through computational resources and staff contributions from the Quest/Grail high-performance computing facility at Northwestern University.
+* This research resulting in this code was supported by National Science Foundation under grant DGE-0948017 and the Chateaubriand Fellowship from the Office for Science \& Technology of the Embassy of France in the United States.
+* It was also supported in part through the computational resources and staff contributions provided for the Quest/Grail high performance computing facility at Northwestern University.
