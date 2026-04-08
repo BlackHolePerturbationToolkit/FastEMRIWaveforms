@@ -2,7 +2,7 @@ from abc import abstractmethod
 from typing import Any, Type
 
 from ..amplitude.base import AmplitudeBase
-from ..amplitude.modeselector import ModeGenerator
+from ..amplitude.modegenerator import ModeGenerator
 from ..amplitude.ylm import GetYlms
 from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.interpolatedmodesum import InterpolatedModeSum
