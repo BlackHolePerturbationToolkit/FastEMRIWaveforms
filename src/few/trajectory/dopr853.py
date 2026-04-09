@@ -42,30 +42,13 @@ def dense_output_at_indices(
         indices = np.arange(spline_coeffs.shape[0])
     if parameter_indices is None:
         parameter_indices = np.arange(spline_coeffs.shape[1])
-    spline_coeff_segments = spline_coeffs[np.atleast_1d(indices)]
 
-    spline_coeffs_of_interest = spline_coeff_segments[
-        :, np.atleast_1d(parameter_indices), 1:
+    spline_coeffs_of_interest = spline_coeffs[
+        np.atleast_1d(indices)[:, None], np.atleast_1d(parameter_indices), :
     ]
 
     if order == 0:
-        y_out = np.zeros(
-            (
-                len(indices),
-                len(parameter_indices),
-            ),
-        )
-
-        for i, f in enumerate(reversed(spline_coeffs_of_interest.transpose(2, 1, 0))):
-            y_out += f.T
-            if i % 2 == 0:
-                y_out *= 0.5
-            else:
-                y_out *= 0.5
-
-        y_out += spline_coeff_segments[:, np.atleast_1d(parameter_indices), 0]
-
-        return y_out
+        return spline_coeffs_of_interest[:, np.atleast_1d(parameter_indices), 0]
 
     else:
         if t is None:
@@ -73,24 +56,32 @@ def dense_output_at_indices(
                 "Time values 't' must be provided for derivative evaluation."
             )
 
-        rcont2 = spline_coeffs_of_interest[:, :, 0]
-        rcont3 = spline_coeffs_of_interest[:, :, 1]
-        rcont4 = spline_coeffs_of_interest[:, :, 2]
-        rcont5 = spline_coeffs_of_interest[:, :, 3]
+        rcont2 = spline_coeffs_of_interest[:, :, 1]
+        rcont3 = spline_coeffs_of_interest[:, :, 2]
+        rcont4 = spline_coeffs_of_interest[:, :, 3]
+        rcont5 = spline_coeffs_of_interest[:, :, 4]
+        rcont6 = spline_coeffs_of_interest[:, :, 5]
+        rcont7 = spline_coeffs_of_interest[:, :, 6]
 
         if order == 1:
             d_by_ds = rcont2 + rcont3
         elif order == 2:
-            d_by_ds = -2 * (rcont3 - rcont4)
+            d_by_ds = -2 * (rcont3 - rcont4 - rcont5)
         elif order == 3:
-            d_by_ds = -6 * (rcont4 - 2 * rcont5)
+            d_by_ds = -6 * (rcont4 + 2 * rcont5 - rcont6 - rcont7)
         else:
             raise ValueError(
                 f"Order {order} is not supported. Supported orders are 0, 1, 2, and 3."
             )
 
         # Scale by dt/ds = diffs (x) to get derivative with respect to t
-        derivative = d_by_ds / np.diff(t)[np.atleast_1d(indices)][:, None] ** order
+        derivative = (
+            d_by_ds
+            / np.diff(t, append=t[-1] + (t[-1] - t[-2]))[np.atleast_1d(indices)][
+                :, None
+            ]
+            ** order
+        )
 
         return derivative
 
@@ -348,6 +339,39 @@ def rescale_spline_coefficients_to_new_interval(
     spline_coeffs[:, -1] = rcont8 * s_new**7
 
     return spline_coeffs
+
+
+def extend_spline_coefficients_to_final_interval(spline_coeffs: np.ndarray) -> None:
+    """
+    Extends the spline coefficients to the final node, allowing for derivative evaluation at the final time step.
+    This uses the spline coefficients of the previous node, setting the new coefficients such that the first
+    three derivative orders can be evaluated in the usual way (with `dense_output_at_indices`) at the final time step.
+
+    Parameters
+    ----------
+    spline_coeffs : np.ndarray
+        The spline coefficients, of shape (nsegments, nparams, 8). The last segment is the one to be extended.
+        Is updated in-place to contain the extended coefficients.
+    """
+    spline_coeffs[-1, :, :] = 0
+    spline_coeffs[-1, :, 0] = spline_coeffs[-2, :, 0] + spline_coeffs[-2, :, 1]
+    spline_coeffs[-1, :, 1] = (
+        spline_coeffs[-2, :, 1] - spline_coeffs[-2, :, 2] - spline_coeffs[-2, :, 3]
+    )
+    spline_coeffs[-1, :, 3] = (
+        -spline_coeffs[-2, :, 2]
+        - 2 * spline_coeffs[-2, :, 3]
+        + spline_coeffs[-2, :, 4]
+        + spline_coeffs[-2, :, 5]
+    )
+    spline_coeffs[-1, :, 5] = (
+        spline_coeffs[-1, :, 3]
+        - spline_coeffs[-2, :, 3]
+        + 2 * spline_coeffs[-2, :, 4]
+        + 3 * spline_coeffs[-2, :, 5]
+        - spline_coeffs[-2, :, 6]
+        - spline_coeffs[-2, :, 7]
+    )
 
 
 class DOPR853:
