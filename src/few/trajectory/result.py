@@ -326,6 +326,46 @@ class TrajectoryResult[Citable]:
             state_vector=new_traj,
         )
 
+    def __add__(self, other: TrajectoryResult) -> TrajectoryResult:
+        """
+        Add two TrajectoryResults together by concatenating their trajectories in time.
+
+        This requires that the parameters, state vector labels, and phase labels of the two TrajectoryResults are the same, and that the end point of the first trajectory matches the start point of the second trajectory (up to a specified tolerance).
+
+        Parameters:
+            other: The other TrajectoryResult to add to this one.
+        Returns:
+            A new TrajectoryResult containing the concatenated trajectory.
+        """
+        if self.parameters != other.parameters:
+            raise ValueError("Cannot add TrajectoryResults with different parameters.")
+        if self.state_vector_labels != other.state_vector_labels:
+            raise ValueError(
+                "Cannot add TrajectoryResults with different state vector labels."
+            )
+        if self.phase_labels != other.phase_labels:
+            raise ValueError(
+                "Cannot add TrajectoryResults with different phase labels."
+            )
+        if not np.allclose(self.state_vector[:, -1], other.state_vector[:, 0]):
+            raise ValueError(
+                "Cannot add TrajectoryResults whose end and start points do not match."
+            )
+
+        new_t = np.concatenate([self.t, other.t[1:]])
+        new_state_vector = np.concatenate(
+            [self.state_vector, other.state_vector[:, 1:]], axis=1
+        )
+
+        return TrajectoryResult(
+            parameters=self.parameters.copy(),
+            state_vector_labels=self.state_vector_labels.copy(),
+            phase_labels=self.phase_labels.copy(),
+            integrate_backwards=self.integrate_backwards,
+            t=new_t,
+            state_vector=new_state_vector,
+        )
+
     def __call__(
         self, t_new: np.ndarray, order: int = 0, backwards_phase_correction: bool = True
     ) -> TrajectoryResult:
