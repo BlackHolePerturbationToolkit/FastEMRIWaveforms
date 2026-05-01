@@ -107,30 +107,6 @@ class EvolveTrajectory(TrajectoryBase):
         """Return citations related to this module"""
         return [REFERENCE.KERR_SEPARATRIX] + super().module_references()
 
-    @property
-    def fix_step_size(self) -> bool:
-        """If ``True``, trajectory is using fixed stepping."""
-        return self.integrator.fix_step_size
-
-    @property
-    def integrate_backwards(self) -> bool:
-        """If ``True``, integrate backwards."""
-        return self.integrator.integrate_backwards
-
-    @property
-    def t(self):
-        return self.integrator.t * self.t_conversion_factor
-
-    @property
-    def trajectory(self):
-        temp = self.integrator.y.copy()
-        return temp
-
-    @property
-    def spline_coeffs(self):
-        temp = self.integrator.spline_coeffs.copy()
-        return temp
-
     def adjust_input_parameter_for_T(
         self,
         input_parameters: dict[str, float],
@@ -183,6 +159,11 @@ class EvolveTrajectory(TrajectoryBase):
                 if rhs_bounds is not None:
                     bounds = rhs_bounds[parameter_to_adjust]
             elif parameter_to_adjust in self.rhs.initial_state_vector_labels:
+                # assign numeric value to state vector component in case no default is set.
+                # the value set should not matter, as the bounds on an input should not depend
+                # on the input value, but we still want to check for any other missing inputs
+                input_parameters[parameter_to_adjust] = 0.0
+
                 state_vector = self.rhs.state_vector_dict_to_array(
                     input_parameters, initial=True
                 )
@@ -276,7 +257,7 @@ class EvolveTrajectory(TrajectoryBase):
             self.rhs,
             t_out,
             y_out,
-            spline_coeffs=self.spline_coeffs,
+            spline_coeffs=self.integrator.spline_coeffs,
             event_trigger_locations=self.integrator.event_trigger_locations,
         )
 

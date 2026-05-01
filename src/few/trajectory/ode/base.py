@@ -344,7 +344,8 @@ class ODEBase(ABC):
         rhs: Optional[np.ndarray] = None,
         parameters: Optional[dict] = None,
         first_eval: bool = False,
-    ) -> np.ndarray:
+        output_as_dict: bool | None = None,
+    ) -> np.ndarray | dict[str, float]:
         """
         This function evaluates the right-hand side of the ODE at the given state vector.
 
@@ -358,12 +359,19 @@ class ODEBase(ABC):
                 It is more efficient to set parameters in advance using the `set_parameters` method rather than passing
                 them at each evaluation of the ODE if using the same parameters for multiple evaluations.
             first_eval: A boolean indicating whether this is the first evaluation of the ODE. This is used to determine whether to check domain bounds.
-
+            output_as_dict: If True, the output will be returned as a dictionary mapping state vector labels to values.
+                If False, the output will be returned as an array ordered according to `state_vector_labels`.
+                If None (default), the output format will match the input format (i.e. dict input gives dict output, array input gives array output).
         Returns:
             An array of the same shape as `state_vector` containing the evaluated ODE right-hand side.
         """
+        input_is_dict = False
         if isinstance(state_vector, dict):
             state_vector = self.state_vector_dict_to_array(state_vector)
+            input_is_dict = True
+
+        if output_as_dict is None:
+            output_as_dict = input_is_dict
 
         assert len(state_vector) == self.num_state_elements, (
             f"State vector must have length {self.num_state_elements}, got {len(state_vector)}."
@@ -388,7 +396,10 @@ class ODEBase(ABC):
         if self.integrate_backwards:
             rhs *= -1.0
 
-        return rhs
+        if output_as_dict:
+            return {label: rhs[i] for i, label in enumerate(self.state_vector_labels)}
+        else:
+            return rhs
 
 
 class MultiscaleBinaryODEBase(ODEBase):

@@ -9,6 +9,7 @@ from ..trajectory.dopr853 import (
     DOPR853,
     DOPR853Batched,
     evaluate_single_dense_output_given_coefficients,
+    extend_spline_coefficients_to_final_interval,
     rescale_spline_coefficients_to_new_interval,
 )
 
@@ -454,7 +455,7 @@ class Integrate:
     @property
     def spline_coeffs(self) -> np.ndarray:
         """Dense output spline coefficients."""
-        return self.spline_cache[: self.integrator_step - 1]
+        return self.spline_cache[: self.integrator_step]
 
     @property
     def y(self) -> np.ndarray:
@@ -544,6 +545,9 @@ class Integrate:
             ).T
 
         self.save_point(t, y, spline_output=spline_info)
+
+        # update final spline coefficients to be consistent with previous point, for pointwise derivative evaluations
+        extend_spline_coefficients_to_final_interval(self.spline_coeffs)
 
     def __call__(
         self,
