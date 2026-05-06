@@ -93,7 +93,8 @@ class TrajectoryBase(Citable, abc.ABC):
             dt: Time step for the output trajectory in seconds, when using dense stepping.
                 This is only used when `fix_step_size` is True. Default is None (not set).
             new_t: If given, this represents the final time array at which the trajectory is
-                analyzed. This is only used by models that do not perform ODE integration.
+                analyzed. For trajectory modules that perform adaptive ODE integration,
+                the output `TrajectoryResult` will be interpolated to this time array.
                 Assumed to follow the convention according to `in_coordinate_time`.
                 Default is None.
             max_step_size: If given, this will set the maximum step size for
@@ -113,7 +114,7 @@ class TrajectoryBase(Citable, abc.ABC):
 
         """
 
-        return self.get_trajectory(
+        result = self.get_trajectory(
             input_parameters,
             *args,
             buffer_length=buffer_length,
@@ -129,3 +130,8 @@ class TrajectoryBase(Citable, abc.ABC):
             new_t=new_t,
             **kwargs,
         )
+
+        if not fix_step_size and new_t is not None:
+            result = result(new_t)
+
+        return result

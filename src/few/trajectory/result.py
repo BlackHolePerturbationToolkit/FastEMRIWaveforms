@@ -279,7 +279,11 @@ class TrajectoryResult[Citable]:
         self.cartesian_coordinates = np.array([time, x, y, z])
 
     def interpolate_solution(
-        self, t_new: np.ndarray, order: int = 0, backwards_phase_correction: bool = True
+        self,
+        t_new: np.ndarray,
+        order: int = 0,
+        backwards_phase_correction: bool = True,
+        truncate: bool = True,
     ) -> TrajectoryResult:
         """Evaluate the continuous solution at new time points.
 
@@ -290,6 +294,8 @@ class TrajectoryResult[Citable]:
             if this trajectory was integrated backwards in time such that the interpolated solution is
             consistent with a forward integration from the termination point given the same
             initial phases. Only applies for `order=0`. Defaults to True.
+            truncate: If True, truncates the output to only include time points within the range of the original solution.
+                If False, these points will contain NaNs. Defaults to True.
 
         returns:
             TrajectoryResult containing the interpolated solution at new time points.
@@ -316,6 +322,11 @@ class TrajectoryResult[Citable]:
         else:
             spl = self._get_spline_interpolant()
             new_traj = spl(t_new, deriv_order=order)
+
+        if truncate:
+            valid_mask = (t_new >= self.t.min()) & (t_new <= self.t.max())
+            t_new = t_new[valid_mask]
+            new_traj = new_traj[:, valid_mask]
 
         return TrajectoryResult(
             parameters=self.parameters.copy(),
