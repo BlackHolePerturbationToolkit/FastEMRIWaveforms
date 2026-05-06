@@ -5,7 +5,7 @@ import numpy as np
 from few.utils.globals import get_logger
 
 # Python imports
-from ..utils.baseclasses import BackendLike, ParallelModuleBase
+from ..utils.baseclasses import ParallelModuleBase, xp_ndarray
 from .base import SummationBase
 
 
@@ -268,9 +268,6 @@ class InterpolatedModeSum(SummationBase):
 
     """
 
-    def __init__(self, force_backend: BackendLike = None, **kwargs):
-        SummationBase.__init__(self, **kwargs, force_backend=force_backend)
-
     @property
     def get_waveform(self) -> callable:
         """GPU or CPU waveform generation."""
@@ -282,18 +279,9 @@ class InterpolatedModeSum(SummationBase):
 
     def sum(
         self,
-        t: np.ndarray,
-        teuk_modes: np.ndarray,
-        ylms: np.ndarray,
-        phase_interp_t: np.ndarray,
-        phase_interp_coeffs: np.ndarray,
-        l_arr: np.ndarray,
-        m_arr: np.ndarray,
-        k_arr: np.ndarray,
-        n_arr: np.ndarray,
-        *args,
-        dt: float = 10.0,
-        integrate_backwards: bool = False,
+        /,
+        dt: float | None = None,
+        t_out: xp_ndarray | None = None,
         **kwargs,
     ):
         r"""Interpolated summation function.
@@ -302,26 +290,23 @@ class InterpolatedModeSum(SummationBase):
         creates the final waveform with the combination of ylm values for each
         mode.
 
-        args:
-            t: Array of t values.
-            teuk_modes: Array of complex amplitudes; shape is (len(t), num_teuk_modes).
-            ylms: Array of ylm values for each mode,
-                including m<0. Shape is (num of m==0,) + (num of m>0,)
-                + (num of m<0). Number of m<0 and m>0 is the same, but they are
-                ordered as (m==0 first then) m>0 then m<0.
-            Phi_phi: Array of azimuthal phase values
-                (:math:`\Phi_\phi`).
-            Phi_r: Array of radial phase values
-                 (:math:`\Phi_r`).
-            l_arr: :math:`\ell` values associated with each mode.
-            m_arr: :math:`m` values associated with each mode.
-            k_arr: :math:`k` values associated with each mode.
-            n_arr: :math:`n` values associated with each mode.
-            *args: Added for future flexibility.
-            dt: Time spacing between observations (inverse of sampling
-                rate). Default is 10.0.
+        Arguments:
             **kwargs: Added for future flexibility.
         """
+        t = self.trajectory_result.t
+        teuk_modes = self.mode_result.amplitudes
+        ylms = self.mode_result.ylms
+        (l_arr, m_arr, k_arr, n_arr) = self.xp.asarray(self.mode_result.modes_arr.T)
+
+        phase_interp_coeffs = self.trajectory_result.spline_coeffs[
+            :,
+            [
+                self.trajectory_result.state_element_index("Phi_phi"),
+                self.trajectory_result.state_element_index("Phi_phi"),
+                self.trajectory_result.state_element_index("Phi_r"),
+            ],
+            :,
+        ]
 
         init_len = len(t)
         num_teuk_modes = teuk_modes.shape[1]
@@ -335,14 +320,7 @@ class InterpolatedModeSum(SummationBase):
         y_all[num_teuk_modes : 2 * num_teuk_modes] = teuk_modes.T.imag
 
         spline = self.build_with_same_backend(CubicSplineInterpolant, args=[t, y_all])
-
-        h_t = t.get() if self.backend.uses_cupy else t
-
-        if integrate_backwards:
-            # For consistency with forward integration, we slightly shift the knots so that they line up at t=0
-            offset = h_t[-1] - int(h_t[-1] / dt) * dt
-            h_t = h_t - offset
-            phase_interp_t = phase_interp_t - offset
+        h_t = t
 
         if not self.backend.uses_cuda:
             dev = 0
@@ -358,9 +336,9 @@ class InterpolatedModeSum(SummationBase):
         ylms[num_teuk_modes:] *= (-1) ** l_arr
 
         self.get_waveform(
-            self.waveform,
+            self.out,
             spline.interp_array,
-            phase_interp_t,
+            h_t,
             phase_interp_coeffs_in,
             m_arr.astype(self.xp.int32),
             k_arr.astype(self.xp.int32),
