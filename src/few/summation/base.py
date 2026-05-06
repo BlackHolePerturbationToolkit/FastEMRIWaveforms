@@ -18,9 +18,6 @@ class SummationBase(ParallelModuleBase):
     - After summation is complete, `__call__` returns the output array.
     """
 
-    # pad_output: Add zero padding to the waveform for time
-    #     between plunge and observation time. Default is False.
-
     def __init__(
         self,
         trajectory_result: "TrajectoryResult",
@@ -64,8 +61,7 @@ class SummationBase(ParallelModuleBase):
         T: float | None = None,
         dt: float | None = None,
         pad_output: bool = True,
-        t_out: xp_ndarray | None = None,
-        f_out: xp_ndarray | None = None,
+        t_or_f_out: xp_ndarray | None = None,
     ):
         """
         Determine number of points for waveform evaluation and / or
@@ -83,17 +79,11 @@ class SummationBase(ParallelModuleBase):
             dt: Time cadence of observations in seconds.
             pad_output: If True, pads the output waveform with zeroes according to the specified
             total observation time. Default is True.
-            t_out: Custom output time nodes. If provided, the number of output points is determined by the length
-            of this array if the output domain is time-domain.
-            f_out: Custom output frequency nodes. If provided, the number of output points is determined by the length
-            of this array if the output domain is frequency-domain.
+            t_or_f_out: Custom output time or frequency nodes. If provided, the number of output points is determined by the length
+            of this array if the output domain is time-domain or frequency-domain respectively.
         """
-        if t_out is not None and self.output_domain == "td":
-            self.num_pts = len(t_out)
-            self.num_pts_pad = 0
-            return
-        elif f_out is not None and self.output_domain == "fd":
-            self.num_pts = len(f_out)
+        if t_or_f_out is not None:
+            self.num_pts = len(t_or_f_out)
             self.num_pts_pad = 0
             return
         elif dt is None:
@@ -124,6 +114,7 @@ class SummationBase(ParallelModuleBase):
         dt: float | None = None,
         pad_output: bool = True,
         out: xp_ndarray | None = None,
+        t_or_f_out: xp_ndarray | None = None,
         **kwargs,
     ):
         """Call function for summation modules.
@@ -136,7 +127,13 @@ class SummationBase(ParallelModuleBase):
             T: Maximum observing time in seconds.
             dt: Time spacing between observations in seconds (inverse of sampling
                 rate). Default is 10.0.
-
+            pad_output: If True, pads the output waveform with zeroes according to the specified
+                total observation time. Default is True.
+            out: Optional output array to store the waveform. If None, a new array will be
+                allocated. If provided, the shape of the array should be compatible with the
+                number of output points determined by other input keyword arguments.
+            t_or_f_out: Custom output time or frequency nodes. If provided, the number of output points
+                is determined by the length of this array.
             **kwargs: Added for future flexibility.
 
         """
@@ -145,8 +142,7 @@ class SummationBase(ParallelModuleBase):
             T=T,
             dt=dt,
             pad_output=pad_output,
-            t_out=kwargs.get("t_out", None),
-            f_out=kwargs.get("f_out", None),
+            t_or_f_out=t_or_f_out,
         )
 
         if out is not None:
