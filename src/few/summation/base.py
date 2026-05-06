@@ -1,139 +1,175 @@
-from ..utils.baseclasses import BackendLike, ParallelModuleBase
-from ..utils.constants import YRSID_SI
+from abc import abstractmethod
+from typing import TYPE_CHECKING
+
+from ..utils.baseclasses import BackendLike, ParallelModuleBase, xp_ndarray
+
+if TYPE_CHECKING:
+    from ..amplitude.modegenerator import ModeResult
+    from ..trajectory.result import TrajectoryResult
 
 
 class SummationBase(ParallelModuleBase):
-    """Base class used for summation modules.
-
-    This class provides a common flexible interface to various summation
-    implementations. Specific arguments to each summation module can be found
-    with each associated module discussed below.
-
-    args:
-        pad_output: Add zero padding to the waveform for time
-            between plunge and observation time. Default is False.
-        output_type: Type of domain in which to calculate the waveform.
-            Default is 'td' for time domain. Options are 'td' (time domain) or 'fd' (Fourier domain). In the future we hope to add 'tf'
-            (time-frequency) and 'wd' (wavelet domain).
-        odd_len: The waveform output will be padded to be an odd number if True.
-            If ``output_type == "fd"``, odd_len will be set to ``True``. Default is False.
     """
+    This class defines a standard interface for summation modules, which follow the structure:
+    - The `__init__` method takes in the trajectory and mode results, and performs any method-specific set-up
+        (such as computing mode amplitude spline coefficients).
+    - The `__call__` method takes output parameters (such as cadence and duration), allocates output memory (if required)
+        and calls the `sum` method.
+    - After summation is complete, `__call__` returns the output array.
+    """
+
+    # pad_output: Add zero padding to the waveform for time
+    #     between plunge and observation time. Default is False.
 
     def __init__(
         self,
+        trajectory_result: "TrajectoryResult",
+        mode_result: "ModeResult",
         /,
-        output_type: str = "td",
-        pad_output: bool = False,
-        odd_len: bool = False,
         force_backend: BackendLike = None,
     ):
-        ParallelModuleBase.__init__(self, force_backend=force_backend)
+        """
+        Initialise the summation module.
 
-        self.pad_output = pad_output
-        self.odd_len = odd_len
-
-        if output_type not in ["td", "fd"]:
-            raise ValueError(
-                "{} waveform domain not available. Choices are 'td' (time domain) or 'fd' (frequency domain).".format(
-                    output_type
-                )
-            )
-        self.output_type = output_type
-        if self.output_type == "fd":
-            self.odd_len = True
-
-        self.num_pts = None
-        """int: Number of points in the output waveform."""
-
-        self.num_pts_pad = None
-        """int: Number of points the output waveform has been padded by."""
-
-        self.waveform = None
-        """Complex waveform given by :math:`h_+ + i*h_x`."""
-
-    @classmethod
-    def sum(self, *args, **kwargs):
-        """Sum Generator
-
-        @classmethod that requires a child class to have a sum method.
-
-        raises:
-            NotImplementedError: The child class does not have this method.
+        Arguments:
+            trajectory_result: A `TrajectoryResult` object containing the trajectory data.
+            mode_result: A `ModeResult` object containing the mode amplitudes along the trajectory.
+            force_backend: Optional argument to specify the backend for parallelisation. Default is None, which uses the default backend.
 
         """
+        ParallelModuleBase.__init__(self, force_backend=force_backend)
+
+        self.trajectory_result = trajectory_result
+        self.mode_result = mode_result
+
+        self.num_pts: int | None = None
+        """Number of points in the output waveform."""
+
+        self.num_pts_pad: int | None = None
+        """Number of points to pad the output waveform with, if padding is enabled."""
+
+    @property
+    @abstractmethod
+    def output_domain(self) -> str:
+        """Output domain of the waveform; currently, either 'td' or 'fd'."""
         raise NotImplementedError
 
-    def __call__(self, t: float, *args, T: float = 1.0, dt: float = 10.0, **kwargs):
-        """Common call function for summation modules.
+    @abstractmethod
+    def sum(self, *args, **kwargs):
+        raise NotImplementedError
+
+    def set_number_of_input_points(
+        self,
+        t_nodes: xp_ndarray,
+        T: float | None = None,
+        dt: float | None = None,
+        pad_output: bool = True,
+        t_out: xp_ndarray | None = None,
+        f_out: xp_ndarray | None = None,
+    ):
+        """
+        Determine number of points for waveform evaluation and / or
+        padding, given input time nodes and a combination of cadence
+        or custom output array parameters.
+
+        Sets `self.num_pts` and `self.num_pts_pad` attributes according to inputs.
+
+        Arguments:
+            t_nodes: Time nodes of the input trajectory. When `pad_output=False`, the number of output points
+            is determined by the input trajectory time nodes and the sample cadence `dt`.
+            T: Maximum observing time in seconds. When `pad_output=True`, the number
+            of output points is determined by ::math::`floor(T / dt) * dt + 1` if the last
+            time node of the input trajectory is less than T, and by the input trajectory time nodes otherwise.
+            dt: Time cadence of observations in seconds.
+            pad_output: If True, pads the output waveform with zeroes according to the specified
+            total observation time. Default is True.
+            t_out: Custom output time nodes. If provided, the number of output points is determined by the length
+            of this array if the output domain is time-domain.
+            f_out: Custom output frequency nodes. If provided, the number of output points is determined by the length
+            of this array if the output domain is frequency-domain.
+        """
+        if t_out is not None and self.output_domain == "td":
+            self.num_pts = len(t_out)
+            self.num_pts_pad = 0
+            return
+        elif f_out is not None and self.output_domain == "fd":
+            self.num_pts = len(f_out)
+            self.num_pts_pad = 0
+            return
+        elif dt is None:
+            from few import get_logger
+
+            get_logger().warning(
+                "No output information provided: defaulting to trajectory time nodes without padding."
+            )
+            self.num_pts = len(t_nodes)
+            self.num_pts_pad = 0
+            return
+
+        t0 = t_nodes[0]
+        self.num_pts = int((t_nodes[-1] - t0) / dt) + 1
+        self.num_pts_pad = 0
+
+        if T is not None:
+            floored_duration = int((T - t0) / dt) * dt
+            if floored_duration < t_nodes[-1].item():
+                self.num_pts = int(floored_duration / dt) + 1
+            elif pad_output:
+                self.num_pts_pad = floored_duration + 1 - self.num_pts
+
+    def __call__(
+        self,
+        *args,
+        T: float | None = None,
+        dt: float | None = None,
+        pad_output: bool = True,
+        out: xp_ndarray | None = None,
+        **kwargs,
+    ):
+        """Call function for summation modules.
 
         Provides a common interface for summation modules. It can adjust for
         more dimensions in a model.
 
         args:
-            t: Array of t values.
-            *args: Added for flexibility with summation modules. `args`
-                tranfers directly into sum function.
+            *args: Positional arguments to pass to the `sum` method.
+            T: Maximum observing time in seconds.
             dt: Time spacing between observations in seconds (inverse of sampling
                 rate). Default is 10.0.
-            T: Maximum observing time in years. Default is 1.0.
+
             **kwargs: Added for future flexibility.
 
         """
+        self.set_number_of_input_points(
+            t_nodes=self.trajectory_result.t,
+            T=T,
+            dt=dt,
+            pad_output=pad_output,
+            t_out=kwargs.get("t_out", None),
+            f_out=kwargs.get("f_out", None),
+        )
 
-        n_pts = int(T * YRSID_SI / dt)
-        T = n_pts * dt
-        # determine the output array setup
-
-        # adjust based on if observations time is less than or more than trajectory time array
-        # if the user wants zero-padding, add number of zero pad points
-        if T < t[-1].item():
-            num_pts = int((T - t[0]) / dt) + 1
-            num_pts_pad = 0
-
-        else:
-            num_pts = int((t[-1] - t[0]) / dt) + 1
-            if self.pad_output:
-                num_pts_pad = int((T - t[0]) / dt) + 1 - num_pts
+        if out is not None:
+            if out.ndim == 1:
+                if out.size < self.num_pts + self.num_pts_pad:
+                    raise ValueError(
+                        f"Provided output array has insufficient length {out.size} for the number of points {self.num_pts} and padding {self.num_pts_pad}."
+                    )
+            elif out.ndim == 2:
+                if out.shape[1] < self.num_pts + self.num_pts_pad:
+                    raise ValueError(
+                        f"Provided output array has insufficient length {out.shape[0]} for the number of points {self.num_pts} and padding {self.num_pts_pad}."
+                    )
             else:
-                num_pts_pad = 0
-
-        self.num_pts = num_pts
-
-        self.num_pts_pad = num_pts_pad
-
-        self.dt = dt
-
-        # impose to be always odd
-        if self.odd_len:
-            if (self.num_pts + self.num_pts_pad) % 2 == 0:
-                self.num_pts_pad = self.num_pts_pad + 1
-                # print("n points",self.num_pts + self.num_pts_pad)
-
-        # make sure that the FD waveform has always an odd number of points
-        if self.output_type == "fd":
-            if "f_arr" in kwargs:
-                frequency = kwargs["f_arr"]
-                dt = float(self.xp.max(frequency) * 2)
-                Nf = len(frequency)
-                # total
-                waveform = self.xp.zeros(Nf, dtype=self.xp.complex128)
-                # print("user defined frequencies Nf=", Nf)
-            else:
-                waveform = self.xp.zeros(
-                    (self.num_pts + self.num_pts_pad,), dtype=self.xp.complex128
+                raise ValueError(
+                    f"Provided output array has invalid shape {out.shape}. Expected 1D or 2D array."
                 )
-            # if self.num_pts + self.num_pts_pad % 2:
-            #     self.num_pts_pad = self.num_pts_pad + 1
-            #     print("n points",self.num_pts + self.num_pts_pad)
+            self.out = out
         else:
-            # setup waveform holder for time domain
-            waveform = self.xp.zeros(
+            self.out = self.xp.zeros(
                 (self.num_pts + self.num_pts_pad,), dtype=self.xp.complex128
             )
 
-        self.waveform = waveform
-
         # get the waveform summed in place
-        self.sum(t, *args, dt=dt, **kwargs)
-
-        return self.waveform
+        self.sum(*args, dt=dt, **kwargs)
+        return self.out

@@ -6,7 +6,8 @@ from .base import SummationBase
 class DirectModeSum(SummationBase):
     """Create waveform by direct summation.
 
-    This class sums the amplitude and phase information as received.
+    This class sums the amplitude and phase information as received;
+    no interpolation with respect to time is performed.
 
     args:
         *args (list, placeholder): Added for flexibility.
@@ -14,83 +15,55 @@ class DirectModeSum(SummationBase):
 
     """
 
-    def __init__(self, *args, **kwargs):
-        SummationBase.__init__(self, *args, **kwargs)
-
     @classmethod
     def supported_backends(cls):
         return cls.CPU_RECOMMENDED_WITH_GPU_SUPPORT()
 
     def sum(
         self,
-        t,
-        teuk_modes,
-        ylms,
-        phase_interp_t,
-        phases_in,
-        l_arr,
-        m_arr,
-        k_arr,
-        n_arr,
-        *args,
-        dt=10.0,
-        integrate_backwards=False,
+        t_out=None,
         **kwargs,
     ):
-        r"""Direct summation function.
+        r"""Direct summation module.
 
         This function directly sums the amplitude and phase information, as well
         as the spin-weighted spherical harmonic values.
 
-        args:
-            t (1D double np.ndarray): Array of t values.
-            teuk_modes (2D double np.array): Array of complex amplitudes.
-                Shape: (len(t), num_teuk_modes).
-            ylms (1D complex128 self.xp.ndarray): Array of ylm values for each mode,
-                including m<0. Shape is (num of m==0,) + (num of m>0,)
-                + (num of m<0). Number of m<0 and m>0 is the same, but they are
-                ordered as (m==0 first then) m>0 then m<0.
-            Phi_phi (1D double np.ndarray): Array of azimuthal phase values
-                (:math:`\Phi_\phi`).
-            Phi_r (1D double np.ndarray): Array of radial phase values
-                 (:math:`\Phi_r`).
-            l_arr (1D int np.ndarray): :math:`\ell` values associated with each mode.
-            m_arr (1D int np.ndarray): :math:`m` values associated with each mode.
-            k_arr (1D int np.ndarray): :math:`k` values associated with each mode.
-            n_arr (1D int np.ndarray): :math:`n` values associated with each mode.
-            *args (list, placeholder): Added for future flexibility.
-            **kwargs (dict, placeholder): Added for future flexibility.
+        Arguments:
+            t_out: Ignored. Added for flexibility, but not used in this module as no interpolation is performed.
+            **kwargs: Added for flexibility, but not used in this module.
 
         """
+        if t_out is not None:
+            from few import get_logger
 
-        Phi_phi, Phi_theta, Phi_r = phases_in
+            get_logger().warning(
+                "t_out is provided but will be ignored in DirectModeSum, as no interpolation is performed."
+            )
 
-        if phase_interp_t is None:
-            phase_interp_t = t.copy()
+        Phi_phi = self.xp.asarray(
+            self.trajectory_result.get(
+                "Phi_phi", default=0.0, cast_to_npoint_array=True
+            )
+        )
+        Phi_theta = self.xp.asarray(
+            self.trajectory_result.get(
+                "Phi_theta", default=0.0, cast_to_npoint_array=True
+            )
+        )
+        Phi_r = self.xp.asarray(
+            self.trajectory_result.get("Phi_r", default=0.0, cast_to_npoint_array=True)
+        )
 
-        # numpy -> cupy if requested
-        # it will never go the other way
-        teuk_modes = self.xp.asarray(teuk_modes)
-        ylms = self.xp.asarray(ylms)
-        Phi_phi = self.xp.asarray(Phi_phi)
-        Phi_theta = self.xp.asarray(Phi_theta)
-        Phi_r = self.xp.asarray(Phi_r)
-        l_arr = self.xp.asarray(l_arr)
-        m_arr = self.xp.asarray(m_arr)
-        k_arr = self.xp.asarray(k_arr)
-        n_arr = self.xp.asarray(n_arr)
+        amplitudes = self.xp.asarray(self.mode_result.amplitudes)
+        ylms = self.xp.asarray(self.mode_result.ylms)
 
-        if integrate_backwards:
-            # For consistency with forward integration, we slightly shift the knots so that they line up at t=0
-            raise NotImplementedError  # TODO: spline the below quantities to shift them onto phase_interp_t
-            # offset = h_t[-1] - int(h_t[-1] / dt) * dt
-            # h_t = h_t - offset
-            # phase_interp_t = phase_interp_t - offset
+        (l_arr, m_arr, k_arr, n_arr) = self.xp.asarray(self.mode_result.modes_arr.T)
 
-        # waveform with M >= 0
+        # waveform with m >= 0
         w1 = self.xp.sum(
-            ylms[self.xp.newaxis, : teuk_modes.shape[1]]
-            * teuk_modes
+            ylms[self.xp.newaxis, : amplitudes.shape[1]]
+            * amplitudes
             * self.xp.exp(
                 -1j
                 * (
@@ -108,8 +81,8 @@ class DirectModeSum(SummationBase):
         w2 = self.xp.sum(
             (m_arr[self.xp.newaxis, inds] > 0)
             * (-1) ** l_arr[self.xp.newaxis, inds]
-            * ylms[self.xp.newaxis, teuk_modes.shape[1] :][:, inds]
-            * self.xp.conj(teuk_modes[:, inds])
+            * ylms[self.xp.newaxis, amplitudes.shape[1] :][:, inds]
+            * self.xp.conj(amplitudes[:, inds])
             * self.xp.exp(
                 -1j
                 * (
@@ -123,4 +96,4 @@ class DirectModeSum(SummationBase):
 
         # they can be directly summed
         # the base class function __call__ will return the waveform
-        self.waveform = w1 + w2
+        self.out[: self.num_pts] = w1 + w2
