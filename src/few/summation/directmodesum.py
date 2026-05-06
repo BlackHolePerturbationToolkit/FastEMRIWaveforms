@@ -21,7 +21,8 @@ class DirectModeSum(SummationBase):
 
     def sum(
         self,
-        t_out=None,
+        /,
+        t_out: None = None,
         **kwargs,
     ):
         r"""Direct summation module.
