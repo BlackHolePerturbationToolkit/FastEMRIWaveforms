@@ -117,12 +117,9 @@ class SummationBase(ParallelModuleBase):
         t_or_f_out: xp_ndarray | None = None,
         **kwargs,
     ):
-        """Call function for summation modules.
+        """Construct waveform polarisations / multipoles / modes from mode amplitudes along the input trajectory.
 
-        Provides a common interface for summation modules. It can adjust for
-        more dimensions in a model.
-
-        args:
+        Arguments:
             *args: Positional arguments to pass to the `sum` method.
             T: Maximum observing time in seconds.
             dt: Time spacing between observations in seconds (inverse of sampling
