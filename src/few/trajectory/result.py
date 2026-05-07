@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 import numpy as np
 
@@ -13,7 +13,9 @@ from .conversions import (
     boyer_lindquist_phases_to_darwin_phases,
 )
 from .dopr853 import dense_output_at_indices, evaluate_dense_output_given_coefficients
-from .ode.base import InspiralBase
+
+if TYPE_CHECKING:
+    from .ode.base import InspiralBase
 
 
 @dataclass
@@ -35,6 +37,8 @@ class TrajectoryResult[Citable]:
     """Time points corresponding to the state vector trajectory."""
     state_vector: np.ndarray
     """State vector should be in the format (n_state_elements, n_time_points)."""
+    t_max: float
+    """Maximum duration of the trajectory in seconds."""
     event_trigger_locations: Optional[dict[str, list]] = None
     """Dictionary of event trigger locations for each event group."""
     spline_coeffs: Optional[np.ndarray[tuple[int, int, int], np.dtype[np.float64]]] = (
@@ -335,6 +339,7 @@ class TrajectoryResult[Citable]:
             integrate_backwards=self.integrate_backwards,
             t=t_new,
             state_vector=new_traj,
+            t_max=self.t_max,
         )
 
     def __add__(self, other: TrajectoryResult) -> TrajectoryResult:
@@ -399,9 +404,10 @@ class TrajectoryResult[Citable]:
 
 
 def build_trajectory_result(
-    rhs: InspiralBase,
+    rhs: "InspiralBase",
     t: np.ndarray,
     state_vector: np.ndarray,
+    t_max: float,
     spline_coeffs: Optional[np.ndarray] = None,
     event_trigger_locations: Optional[dict[str, list]] = None,
 ) -> TrajectoryResult:
@@ -411,6 +417,7 @@ def build_trajectory_result(
         phase_labels=rhs.phase_labels.copy(),
         integrate_backwards=rhs.integrate_backwards,
         t=t,
+        t_max=t_max,
         state_vector=state_vector,
         spline_coeffs=spline_coeffs,
         event_trigger_locations=event_trigger_locations,
