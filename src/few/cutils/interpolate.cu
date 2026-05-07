@@ -690,7 +690,6 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
   // prepare streams for CUDA
   int NUM_THREADS = 256;
   cudaStream_t streams[n_knots - 1];
-  int num_breaks = num_teuk_modes / MAX_MODES_BLOCK;
 
 #endif
 
@@ -700,11 +699,12 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
     cudaSetDevice(dev);
     // create and execute with streams
     cudaStreamCreate(&streams[i]);
-    int num_blocks = std::ceil((unit_length[i] + NUM_THREADS - 1) / NUM_THREADS);
+    int num_blocks = std::ceil(((dense_knot_bounds[i + 1] - dense_knot_bounds[i]) + NUM_THREADS - 1) / NUM_THREADS);
 
     // sometimes a spline interval will have zero points
-    if (num_blocks <= 0)
+    if (num_blocks <= 0) {
       continue;
+    }
 
     dim3 gridDim(num_blocks, 1);
     // launch one worker kernel per stream
@@ -716,6 +716,11 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
     gpuErrchk(cudaGetLastError());
 
 #else
+
+    // Skip empty spline intervals
+    if (dense_knot_bounds[i + 1] - dense_knot_bounds[i] == 0) {
+      continue;
+    }
 
     // CPU waveform generation
     make_waveform(d_waveform,
