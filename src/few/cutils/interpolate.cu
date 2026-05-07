@@ -714,7 +714,7 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
                                                             delta_t, use_custom_t_grid, custom_t_grid);
     cudaDeviceSynchronize();
     gpuErrchk(cudaGetLastError());
-    cudaDeviceSynchronize();
+
 #else
 
     // CPU waveform generation
