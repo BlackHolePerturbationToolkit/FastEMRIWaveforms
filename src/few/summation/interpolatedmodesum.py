@@ -329,6 +329,7 @@ class InterpolatedModeSum(SummationBase):
         if dt is None:
             raise ValueError("Must provide dt or t_out for interpolated summation.")
 
+        unsorted = False
         # Set up custom grid and knot boundary indices for interpolation in the kernel
         if t_out is None:
             custom_t_grid = self.xp.zeros(
@@ -346,8 +347,20 @@ class InterpolatedModeSum(SummationBase):
             )
 
         else:
-            custom_t_grid = self.xp.asarray(t_out, dtype=np.float64)
             use_custom_t_grid = True
+
+            # check if t_out is unsorted: if so, sort and unsort after interpolation
+            # TODO: determine if we want to support this, as even just checking may increase runtime
+            custom_t_grid = self.xp.asarray(t_out, dtype=np.float64)
+            t_out_order = self.xp.argsort(custom_t_grid)
+
+            if not self.xp.all(t_out_order == self.xp.arange(self.num_pts)):
+                get_logger().warning(
+                    "t_out is unsorted. The output waveform will require additional sorting operations after summation, which may increase memory costs and runtime."
+                )
+                unsorted = True
+                inverse_sort_order = self.xp.argsort(t_out_order)
+                custom_t_grid = custom_t_grid[t_out_order]
 
             dense_knot_boundary_inds = self.xp.searchsorted(
                 custom_t_grid, self.t_knots, side="right"
@@ -377,3 +390,6 @@ class InterpolatedModeSum(SummationBase):
             dt,
             device,
         )
+
+        if unsorted:
+            self.out[:] = self.out[inverse_sort_order]

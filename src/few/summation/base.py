@@ -134,7 +134,8 @@ class SummationBase(ParallelModuleBase):
                 allocated. If provided, the shape of the array should be compatible with the
                 number of output points determined by other input keyword arguments.
             t_out: Custom output time nodes, for time-domain output. If provided, the number of output points
-                is determined by the length of this array.
+                is determined by the length of this array. **Note**: if `t_out` is unsorted, the output waveform
+                will require additional sorting operations after summation, which may increase memory costs and runtime.
             f_out: Custom output frequency nodes, for frequency-domain output. If provided, the number of output points
                 is determined by the length of this array.
             **kwargs: Additional keyword arguments to pass to the `sum` method.
