@@ -76,6 +76,7 @@ class SummationBase(ParallelModuleBase):
             T: Maximum observing time in seconds. When `pad_output=True`, the number
             of output points is determined by ::math::`floor(T / dt) * dt + 1` if the last
             time node of the input trajectory is less than T, and by the input trajectory time nodes otherwise.
+            If not provided, the maximum duration requested for the trajectory evaluation will be used.
             dt: Time cadence of observations in seconds.
             pad_output: If True, pads the output waveform with zeroes according to the specified
             total observation time. Default is True.
@@ -90,7 +91,7 @@ class SummationBase(ParallelModuleBase):
             from few import get_logger
 
             get_logger().warning(
-                "No output information provided: defaulting to trajectory time nodes without padding."
+                "No output information provided: attempting to default to trajectory time nodes without padding."
             )
             self.num_pts = len(t_nodes)
             self.num_pts_pad = 0
@@ -100,12 +101,14 @@ class SummationBase(ParallelModuleBase):
         self.num_pts = int((t_nodes[-1] - t0) / dt) + 1
         self.num_pts_pad = 0
 
-        if T is not None:
-            floored_duration = int((T - t0) / dt) * dt
-            if floored_duration < t_nodes[-1].item():
-                self.num_pts = int(floored_duration / dt) + 1
-            elif pad_output:
-                self.num_pts_pad = floored_duration + 1 - self.num_pts
+        if T is None:
+            T = self.trajectory_result.t_max
+
+        floored_duration = int((T - t0) / dt) * dt
+        if floored_duration < t_nodes[-1].item():
+            self.num_pts = int(floored_duration / dt) + 1
+        elif pad_output:
+            self.num_pts_pad = floored_duration + 1 - self.num_pts
 
     def __call__(
         self,
@@ -114,9 +117,10 @@ class SummationBase(ParallelModuleBase):
         dt: float | None = None,
         pad_output: bool = True,
         out: xp_ndarray | None = None,
-        t_or_f_out: xp_ndarray | None = None,
+        t_out: xp_ndarray | None = None,
+        f_out: xp_ndarray | None = None,
         **kwargs,
-    ):
+    ) -> xp_ndarray:
         """Construct waveform polarisations / multipoles / modes from mode amplitudes along the input trajectory.
 
         Arguments:
@@ -129,17 +133,18 @@ class SummationBase(ParallelModuleBase):
             out: Optional output array to store the waveform. If None, a new array will be
                 allocated. If provided, the shape of the array should be compatible with the
                 number of output points determined by other input keyword arguments.
-            t_or_f_out: Custom output time or frequency nodes. If provided, the number of output points
+            t_out: Custom output time nodes, for time-domain output. If provided, the number of output points
                 is determined by the length of this array.
-            **kwargs: Added for future flexibility.
-
+            f_out: Custom output frequency nodes, for frequency-domain output. If provided, the number of output points
+                is determined by the length of this array.
+            **kwargs: Additional keyword arguments to pass to the `sum` method.
         """
         self.set_number_of_input_points(
             t_nodes=self.trajectory_result.t,
             T=T,
             dt=dt,
             pad_output=pad_output,
-            t_or_f_out=t_or_f_out,
+            t_or_f_out=t_out if self.output_domain == "td" else f_out,
         )
 
         if out is not None:
@@ -164,5 +169,5 @@ class SummationBase(ParallelModuleBase):
             )
 
         # get the waveform summed in place
-        self.sum(*args, dt=dt, **kwargs)
+        self.sum(*args, dt=dt, t_out=t_out, f_out=f_out, **kwargs)
         return self.out

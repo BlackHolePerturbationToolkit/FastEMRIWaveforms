@@ -258,46 +258,19 @@ class CubicSplineInterpolant(ParallelModuleBase):
 
 
 class InterpolatedModeSum(SummationBase):
-    """Create waveform by interpolating a sparse trajectory.
+    """Create waveform by interpolating mode amplitudes and phases and summing them together.
 
-    It interpolates all of the modes of interest and phases at sparse
-    trajectories. Within the summation phase, the values are calculated using
-    the interpolants and summed.
-
-    This class can be run on GPUs and CPUs.
+    On initialisation, this class creates cubic spline interpolants for the mode amplitudes.
+    Then, when called, these interpolants are evaluated at the requested time nodes and summed
+    together with the appropriate ylm values to create the final waveform.
 
     """
 
-    @property
-    def get_waveform(self) -> callable:
-        """GPU or CPU waveform generation."""
-        return self.backend.get_waveform_wrap
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
 
-    @classmethod
-    def supported_backends(cls):
-        return cls.GPU_RECOMMENDED()
-
-    def sum(
-        self,
-        /,
-        dt: float | None = None,
-        t_out: xp_ndarray | None = None,
-        **kwargs,
-    ):
-        r"""Interpolated summation function.
-
-        This function interpolates the amplitude and phase information, and
-        creates the final waveform with the combination of ylm values for each
-        mode.
-
-        Arguments:
-            **kwargs: Added for future flexibility.
-        """
-        t = self.trajectory_result.t
-        teuk_modes = self.mode_result.amplitudes
-        ylms = self.mode_result.ylms
-        (l_arr, m_arr, k_arr, n_arr) = self.xp.asarray(self.mode_result.modes_arr.T)
-
+        # TODO: write a custom method for constructing this array that pads missing phases in an input list of labels with zeroes
+        # ------
         phase_interp_coeffs = self.trajectory_result.spline_coeffs[
             :,
             [
@@ -308,46 +281,99 @@ class InterpolatedModeSum(SummationBase):
             :,
         ]
 
-        init_len = len(t)
-        num_teuk_modes = teuk_modes.shape[1]
-        num_pts = self.num_pts
-
-        length = init_len
-        ninterps = 2 * num_teuk_modes  # 2 for re and im
-        y_all = self.xp.zeros((ninterps, length))
-
-        y_all[:num_teuk_modes] = teuk_modes.T.real
-        y_all[num_teuk_modes : 2 * num_teuk_modes] = teuk_modes.T.imag
-
-        spline = self.build_with_same_backend(CubicSplineInterpolant, args=[t, y_all])
-        h_t = t
-
-        if not self.backend.uses_cuda:
-            dev = 0
-        else:
-            dev = int(self.xp.cuda.runtime.getDevice())
-
-        phase_interp_coeffs_in = self.xp.transpose(
+        self.phase_interp_array = self.xp.transpose(
             self.xp.asarray(phase_interp_coeffs), [2, 0, 1]
         ).flatten()
+        # ------
 
-        # for ylm with negative m, need to multiply by (-1)**l as this is assumed to have happened by the kernel
-        ylms = ylms.copy()
-        ylms[num_teuk_modes:] *= (-1) ** l_arr
+        teuk_modes = self.mode_result.amplitudes
+        y_all = self.xp.concatenate((teuk_modes.T.real, teuk_modes.T.imag), axis=0)
+
+        self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
+        spline = self.build_with_same_backend(
+            CubicSplineInterpolant, args=[self.t_knots, y_all]
+        )
+        self.spline = spline
+
+    @property
+    def get_waveform(self) -> callable:
+        """GPU or CPU waveform generation."""
+        return self.backend.get_waveform_wrap
+
+    @classmethod
+    def supported_backends(cls):
+        return cls.GPU_RECOMMENDED()
+
+    @property
+    def output_domain(self) -> str:
+        return "td"
+
+    def sum(
+        self,
+        /,
+        dt: float | None = None,
+        t_out: xp_ndarray | None = None,
+        **kwargs,
+    ):
+        r"""Construct waveform with desired output cadence from interpolation data constructed
+        on initialisation.
+
+        Arguments:
+            dt: Time spacing between observations in seconds. Ignored if t_out is provided.
+            t_out: Custom output time nodes, for time-domain output. Time nodes out of the interpolation
+            domain will be filled with zeroes.
+            **kwargs: For flexibility, not used in this module.
+        """
+
+        dt = 0.0 if t_out is not None else dt
+        if dt is None:
+            raise ValueError("Must provide dt or t_out for interpolated summation.")
+
+        # Set up custom grid and knot boundary indices for interpolation in the kernel
+        if t_out is None:
+            custom_t_grid = self.xp.zeros(
+                1, dtype=np.float64
+            )  # the kernel expects an array
+            use_custom_t_grid = False
+
+            dense_knot_boundary_inds = self.xp.ceil(
+                (self.t_knots - self.t_knots[0]) / dt
+            ).astype(np.int32)
+            if self.t_knots[-1] % dt == 0:
+                dense_knot_boundary_inds[-1] += 1
+            dense_knot_boundary_inds = self.xp.clip(
+                dense_knot_boundary_inds, 0, self.num_pts
+            )
+
+        else:
+            custom_t_grid = self.xp.asarray(t_out, dtype=np.float64)
+            use_custom_t_grid = True
+
+            dense_knot_boundary_inds = self.xp.searchsorted(
+                custom_t_grid, self.t_knots, side="right"
+            ).astype(np.int32)
+            dense_knot_boundary_inds[0] = 0  # ensure first knot is included
+            dense_knot_boundary_inds = self.xp.clip(
+                dense_knot_boundary_inds, 0, self.num_pts
+            )
+
+        device = (
+            0 if not self.backend.uses_cuda else int(self.xp.cuda.runtime.getDevice())
+        )
 
         self.get_waveform(
             self.out,
-            spline.interp_array,
-            h_t,
-            phase_interp_coeffs_in,
-            m_arr.astype(self.xp.int32),
-            k_arr.astype(self.xp.int32),
-            n_arr.astype(self.xp.int32),
-            init_len,
-            num_pts,
-            num_teuk_modes,
-            ylms.astype(self.xp.complex128),
+            self.t_knots,
+            self.spline.interp_array,
+            self.xp.asarray(self.phase_interp_array),
+            self.xp.asarray(self.mode_result.ylms),
+            self.xp.asarray(self.mode_result.modes_arr.T).flatten().astype(np.int32),
+            dense_knot_boundary_inds,
+            len(self.trajectory_result),
+            self.spline.ninterps
+            // 2,  # number of modes is half the number of interpolants since we stacked real and imag parts
+            use_custom_t_grid,
+            custom_t_grid,
             dt,
-            h_t,
-            dev,
+            device,
         )

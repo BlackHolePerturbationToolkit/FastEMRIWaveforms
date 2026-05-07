@@ -19,6 +19,10 @@ class DirectModeSum(SummationBase):
     def supported_backends(cls):
         return cls.CPU_RECOMMENDED_WITH_GPU_SUPPORT()
 
+    @property
+    def output_domain(self) -> str:
+        return "td"
+
     def sum(
         self,
         /,
@@ -32,7 +36,7 @@ class DirectModeSum(SummationBase):
 
         Arguments:
             t_out: Ignored. Added for flexibility, but not used in this module as no interpolation is performed.
-            **kwargs: Added for flexibility, but not used in this module.
+            **kwargs: For flexibility, not used in this module.
 
         """
         if t_out is not None:

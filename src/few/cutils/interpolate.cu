@@ -443,15 +443,13 @@ __device__ void atomicAddComplex(cmplx *a, cmplx b)
 // shared memory is leveraged heavily
 CUDA_KERNEL
 void make_waveform(cmplx *waveform,
-                   double *interp_array, double *phase_interp_coeffs,
-                   int *m_arr_in, int *k_arr_in, int *n_arr_in, int num_teuk_modes, cmplx *Ylms_in,
-                   double delta_t, double start_t, int old_ind, int start_ind, int end_ind, int init_length,
-                   double phase_interp_t_here, double phase_interp_segwidth)
+                  double *interp_array, double *phase_interp_array, cmplx *Ylms_in, int *mode_inds,
+                  double *t_knots, int *dense_knot_boundary_inds, int start_knot_idx, int n_knots, int num_teuk_modes,
+                  double delta_t, bool use_custom_t_grid, double *custom_t_grid
+                  )
 {
 
-  // int num_pars = 2;
   cmplx trans(0.0, 0.0);
-  cmplx trans2(0.0, 0.0);
 
   const cmplx complexI(0.0, 1.0);
   const cmplx minus_I(0.0, -1.0);
@@ -459,8 +457,8 @@ void make_waveform(cmplx *waveform,
   cmplx mode_val;
   cmplx partial_mode;
   cmplx trans_plus_m(0.0, 0.0), trans_minus_m(0.0, 0.0);
-  double Phi_phi_i, Phi_theta_i, Phi_r_i, t, x, x2, x3, mode_val_re, mode_val_im, s, s1;
-  int lm_i, num_teuk_here;
+  double Phi_phi_i, Phi_theta_i, Phi_r_i, t, x, x2, x3, s, s1;
+  int num_teuk_here;
   double re_y, re_c1, re_c2, re_c3, im_y, im_c1, im_c2, im_c3;
   CUDA_SHARED double pp_y, pp_c1, pp_c2, pp_c3, pp_c4, pp_c5, pp_c6, pp_c7;
   CUDA_SHARED double pt_y, pt_c1, pt_c2, pt_c3, pt_c4, pt_c5, pt_c6, pt_c7;
@@ -485,8 +483,16 @@ void make_waveform(cmplx *waveform,
 
   // number of splines
   // int num_base = init_length * (2 * num_teuk_modes + num_pars);
-  int num_base = init_length * (2 * num_teuk_modes);
-  int num_phase_spline = (init_length - 1) * 3;
+  int num_base = n_knots * (2 * num_teuk_modes);
+  int num_phase_spline = n_knots * 3;
+
+
+  // get knot information for interpolation
+  double start_t = t_knots[start_knot_idx];
+  double end_t = t_knots[start_knot_idx + 1];
+  double delta_t_knot = end_t - start_t;
+  int start_ind = dense_knot_boundary_inds[start_knot_idx];
+  int end_ind = dense_knot_boundary_inds[start_knot_idx + 1];
 
   CUDA_SYNC_THREADS;
 
@@ -500,49 +506,36 @@ void make_waveform(cmplx *waveform,
 #endif
 
     // fill phase values. These will be same for all modes
-  //   int ind_Phi_phi = old_ind * (2 * num_teuk_modes + num_pars) + num_teuk_modes * 2 + 0;
-  //   int ind_Phi_r = old_ind * (2 * num_teuk_modes + num_pars) + num_teuk_modes * 2 + 1;
+    int ind_Phi_phi = start_knot_idx * 3 + 0;
+    int ind_Phi_theta = start_knot_idx * 3 + 1;
+    int ind_Phi_r = start_knot_idx * 3 + 2;
 
-  //   pp_y = interp_array[0 * num_base + ind_Phi_phi];
-  //   pp_c1 = interp_array[1 * num_base + ind_Phi_phi];
-  //   pp_c2 = interp_array[2 * num_base + ind_Phi_phi];
-  //   pp_c3 = interp_array[3 * num_base + ind_Phi_phi];
+    pp_y = phase_interp_array[0 * num_phase_spline + ind_Phi_phi];
+    pp_c1 = phase_interp_array[1 * num_phase_spline + ind_Phi_phi];
+    pp_c2 = phase_interp_array[2 * num_phase_spline + ind_Phi_phi];
+    pp_c3 = phase_interp_array[3 * num_phase_spline + ind_Phi_phi];
+    pp_c4 = phase_interp_array[4 * num_phase_spline + ind_Phi_phi];
+    pp_c5 = phase_interp_array[5 * num_phase_spline + ind_Phi_phi];
+    pp_c6 = phase_interp_array[6 * num_phase_spline + ind_Phi_phi];
+    pp_c7 = phase_interp_array[7 * num_phase_spline + ind_Phi_phi];
 
-  //   pr_y = interp_array[0 * num_base + ind_Phi_r];
-  //   pr_c1 = interp_array[1 * num_base + ind_Phi_r];
-  //   pr_c2 = interp_array[2 * num_base + ind_Phi_r];
-  //   pr_c3 = interp_array[3 * num_base + ind_Phi_r];
+    pt_y = phase_interp_array[0 * num_phase_spline + ind_Phi_theta];
+    pt_c1 = phase_interp_array[1 * num_phase_spline + ind_Phi_theta];
+    pt_c2 = phase_interp_array[2 * num_phase_spline + ind_Phi_theta];
+    pt_c3 = phase_interp_array[3 * num_phase_spline + ind_Phi_theta];
+    pt_c4 = phase_interp_array[4 * num_phase_spline + ind_Phi_theta];
+    pt_c5 = phase_interp_array[5 * num_phase_spline + ind_Phi_theta];
+    pt_c6 = phase_interp_array[6 * num_phase_spline + ind_Phi_theta];
+    pt_c7 = phase_interp_array[7 * num_phase_spline + ind_Phi_theta];
 
-    int ind_Phi_phi = old_ind * 3 + 0;
-    int ind_Phi_theta = old_ind * 3 + 1;
-    int ind_Phi_r = old_ind * 3 + 2;
-
-    pp_y = phase_interp_coeffs[0 * num_phase_spline + ind_Phi_phi];
-    pp_c1 = phase_interp_coeffs[1 * num_phase_spline + ind_Phi_phi];
-    pp_c2 = phase_interp_coeffs[2 * num_phase_spline + ind_Phi_phi];
-    pp_c3 = phase_interp_coeffs[3 * num_phase_spline + ind_Phi_phi];
-    pp_c4 = phase_interp_coeffs[4 * num_phase_spline + ind_Phi_phi];
-    pp_c5 = phase_interp_coeffs[5 * num_phase_spline + ind_Phi_phi];
-    pp_c6 = phase_interp_coeffs[6 * num_phase_spline + ind_Phi_phi];
-    pp_c7 = phase_interp_coeffs[7 * num_phase_spline + ind_Phi_phi];
-
-    pt_y = phase_interp_coeffs[0 * num_phase_spline + ind_Phi_theta];
-    pt_c1 = phase_interp_coeffs[1 * num_phase_spline + ind_Phi_theta];
-    pt_c2 = phase_interp_coeffs[2 * num_phase_spline + ind_Phi_theta];
-    pt_c3 = phase_interp_coeffs[3 * num_phase_spline + ind_Phi_theta];
-    pt_c4 = phase_interp_coeffs[4 * num_phase_spline + ind_Phi_theta];
-    pt_c5 = phase_interp_coeffs[5 * num_phase_spline + ind_Phi_theta];
-    pt_c6 = phase_interp_coeffs[6 * num_phase_spline + ind_Phi_theta];
-    pt_c7 = phase_interp_coeffs[7 * num_phase_spline + ind_Phi_theta];
-
-    pr_y = phase_interp_coeffs[0 * num_phase_spline + ind_Phi_r];
-    pr_c1 = phase_interp_coeffs[1 * num_phase_spline + ind_Phi_r];
-    pr_c2 = phase_interp_coeffs[2 * num_phase_spline + ind_Phi_r];
-    pr_c3 = phase_interp_coeffs[3 * num_phase_spline + ind_Phi_r];
-    pr_c4 = phase_interp_coeffs[4 * num_phase_spline + ind_Phi_r];
-    pr_c5 = phase_interp_coeffs[5 * num_phase_spline + ind_Phi_r];
-    pr_c6 = phase_interp_coeffs[6 * num_phase_spline + ind_Phi_r];
-    pr_c7 = phase_interp_coeffs[7 * num_phase_spline + ind_Phi_r];
+    pr_y = phase_interp_array[0 * num_phase_spline + ind_Phi_r];
+    pr_c1 = phase_interp_array[1 * num_phase_spline + ind_Phi_r];
+    pr_c2 = phase_interp_array[2 * num_phase_spline + ind_Phi_r];
+    pr_c3 = phase_interp_array[3 * num_phase_spline + ind_Phi_r];
+    pr_c4 = phase_interp_array[4 * num_phase_spline + ind_Phi_r];
+    pr_c5 = phase_interp_array[5 * num_phase_spline + ind_Phi_r];
+    pr_c6 = phase_interp_array[6 * num_phase_spline + ind_Phi_r];
+    pr_c7 = phase_interp_array[7 * num_phase_spline + ind_Phi_r];
 
   }
 
@@ -571,15 +564,15 @@ void make_waveform(cmplx *waveform,
     int start = 0;
     int end = num_teuk_here;
     int diff = 1;
+
 #endif // __CUDACC__
+
     for (int i = start; i < end; i += diff)
     {
 
       // fill mode values and Ylms
-      // int ind_re = old_ind * (2 * num_teuk_modes + num_pars) + (init_ind + i);
-      // int ind_im = old_ind * (2 * num_teuk_modes + num_pars) + num_teuk_modes + (init_ind + i);
-      int ind_re = old_ind * (2 * num_teuk_modes) + (init_ind + i);
-      int ind_im = old_ind * (2 * num_teuk_modes) + num_teuk_modes + (init_ind + i);
+      int ind_re = start_knot_idx * (2 * num_teuk_modes) + (init_ind + i);
+      int ind_im = start_knot_idx * (2 * num_teuk_modes) + num_teuk_modes + (init_ind + i);
 
       mode_re_y[i] = interp_array[0 * num_base + ind_re];
       mode_re_c1[i] = interp_array[1 * num_base + ind_re];
@@ -591,11 +584,16 @@ void make_waveform(cmplx *waveform,
       mode_im_c2[i] = interp_array[2 * num_base + ind_im];
       mode_im_c3[i] = interp_array[3 * num_base + ind_im];
 
-      m_arr[i] = m_arr_in[init_ind + i];
-      k_arr[i] = k_arr_in[init_ind + i];
-      n_arr[i] = n_arr_in[init_ind + i];
+      int el = mode_inds[init_ind + i];
+      int em = mode_inds[num_teuk_modes + init_ind + i];
+      int k = mode_inds[2 * num_teuk_modes + init_ind + i];
+      int en = mode_inds[3 * num_teuk_modes + init_ind + i];
+
+      m_arr[i] = em;
+      k_arr[i] = k;
+      n_arr[i] = en;
       Ylms[2 * i] = Ylms_in[(init_ind + i)];
-      Ylms[2 * i + 1] = Ylms_in[num_teuk_modes + (init_ind + i)];
+      Ylms[2 * i + 1] = Ylms_in[num_teuk_modes + (init_ind + i)] * pow(-1.0, el + k); // handle conjugate mode symmetry factor
     }
 
     CUDA_SYNC_THREADS;
@@ -620,24 +618,22 @@ void make_waveform(cmplx *waveform,
          i += diff)
     {
 
-      trans2 = 0.0 + 0.0 * complexI;
-
       trans = 0.0 + 0.0 * complexI;
 
       // determine interpolation information
-      t = delta_t * i;
+      if (use_custom_t_grid) {
+        t = custom_t_grid[i];
+      }
+      else {
+        t = delta_t * i;
+      }
+
       x = t - start_t;
       x2 = x * x;
       x3 = x * x2;
 
-      // get phases at this timestep
-      // Phi_phi_i = pp_y + pp_c1 * x + pp_c2 * x2 + pp_c3 * x3;
-      // Phi_r_i = pr_y + pr_c1 * x + pr_c2 * x2 + pr_c3 * x3;
-
-      s = (t - phase_interp_t_here) / phase_interp_segwidth;
+      s = x / delta_t_knot;
       s1 = 1.0 - s;
-
-      // printf("%d %f %f %f %f %f %f %f %f \n", old_ind, s, pp_y, pp_c1, pp_c2, pp_c3, pp_c4, pp_c5, pp_c6, pp_c7);
 
       Phi_phi_i = pp_y + s * (pp_c1 + s1 * ( pp_c2 + s * (pp_c3 + s1 * (pp_c4 + s * (pp_c5 + s1 * (pp_c6 + s * pp_c7))))));
       Phi_theta_i = pt_y + s * (pt_c1 + s1 * ( pt_c2 + s * (pt_c3 + s1 * (pt_c4 + s * (pt_c5 + s1 * (pt_c6 + s * pt_c7))))));
@@ -653,12 +649,6 @@ void make_waveform(cmplx *waveform,
         k = k_arr[j];
         n = n_arr[j];
 
-        // mode_val_re = mode_re_y[j] + mode_re_c1[j] * x + mode_re_c2[j] * x2 + mode_re_c3[j] * x3;
-        // mode_val_im = mode_im_y[j] + mode_im_c1[j] * x + mode_im_c2[j] * x2 + mode_im_c3[j] * x3;
-        // mode_val = mode_val_re + complexI * mode_val_im;
-
-        // fod phase = m * Phi_phi_i + n * Phi_r_i;
-        // partial_mode = mode_val * gcmplx::exp(minus_I * phase);
         partial_mode = gcmplx::exp(minus_I * (m * Phi_phi_i + k * Phi_theta_i + n * Phi_r_i)) * (mode_re_y[j] + mode_re_c1[j] * x + mode_re_c2[j] * x2 + mode_re_c3[j] * x3 + complexI * (mode_im_y[j] + mode_im_c1[j] * x + mode_im_c2[j] * x2 + mode_im_c3[j] * x3));
         trans_plus_m = partial_mode * Ylm_plus_m;
 
@@ -688,67 +678,23 @@ void make_waveform(cmplx *waveform,
   }
 }
 
-// with uneven spacing in t in the sparse arrays, need to determine which timesteps the dense arrays fall into
-// for interpolation
-// effectively the boundaries and length of each interpolation segment of the dense array in the sparse array
-void find_start_inds(int start_inds[], int unit_length[], double *t_arr, double delta_t, int *length, int new_length)
-{
-
-  double T = (new_length - 1) * delta_t;
-  start_inds[0] = 0;
-  int i = 1;
-  for (i = 1;
-       i < *length;
-       i += 1)
-  {
-
-    double t = t_arr[i];
-
-    // adjust for waveforms that hit the end of the trajectory
-    if (t < T)
-    {
-      start_inds[i] = (int)std::ceil(t / delta_t);
-      unit_length[i - 1] = start_inds[i] - start_inds[i - 1];
-    }
-    else
-    {
-      start_inds[i] = new_length;
-      unit_length[i - 1] = new_length - start_inds[i - 1];
-      break;
-    }
-  }
-
-  // fixes for not using certain segments for the interpolation
-  *length = i + 1;
-}
 
 // function for building interpolated EMRI waveform from python
-void get_waveform(cmplx *d_waveform, double *interp_array, double *phase_interp_t, double *phase_interp_coeffs,
-                  int *d_m, int *d_k, int *d_n, int init_len, int out_len, int num_teuk_modes, cmplx *d_Ylms,
-                  double delta_t, double *h_t, int dev)
+void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
+                  cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
+                  bool use_custom_t_grid, double *custom_t_grid, double delta_t, int dev)
 {
-
-  // arrays for determining spline windows for new arrays
-  int *start_inds, *unit_length;
-  start_inds = (int*)malloc(init_len * sizeof(int));
-  unit_length = (int*)malloc((init_len-1) * sizeof(int));
-
-  int number_of_old_spline_points = init_len;
-
-  // find the spline window information based on equally spaced new array
-  find_start_inds(start_inds, unit_length, h_t, delta_t, &number_of_old_spline_points, out_len);
 
 #ifdef __CUDACC__
 
   // prepare streams for CUDA
   int NUM_THREADS = 256;
-  cudaStream_t streams[number_of_old_spline_points - 1];
+  cudaStream_t streams[n_knots - 1];
   int num_breaks = num_teuk_modes / MAX_MODES_BLOCK;
 
 #endif
 
-
-  for (int i = 0; i < number_of_old_spline_points - 1; i++)
+  for (int i = 0; i < n_knots - 1; i++)
   {
 #ifdef __CUDACC__
     cudaSetDevice(dev);
@@ -763,10 +709,9 @@ void get_waveform(cmplx *d_waveform, double *interp_array, double *phase_interp_
     dim3 gridDim(num_blocks, 1);
     // launch one worker kernel per stream
     make_waveform<<<gridDim, NUM_THREADS, 0, streams[i]>>>(d_waveform,
-                                                           interp_array, phase_interp_coeffs,
-                                                           d_m, d_k, d_n, num_teuk_modes, d_Ylms,
-                                                           delta_t, h_t[i], i, start_inds[i], start_inds[i + 1], init_len,
-                                                           phase_interp_t[i], phase_interp_t[i+1] - phase_interp_t[i]);
+                                                            interp_array, phase_interp_array, d_Ylms, mode_inds, t_knots,
+                                                            dense_knot_bounds, i, n_knots, num_teuk_modes,
+                                                            delta_t, use_custom_t_grid, custom_t_grid);
     cudaDeviceSynchronize();
     gpuErrchk(cudaGetLastError());
     cudaDeviceSynchronize();
@@ -774,10 +719,9 @@ void get_waveform(cmplx *d_waveform, double *interp_array, double *phase_interp_
 
     // CPU waveform generation
     make_waveform(d_waveform,
-                  interp_array, phase_interp_coeffs,
-                  d_m, d_k, d_n, num_teuk_modes, d_Ylms,
-                  delta_t, h_t[i], i, start_inds[i], start_inds[i + 1], init_len,
-                  phase_interp_t[i], phase_interp_t[i+1] - phase_interp_t[i]);
+                  interp_array, phase_interp_array, d_Ylms, mode_inds, t_knots,
+                  dense_knot_bounds, i, n_knots, num_teuk_modes,
+                  delta_t, use_custom_t_grid, custom_t_grid);
 #endif
   }
 
@@ -787,14 +731,13 @@ void get_waveform(cmplx *d_waveform, double *interp_array, double *phase_interp_
   gpuErrchk(cudaGetLastError());
 
 
-  for (int i = 0; i < number_of_old_spline_points - 1; i++)
+  for (int i = 0; i < n_knots - 1; i++)
   {
     // destroy the streams
     cudaStreamDestroy(streams[i]);
   }
 #endif
-  free(unit_length);
-  free(start_inds);
+
 }
 
 // make a frequency domain waveform in parallel
