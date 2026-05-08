@@ -374,8 +374,18 @@ class InterpolatedModeSum(SummationBase):
             0 if not self.backend.uses_cuda else int(self.xp.cuda.runtime.getDevice())
         )
 
+        group_modes = self.mode_groups is not None
+        if group_modes:
+            group_inds = self.xp.asarray(self.mode_groups)
+            num_mode_groups = self.num_mode_groups
+        else:
+            group_inds = self.xp.zeros(1, dtype=np.int32)
+            num_mode_groups = 0
+
         self.get_waveform(
-            self.out,
+            self.out.reshape(
+                -1, copy=False
+            ),  # ensure output is C-contiguous when flattened
             self.t_knots,
             self.spline.interp_array,
             self.xp.asarray(self.phase_interp_array),
@@ -385,11 +395,18 @@ class InterpolatedModeSum(SummationBase):
             len(self.trajectory_result),
             self.spline.ninterps
             // 2,  # number of modes is half the number of interpolants since we stacked real and imag parts
+            self.out.shape[-1],
             use_custom_t_grid,
             custom_t_grid,
             dt,
+            group_modes,
+            num_mode_groups // 2,
+            group_inds,
             device,
         )
 
         if unsorted:
-            self.out[:] = self.out[inverse_sort_order]
+            if self.mode_groups is not None:
+                self.out[:] = self.out[:, inverse_sort_order]
+            else:
+                self.out[:] = self.out[inverse_sort_order]

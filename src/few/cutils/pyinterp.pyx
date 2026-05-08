@@ -11,8 +11,8 @@ cdef extern from "interpolate.hh":
     void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, double *B, double *upper_diag, double *diag, double *lower_diag)
 
     void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
-                    cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
-                    bool use_custom_t_grid, double *custom_t_grid, double delta_t, int dev);
+                    cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
+                    bool use_custom_t_grid, double *custom_t_grid, double delta_t, bool group_modes, int num_groups, int *group_inds, int dev);
 
     void get_waveform_generic_fd(cmplx *waveform,
              double *interp_array, double *phase_interp_t, double *phase_interp_coeffs,
@@ -52,9 +52,13 @@ def get_waveform_wrap(*args, **kwargs):
         dense_knot_bounds,
         init_len,
         num_teuk_modes,
+        n_out_array,
         use_custom_t_grid,
         custom_t_grid,
         delta_t,
+        group_modes,
+        num_groups,
+        group_inds,
         device
     ) = targs
 
@@ -66,6 +70,7 @@ def get_waveform_wrap(*args, **kwargs):
     cdef size_t mode_inds_in = mode_inds
     cdef size_t dense_knot_bounds_in = dense_knot_bounds
     cdef size_t custom_t_grid_in = custom_t_grid
+    cdef size_t group_inds_in = group_inds
 
     get_waveform(
         <cmplx *>d_waveform_in,
@@ -77,9 +82,13 @@ def get_waveform_wrap(*args, **kwargs):
         <int *>dense_knot_bounds_in,
         init_len,
         num_teuk_modes,
+        n_out_array,
         use_custom_t_grid,
         <double *>custom_t_grid_in,
         delta_t,
+        group_modes,
+        num_groups,
+        <int *>group_inds_in,
         device
     )
 

@@ -27,8 +27,8 @@ CuSparse error checking
 void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, double *B, double *upper_diag, double *diag, double *lower_diag);
 
 void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
-                  cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
-                  bool use_custom_t_grid, double *custom_t_grid, double delta_t, int dev);
+                  cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
+                  bool use_custom_t_grid, double *custom_t_grid, double delta_t, bool group_modes, int num_groups, int *group_inds, int dev);
 
 void get_waveform_generic_fd(cmplx *waveform,
              double *interp_array, double *phase_spline_t, double *phase_spline_coeffs,

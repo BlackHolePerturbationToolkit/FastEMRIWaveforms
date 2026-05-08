@@ -1,6 +1,8 @@
 from abc import abstractmethod
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from ..utils.baseclasses import BackendLike, ParallelModuleBase, xp_ndarray
 
 if TYPE_CHECKING:
@@ -44,6 +46,12 @@ class SummationBase(ParallelModuleBase):
 
         self.num_pts_pad: int | None = None
         """Number of points to pad the output waveform with, if padding is enabled."""
+
+        self.num_mode_groups: int | None = None
+        """Number of mode groups to sum over, if mode grouping is enabled."""
+
+        self.mode_groups: xp_ndarray | None = None
+        """Array of group indices for each mode, if mode grouping is enabled."""
 
     @property
     @abstractmethod
@@ -110,6 +118,42 @@ class SummationBase(ParallelModuleBase):
         elif pad_output:
             self.num_pts_pad = floored_duration + 1 - self.num_pts
 
+    def _check_allocated_output_memory(self):
+        """
+        Check if the output array has been allocated with the compatible dimensions, and ensure it is contiguous in memory.
+        """
+        if self.out.ndim == 1:
+            if self.out.size < self.num_pts + self.num_pts_pad:
+                raise ValueError(
+                    f"Provided output array has insufficient length {self.out.size} for the number of points {self.num_pts} and padding {self.num_pts_pad}."
+                )
+        elif self.out.ndim == 2:
+            if self.out.shape[1] < self.num_pts + self.num_pts_pad:
+                raise ValueError(
+                    f"Provided output array has insufficient length {self.out.shape[1]} for the number of points {self.num_pts} and padding {self.num_pts_pad}."
+                )
+            if (
+                self.mode_groups is not None
+                and self.out.shape[0] < self.num_mode_groups
+            ):
+                raise ValueError(
+                    f"Provided output array has insufficient number of rows {self.out.shape[0]} for the number of mode groups {self.num_mode_groups}."
+                )
+
+        else:
+            raise ValueError(
+                f"Provided output array has invalid shape {self.out.shape}. Expected 1D or 2D array."
+            )
+
+        try:
+            self.out = self.xp.array(
+                self.out, dtype=np.complex128, order="C", copy=False
+            )
+        except ValueError:
+            raise ValueError(
+                "Provided output array is not a C-contiguous array of dtype complex128."
+            )
+
     def __call__(
         self,
         *args,
@@ -119,6 +163,7 @@ class SummationBase(ParallelModuleBase):
         out: xp_ndarray | None = None,
         t_out: xp_ndarray | None = None,
         f_out: xp_ndarray | None = None,
+        group_modes_by: xp_ndarray | str | None = None,
         **kwargs,
     ) -> xp_ndarray:
         """Construct waveform polarisations / multipoles / modes from mode amplitudes along the input trajectory.
@@ -138,6 +183,18 @@ class SummationBase(ParallelModuleBase):
                 will require additional sorting operations after summation, which may increase memory costs and runtime.
             f_out: Custom output frequency nodes, for frequency-domain output. If provided, the number of output points
                 is determined by the length of this array.
+            group_modes_by: Optional grouping of modes in summation. The following options are available:
+                - None (default): no grouping, all modes are summed together into a one-dimensional output array.
+                - 'l': group modes by l, summing over m, k, n for each l. The output array will have shape (num_output_points, num_l_modes).
+                    Conjugate modes (m < 0) are returned separately (but probably shouldn't be...)
+                - 'm': group modes by m, summing over l, k, n for each m. The output array will have shape (num_output_points, num_m_modes).
+                    Conjugate modes (m < 0) are returned separately.
+                - 'multipole': group modes by multipole, summing over k, n for each (l, m) multipole. The output array will have shape (num_output_points, num_multipoles).
+                    Conjugate modes (m < 0) are returned separately.
+                - custom grouping array: a custom grouping can be specified by providing an array of shape (num_modes,) containing integer
+                    group labels for each mode. Conjugate modes will be given separately. **Warning**: memory issues may arise if the number of groups is large!
+                The output array will have shape (num_output_points, num_groups), where num_groups is the number of unique group labels in the input array.
+                All modes must be constructed with the same output configuration (domain and cadence / grid).
             **kwargs: Additional keyword arguments to pass to the `sum` method.
         """
         self.set_number_of_input_points(
@@ -148,26 +205,50 @@ class SummationBase(ParallelModuleBase):
             t_or_f_out=t_out if self.output_domain == "td" else f_out,
         )
 
-        if out is not None:
-            if out.ndim == 1:
-                if out.size < self.num_pts + self.num_pts_pad:
-                    raise ValueError(
-                        f"Provided output array has insufficient length {out.size} for the number of points {self.num_pts} and padding {self.num_pts_pad}."
-                    )
-            elif out.ndim == 2:
-                if out.shape[1] < self.num_pts + self.num_pts_pad:
-                    raise ValueError(
-                        f"Provided output array has insufficient length {out.shape[0]} for the number of points {self.num_pts} and padding {self.num_pts_pad}."
-                    )
-            else:
+        if group_modes_by is None:
+            self.num_mode_groups = None
+            self.mode_groups = None
+
+        elif isinstance(group_modes_by, str):
+            # TODO: this is working right now, but is this the best place to do this?
+            if group_modes_by not in ["l", "m", "multipole"]:
                 raise ValueError(
-                    f"Provided output array has invalid shape {out.shape}. Expected 1D or 2D array."
+                    f"Invalid mode grouping option '{group_modes_by}'. Supported options are None, 'l', 'm', 'multipole', or a custom grouping array."
                 )
+            elif group_modes_by == "l":
+                unique_modes, self.mode_groups = self.xp.unique(
+                    self.mode_result.modes_arr[:, 0], return_inverse=True
+                )
+            elif group_modes_by == "m":
+                unique_modes, self.mode_groups = self.xp.unique(
+                    self.mode_result.modes_arr[:, 1], return_inverse=True
+                )
+            elif group_modes_by == "multipole":
+                unique_modes, self.mode_groups = self.xp.unique(
+                    self.mode_result.modes_arr[:, :2], axis=0, return_inverse=True
+                )
+            self.num_mode_groups = 2 * len(unique_modes)  # include conjugate modes
+            self.mode_groups = self.mode_groups.astype(np.int32)
+        else:
+            self.num_mode_groups = 2 * len(
+                self.xp.unique(group_modes_by)
+            )  # include conjugate modes
+            self.mode_groups = group_modes_by
+
+        if out is not None:
             self.out = out
         else:
-            self.out = self.xp.zeros(
-                (self.num_pts + self.num_pts_pad,), dtype=self.xp.complex128
-            )
+            if self.mode_groups is not None:
+                self.out = self.xp.zeros(
+                    (self.num_mode_groups, self.num_pts + self.num_pts_pad),
+                    dtype=self.xp.complex128,
+                )
+            else:
+                self.out = self.xp.zeros(
+                    (self.num_pts + self.num_pts_pad,), dtype=self.xp.complex128
+                )
+
+        self._check_allocated_output_memory()
 
         # get the waveform summed in place
         self.sum(*args, dt=dt, t_out=t_out, f_out=f_out, **kwargs)

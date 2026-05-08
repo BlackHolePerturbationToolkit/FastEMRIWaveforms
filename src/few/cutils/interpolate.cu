@@ -444,8 +444,8 @@ __device__ void atomicAddComplex(cmplx *a, cmplx b)
 CUDA_KERNEL
 void make_waveform(cmplx *waveform,
                   double *interp_array, double *phase_interp_array, cmplx *Ylms_in, int *mode_inds,
-                  double *t_knots, int *dense_knot_boundary_inds, int start_knot_idx, int n_knots, int num_teuk_modes,
-                  double delta_t, bool use_custom_t_grid, double *custom_t_grid
+                  double *t_knots, int *dense_knot_boundary_inds, int start_knot_idx, int n_knots, int num_teuk_modes, int n_out_array,
+                  double delta_t, bool use_custom_t_grid, double *custom_t_grid, bool group_modes, int num_groups, int *group_inds
                   )
 {
 
@@ -459,6 +459,7 @@ void make_waveform(cmplx *waveform,
   cmplx trans_plus_m(0.0, 0.0), trans_minus_m(0.0, 0.0);
   double Phi_phi_i, Phi_theta_i, Phi_r_i, t, x, x2, x3, s, s1;
   int num_teuk_here;
+  int group_idx;
   double re_y, re_c1, re_c2, re_c3, im_y, im_c1, im_c2, im_c3;
   CUDA_SHARED double pp_y, pp_c1, pp_c2, pp_c3, pp_c4, pp_c5, pp_c6, pp_c7;
   CUDA_SHARED double pt_y, pt_c1, pt_c2, pt_c3, pt_c4, pt_c5, pt_c6, pt_c7;
@@ -480,6 +481,8 @@ void make_waveform(cmplx *waveform,
   CUDA_SHARED int m_arr[MAX_MODES_BLOCK];
   CUDA_SHARED int k_arr[MAX_MODES_BLOCK];
   CUDA_SHARED int n_arr[MAX_MODES_BLOCK];
+
+  CUDA_SHARED int group_inds_arr[MAX_MODES_BLOCK];
 
   // number of splines
   // int num_base = init_length * (2 * num_teuk_modes + num_pars);
@@ -584,6 +587,10 @@ void make_waveform(cmplx *waveform,
       mode_im_c2[i] = interp_array[2 * num_base + ind_im];
       mode_im_c3[i] = interp_array[3 * num_base + ind_im];
 
+      if (group_modes) {
+        group_inds_arr[i] = group_inds[init_ind + i];
+      }
+
       int el = mode_inds[init_ind + i];
       int em = mode_inds[num_teuk_modes + init_ind + i];
       int k = mode_inds[2 * num_teuk_modes + init_ind + i];
@@ -594,6 +601,7 @@ void make_waveform(cmplx *waveform,
       n_arr[i] = en;
       Ylms[2 * i] = Ylms_in[(init_ind + i)];
       Ylms[2 * i + 1] = Ylms_in[num_teuk_modes + (init_ind + i)] * pow(-1.0, el + k); // handle conjugate mode symmetry factor
+
     }
 
     CUDA_SYNC_THREADS;
@@ -649,6 +657,10 @@ void make_waveform(cmplx *waveform,
         k = k_arr[j];
         n = n_arr[j];
 
+        if (group_modes) {
+          group_idx = group_inds_arr[j];
+        }
+
         partial_mode = gcmplx::exp(minus_I * (m * Phi_phi_i + k * Phi_theta_i + n * Phi_r_i)) * (mode_re_y[j] + mode_re_c1[j] * x + mode_re_c2[j] * x2 + mode_re_c3[j] * x3 + complexI * (mode_im_y[j] + mode_im_c1[j] * x + mode_im_c2[j] * x2 + mode_im_c3[j] * x3));
         trans_plus_m = partial_mode * Ylm_plus_m;
 
@@ -664,15 +676,32 @@ void make_waveform(cmplx *waveform,
         else
           trans_minus_m = 0.0 + 0.0 * complexI;
 
+        if (group_modes) {
+#ifdef __CUDACC__
+          atomicAddComplex(&waveform[group_idx * n_out_array + j], trans_plus_m);
+          if (m != 0) {
+          atomicAddComplex(&waveform[(group_idx + num_groups) * n_out_array + j], trans_minus_m);
+        }
+#else
+          waveform[group_idx * n_out_array + i] += trans_plus_m;
+          if (m != 0) {
+          waveform[(group_idx + num_groups) * n_out_array + i] += trans_minus_m;
+        }
+#endif
+        }
+        else {
         trans = trans + trans_minus_m + trans_plus_m;
+        }
       }
 
 // fill waveform
+      if (!group_modes) {
 #ifdef __CUDACC__
       atomicAddComplex(&waveform[i], trans);
 #else
       waveform[i] += trans;
 #endif
+      }
     }
     CUDA_SYNC_THREADS;
   }
@@ -681,8 +710,8 @@ void make_waveform(cmplx *waveform,
 
 // function for building interpolated EMRI waveform from python
 void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
-                  cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
-                  bool use_custom_t_grid, double *custom_t_grid, double delta_t, int dev)
+                  cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
+                  bool use_custom_t_grid, double *custom_t_grid, double delta_t, bool group_modes, int num_groups, int *group_inds, int dev)
 {
 
 #ifdef __CUDACC__
@@ -710,8 +739,8 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
     // launch one worker kernel per stream
     make_waveform<<<gridDim, NUM_THREADS, 0, streams[i]>>>(d_waveform,
                                                             interp_array, phase_interp_array, d_Ylms, mode_inds, t_knots,
-                                                            dense_knot_bounds, i, n_knots, num_teuk_modes,
-                                                            delta_t, use_custom_t_grid, custom_t_grid);
+                                                            dense_knot_bounds, i, n_knots, num_teuk_modes, n_out_array,
+                                                            delta_t, use_custom_t_grid, custom_t_grid, group_modes, num_groups, group_inds);
     cudaDeviceSynchronize();
     gpuErrchk(cudaGetLastError());
 
@@ -725,8 +754,8 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
     // CPU waveform generation
     make_waveform(d_waveform,
                   interp_array, phase_interp_array, d_Ylms, mode_inds, t_knots,
-                  dense_knot_bounds, i, n_knots, num_teuk_modes,
-                  delta_t, use_custom_t_grid, custom_t_grid);
+                  dense_knot_bounds, i, n_knots, num_teuk_modes, n_out_array,
+                  delta_t, use_custom_t_grid, custom_t_grid, group_modes, num_groups, group_inds);
 #endif
   }
 
