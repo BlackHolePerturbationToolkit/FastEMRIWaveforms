@@ -43,7 +43,9 @@ class Integrate:
 
     Args:
         rhs: ODE base class defining right-hande side to integrate.
-        events: List of events to trigger during integration. See the
+        events: List of events to trigger during integration. Events can be
+            passed uninstantiated, but must be instantiated if they have
+            constructor arguments. See the
             tutorials for details on how to implement events.
         buffer_length: Initial buffer length for integration. Will adjust
             itself in increments of `buffer_length` if needed.
@@ -56,7 +58,7 @@ class Integrate:
     def __init__(
         self,
         rhs: Type[ODEBase] | str,
-        events: Optional[list[EventGroupBase]] = None,
+        events: Optional[list[EventGroupBase | Type[EventGroupBase]]] = None,
         buffer_length: int = 10000,
         max_iter: Optional[int] = None,
         batched: bool = False,
@@ -92,6 +94,13 @@ class Integrate:
             self.max_iter = max_iter
 
         self.events = events
+        self._ensure_events_initialised()
+
+    def _ensure_events_initialised(self):
+        if self.events is not None:
+            for event_num in range(len(self.events)):
+                if isinstance(self.events[event_num], Type):
+                    self.events[event_num] = self.events[event_num]()  # type: ignore
 
     def _dopr_ode_wrap(self, t, y, ydot):
         if self.batched:
