@@ -93,14 +93,17 @@ class Integrate:
         else:
             self.max_iter = max_iter
 
+        events = self._ensure_events_initialised(events)
         self.events = events
-        self._ensure_events_initialised()
 
-    def _ensure_events_initialised(self):
-        if self.events is not None:
-            for event_num in range(len(self.events)):
-                if isinstance(self.events[event_num], Type):
-                    self.events[event_num] = self.events[event_num]()  # type: ignore
+    def _ensure_events_initialised(
+        self, events: Optional[list[EventGroupBase | Type[EventGroupBase]]] = None
+    ) -> Optional[list[EventGroupBase]]:
+        if events is not None:
+            for event_num in range(len(events)):
+                if isinstance(events[event_num], Type):
+                    events[event_num] = events[event_num]()  # type: ignore
+        return events
 
     def _dopr_ode_wrap(self, t, y, ydot):
         if self.batched:
@@ -320,8 +323,15 @@ class Integrate:
         cross_times = np.full(len(self.events), np.inf, dtype=float)
 
         for event_idx, event_group in enumerate(self.events):
+            if self.recompute_event_distances:
+                s = 0.0
+                event_group.get_distances_to_events(
+                    t, y_prev, (s, dT, y_prev, spline_info), self, update_previous=True
+                )
+
+            s = 1.0  # rescale factor for spline coefficients
             event_group.get_distances_to_events(
-                t, y, spline_info, self, update_previous=True
+                t, y, (s, dT, y_prev, spline_info), self, update_previous=True
             )
             crossings_this_group = event_group.get_sign_changes()
             ncross = len(crossings_this_group)
@@ -340,7 +350,10 @@ class Integrate:
                         disp=True,
                     )
                     if (
-                        t_cross > t_prev + 1e-10 * dT
+                        t_cross
+                        > t_prev
+                        + 1e-9
+                        * dT  # TODO: Needs some twiddling... better way to do this?
                     ):  # ensure we are not at the previous time, to stop repeated event evaluation
                         crossed[event_idx] = True
                         if ii == crossings_this_group[0]:
@@ -352,6 +365,7 @@ class Integrate:
                                 cross_inds[event_idx] = ii
 
         if not np.any(crossed):
+            self.recompute_event_distances = False
             return t, y, spline_info, 0
 
         event_idx = np.argmin(cross_times)
@@ -383,8 +397,9 @@ class Integrate:
         )
 
         # now update the distances to all events
-        for event_group in self.events:
-            event_group.get_distances_to_events(t_surf, y_act, spline_info, self)
+        # for event_group in self.events:
+        #     event_group.get_distances_to_events(t_surf, y_act, (1, dT, y_prev, spline_info), self)
+        self.recompute_event_distances = True
 
         return t_surf, y_act, spline_info, 0
 
@@ -445,6 +460,7 @@ class Integrate:
         # # reset events and distance tracking
         if self.events is not None:
             [ev.initialise(t0, y0, None, self) for ev in self.events]
+            self.recompute_event_distances = True
 
     @property
     def tolerance(self) -> float:
