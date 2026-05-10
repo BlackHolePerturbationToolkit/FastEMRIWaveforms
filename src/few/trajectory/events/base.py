@@ -23,7 +23,9 @@ class EventGroupBase(Citable):
     """
 
     def __init__(self):
-        self.trigger_locations: dict[int, list] = []
+        self.trigger_locations: dict[int, list] = {
+            k: [] for k in range(self.num_events)
+        }
 
     def initialise(self, t0, y0, spline_info, integrator):
         """
