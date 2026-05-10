@@ -2,7 +2,7 @@
 In-built trajectory models.
 """
 
-from typing import Optional, Union
+from typing import Optional
 
 import numpy as np
 
@@ -179,7 +179,7 @@ class PN5(InspiralBase):
     def get_state_element_domain_of_validity_bounds(self, state_vector, label):
         bounds = self.get_state_element_error_bounds(state_vector, label)
         if label == "p":
-            bounds(
+            bounds = (
                 bounds[0] + self.separatrix_buffer_dist,
                 1e6,
             )  # large but finite number for initial condition root-finding to converge
@@ -214,7 +214,7 @@ class PN5(InspiralBase):
     def state_vector_labels(self) -> list[str]:
         return ["p", "e", "Y", "Phi_phi", "Phi_theta", "Phi_r"]
 
-    def evaluate_rhs(self, y: np.ndarray) -> list[Union[float, np.ndarray]]:
+    def evaluate_rhs(self, ydot: np.ndarray, y: np.ndarray) -> None:
         p, e, Y = y[:3]
         a = self.parameters["a"]
         x = Y_to_x(a, p, e, Y)
@@ -230,16 +230,13 @@ class PN5(InspiralBase):
             edot = dedt8H_5PNe10(a, p, e, Y, 10, 8)
             Ydot = dYdt8H_5PNe10(a, p, e, Y, 7, 10)
 
-        frequencies = get_fundamental_frequencies(a, p, e, x)
+        ydot[0] = pdot * self.parameters["nu"]
+        ydot[1] = edot * self.parameters["nu"]
+        ydot[2] = Ydot * self.parameters["nu"]
+        ydot[3:6] = get_fundamental_frequencies(a, p, e, x)
 
-        return [
-            pdot * self.parameters["nu"],
-            edot * self.parameters["nu"],
-            Ydot * self.parameters["nu"],
-            frequencies[0],
-            frequencies[1],
-            frequencies[2],
-        ]
+    def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
+        return y[0], y[1], Y_to_x(self.parameters["a"], y[0], y[1], y[2])
 
 
 STOCK_TRAJECTORY_OPTIONS = {
