@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional, Tuple, Type
+from typing import TYPE_CHECKING, Literal, Optional, Tuple, Type
 
 import numpy as np
 from scipy.optimize import brentq
@@ -15,13 +15,16 @@ from ..trajectory.dopr853 import (
 
 # Python imports
 from ..utils.globals import get_logger
-from .events.base import EventGroupBase
 from .models import STOCK_TRAJECTORY_OPTIONS
 from .ode.base import ODEBase
 
 INNER_THRESHOLD = 1e-10
 PERCENT_STEP = 0.25
 MAX_ITER = 1000
+
+
+if TYPE_CHECKING:
+    from .events.base import EventGroupBase
 
 
 def digest_rhs(rhs: Type[ODEBase] | str) -> Type[ODEBase]:
@@ -58,7 +61,7 @@ class Integrate:
     def __init__(
         self,
         rhs: Type[ODEBase] | str,
-        events: Optional[list[EventGroupBase | Type[EventGroupBase]]] = None,
+        events: Optional[list["EventGroupBase" | Type["EventGroupBase"]]] = None,
         buffer_length: int = 10000,
         max_iter: Optional[int] = None,
         batched: bool = False,
@@ -97,8 +100,8 @@ class Integrate:
         self.events = events
 
     def _ensure_events_initialised(
-        self, events: Optional[list[EventGroupBase | Type[EventGroupBase]]] = None
-    ) -> Optional[list[EventGroupBase]]:
+        self, events: Optional[list["EventGroupBase" | Type["EventGroupBase"]]] = None
+    ) -> Optional[list["EventGroupBase"]]:
         if events is not None:
             for event_num in range(len(events)):
                 if isinstance(events[event_num], Type):
@@ -113,7 +116,10 @@ class Integrate:
         return ydot
 
     def take_step(
-        self, t: float, h: float, y: np.ndarray
+        self,
+        t: float,
+        h: np.ndarray[tuple[Literal[1]], np.dtype[np.float64]],
+        y: np.ndarray[tuple[int], np.dtype[np.float64]],
     ) -> Tuple[float, float, np.ndarray]:
         """Take a step of the integrator.
 
@@ -128,7 +134,7 @@ class Integrate:
         """
         return self.dopr.take_step_single(t, h, y)
 
-    def log_failed_step(self, lastError: Exception):
+    def log_failed_step(self, lastError: Exception) -> None:
         """Add to and check failed step count.
 
         Raises:
@@ -142,7 +148,9 @@ class Integrate:
         if self.bad_num >= 100:
             raise self.last_error
 
-    def tune_initial_step_size(self, t0: float, y0: np.ndarray, h_max: float) -> float:
+    def tune_initial_step_size(
+        self, t0: float, y0: np.ndarray[tuple[int], np.dtype[np.float64]], h_max: float
+    ) -> float:
         """Tune the initial step size of the integrator if using adaptive stepping.
 
         Adapted from scipy.integrate._ivp.common.select_initial_step
@@ -169,7 +177,7 @@ class Integrate:
         if d0 < 1e-5 or d1 < 1e-5:
             h0 = 1e-6
         else:
-            h0 = 0.01 * d0 / d1
+            h0 = float(0.01 * d0 / d1)
 
         h0 = min(h0, interval_length)
 
@@ -178,7 +186,7 @@ class Integrate:
         # It is possible for the trajectory to have already stepped past any boundaries, leading to error
         # In this case it is hard to determine a good step size, so we just return the first estimate for h0
         try:
-            f1 = self.rhs(y1)
+            f1 = self.rhs(y1)  # type: ignore
         except ValueError:
             return h0
 
@@ -191,7 +199,7 @@ class Integrate:
 
         return min(100 * h0, h1, interval_length, h_max)
 
-    def integrate(self, t0: float, y0: np.ndarray):
+    def integrate(self, t0: float, y0: np.ndarray[tuple[int], np.dtype[np.float64]]):
         """Integrate from (t0, y0).
 
         Args:
@@ -238,7 +246,9 @@ class Integrate:
                 continue
 
             if not status:  # the step failed, but we retain the step size as this is the estimate for the next attempt
-                self.log_failed_step(ValueError)
+                self.log_failed_step(
+                    ValueError("Step failed, but integrator did not raise an error.")
+                )
                 continue
 
             if not self.fix_step_size:
@@ -285,10 +295,13 @@ class Integrate:
         dist = event.get_distances_to_events(
             t, y, spline_info, self, indices=idx, update_previous=False
         )
-        return dist.item()
+        return float(dist)
 
     def handle_events(
-        self, t: float, y: np.ndarray, spline_info: Optional[np.ndarray]
+        self,
+        t: float,
+        y: np.ndarray,
+        spline_info: np.ndarray[tuple[int, int], np.dtype[np.float64]] | None = None,
     ) -> Tuple[float, np.ndarray, Optional[np.ndarray], int]:
         """
         This function implements events that can be triggered during integration.
@@ -396,9 +409,7 @@ class Integrate:
             t_surf, y_surf, (1, dT, y_prev, spline_info), self, group_idx
         )
 
-        # now update the distances to all events
-        # for event_group in self.events:
-        #     event_group.get_distances_to_events(t_surf, y_act, (1, dT, y_prev, spline_info), self)
+        # now update the distances to all events (on the next iteration, in case derivative info is needed)
         self.recompute_event_distances = True
 
         return t_surf, y_act, spline_info, 0
@@ -452,8 +463,10 @@ class Integrate:
             self.h_init = self.tune_initial_step_size(
                 t0, y0, min(self.max_step_size, self.tmax / 10)
             )
-        else:
+        elif self.dt is not None:
             self.h_init = self.dt
+        else:
+            raise ValueError("If using fixed stepping, dt must be provided.")
 
         self.status = None
 

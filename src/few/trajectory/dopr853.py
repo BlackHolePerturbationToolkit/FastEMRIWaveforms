@@ -20,7 +20,7 @@ maxscale = 6.0
 def dense_output_at_indices(
     spline_coeffs: np.ndarray[tuple[int, int, int], np.dtype[np.float64]],
     t: Optional[np.ndarray[tuple[int], np.dtype[np.float64]]] = None,
-    indices: Optional[np.ndarray[tuple[int], np.dtype[np.int64]]] = None,
+    indices: np.ndarray[tuple[int], np.dtype[np.int64]] | int | None = None,
     parameter_indices: Optional[np.ndarray[tuple[int], np.dtype[np.int64]]] = None,
     order: int = 0,
 ) -> np.ndarray:
@@ -633,7 +633,9 @@ class DOPR853Batched:
         self.reltol = reltol
         self.fix_step = fix_step_size
         self.state_vector_length = state_vector_length
-        self.previous_step_rejected = None
+        self.previous_step_rejected = self.xp.zeros(
+            1, dtype=bool
+        )  # will be updated to correct size on first step
 
     @property
     def xp(self):

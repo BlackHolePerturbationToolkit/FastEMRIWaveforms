@@ -2,7 +2,7 @@
 In-built trajectory models.
 """
 
-from typing import Optional
+from typing import TYPE_CHECKING, Optional, Type
 
 import numpy as np
 
@@ -28,6 +28,9 @@ from .ode.pn5 import (
     dpdt8H_5PNe10,
     dYdt8H_5PNe10,
 )
+
+if TYPE_CHECKING:
+    from .ode.base import ODEBase
 
 
 class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
@@ -239,7 +242,7 @@ class PN5(InspiralBase):
         return y[0], y[1], Y_to_x(self.parameters["a"], y[0], y[1], y[2])
 
 
-STOCK_TRAJECTORY_OPTIONS = {
+STOCK_TRAJECTORY_OPTIONS: dict[str, Type["ODEBase"]] = {
     "SchwarzEccFluxPEX": SchwarzEccFluxPEX,
     "SchwarzEccFluxELQ": SchwarzEccFluxELQ,
     "KerrEccEqFluxPEX": KerrEccEqFluxPEX,

@@ -54,7 +54,9 @@ class _SchwarzEccFluxBase(InspiralBase):
         }
         return bounds
 
-    def distance_to_outer_grid_boundary(self, state_vector):
+    def distance_to_outer_grid_boundary(
+        self, state_vector: np.ndarray[tuple[int], np.dtype[np.float64]]
+    ) -> float:
         if self.flux_interpolant.fallback is not None:
             p, e, x = self.get_pex(state_vector)
             dist_p = 3.817 - np.log((p - 2.0 * e - 2.1))
@@ -94,7 +96,11 @@ class _SchwarzEccFluxBase(InspiralBase):
 
         return y1dot * self.parameters["nu"], y2dot * self.parameters["nu"]
 
-    def evaluate_rhs(self, ydot: np.ndarray, y: np.ndarray) -> None:
+    def evaluate_rhs(
+        self,
+        ydot: np.ndarray[tuple[int], np.dtype[np.float64]],
+        y: np.ndarray[tuple[int], np.dtype[np.float64]],
+    ) -> None:
         p, e, _ = self.get_pex(y)
         Omega_phi, _, Omega_r = get_fundamental_frequencies(0.0, p, e, 1.0)  # type: ignore
         y1dot, y2dot = self.get_forcing_functions(p, e, Omega_phi)  # type: ignore
@@ -276,7 +282,11 @@ class _KerrEccEqFluxBase(InspiralBase):
 
         return y1dot * self.parameters["nu"], y2dot * self.parameters["nu"]
 
-    def evaluate_rhs(self, ydot: np.ndarray, y: np.ndarray) -> None:
+    def evaluate_rhs(
+        self,
+        ydot: np.ndarray[tuple[int], np.dtype[np.float64]],
+        y: np.ndarray[tuple[int], np.dtype[np.float64]],
+    ) -> None:
         a = self.parameters["a"]
         p, e, x = self.get_pex(y)
         Omega_phi, _, Omega_r = get_fundamental_frequencies(a, p, e, x)

@@ -3,7 +3,7 @@ Contains the ODEBase baseclass that handles evaluating the ODE
 """
 
 from abc import ABC, abstractmethod
-from typing import Optional
+from typing import Optional, overload
 
 import numpy as np
 
@@ -338,14 +338,34 @@ class ODEBase(ABC):
             """
         )
 
+    @overload
     def __call__(
         self,
-        state_vector: np.ndarray[tuple[int], np.dtype[np.float64]] | dict[str, float],
-        rhs: Optional[np.ndarray] = None,
+        state_vector: np.ndarray[tuple[int], np.dtype[np.float64]],
+        rhs: Optional[np.ndarray[tuple[int], np.dtype[np.float64]]] = None,
         parameters: Optional[dict] = None,
         first_eval: bool = False,
         output_as_dict: bool | None = None,
-    ) -> np.ndarray | dict[str, float]:
+    ) -> np.ndarray[tuple[int], np.dtype[np.float64]]: ...
+
+    @overload
+    def __call__(
+        self,
+        state_vector: dict[str, float],
+        rhs: Optional[np.ndarray[tuple[int], np.dtype[np.float64]]] = None,
+        parameters: Optional[dict] = None,
+        first_eval: bool = False,
+        output_as_dict: bool | None = None,
+    ) -> dict[str, float]: ...
+
+    def __call__(
+        self,
+        state_vector: np.ndarray[tuple[int], np.dtype[np.float64]] | dict[str, float],
+        rhs: Optional[np.ndarray[tuple[int], np.dtype[np.float64]]] = None,
+        parameters: Optional[dict] = None,
+        first_eval: bool = False,
+        output_as_dict: bool | None = None,
+    ) -> np.ndarray[tuple[int], np.dtype[np.float64]] | dict[str, float]:
         """
         This function evaluates the right-hand side of the ODE at the given state vector.
 

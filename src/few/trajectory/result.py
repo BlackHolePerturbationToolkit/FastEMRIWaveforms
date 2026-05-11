@@ -46,6 +46,14 @@ class TrajectoryResult[Citable]:
     )
     """Spline coefficients for the continuous solution, if available. Should be in the format output by the DOP853 integrator."""
 
+    def __post_init__(self):
+        self.darwin_angles: Optional[np.ndarray] = None
+        """Array containing the Darwin angles (psi, chi, phi) if the `convert_to_boyer_lindquist` method has been called."""
+        self.bl_coordinates: Optional[np.ndarray] = None
+        """Array containing the Boyer-Lindquist coordinates (t, r, theta, phi) if the `convert_to_boyer_lindquist` method has been called."""
+        self.cartesian_coordinates: Optional[np.ndarray] = None
+        """Array containing the Cartesian coordinates (t, x, y, z) if the `convert_to_boyer_lindquist` method has been called."""
+
     @classmethod
     def module_references(cls) -> list[REFERENCE]:
         """Return citations related to this module"""
@@ -178,9 +186,7 @@ class TrajectoryResult[Citable]:
                         self.spline_coeffs,
                         t=self.t,
                         indices=indices,
-                        parameter_indices=[
-                            idx,
-                        ],
+                        parameter_indices=idx,
                         order=order,
                     )[:, 0]
                 else:
