@@ -12,7 +12,11 @@ from .conversions import (
     RadialQuasiKeplerianSol,
     boyer_lindquist_phases_to_darwin_phases,
 )
-from .dopr853 import dense_output_at_indices, evaluate_dense_output_given_coefficients
+from .dopr853 import (
+    dense_output_at_indices,
+    evaluate_dense_output_given_coefficients,
+    extend_spline_coefficients_to_final_interval,
+)
 
 if TYPE_CHECKING:
     from .ode.base import InspiralBase
@@ -427,4 +431,64 @@ def build_trajectory_result(
         state_vector=state_vector,
         spline_coeffs=spline_coeffs,
         event_trigger_locations=event_trigger_locations,
+    )
+
+
+def convert_to_forwards_result(traj_result: TrajectoryResult) -> TrajectoryResult:
+    if not traj_result.integrate_backwards:
+        return traj_result
+
+    new_t = (traj_result.t[-1] - traj_result.t[::-1]).copy()
+    state_vector = traj_result.state_vector[:, ::-1].copy()
+    for key in traj_result.phase_labels:
+        idx = traj_result.state_element_index(key)
+        state_vector[traj_result.state_element_index(key), :] -= (
+            traj_result.state_vector[idx, -1] + traj_result.state_vector[idx, 0]
+        )
+
+    spline_coeffs = traj_result.spline_coeffs
+    if spline_coeffs is not None:
+        spline_coeffs = np.roll(spline_coeffs[::-1], axis=0, shift=-1)
+
+        for key in traj_result.phase_labels:
+            idx = traj_result.state_element_index(key)
+            # spline_coeffs[:, idx, 1::2] *= -1.0
+            spline_coeffs[:, idx, 0] -= (
+                traj_result.state_vector[idx, -1] + traj_result.state_vector[idx, 0]
+            )
+
+        new_spline_coeffs = (
+            spline_coeffs.copy()
+        )  # np.roll(spline_coeffs.copy(), axis=0, shift=10)
+        new_spline_coeffs[:, :, 0] = spline_coeffs[:, :, 0] + spline_coeffs[:, :, 1]
+        new_spline_coeffs[:, :, 1] = -spline_coeffs[:, :, 1]
+        new_spline_coeffs[:, :, 2] = spline_coeffs[:, :, 2] + spline_coeffs[:, :, 3]
+        new_spline_coeffs[:, :, 3] = -spline_coeffs[:, :, 3]
+        new_spline_coeffs[:, :, 4] = spline_coeffs[:, :, 4] + spline_coeffs[:, :, 5]
+        new_spline_coeffs[:, :, 5] = -spline_coeffs[:, :, 5]
+        new_spline_coeffs[:, :, 6] = spline_coeffs[:, :, 6] + spline_coeffs[:, :, 7]
+        new_spline_coeffs[:, :, 7] = -spline_coeffs[:, :, 7]
+        spline_coeffs = new_spline_coeffs
+
+        # Update the final interval with the new continuation coefficients
+        extend_spline_coefficients_to_final_interval(spline_coeffs)
+
+    new_event_trigger_locations = dict()
+    for group, locations in (traj_result.event_trigger_locations or {}).items():
+        new_locations = []
+        for loc in locations:
+            new_loc = traj_result.t[-1] - loc
+            new_locations.append(new_loc)
+        new_event_trigger_locations[group] = sorted(new_locations)
+
+    return TrajectoryResult(
+        parameters=traj_result.parameters.copy(),
+        state_vector_labels=traj_result.state_vector_labels.copy(),
+        phase_labels=traj_result.phase_labels.copy(),
+        integrate_backwards=False,
+        t=new_t,
+        t_max=traj_result.t_max,
+        state_vector=state_vector,
+        spline_coeffs=spline_coeffs,
+        event_trigger_locations=new_event_trigger_locations,
     )
