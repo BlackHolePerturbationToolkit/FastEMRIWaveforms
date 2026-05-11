@@ -399,14 +399,18 @@ class Integrate:
                 spline_info.T, s_surf
             ).T
 
+        # account for rescaled coefficients in action function
+        s_new = 1.0
+        dT_new = dT * s_surf
+
         if event_to_call.is_terminal:
             event_to_call.apply_action(
-                t_surf, y_surf, (1, dT, y_prev, spline_info), self, group_idx
+                t_surf, y_surf, (s_new, dT_new, y_prev, spline_info), self, group_idx
             )
             return t_surf, y_surf, spline_info, 1
 
         y_act = event_to_call.apply_action(
-            t_surf, y_surf, (1, dT, y_prev, spline_info), self, group_idx
+            t_surf, y_surf, (s_new, dT_new, y_prev, spline_info), self, group_idx
         )
 
         # now update the distances to all events (on the next iteration, in case derivative info is needed)
