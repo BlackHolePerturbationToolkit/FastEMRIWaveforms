@@ -15,7 +15,11 @@ from .events import EventGroupBase, SeparatrixGridDefaultStoppingCondition
 from .geodesic import get_fundamental_frequencies
 from .integrate import Integrate
 from .ode.base import MultiscaleBinaryODEBase
-from .result import TrajectoryResult, build_trajectory_result
+from .result import (
+    TrajectoryResult,
+    build_trajectory_result,
+    convert_to_forwards_result,
+)
 
 
 class EvolveTrajectory(TrajectoryBase):
@@ -90,13 +94,11 @@ class EvolveTrajectory(TrajectoryBase):
 
         self.specific_kwarg_keys = [
             "t0",
-            "T",
             "dt",
             "abstol",
             "reltol",
             "fix_step_size",
             "buffer_length",
-            "integrate_backwards",
             "in_coordinate_time",
             "max_step_size",
         ]
@@ -201,6 +203,10 @@ class EvolveTrajectory(TrajectoryBase):
     def get_trajectory(
         self,
         input_parameters: dict[str, float],
+        /,
+        T: float,
+        integration_direction: str = "forwards",
+        output_forwards_result: bool = False,
         **kwargs,
     ) -> TrajectoryResult:
         r"""
@@ -209,6 +215,10 @@ class EvolveTrajectory(TrajectoryBase):
         args:
             input_parameters: Dictionary of input parameters for the trajectory.
                 See the documentation of the specific ODE model being used for details.
+            T: Total integration time in seconds.
+            integration_direction: Direction of integration. Can be "forwards", "backwards", or "both".
+            output_forwards_result: If True, when `integration_direction` is "backwards",
+            the returned `TrajectoryResult` will be converted to a forward-integration result.
             **kwargs: Any keyword arguments for the integrator class in
                 :class:`few.trajectory.integrate.Integrate`.
         Returns:
@@ -236,7 +246,7 @@ class EvolveTrajectory(TrajectoryBase):
             self.t_conversion_factor = 1
 
         # convert inputs according to whether they are in coordinate time
-        temp_kwargs["T"] = temp_kwargs["T"] / self.t_conversion_factor
+        T = T / self.t_conversion_factor
         if temp_kwargs["dt"] is not None:
             temp_kwargs["dt"] = temp_kwargs["dt"] / self.t_conversion_factor
         temp_kwargs["max_step_size"] = (
@@ -249,18 +259,53 @@ class EvolveTrajectory(TrajectoryBase):
         # unpack initial conditions into evolution variables
         y0 = self.rhs.state_vector_dict_to_array(input_parameters, initial=True)
 
-        t_out, y_out = self.integrator(t0, y0, const_args, **temp_kwargs)
+        if integration_direction != "backwards":
+            t_out, y_out = self.integrator(
+                t0, y0, const_args, integrate_backwards=False, T=T, **temp_kwargs
+            )
+            t_out = t_out * self.t_conversion_factor
 
-        t_out = t_out * self.t_conversion_factor
+            forwards_result = build_trajectory_result(
+                self.rhs,
+                t_out,
+                y_out,
+                T * self.t_conversion_factor,
+                spline_coeffs=self.integrator.spline_coeffs,
+                event_trigger_locations=self.integrator.event_trigger_locations,
+            )
 
-        result = build_trajectory_result(
-            self.rhs,
-            t_out,
-            y_out,
-            temp_kwargs["T"] * self.t_conversion_factor,
-            spline_coeffs=self.integrator.spline_coeffs,
-            event_trigger_locations=self.integrator.event_trigger_locations,
-        )
+        if integration_direction != "forwards":
+            if integration_direction == "both":
+                T = T - t_out[-1] / self.t_conversion_factor
+
+            if T > 0:
+                t_out, y_out = self.integrator(
+                    t0, y0, const_args, integrate_backwards=True, T=T, **temp_kwargs
+                )
+                t_out = t_out * self.t_conversion_factor
+
+                backwards_result = build_trajectory_result(
+                    self.rhs,
+                    t_out,
+                    y_out,
+                    T * self.t_conversion_factor,
+                    spline_coeffs=self.integrator.spline_coeffs,
+                    event_trigger_locations=self.integrator.event_trigger_locations,
+                )
+            else:
+                backwards_result = None
+
+        if integration_direction == "forwards":
+            result = forwards_result
+        elif integration_direction == "backwards":
+            result = backwards_result
+            if output_forwards_result:
+                result = convert_to_forwards_result(backwards_result)
+        elif integration_direction == "both":
+            if backwards_result is not None:
+                result = convert_to_forwards_result(backwards_result) + forwards_result
+            else:
+                result = forwards_result
 
         return result
 

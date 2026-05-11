@@ -43,7 +43,7 @@ class TrajectoryBase(Citable, abc.ABC):
         | dict[str, np.ndarray[tuple[int], np.dtype[np.float64]]],
         *args,
         T: float,
-        integrate_backwards: bool = False,
+        integration_direction: str = "forwards",
         fix_step_size: bool = False,
         abstol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 1e-10,
         reltol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 0.0,
@@ -53,6 +53,7 @@ class TrajectoryBase(Citable, abc.ABC):
         t0: float = 0.0,
         max_step_size: float = np.inf,
         buffer_length: int = 1000,
+        output_forwards_result: bool = False,
         **kwargs,
     ) -> TrajectoryResult:
         """Call function for trajectory interface. Returns a TrajectoryResult object containing the trajectory and associated information.
@@ -64,9 +65,13 @@ class TrajectoryBase(Citable, abc.ABC):
                 depend on the trajectory module being used.
             *args: Further arguments passed to the trajectory module.
             T: Total observation time in seconds. Sets the maximum time
-                for the integrator to run. Must be specified.
-            integrate_backwards: If True, the integrator will
-                run backwards in time. Default is False.
+                for the integrator to run, and must be specified. If `integration_direction` is "both",
+                the trajectory will be integrated forwards until either the end of the trajectory is reached or time T is reached,
+                and then (if any duration remains) is integrated backwards until the total duration T has elapsed.
+            integration_direction: If "forwards", the trajectory will be integrated forwards in time.
+            If "backwards", the trajectory will be integrated backwards in time. If "both", the
+            trajectory will be integrated both forwards and backwards in time,
+            and the resulting `TrajectoryResult` will contain the full trajectory. Default is "forwards".
             fix_step_size: If True, the trajectory used in the
                 integrator will be densely stepped at steps of :obj:`dt`. If False,
                 the integrator will determine its stepping. Default is False.
@@ -106,6 +111,10 @@ class TrajectoryBase(Citable, abc.ABC):
                 extended, but this is more expensive than allocating a larger array
                 initially. Trajectories with default settings
                 will be ~100 points. Default is 1000.
+            output_forwards_result: If True, when `integration_direction` is "backwards",
+            the returned `TrajectoryResult` will be converted to a forward-integration result
+            (i.e., the initial conditions specified will be at the end of the trajectory, and
+            phase variables will be converted as if they were integrated forwards). Default is False.
             **kwargs: kwargs passed to trajectory module.
                 Default is {}.
 
@@ -121,13 +130,14 @@ class TrajectoryBase(Citable, abc.ABC):
             abstol=abstol,
             reltol=reltol,
             fix_step_size=fix_step_size,
-            integrate_backwards=integrate_backwards,
+            integration_direction=integration_direction,
             in_coordinate_time=in_coordinate_time,
             T=T,
             dt=dt,
             t0=t0,
             max_step_size=max_step_size,
             new_t=new_t,
+            output_forwards_result=output_forwards_result,
             **kwargs,
         )
 

@@ -355,15 +355,27 @@ class TrajectoryResult[Citable]:
     def __add__(self, other: TrajectoryResult) -> TrajectoryResult:
         """
         Add two TrajectoryResults together by concatenating their trajectories in time.
-
-        This requires that the parameters, state vector labels, and phase labels of the two TrajectoryResults are the same, and that the end point of the first trajectory matches the start point of the second trajectory (up to a specified tolerance).
+        This requires that the parameters, state vector labels, and phase labels of the two TrajectoryResults are the same.
+        It is assumed that the trajectories are contiguous in time (i.e. the end point of the first trajectory matches the
+        start point of the second trajectory). Phase variables will accumulate across the two trajectories,
+        and non-phase state vector components will be continuous across the two trajectories. The `t_max`
+        attribute will be overwritten with that of the added `TrajectoryResult`.
 
         Parameters:
             other: The other TrajectoryResult to add to this one.
         Returns:
             A new TrajectoryResult containing the concatenated trajectory.
         """
-        if self.parameters != other.parameters:
+
+        # do not compare initial conditions here
+        current_pars = {
+            key: self.parameters[key] for key in self.parameters if key[-1] != "0"
+        }
+        other_pars = {
+            key: other.parameters[key] for key in other.parameters if key[-1] != "0"
+        }
+
+        if current_pars != other_pars:
             raise ValueError("Cannot add TrajectoryResults with different parameters.")
         if self.state_vector_labels != other.state_vector_labels:
             raise ValueError(
@@ -373,14 +385,16 @@ class TrajectoryResult[Citable]:
             raise ValueError(
                 "Cannot add TrajectoryResults with different phase labels."
             )
-        if not np.allclose(self.state_vector[:, -1], other.state_vector[:, 0]):
-            raise ValueError(
-                "Cannot add TrajectoryResults whose end and start points do not match."
-            )
 
-        new_t = np.concatenate([self.t, other.t[1:]])
+        new_t = np.concatenate([self.t, self.t[-1] + other.t[1:]])
+        state_vector_to_add = other.state_vector[:, 1:].copy()
+
+        for key in self.phase_labels:
+            idx = self.state_element_index(key)
+            state_vector_to_add[idx, :] += self.state_vector[idx, -1]
+
         new_state_vector = np.concatenate(
-            [self.state_vector, other.state_vector[:, 1:]], axis=1
+            [self.state_vector, state_vector_to_add], axis=1
         )
 
         return TrajectoryResult(
@@ -389,6 +403,7 @@ class TrajectoryResult[Citable]:
             phase_labels=self.phase_labels.copy(),
             integrate_backwards=self.integrate_backwards,
             t=new_t,
+            t_max=other.t_max,
             state_vector=new_state_vector,
         )
 
