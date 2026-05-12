@@ -99,6 +99,7 @@ class EvolveTrajectory(TrajectoryBase):
             "reltol",
             "fix_step_size",
             "buffer_length",
+            "integrate_backwards",
             "in_coordinate_time",
             "max_step_size",
         ]
@@ -205,7 +206,7 @@ class EvolveTrajectory(TrajectoryBase):
         input_parameters: dict[str, float],
         /,
         T: float,
-        integration_direction: str = "forwards",
+        integration_direction: bool = False,
         output_forwards_result: bool = False,
         **kwargs,
     ) -> TrajectoryResult:
@@ -216,8 +217,8 @@ class EvolveTrajectory(TrajectoryBase):
             input_parameters: Dictionary of input parameters for the trajectory.
                 See the documentation of the specific ODE model being used for details.
             T: Total integration time in seconds.
-            integration_direction: Direction of integration. Can be "forwards", "backwards", or "both".
-            output_forwards_result: If True, when `integration_direction` is "backwards",
+            integrate_backwards: Whether to integrate backwards in time.
+            output_forwards_result: If True, when `integrate_backwards` is True,
             the returned `TrajectoryResult` will be converted to a forward-integration result.
             **kwargs: Any keyword arguments for the integrator class in
                 :class:`few.trajectory.integrate.Integrate`.
@@ -259,53 +260,20 @@ class EvolveTrajectory(TrajectoryBase):
         # unpack initial conditions into evolution variables
         y0 = self.rhs.state_vector_dict_to_array(input_parameters, initial=True)
 
-        if integration_direction != "backwards":
-            t_out, y_out = self.integrator(
-                t0, y0, const_args, integrate_backwards=False, T=T, **temp_kwargs
-            )
-            t_out = t_out * self.t_conversion_factor
+        t_out, y_out = self.integrator(t0, y0, const_args, T=T, **temp_kwargs)
+        t_out = t_out * self.t_conversion_factor
 
-            forwards_result = build_trajectory_result(
-                self.rhs,
-                t_out,
-                y_out,
-                T * self.t_conversion_factor,
-                spline_coeffs=self.integrator.spline_coeffs,
-                event_trigger_locations=self.integrator.event_trigger_locations,
-            )
+        result = build_trajectory_result(
+            self.rhs,
+            t_out,
+            y_out,
+            T * self.t_conversion_factor,
+            spline_coeffs=self.integrator.spline_coeffs,
+            event_trigger_locations=self.integrator.event_trigger_locations,
+        )
 
-        if integration_direction != "forwards":
-            if integration_direction == "both":
-                T = T - t_out[-1] / self.t_conversion_factor
-
-            if T > 0:
-                t_out, y_out = self.integrator(
-                    t0, y0, const_args, integrate_backwards=True, T=T, **temp_kwargs
-                )
-                t_out = t_out * self.t_conversion_factor
-
-                backwards_result = build_trajectory_result(
-                    self.rhs,
-                    t_out,
-                    y_out,
-                    T * self.t_conversion_factor,
-                    spline_coeffs=self.integrator.spline_coeffs,
-                    event_trigger_locations=self.integrator.event_trigger_locations,
-                )
-            else:
-                backwards_result = None
-
-        if integration_direction == "forwards":
-            result = forwards_result
-        elif integration_direction == "backwards":
-            result = backwards_result
-            if output_forwards_result:
-                result = convert_to_forwards_result(backwards_result)
-        elif integration_direction == "both":
-            if backwards_result is not None:
-                result = convert_to_forwards_result(backwards_result) + forwards_result
-            else:
-                result = forwards_result
+        if output_forwards_result:
+            result = convert_to_forwards_result(result)
 
         return result
 

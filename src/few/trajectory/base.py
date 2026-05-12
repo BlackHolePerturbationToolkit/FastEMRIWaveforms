@@ -1,5 +1,5 @@
 import abc
-from typing import Optional, Union
+from typing import Optional
 
 import numpy as np
 
@@ -21,7 +21,11 @@ class TrajectoryBase(Citable, abc.ABC):
 
     @abc.abstractmethod
     def get_trajectory(
-        self, input_parameters: dict[str, Union[float, np.ndarray]], *args, **kwargs
+        self,
+        input_parameters: dict[str, float]
+        | dict[str, np.ndarray[tuple[int], np.dtype[np.float64]]],
+        *args,
+        **kwargs,
     ) -> TrajectoryResult:
         """
         Get the trajectory for the given input parameters. This is the main function that should be implemented by each trajectory module.
@@ -123,23 +127,61 @@ class TrajectoryBase(Citable, abc.ABC):
 
         """
 
-        result = self.get_trajectory(
-            input_parameters,
-            *args,
+        if integration_direction not in ["forwards", "backwards", "both"]:
+            raise ValueError(
+                "Invalid integration direction. Must be 'forwards', 'backwards', or 'both'."
+            )
+
+        common_kwargs = dict(
             buffer_length=buffer_length,
             abstol=abstol,
             reltol=reltol,
             fix_step_size=fix_step_size,
-            integration_direction=integration_direction,
             in_coordinate_time=in_coordinate_time,
-            T=T,
             dt=dt,
             t0=t0,
             max_step_size=max_step_size,
             new_t=new_t,
-            output_forwards_result=output_forwards_result,
-            **kwargs,
         )
+
+        forwards_result = backwards_result = None
+
+        if integration_direction != "backwards":
+            forwards_result = self.get_trajectory(
+                input_parameters,
+                *args,
+                T=T,
+                integrate_backwards=False,
+                output_forwards_result=output_forwards_result,
+                **common_kwargs,
+                **kwargs,
+            )
+
+        if integration_direction != "forwards":
+            if integration_direction == "both":
+                output_forwards_result = True
+                T = T - forwards_result.t[-1]
+
+            if T > 0:
+                backwards_result = self.get_trajectory(
+                    input_parameters,
+                    *args,
+                    T=T,
+                    integrate_backwards=True,
+                    output_forwards_result=output_forwards_result,
+                    **common_kwargs,
+                    **kwargs,
+                )
+
+        if integration_direction == "forwards":
+            result = forwards_result
+        elif integration_direction == "backwards":
+            result = backwards_result
+        elif integration_direction == "both":
+            if backwards_result is not None:
+                result = backwards_result + forwards_result
+            else:
+                result = forwards_result
 
         if not fix_step_size and new_t is not None:
             result = result(new_t)

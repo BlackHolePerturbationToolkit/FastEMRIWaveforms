@@ -450,6 +450,17 @@ def build_trajectory_result(
 
 
 def convert_to_forwards_result(traj_result: TrajectoryResult) -> TrajectoryResult:
+    """
+    Convert a backwards-integration TrajectoryResult to a forwards-integration result
+    by reversing the time array and applying the appropriate transformations to the state vector and spline coefficients.
+    Assumes the DOPR853 integrator has been used.
+
+    Parameters:
+        traj_result: The TrajectoryResult to convert.
+    Returns:
+        A new TrajectoryResult corresponding to a forward integration
+        with the same initial conditions and parameters as the original backwards integration.
+    """
     if not traj_result.integrate_backwards:
         return traj_result
 
