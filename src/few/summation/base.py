@@ -186,7 +186,7 @@ class SummationBase(ParallelModuleBase):
             group_modes_by: Optional grouping of modes in summation. The following options are available:
                 - None (default): no grouping, all modes are summed together into a one-dimensional output array.
                 - 'l': group modes by l, summing over m, k, n for each l. The output array will have shape (num_output_points, num_l_modes).
-                    Conjugate modes (m < 0) are returned separately (but probably shouldn't be...)
+                    Conjugate modes (m < 0) are returned separately.
                 - 'm': group modes by m, summing over l, k, n for each m. The output array will have shape (num_output_points, num_m_modes).
                     Conjugate modes (m < 0) are returned separately.
                 - 'multipole': group modes by multipole, summing over k, n for each (l, m) multipole. The output array will have shape (num_output_points, num_multipoles).
@@ -210,7 +210,6 @@ class SummationBase(ParallelModuleBase):
             self.mode_groups = None
 
         elif isinstance(group_modes_by, str):
-            # TODO: this is working right now, but is this the best place to do this?
             if group_modes_by not in ["l", "m", "multipole"]:
                 raise ValueError(
                     f"Invalid mode grouping option '{group_modes_by}'. Supported options are None, 'l', 'm', 'multipole', or a custom grouping array."

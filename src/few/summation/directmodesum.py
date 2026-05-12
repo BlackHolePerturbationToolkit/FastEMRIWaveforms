@@ -39,6 +39,11 @@ class DirectModeSum(SummationBase):
             **kwargs: For flexibility, not used in this module.
 
         """
+        if self.mode_groups is not None:
+            raise NotImplementedError(
+                "Mode grouping is not implemented for DirectModeSum."
+            )
+
         if t_out is not None:
             from few import get_logger
 
