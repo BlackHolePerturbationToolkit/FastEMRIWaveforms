@@ -1,5 +1,7 @@
 # Interpolated summation of modes in python for the FastEMRIWaveforms Package
 
+from typing import Callable
+
 import numpy as np
 
 from few.utils.globals import get_logger
@@ -296,7 +298,7 @@ class InterpolatedModeSum(SummationBase):
         self.spline = spline
 
     @property
-    def get_waveform(self) -> callable:
+    def get_waveform(self) -> Callable:
         """GPU or CPU waveform generation."""
         return self.backend.get_waveform_wrap
 
@@ -308,23 +310,11 @@ class InterpolatedModeSum(SummationBase):
     def output_domain(self) -> str:
         return "td"
 
-    def sum(
+    def _setup_kernel_args(
         self,
-        /,
         dt: float | None = None,
         t_out: xp_ndarray | None = None,
-        **kwargs,
-    ):
-        r"""Construct waveform with desired output cadence from interpolation data constructed
-        on initialisation.
-
-        Arguments:
-            dt: Time spacing between observations in seconds. Ignored if t_out is provided.
-            t_out: Custom output time nodes, for time-domain output. Time nodes out of the interpolation
-            domain will be filled with zeroes.
-            **kwargs: For flexibility, not used in this module.
-        """
-
+    ) -> tuple[xp_ndarray, xp_ndarray, bool, bool, xp_ndarray | None, int]:
         dt = 0.0 if t_out is not None else dt
         if dt is None:
             raise ValueError("Must provide dt or t_out for interpolated summation.")
@@ -345,6 +335,7 @@ class InterpolatedModeSum(SummationBase):
             dense_knot_boundary_inds = self.xp.clip(
                 dense_knot_boundary_inds, 0, self.num_pts
             )
+            inverse_sort_order = None
 
         else:
             use_custom_t_grid = True
@@ -370,22 +361,36 @@ class InterpolatedModeSum(SummationBase):
                 dense_knot_boundary_inds, 0, self.num_pts
             )
 
-        device = (
-            0 if not self.backend.uses_cuda else int(self.xp.cuda.runtime.getDevice())
+        device = self.xp.get_device() if self.backend.uses_gpu else -1
+
+        return (
+            dense_knot_boundary_inds,
+            custom_t_grid,
+            use_custom_t_grid,
+            unsorted,
+            inverse_sort_order,
+            device,
         )
 
-        group_modes = self.mode_groups is not None
-        if group_modes:
-            group_inds = self.xp.asarray(self.mode_groups)
-            num_mode_groups = self.num_mode_groups
-        else:
-            group_inds = self.xp.zeros(1, dtype=np.int32)
-            num_mode_groups = 0
+    def _get_polarisations(
+        self, /, dt: float | None = None, t_out: xp_ndarray | None = None, **kwargs
+    ):
+        self.out = self.xp.zeros(
+            (self.num_pts + self.num_pts_pad,), dtype=self.xp.complex128
+        )
+        self._check_allocated_output_memory()
+
+        (
+            dense_knot_boundary_inds,
+            custom_t_grid,
+            use_custom_t_grid,
+            unsorted,
+            inverse_sort_order,
+            device,
+        ) = self._setup_kernel_args(dt=dt, t_out=t_out)
 
         self.get_waveform(
-            self.out.reshape(
-                -1, copy=False
-            ),  # ensure output is C-contiguous when flattened
+            self.out,
             self.t_knots,
             self.spline.interp_array,
             self.xp.asarray(self.phase_interp_array),
@@ -399,14 +404,107 @@ class InterpolatedModeSum(SummationBase):
             use_custom_t_grid,
             custom_t_grid,
             dt,
-            group_modes,
-            num_mode_groups // 2,
-            group_inds,
+            False,
+            1,
+            self.xp.zeros(
+                1, dtype=np.int32
+            ),  # dummy group_inds since not grouping modes
             device,
         )
 
         if unsorted:
-            if self.mode_groups is not None:
-                self.out[:] = self.out[:, inverse_sort_order]
-            else:
-                self.out[:] = self.out[inverse_sort_order]
+            self.out[:] = self.out[inverse_sort_order]
+
+    def _get_modes(
+        self, *args, dt: float | None = None, t_out: xp_ndarray | None = None, **kwargs
+    ):
+        (
+            dense_knot_boundary_inds,
+            custom_t_grid,
+            use_custom_t_grid,
+            unsorted,
+            inverse_sort_order,
+            device,
+        ) = self._setup_kernel_args(dt=dt, t_out=t_out)
+
+    def _get_multipoles(
+        self,
+        *args,
+        dt: float | None = None,
+        t_out: xp_ndarray | None = None,
+        multipoles_to_include: xp_ndarray | None = None,
+        **kwargs,
+    ):
+        unique_modes, self.mode_groups = self.xp.unique(
+            self.mode_result.modes_arr[:, :2], axis=0, return_inverse=True
+        )
+        self.num_mode_groups = 2 * len(unique_modes)  # include conjugate modes
+        self.mode_groups = self.mode_groups.astype(np.int32)
+        self.out = self.xp.zeros(
+            (self.num_mode_groups, self.num_pts + self.num_pts_pad),
+            dtype=self.xp.complex128,
+        )
+        self._check_allocated_output_memory()
+
+        (
+            dense_knot_boundary_inds,
+            custom_t_grid,
+            use_custom_t_grid,
+            unsorted,
+            inverse_sort_order,
+            device,
+        ) = self._setup_kernel_args(dt=dt, t_out=t_out)
+
+    # def sum(
+    #     self,
+    #     /,
+    #     dt: float | None = None,
+    #     t_out: xp_ndarray | None = None,
+    #     **kwargs,
+    # ):
+    #     r"""Construct waveform with desired output cadence from interpolation data constructed
+    #     on initialisation.
+
+    #     Arguments:
+    #         dt: Time spacing between observations in seconds. Ignored if t_out is provided.
+    #         t_out: Custom output time nodes, for time-domain output. Time nodes out of the interpolation
+    #         domain will be filled with zeroes.
+    #         **kwargs: For flexibility, not used in this module.
+    #     """
+
+    #     group_modes = self.mode_groups is not None
+    #     if group_modes:
+    #         group_inds = self.xp.asarray(self.mode_groups)
+    #         num_mode_groups = self.num_mode_groups
+    #     else:
+    #         group_inds = self.xp.zeros(1, dtype=np.int32)
+    #         num_mode_groups = 0
+
+    #     self.get_waveform(
+    #         self.out.reshape(
+    #             -1, copy=False
+    #         ),  # ensure output is C-contiguous when flattened
+    #         self.t_knots,
+    #         self.spline.interp_array,
+    #         self.xp.asarray(self.phase_interp_array),
+    #         self.xp.asarray(self.mode_result.ylms),
+    #         self.xp.asarray(self.mode_result.modes_arr.T).flatten().astype(np.int32),
+    #         dense_knot_boundary_inds,
+    #         len(self.trajectory_result),
+    #         self.spline.ninterps
+    #         // 2,  # number of modes is half the number of interpolants since we stacked real and imag parts
+    #         self.out.shape[-1],
+    #         use_custom_t_grid,
+    #         custom_t_grid,
+    #         dt,
+    #         group_modes,
+    #         num_mode_groups // 2,
+    #         group_inds,
+    #         device,
+    #     )
+
+    #     if unsorted:
+    #         if self.mode_groups is not None:
+    #             self.out[:] = self.out[:, inverse_sort_order]
+    #         else:
+    #             self.out[:] = self.out[inverse_sort_order]

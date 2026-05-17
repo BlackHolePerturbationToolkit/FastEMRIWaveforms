@@ -41,10 +41,10 @@ class SummationBase(ParallelModuleBase):
         self.trajectory_result = trajectory_result
         self.mode_result = mode_result
 
-        self.num_pts: int | None = None
+        self.num_pts: int = 0
         """Number of points in the output waveform."""
 
-        self.num_pts_pad: int | None = None
+        self.num_pts_pad: int = 0
         """Number of points to pad the output waveform with, if padding is enabled."""
 
         self.num_mode_groups: int | None = None
@@ -52,6 +52,11 @@ class SummationBase(ParallelModuleBase):
 
         self.mode_groups: xp_ndarray | None = None
         """Array of group indices for each mode, if mode grouping is enabled."""
+
+    @property
+    def output_frame(self) -> str:
+        """Output frame; either 'detector' (for kludge waveform models) or 'source' (for self-force waveform models)."""
+        return "source"
 
     @property
     @abstractmethod
@@ -63,7 +68,7 @@ class SummationBase(ParallelModuleBase):
     def sum(self, *args, **kwargs):
         raise NotImplementedError
 
-    def set_number_of_input_points(
+    def _set_number_of_input_points(
         self,
         t_nodes: xp_ndarray,
         T: float | None = None,
@@ -154,15 +159,59 @@ class SummationBase(ParallelModuleBase):
                 "Provided output array is not a C-contiguous array of dtype complex128."
             )
 
+    def _get_polarisations(
+        self, *args, dt: float | None = None, t_out: xp_ndarray | None = None, **kwargs
+    ):
+        raise NotImplementedError(
+            "This summation module does not implement polarisation output."
+        )
+
+    def _get_modes(
+        self, *args, dt: float | None = None, t_out: xp_ndarray | None = None, **kwargs
+    ):
+        raise NotImplementedError(
+            "This summation module does not implement mode output."
+        )
+
+    def _get_multipoles(
+        self,
+        *args,
+        dt: float | None = None,
+        t_out: xp_ndarray | None = None,
+        multipoles_to_include: xp_ndarray | None = None,
+        **kwargs,
+    ):
+        raise NotImplementedError(
+            "This summation module does not implement multipole output."
+        )
+
+    @property
+    def mode_grouping_options(self) -> list[str]:
+        """
+        List of in-built custom mode grouping options for this summation module.
+        """
+        return []
+
+    def perform_custom_mode_grouping(self, group_modes_by: str):
+        """
+        Resolve the mode grouping for the summation when a custom grouping option is specified.
+        This method should set the `self.mode_groups` and `self.num_mode_groups` attributes according to the specified grouping,
+        and should be overridden by summation modules which support custom grouping options.
+        The `group_modes_by` argument will be a string corresponding to one of the options in the `mode_grouping_options` attribute.
+        """
+        pass
+
     def __call__(
         self,
         *args,
+        output_type: str = "polarisations",
         T: float | None = None,
         dt: float | None = None,
         pad_output: bool = True,
         out: xp_ndarray | None = None,
         t_out: xp_ndarray | None = None,
         f_out: xp_ndarray | None = None,
+        modes_to_include: xp_ndarray | None = None,
         group_modes_by: xp_ndarray | str | None = None,
         **kwargs,
     ) -> xp_ndarray:
@@ -183,21 +232,19 @@ class SummationBase(ParallelModuleBase):
                 will require additional sorting operations after summation, which may increase memory costs and runtime.
             f_out: Custom output frequency nodes, for frequency-domain output. If provided, the number of output points
                 is determined by the length of this array.
+            modes_to_include: Optional array of mode indices to include in the summation. If None, all modes will be included.
+                Mode grouping is performed _after_ this selection has been performed. TODO: implement.
             group_modes_by: Optional grouping of modes in summation. The following options are available:
                 - None (default): no grouping, all modes are summed together into a one-dimensional output array.
-                - 'l': group modes by l, summing over m, k, n for each l. The output array will have shape (num_output_points, num_l_modes).
-                    Conjugate modes (m < 0) are returned separately.
-                - 'm': group modes by m, summing over l, k, n for each m. The output array will have shape (num_output_points, num_m_modes).
-                    Conjugate modes (m < 0) are returned separately.
-                - 'multipole': group modes by multipole, summing over k, n for each (l, m) multipole. The output array will have shape (num_output_points, num_multipoles).
-                    Conjugate modes (m < 0) are returned separately.
+                - custom string: a custom mode grouping option supported by the specific summation module.
+                    See the `mode_grouping_options` attribute of the specific summation module for supported custom grouping options.
                 - custom grouping array: a custom grouping can be specified by providing an array of shape (num_modes,) containing integer
                     group labels for each mode. Conjugate modes will be given separately. **Warning**: memory issues may arise if the number of groups is large!
                 The output array will have shape (num_output_points, num_groups), where num_groups is the number of unique group labels in the input array.
                 All modes must be constructed with the same output configuration (domain and cadence / grid).
             **kwargs: Additional keyword arguments to pass to the `sum` method.
         """
-        self.set_number_of_input_points(
+        self._set_number_of_input_points(
             t_nodes=self.trajectory_result.t,
             T=T,
             dt=dt,
@@ -210,6 +257,16 @@ class SummationBase(ParallelModuleBase):
             self.mode_groups = None
 
         elif isinstance(group_modes_by, str):
+            if group_modes_by not in self.mode_grouping_options:
+                if len(self.mode_grouping_options) == 0:
+                    raise ValueError(
+                        "Custom mode grouping is not supported for this summation module."
+                    )
+                else:
+                    raise ValueError(
+                        f"Invalid custom mode grouping option '{group_modes_by}' for this summation module. Supported options are {self.mode_grouping_options}."
+                    )
+
             if group_modes_by not in ["l", "m", "multipole"]:
                 raise ValueError(
                     f"Invalid mode grouping option '{group_modes_by}'. Supported options are None, 'l', 'm', 'multipole', or a custom grouping array."
@@ -249,6 +306,9 @@ class SummationBase(ParallelModuleBase):
 
         self._check_allocated_output_memory()
 
+        if output_type == "polarisations":
+            self._get_polarisations(*args, dt=dt, t_out=t_out, f_out=f_out, **kwargs)
+
         # get the waveform summed in place
-        self.sum(*args, dt=dt, t_out=t_out, f_out=f_out, **kwargs)
+        # self.sum(*args, dt=dt, t_out=t_out, f_out=f_out, **kwargs)
         return self.out

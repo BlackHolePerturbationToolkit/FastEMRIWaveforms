@@ -167,45 +167,6 @@
 
 #         return (theta, phi)
 
-#     def _to_SSB_frame(self, hp, hc, qS, phiS, qK, phiK):
-#         """Transform to SSB frame"""
-
-#         cqS = np.cos(qS)
-#         sqS = np.sin(qS)
-
-#         # cphiS = np.cos(phiS)
-#         # sphiS = np.sin(phiS)
-
-#         cqK = np.cos(qK)
-#         sqK = np.sin(qK)
-
-#         # cphiK = np.cos(phiK)
-#         # sphiK = np.sin(phiK)
-
-#         # get polarization angle
-
-#         up_ldc = cqS * sqK * np.cos(phiS - phiK) - cqK * sqS
-#         dw_ldc = sqK * np.sin(phiS - phiK)
-
-#         if dw_ldc != 0.0:
-#             psi_ldc = -np.arctan2(up_ldc, dw_ldc)
-
-#         else:
-#             psi_ldc = 0.5 * np.pi
-
-#         c2psi_ldc = np.cos(2.0 * psi_ldc)
-#         s2psi_ldc = np.sin(2.0 * psi_ldc)
-
-#         # rotate
-#         FplusI = c2psi_ldc
-#         FcrosI = -s2psi_ldc
-#         FplusII = s2psi_ldc
-#         FcrosII = c2psi_ldc
-
-#         hp_new = FplusI * hp + FcrosI * hc
-#         hc_new = FplusII * hp + FcrosII * hc
-
-#         return hp_new, hc_new
 
 #     def __call__(
 #         self,
