@@ -95,11 +95,11 @@ class TrajectoryOffGridException(Exception):
     """Exception raised when a trajectory goes off-grid (except for the lower boundary in p)."""
 
 
-class FluxInterpolantOutofBoundsException(Exception):
-    """Exception raised when a flux interpolant class is given out-of-bounds parameters."""
+class InterpolantOutofBoundsException(Exception):
+    """Exception raised when an interpolant class is given out-of-bounds parameters."""
 
 
-class FluxInterpolantOutofBoundsNoFallbackException(Exception):
-    """Exception raised when a flux interpolant class is given out-of-bounds parameters, and a fallback
+class InterpolantOutofBoundsNoFallbackException(Exception):
+    """Exception raised when an interpolant class is given out-of-bounds parameters, and a fallback
     should not be used.
     """
