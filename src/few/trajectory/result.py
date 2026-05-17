@@ -352,6 +352,18 @@ class TrajectoryResult[Citable]:
             t_max=self.t_max,
         )
 
+    def to_forwards_result(self) -> TrajectoryResult:
+        """
+        Convert a backwards-integration TrajectoryResult to a forwards-integration result
+        by reversing the time array and applying the appropriate transformations to the state vector and spline coefficients.
+        Assumes the DOPR853 integrator has been used.
+
+        Returns:
+            A new TrajectoryResult corresponding to a forward integration
+            with the same initial conditions and parameters as the original backwards integration.
+        """
+        return convert_to_forwards_result(self)
+
     def __add__(self, other: TrajectoryResult) -> TrajectoryResult:
         """
         Add two TrajectoryResults together by concatenating their trajectories in time.
