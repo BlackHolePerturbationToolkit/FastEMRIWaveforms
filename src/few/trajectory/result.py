@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Optional
 
 import numpy as np
 
-from ..summation.interpolatedmodesum import CubicSplineInterpolant
+from ..summation.interpolant import CubicSplineInterpolant
 from ..utils.citations import REFERENCE
 from .conversions import (
     PolarQuasiKeplerianSol,
@@ -363,6 +363,31 @@ class TrajectoryResult[Citable]:
             with the same initial conditions and parameters as the original backwards integration.
         """
         return convert_to_forwards_result(self)
+
+    def get_spline_coefficients_for_labels(self, labels: list[str]) -> np.ndarray:
+        """
+        Returns spline coefficients for the specified labels, padding with zeroes for any labels that are not
+        defined in the state vector for this result.
+
+        Arguments:
+            labels: List of state vector labels for which to retrieve spline coefficients.
+            If a label is not found in the state vector, the returned coefficients for that label will be zero.
+        """
+        if self.spline_coeffs is None:
+            raise ValueError(
+                "No spline coefficients available for this TrajectoryResult."
+            )
+
+        coeffs = np.zeros(
+            (self.spline_coeffs.shape[0], len(labels), self.spline_coeffs.shape[2])
+        )
+
+        for i, label in enumerate(labels):
+            if label in self.state_vector_labels:
+                idx = self.state_element_index(label)
+                coeffs[:, i, :] = self.spline_coeffs[:, idx, :]
+
+        return coeffs
 
     def __add__(self, other: TrajectoryResult) -> TrajectoryResult:
         """
