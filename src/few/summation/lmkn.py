@@ -37,10 +37,9 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
         y_all = self.xp.concatenate((teuk_modes.T.real, teuk_modes.T.imag), axis=0)
 
         self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
-        spline = self.build_with_same_backend(
+        self.spline = self.build_with_same_backend(
             CubicSplineInterpolant, args=[self.t_knots, y_all]
         )
-        self.spline = spline
 
     @property
     def get_waveform(self) -> Callable:

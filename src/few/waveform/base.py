@@ -1,12 +1,13 @@
 from abc import abstractmethod
-from typing import TYPE_CHECKING, Any, Type
+from typing import TYPE_CHECKING, Any, Type, overload
 
 from ..amplitude.modegenerator import ModeGenerator
 from ..amplitude.ylm import GetYlms
 from ..summation.fdinterp import FDInterpolatedModeSum
-from ..summation.interpolatedmodesum import InterpolatedModeSum
+from ..summation.lmkn import LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
 from ..utils.baseclasses import ParallelModuleBase
+from .utils import to_SSB_frame
 
 if TYPE_CHECKING:
     from ..amplitude.base import AmplitudeBase
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
     from ..trajectory.base import TrajectoryBase
     from ..trajectory.ode.base import MultiscaleBinaryODEBase
     from ..trajectory.result import TrajectoryResult
-    from ..utils.baseclasses import BackendLike, xp_ndarray
+    from ..utils.baseclasses import xp_ndarray
 
 
 class WaveformBase(ParallelModuleBase):
@@ -67,6 +68,10 @@ class WaveformBase(ParallelModuleBase):
         """
         return EvolveTrajectory
 
+    @classmethod
+    def supported_backends(cls):
+        return cls.GPU_RECOMMENDED()
+
     @property
     def mode_generator_class(self):
         """
@@ -108,10 +113,10 @@ class WaveformBase(ParallelModuleBase):
         """
         A dictionary mapping output domains (e.g. "td", "fd") to the mode summation class that should be
         used to construct the waveform in that domain. By default, time-domain summation uses
-        `few.summation.InterpolatedModeSum` and frequency-domain summation uses
-        `few.summation.FDInterpolatedModeSum`, for use with interpolated self-force models.
+        `LMKNInterpolatedTDModeSum` and frequency-domain summation uses
+        `FDInterpolatedModeSum`, both for use with interpolated self-force models.
         """
-        return {"td": InterpolatedModeSum, "fd": FDInterpolatedModeSum}
+        return {"td": LMKNInterpolatedTDModeSum, "fd": FDInterpolatedModeSum}
 
     def __init__(self, /, **kwargs):
         force_backend = kwargs.get("force_backend", None)
@@ -140,7 +145,9 @@ class WaveformBase(ParallelModuleBase):
         /,
         input_parameters: dict[str, float],
         output_domain: str = "td",
-        **kwargs: Any,
+        trajectory_kwargs: dict[str, Any] | None = None,
+        amplitude_kwargs: dict[str, Any] | None = None,
+        **kwargs,
     ) -> "WaveformGenerator":
         """
         Constructs a `WaveformGenerator` object given the input parameter dictionary.
@@ -149,11 +156,15 @@ class WaveformBase(ParallelModuleBase):
             input_parameters: A dictionary mapping input parameter names to their values. The required keys will depend on the constituent
             trajectory and amplitude models. Users should refer to the documentation for this waveform model for details on the required parameters.
             output_domain: The output domain for the waveform generator. This selects the mode summation method to be used in the `WaveformGenerator` object.
-            kwargs: Additional keyword arguments to be passed to the trajectory and amplitude generators.
+            trajectory_kwargs: A dictionary of keyword arguments to be passed to the trajectory generator.
+            amplitude_kwargs: A dictionary of keyword arguments to be passed to the amplitude generator.
+            **kwargs: Additional keyword arguments to be passed to the `WaveformGenerator` constructor.
         """
-        trajectory_result = self.trajectory_generator(input_parameters, **kwargs)
+        trajectory_result = self.trajectory_generator(
+            input_parameters, **(trajectory_kwargs or {})
+        )
         mode_result = (
-            self.mode_generator(trajectory_result, **kwargs)
+            self.mode_generator(trajectory_result, **(amplitude_kwargs or {}))
             if self.mode_generator is not None
             else None
         )
@@ -183,18 +194,28 @@ class WaveformGenerator(ParallelModuleBase):
     - `get_modes`: Returns waveform modes as functions of time or frequency, in either the source or detector frame.
     - `get_multipoles`: Returns waveform multipoles as functions of time or frequency, in either the source or detector frame.
     - `get_interpolation_coefficients`: Returns the coefficients of the spline interpolants used for waveform generation, for use in external applications.
-
     """
 
     def __init__(
         self,
         /,
         trajectory_result: "TrajectoryResult",
-        summation_class: Type[SummationBase],
+        summation_class: "Type[SummationBase]",
         mode_result: "ModeResult | None" = None,
-        force_backend: "str | BackendLike | None" = None,
         **kwargs,
     ):
+        """
+        Initialises the waveform generator with the provided trajectory and mode information,
+        as well as the summation class to be used for generating modes/polarisations/multipoles in the specified output domain.
+
+        Parameters:
+            trajectory_result: The trajectory generation result object, containing the phase-space trajectory and other
+            relevant information about the system dynamics.
+            summation_class: The class to be used for mode summation in the specified output domain.
+            mode_result: The result of the mode generation step, containing mode amplitudes and indices.
+                This should be set to `None` for waveform models that proceed directly to the summation step.
+        """
+        force_backend = kwargs.get("force_backend", None)
         super().__init__(force_backend=force_backend)
 
         self.trajectory_result = trajectory_result
@@ -202,34 +223,137 @@ class WaveformGenerator(ParallelModuleBase):
         self.summation_class = summation_class
         self.instantiated_summation_module = self.build_with_same_backend(
             self.summation_class,
-            kwargs=dict(
-                trajectory_result=self.trajectory_result,
-                mode_result=self.mode_result,
-                **kwargs,
-            ),
+            args=[
+                self.trajectory_result,
+                self.mode_result,
+            ],
+            kwargs=kwargs,
         )
 
-    def _get_polarisations(self, *args, **kwargs):
+    def _to_frame(
+        self, frame: str, complex_strain: "xp_ndarray", **kwargs
+    ) -> "xp_ndarray":
+        if (
+            frame == "source"
+            and self.instantiated_summation_module.output_frame == "detector"
+        ):
+            raise NotImplementedError(
+                "Source frame output is not currently supported for waveform generators "
+                "instantiated with a detector-frame summation module."
+            )
+        elif (
+            frame == "source"
+            and self.instantiated_summation_module.output_frame == "source"
+        ):
+            return complex_strain
+        elif (
+            frame == "detector"
+            and self.instantiated_summation_module.output_frame == "source"
+        ):
+            return to_SSB_frame(complex_strain, **kwargs)
+
+    def get_interpolation_coefficients(self, *args, **kwargs):
         pass
 
-    def __call__(
+    @overload
+    def get_modes(
+        self, *args, output_frame: str = "detector", return_dict: bool = False, **kwargs
+    ) -> "xp_ndarray": ...
+
+    @overload
+    def get_modes(
+        self, *args, output_frame: str = "detector", return_dict: bool = True, **kwargs
+    ) -> "dict[str, xp_ndarray]": ...
+
+    def get_modes(
         self,
-        output_type: str = "polarisations",
-        output_frame: str = "source",
-        T: float | None = None,
-        dt: float | None = None,
-        pad_output: bool = True,
-        out: "xp_ndarray | None" = None,
-        t_out: "xp_ndarray | None" = None,
-        f_out: "xp_ndarray | None" = None,
-    ):
+        *args,
+        group_modes_by: "str | xp_ndarray",
+        output_frame: str = "detector",
+        return_dict: bool = False,
+        **kwargs,
+    ) -> "xp_ndarray | dict[str, xp_ndarray]":
         """
-        Returns the two gravitational wave polarisations as functions of time or frequency, in either the source or detector frame.
-        The exact behaviour of this method will depend on the underlying summation module; users should refer to the documentation for the summation module for details.
+        Returns waveform modes as functions of time or frequency, in either the source or detector frame.
+
+        Parameters:
+            output_frame: The frame in which to return the waveform modes. Can be either "source" or "detector".
+            return_dict: Whether to return the modes in a dictionary mapping mode names to their corresponding arrays,
+                or as a single array containing all modes.
+            args: Positional arguments to be passed to the underlying summation module's `sum` method for waveform generation.
+            kwargs: Keyword arguments to be passed to the underlying summation module's `sum` method for waveform generation.
         """
-        # if hasattr(self.instantiated_summation_module, "get_polarisations"):
-        #     return self.instantiated_summation_module(*args, **kwargs)
-        # else:
-        #     raise NotImplementedError(
-        #         "The instantiated summation module does not support polarisation generation."
-        #     )
+        out = self.instantiated_summation_module(
+            *args,
+            group_modes_by=group_modes_by,
+            **kwargs,
+        )
+        out = self._to_frame(output_frame, out, **kwargs)
+        if return_dict:
+            raise NotImplementedError("Returning modes in a dictionary to be added.")
+        else:
+            return out
+
+    @overload
+    def get_multipoles(
+        self,
+        *args,
+        output_frame: str = "detector",
+        return_dict: bool = False,
+        **kwargs,
+    ) -> "xp_ndarray": ...
+
+    @overload
+    def get_multipoles(
+        self,
+        *args,
+        output_frame: str = "detector",
+        return_dict: bool = True,
+        **kwargs,
+    ) -> "dict[str, xp_ndarray]": ...
+
+    def get_multipoles(
+        self,
+        *args,
+        output_frame: str = "detector",
+        return_dict: bool = False,
+        **kwargs,
+    ) -> "xp_ndarray | dict[str, xp_ndarray]":
+        """
+        Returns the waveform multipoles as functions of time or frequency, in either the source or detector frame.
+
+        Parameters:
+            output_frame: The frame in which to return the waveform multipoles. Can be either "source" or "detector".
+            return_dict: Whether to return the multipoles in a dictionary mapping multipole names to their corresponding arrays, or as a single array containing all multipoles.
+        """
+        out = self.instantiated_summation_module(
+            *args,
+            group_modes_by="multipole",
+            **kwargs,
+        )
+        out = self._to_frame(output_frame, out, **kwargs)
+        if return_dict:
+            raise NotImplementedError(
+                "Returning multipoles in a dictionary to be added."
+            )
+        else:
+            return out
+
+    def get_polarisations(
+        self, *args, output_frame: str = "detector", **kwargs
+    ) -> "xp_ndarray":
+        """
+        Returns complex strain containing the two gravitational wave polarisations in either the source or detector frame.
+        The output is of the form `h = h_plus - i * h_cross`, where `h_plus` and `h_cross` are the plus and cross polarisations respectively.
+
+        Parameters:
+            output_frame: The frame in which to return the waveform polarisations. Can be either "source" or "detector".
+            args: Positional arguments to be passed to the underlying summation module's `sum` method for waveform generation.
+            kwargs: Keyword arguments to be passed to the underlying summation module's `sum` method for waveform generation.
+        """
+        out = self.instantiated_summation_module(
+            *args,
+            **kwargs,
+        )
+        out = self._to_frame(output_frame, out, **kwargs)
+        return out

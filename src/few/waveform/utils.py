@@ -57,16 +57,15 @@ def to_SSB_frame(
        The strain information is assumed to be complex, of form `h = h_plus + i * h_cross`,
        and can be in either time or frequency domain. It can be in the form of mode amplitudes,
        modes / multipoles or the full (i.e., mode-summed) strain.
-
        Returns `h_SSB = h * exp(-2j * psi)`, where `psi` is the polarisation angle calculated
        from the source location and black hole spin orientation as in the `polarisation_angle` utility.
 
-    Parameters
-    ----------
-    h_plus: xp_ndarray
-        The plus polarisation in the source frame.
-    h_cross: xp_ndarray
-        The cross polarisation in the source frame.
+    Parameters:
+
+    complex_strain: xp_ndarray
+        The complex strain information in the source frame, of the form `h = h_plus + i * h_cross`.
+        This can be in either time or frequency domain, and can be in the form of mode amplitudes,
+        modes / multipoles or the full (i.e., mode-summed) strain.
     qS: float
         The polar angle of the source in the SSB frame.
     phiS: float
@@ -78,8 +77,8 @@ def to_SSB_frame(
 
     Returns
     -------
-    tuple[xp_ndarray, xp_ndarray]
-        The plus and cross polarisations in the SSB frame.
+    xp_ndarray
+        The complex strain in the SSB frame, of the same shape as the input `complex_strain`.
     """
     psi = polarisation_angle(qS, phiS, qK, phiK)
     return complex_strain * np.exp(-2j * psi)
