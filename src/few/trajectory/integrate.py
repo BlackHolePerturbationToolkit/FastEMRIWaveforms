@@ -134,13 +134,25 @@ class Integrate:
         """
         return self.dopr.take_step_single(t, h, y)
 
-    def log_failed_step(self, lastError: Exception) -> None:
+    def log_failed_step(
+        self,
+        t: float,
+        y: np.ndarray[tuple[int], np.dtype[np.float64]],
+        lastError: Exception,
+    ) -> None:
         """Add to and check failed step count.
 
         Raises:
             ValueError: Too many failed tries.
 
         """
+        get_logger().debug(
+            "Integrator step failed at t = %.2g, y = %s. This is try number %d for this step.",
+            t,
+            y,
+            self.bad_num + 1,
+        )
+
         # check for number of tries to fix this
         self.bad_num += 1
         self.bad_num_total += 1
@@ -242,12 +254,14 @@ class Integrate:
                 t = t_prev
                 y[:] = y_prev[:]
                 h = h_old / 2
-                self.log_failed_step(e)
+                self.log_failed_step(t, y, e)
                 continue
 
             if not status:  # the step failed, but we retain the step size as this is the estimate for the next attempt
                 self.log_failed_step(
-                    ValueError("Step failed, but integrator did not raise an error.")
+                    t,
+                    y,
+                    ValueError("Step failed, but integrator did not raise an error."),
                 )
                 continue
 
@@ -259,6 +273,14 @@ class Integrate:
 
             # if it made it here, reset bad num
             self.bad_num = 0
+
+            get_logger().debug(
+                "Integrator step %d: t = %.5g, h = %.5g, y = %s",
+                niter,
+                t,
+                h,
+                y,
+            )
 
             # handle any events that may have been triggered
             t, y, spline_info, stop_check = self.handle_events(t, y, spline_info)
@@ -385,6 +407,13 @@ class Integrate:
         group_idx = cross_inds[event_idx]
         event_to_call = self.events[event_idx]  # the soonest event should be applied
 
+        get_logger().debug(
+            "Event %s triggered at t = %.2g, y = %s",
+            event_to_call.name,
+            cross_times[event_idx],
+            y,
+        )
+
         t_surf = cross_times[event_idx]
         s_surf = (t_surf - t_prev) / dT  # rescale factor for spline coefficients
 
@@ -446,6 +475,16 @@ class Integrate:
             fix_step_size=fix_step_size,
             state_vector_length=len(y0),
         )
+
+        get_logger().debug(
+            "Integrator initialized with abstol=%s, reltol=%s, fix_step_size=%s, integrate_backwards=%s, max_step_size=%s",
+            abstol,
+            reltol,
+            fix_step_size,
+            integrate_backwards,
+            max_step_size,
+        )
+
         self.integrate_backwards = integrate_backwards
         self.rhs.integrate_backwards = integrate_backwards
 
@@ -471,6 +510,8 @@ class Integrate:
             self.h_init = self.dt
         else:
             raise ValueError("If using fixed stepping, dt must be provided.")
+
+        get_logger().debug("Initial step size set to %s", self.h_init)
 
         self.status = None
 
@@ -569,12 +610,19 @@ class Integrate:
         t: float,
         y: np.ndarray,
         spline_info: Optional[np.ndarray],
-        stop_check: bool,
+        stopping_condition_triggered: bool,
     ) -> None:
+        get_logger().debug(
+            "Finishing function called with t = %s, y = %s, stopping_condition_triggered = %s",
+            t,
+            y,
+            stopping_condition_triggered,
+        )
+
         if self.fix_step_size:  # do nothing, last step will be the last regularly-spaced point before termination
             return
 
-        if not stop_check:
+        if not stopping_condition_triggered:
             # t > tmax
             t_prev = self.t[-1]
             s_end = (self.tmax - t_prev) / (t - t_prev)
