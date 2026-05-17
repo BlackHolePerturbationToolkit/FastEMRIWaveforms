@@ -14,6 +14,10 @@ def polarisation_angle(
 ) -> float:
     """Calculate the polarisation angle for a source given its position and the black hole spin orientation.
 
+    For the FEW conventions, the polarisation angle is defined as `-atan2(up, down)`, where
+    `up = cos(qS) * sin(qK) * cos(phiS - phiK) - cos(qK) * sin(qS)` and `down = sin(qK) * sin(phiS - phiK)`.
+
+
     Parameters
     ----------
     qS: float
@@ -42,20 +46,26 @@ def polarisation_angle(
 
 
 def to_SSB_frame(
-    h_plus: "xp_ndarray",
-    hc: "xp_ndarray",
+    complex_strain: "xp_ndarray",
     qS: float,
     phiS: float,
     qK: float,
     phiK: float,
-) -> tuple["xp_ndarray", "xp_ndarray"]:
-    """Transform plus and cross polarisations from the source frame to the SSB frame.
+) -> "xp_ndarray":
+    """Transform strain information from the source frame to the SSB frame.
+
+       The strain information is assumed to be complex, of form `h = h_plus + i * h_cross`,
+       and can be in either time or frequency domain. It can be in the form of mode amplitudes,
+       modes / multipoles or the full (i.e., mode-summed) strain.
+
+       Returns `h_SSB = h * exp(-2j * psi)`, where `psi` is the polarisation angle calculated
+       from the source location and black hole spin orientation as in the `polarisation_angle` utility.
 
     Parameters
     ----------
     h_plus: xp_ndarray
         The plus polarisation in the source frame.
-    hc: xp_ndarray
+    h_cross: xp_ndarray
         The cross polarisation in the source frame.
     qS: float
         The polar angle of the source in the SSB frame.
@@ -72,19 +82,7 @@ def to_SSB_frame(
         The plus and cross polarisations in the SSB frame.
     """
     psi = polarisation_angle(qS, phiS, qK, phiK)
-
-    c2psi = np.cos(2.0 * psi)
-    s2psi = np.sin(2.0 * psi)
-
-    # rotate
-    FplusI = c2psi
-    FcrosI = -s2psi
-    FplusII = s2psi
-    FcrosII = c2psi
-
-    hp_new = FplusI * h_plus + FcrosI * hc
-    hc_new = FplusII * h_plus + FcrosII * hc
-    return hp_new, hc_new
+    return complex_strain * np.exp(-2j * psi)
 
 
 def get_source_frame_viewing_angles(
