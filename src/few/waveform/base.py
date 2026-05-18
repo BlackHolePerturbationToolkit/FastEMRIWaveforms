@@ -7,7 +7,11 @@ from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.lmkn import LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
 from ..utils.baseclasses import ParallelModuleBase
-from .utils import to_SSB_frame
+from ..utils.inputs import (
+    populate_dict_with_angular_parameters,
+    populate_dict_with_mass_parameters,
+    to_SSB_frame,
+)
 
 if TYPE_CHECKING:
     from ..amplitude.base import AmplitudeBase
@@ -19,7 +23,7 @@ if TYPE_CHECKING:
     from ..utils.baseclasses import xp_ndarray
 
 
-class WaveformBase(ParallelModuleBase):
+class WaveformModelBase(ParallelModuleBase):
     """
     Base class for all FEW waveform models. This class defines the interface that all waveform models must implement, which
     maps a dictionary of input parameters to a `WaveformGenerator` object that provides methods for generating waveform-related quantities.
@@ -33,7 +37,7 @@ class WaveformBase(ParallelModuleBase):
     The following optional properties can also be implemented if further customisation is required:
     - `summation_options`: A dictionary mapping output domains (e.g. "td", "fd") to the mode summation class that should be
         used to construct the waveform in that domain. By default, time-domain summation uses
-        `few.summation.InterpolatedModeSum` and frequency-domain summation uses
+        `few.summation.LMKNInterpolatedTDModeSum` and frequency-domain summation uses
         `few.summation.FDInterpolatedModeSum`, for use with interpolated self-force models.
         Users will typically not need to modify this unless either implementing a new summation method
         or building a model that uses the AAK waveform generation scheme.
@@ -160,6 +164,9 @@ class WaveformBase(ParallelModuleBase):
             amplitude_kwargs: A dictionary of keyword arguments to be passed to the amplitude generator.
             **kwargs: Additional keyword arguments to be passed to the `WaveformGenerator` constructor.
         """
+        populate_dict_with_mass_parameters(input_parameters)
+        populate_dict_with_angular_parameters(input_parameters)
+
         trajectory_result = self.trajectory_generator(
             input_parameters, **(trajectory_kwargs or {})
         )
@@ -174,6 +181,7 @@ class WaveformBase(ParallelModuleBase):
                 f"Output domain '{output_domain}' not supported for this waveform model."
             )
         return WaveformGenerator(
+            input_parameters=input_parameters,
             trajectory_result=trajectory_result,
             mode_result=mode_result,
             summation_class=summation_class,
@@ -199,6 +207,7 @@ class WaveformGenerator(ParallelModuleBase):
     def __init__(
         self,
         /,
+        input_parameters: dict[str, float],
         trajectory_result: "TrajectoryResult",
         summation_class: "Type[SummationBase]",
         mode_result: "ModeResult | None" = None,
@@ -209,6 +218,8 @@ class WaveformGenerator(ParallelModuleBase):
         as well as the summation class to be used for generating modes/polarisations/multipoles in the specified output domain.
 
         Parameters:
+            input_parameters: A dictionary containing the original input parameters used to construct the result classes,
+            as well as any additional parameters required for waveform generation that were not needed for the trajectory or amplitude generation steps.
             trajectory_result: The trajectory generation result object, containing the phase-space trajectory and other
             relevant information about the system dynamics.
             summation_class: The class to be used for mode summation in the specified output domain.
@@ -218,6 +229,7 @@ class WaveformGenerator(ParallelModuleBase):
         force_backend = kwargs.get("force_backend", None)
         super().__init__(force_backend=force_backend)
 
+        self.input_parameters = input_parameters
         self.trajectory_result = trajectory_result
         self.mode_result = mode_result
         self.summation_class = summation_class
@@ -230,9 +242,7 @@ class WaveformGenerator(ParallelModuleBase):
             kwargs=kwargs,
         )
 
-    def _to_frame(
-        self, frame: str, complex_strain: "xp_ndarray", **kwargs
-    ) -> "xp_ndarray":
+    def _to_frame(self, frame: str, complex_strain: "xp_ndarray") -> "xp_ndarray":
         if (
             frame == "source"
             and self.instantiated_summation_module.output_frame == "detector"
@@ -250,7 +260,13 @@ class WaveformGenerator(ParallelModuleBase):
             frame == "detector"
             and self.instantiated_summation_module.output_frame == "source"
         ):
-            return to_SSB_frame(complex_strain, **kwargs)
+            return to_SSB_frame(
+                complex_strain,
+                self.input_parameters["qS"],
+                self.input_parameters["phiS"],
+                self.input_parameters["qK"],
+                self.input_parameters["phiK"],
+            )
 
     def get_interpolation_coefficients(self, *args, **kwargs):
         pass
@@ -288,7 +304,7 @@ class WaveformGenerator(ParallelModuleBase):
             group_modes_by=group_modes_by,
             **kwargs,
         )
-        out = self._to_frame(output_frame, out, **kwargs)
+        out = self._to_frame(output_frame, out)
         if return_dict:
             raise NotImplementedError("Returning modes in a dictionary to be added.")
         else:
@@ -331,7 +347,7 @@ class WaveformGenerator(ParallelModuleBase):
             group_modes_by="multipole",
             **kwargs,
         )
-        out = self._to_frame(output_frame, out, **kwargs)
+        out = self._to_frame(output_frame, out)
         if return_dict:
             raise NotImplementedError(
                 "Returning multipoles in a dictionary to be added."
@@ -355,5 +371,5 @@ class WaveformGenerator(ParallelModuleBase):
             *args,
             **kwargs,
         )
-        out = self._to_frame(output_frame, out, **kwargs)
+        out = self._to_frame(output_frame, out)
         return out
