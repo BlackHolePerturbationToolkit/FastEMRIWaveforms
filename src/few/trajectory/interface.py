@@ -203,7 +203,7 @@ class EvolveTrajectory(TrajectoryBase):
         self,
         input_parameters: dict[str, float],
         /,
-        duration: float,
+        duration: float = np.inf,
         output_forwards_result: bool = False,
         **kwargs,
     ) -> TrajectoryResult:
@@ -213,7 +213,7 @@ class EvolveTrajectory(TrajectoryBase):
         args:
             input_parameters: Dictionary of input parameters for the trajectory.
                 See the documentation of the specific ODE model being used for details.
-            duration: Total integration time in seconds.
+            duration: Total integration time in seconds. If not supplied, the integrator will run until a stopping condition is triggered.
             integrate_backwards: Whether to integrate backwards in time.
             output_forwards_result: If True, when `integrate_backwards` is True,
             the returned `TrajectoryResult` will be converted to a forward-integration result.
@@ -223,6 +223,7 @@ class EvolveTrajectory(TrajectoryBase):
             Tuple of (t, y) output by integrator.
 
         """
+
         # transfer kwargs from parent class
         temp_kwargs = {key: kwargs[key] for key in self.specific_kwarg_keys}
 
