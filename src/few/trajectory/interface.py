@@ -110,10 +110,10 @@ class EvolveTrajectory(TrajectoryBase):
         """Return citations related to this module"""
         return [REFERENCE.KERR_SEPARATRIX] + super().module_references()
 
-    def adjust_input_parameter_for_T(
+    def adjust_input_parameter_for_duration(
         self,
         input_parameters: dict[str, float],
-        T: float,
+        duration: float,
         parameter_to_adjust: str,
         bounds: Optional[tuple[float, float]] = None,
         add_to_input_parameters: bool = False,
@@ -121,12 +121,12 @@ class EvolveTrajectory(TrajectoryBase):
         **kwargs,
     ) -> float:
         """
-        Adjust an input parameter to achieve a desired trajectory duration T. This is performed numerically by
-        root-finding for the value of the input parameter that gives the desired T using `scipy.optimize.brentq`.
+        Adjust an input parameter to achieve a desired trajectory duration duration. This is performed numerically by
+        root-finding for the value of the input parameter that gives the desired duration using `scipy.optimize.brentq`.
 
         Parameters:
             input_parameters: Dictionary of input parameters for the trajectory.
-            T: Desired total observation time in seconds.
+            duration: Desired total observation time in seconds.
             parameter_to_adjust: The input parameter label corresponding to the parameter to adjust during root-finding.
             bounds: Optional tuple of (lower_bound, upper_bound) for the root finding. If not provided,
                 bounds will attempt to be inferred from the bounds-checking methods of the RHS provided on instantiation
@@ -136,7 +136,7 @@ class EvolveTrajectory(TrajectoryBase):
             **kwargs: Any additional keyword arguments to pass to the trajectory solver during root-finding.
 
         Returns:
-            The value of the adjusted parameter that gives the desired T.
+            The value of the adjusted parameter that gives the desired duration.
         """
 
         # populate parameters to ensure bounds-checking methods of the RHS can work properly
@@ -146,15 +146,17 @@ class EvolveTrajectory(TrajectoryBase):
         if solver_kwargs is None:
             solver_kwargs = {}
 
-        T_max_root = T * 2.0  # twice the desired time, to bracket the root
+        duration_max_root = (
+            duration * 2.0
+        )  # twice the desired time, to bracket the root
 
         def get_time_root(value):
             inputs = input_parameters.copy()
             inputs[parameter_to_adjust] = value
-            result = self(inputs, T=T_max_root, **kwargs)
+            result = self(inputs, duration=duration_max_root, **kwargs)
             if len(result) == 0:
-                return -T
-            return result.t[-1] - T
+                return -duration
+            return result.t[-1] - duration
 
         if bounds is None:
             if parameter_to_adjust in self.rhs.parameter_labels:
@@ -205,8 +207,7 @@ class EvolveTrajectory(TrajectoryBase):
         self,
         input_parameters: dict[str, float],
         /,
-        T: float,
-        integration_direction: bool = False,
+        duration: float,
         output_forwards_result: bool = False,
         **kwargs,
     ) -> TrajectoryResult:
@@ -216,7 +217,7 @@ class EvolveTrajectory(TrajectoryBase):
         args:
             input_parameters: Dictionary of input parameters for the trajectory.
                 See the documentation of the specific ODE model being used for details.
-            T: Total integration time in seconds.
+            duration: Total integration time in seconds.
             integrate_backwards: Whether to integrate backwards in time.
             output_forwards_result: If True, when `integrate_backwards` is True,
             the returned `TrajectoryResult` will be converted to a forward-integration result.
@@ -247,7 +248,7 @@ class EvolveTrajectory(TrajectoryBase):
             self.t_conversion_factor = 1
 
         # convert inputs according to whether they are in coordinate time
-        T = T / self.t_conversion_factor
+        duration = duration / self.t_conversion_factor
         if temp_kwargs["dt"] is not None:
             temp_kwargs["dt"] = temp_kwargs["dt"] / self.t_conversion_factor
         temp_kwargs["max_step_size"] = (
@@ -260,14 +261,16 @@ class EvolveTrajectory(TrajectoryBase):
         # unpack initial conditions into evolution variables
         y0 = self.rhs.state_vector_dict_to_array(input_parameters, initial=True)
 
-        t_out, y_out = self.integrator(t0, y0, const_args, T=T, **temp_kwargs)
+        t_out, y_out = self.integrator(
+            t0, y0, const_args, duration=duration, **temp_kwargs
+        )
         t_out = t_out * self.t_conversion_factor
 
         result = build_trajectory_result(
             self.rhs,
             t_out,
             y_out,
-            T * self.t_conversion_factor,
+            duration * self.t_conversion_factor,
             spline_coeffs=self.integrator.spline_coeffs,
             event_trigger_locations=self.integrator.event_trigger_locations,
         )

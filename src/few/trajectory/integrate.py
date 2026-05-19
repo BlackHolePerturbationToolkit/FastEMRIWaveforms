@@ -645,7 +645,7 @@ class Integrate:
         y0: np.ndarray,
         const_args: Optional[dict] = None,
         dt: Optional[float] = None,
-        T: float = np.inf,
+        duration: float = np.inf,
         **kwargs,
     ) -> Tuple[np.ndarray, ...]:
         """
@@ -654,7 +654,7 @@ class Integrate:
         # set number of parameters
         self.nparams = len(y0)
 
-        self.tmax = T
+        self.tmax = duration
         self.dt = dt
 
         # Update RHS const_args
