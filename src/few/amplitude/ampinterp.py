@@ -602,7 +602,7 @@ class StackedTricubicInterpolator(ParallelModuleBase):
             x3 = self.xp.ones_like(x1) * x3
 
         tx1, tx2, tx3 = self.knots
-        kx1 = kx2 = 3
+        kx1 = kx2 = kx3 = 3
 
         # # standard Numpy broadcasting
         # if x1.shape != x2.shape != x3.shape:
@@ -641,7 +641,7 @@ class StackedTricubicInterpolator(ParallelModuleBase):
         self.interp3D(
             z, tx1, nx1, tx2, nx2, tx3, nx3, c_in,
             grid_indices, len(grid_indices), total_num_grid_modes,
-            kx1, kx2, x1, mx1, x2, mx2, x3, mx3, num_indiv_c, len_indiv_c
+            kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3, num_indiv_c, len_indiv_c
         )
 
         z = z.reshape(num_indiv_c // 2, 2, mx1).transpose(2, 1, 0)
