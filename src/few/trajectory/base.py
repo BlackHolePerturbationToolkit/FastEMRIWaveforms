@@ -49,8 +49,8 @@ class TrajectoryBase(Citable, abc.ABC):
         duration: float,
         integration_direction: str = "forwards",
         fix_step_size: bool = False,
-        abstol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 1e-10,
-        reltol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 0.0,
+        abs_tol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 1e-10,
+        rel_tol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 0.0,
         in_coordinate_time: bool = True,
         new_t: Optional[np.ndarray] = None,
         dt: Optional[float] = None,
@@ -79,7 +79,7 @@ class TrajectoryBase(Citable, abc.ABC):
             fix_step_size: If True, the trajectory used in the
                 integrator will be densely stepped at steps of :obj:`dt`. If False,
                 the integrator will determine its stepping. Default is False.
-            abstol: Absolute tolerance for integrator.
+            abs_tol: Absolute tolerance for integrator.
                 Decreasing this parameter will give more steps over the
                 trajectory, but at a higher computational cost.
                 This is only used when `fix_step_size` is False.
@@ -88,7 +88,7 @@ class TrajectoryBase(Citable, abc.ABC):
                 If an array is given, it should have shape (num_state_variables,) and specify
                 the absolute tolerance for each state variable separately.
                 Default is 1e-10.
-            reltol: Relative tolerance for integrator.
+            rel_tol: Relative tolerance for integrator.
                 Decreasing this parameter will give more steps over the
                 trajectory, but at a higher computational cost.
                 If a single float is given, this will be applied to all state variables.
@@ -134,8 +134,8 @@ class TrajectoryBase(Citable, abc.ABC):
 
         common_kwargs = dict(
             buffer_length=buffer_length,
-            abstol=abstol,
-            reltol=reltol,
+            abs_tol=abs_tol,
+            rel_tol=rel_tol,
             fix_step_size=fix_step_size,
             in_coordinate_time=in_coordinate_time,
             dt=dt,

@@ -29,8 +29,8 @@ class TrajectoryResult[Citable]:
     Also provides access to continuous interpolation of the solution, if it is available.
     """
 
-    parameters: dict[str, float]
-    """Dictionary of parameters used for this trajectory."""
+    initial_conditions: dict[str, float]
+    """Dictionary of initial conditions (including parameters) used for this trajectory."""
     state_vector_labels: list[str]
     """Labels for the state vector components."""
     phase_labels: list[str]
@@ -93,17 +93,6 @@ class TrajectoryResult[Citable]:
         The state vector trajectory.
         """
         return self.state_vector
-
-    @property
-    def initial_state_vector_labels(self) -> list:
-        return [lb + "0" for lb in self.state_vector_labels]
-
-    @property
-    def initial_conditions(self) -> dict:
-        return {
-            self.initial_state_vector_labels[k]: val
-            for k, val in enumerate(self.state_vector[:, 0])
-        }
 
     def get_spline_phase_coeffs(
         self, backwards_phase_correction: bool = True
@@ -176,9 +165,7 @@ class TrajectoryResult[Citable]:
         if label == "t":
             return self.t
 
-        if label in self.parameters:
-            return_value = self.parameters[label]
-        elif label in self.state_vector_labels:
+        if label in self.state_vector_labels:
             idx = self.state_element_index(label)
             if order == 0:
                 if indices is None:
@@ -209,8 +196,8 @@ class TrajectoryResult[Citable]:
                         raise ValueError(
                             f"Unsupported derivative order {order} for spline evaluation."
                         )
-        elif label in self.initial_state_vector_labels:
-            return_value = self.state_vector[self.state_element_index(label[:-1]), 0]
+        elif label in self.initial_conditions:
+            return_value = self.initial_conditions[label]
         else:
             if default is not None:
                 return_value = default
@@ -266,7 +253,7 @@ class TrajectoryResult[Citable]:
         Phi_r = traj_new.get("Phi_r", default=0.0, cast_to_npoint_array=True)
 
         psi, chi, phi = boyer_lindquist_phases_to_darwin_phases(
-            np.full_like(p, self.parameters.get("a", 0.0)),
+            np.full_like(p, self.initial_conditions.get("a", 0.0)),
             p,
             e,
             x,
@@ -343,7 +330,7 @@ class TrajectoryResult[Citable]:
             new_traj = new_traj[:, valid_mask]
 
         return TrajectoryResult(
-            parameters=self.parameters.copy(),
+            initial_conditions=self.initial_conditions.copy(),
             state_vector_labels=self.state_vector_labels.copy(),
             phase_labels=self.phase_labels.copy(),
             integrate_backwards=self.integrate_backwards,
@@ -403,17 +390,8 @@ class TrajectoryResult[Citable]:
         Returns:
             A new TrajectoryResult containing the concatenated trajectory.
         """
-
-        # do not compare initial conditions here
-        current_pars = {
-            key: self.parameters[key] for key in self.parameters if key[-1] != "0"
-        }
-        other_pars = {
-            key: other.parameters[key] for key in other.parameters if key[-1] != "0"
-        }
-
-        if current_pars != other_pars:
-            raise ValueError("Cannot add TrajectoryResults with different parameters.")
+        # if self.initial_conditions != other.initial_conditions:
+        #     raise ValueError("Cannot add TrajectoryResults with different initial_conditions.")
         if self.state_vector_labels != other.state_vector_labels:
             raise ValueError(
                 "Cannot add TrajectoryResults with different state vector labels."
@@ -435,7 +413,7 @@ class TrajectoryResult[Citable]:
         )
 
         return TrajectoryResult(
-            parameters=self.parameters.copy(),
+            initial_conditions=self.initial_conditions.copy(),
             state_vector_labels=self.state_vector_labels.copy(),
             phase_labels=self.phase_labels.copy(),
             integrate_backwards=self.integrate_backwards,
@@ -466,7 +444,8 @@ class TrajectoryResult[Citable]:
 
 
 def build_trajectory_result(
-    rhs: "InspiralBase",
+    model: "InspiralBase",
+    initial_conditions: dict[str, float],
     t: np.ndarray,
     state_vector: np.ndarray,
     t_max: float,
@@ -474,10 +453,10 @@ def build_trajectory_result(
     event_trigger_locations: Optional[dict[str, list]] = None,
 ) -> TrajectoryResult:
     return TrajectoryResult(
-        parameters=rhs.parameters.copy(),
-        state_vector_labels=rhs.state_vector_labels.copy(),
-        phase_labels=rhs.phase_labels.copy(),
-        integrate_backwards=rhs.integrate_backwards,
+        initial_conditions=initial_conditions.copy(),
+        state_vector_labels=model.state_vector_labels.copy(),
+        phase_labels=model.phase_labels.copy(),
+        integrate_backwards=model.integrate_backwards,
         t=t,
         t_max=t_max,
         state_vector=state_vector,
@@ -545,7 +524,7 @@ def convert_to_forwards_result(traj_result: TrajectoryResult) -> TrajectoryResul
         new_event_trigger_locations[group] = sorted(new_locations)
 
     return TrajectoryResult(
-        parameters=traj_result.parameters.copy(),
+        initial_conditions=traj_result.initial_conditions.copy(),
         state_vector_labels=traj_result.state_vector_labels.copy(),
         phase_labels=traj_result.phase_labels.copy(),
         integrate_backwards=False,

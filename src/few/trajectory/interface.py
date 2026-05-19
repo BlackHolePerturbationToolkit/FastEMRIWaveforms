@@ -91,8 +91,8 @@ class EvolveTrajectory(TrajectoryBase):
         self.specific_kwarg_keys = [
             "t0",
             "dt",
-            "abstol",
-            "reltol",
+            "abs_tol",
+            "rel_tol",
             "fix_step_size",
             "buffer_length",
             "integrate_backwards",
@@ -136,7 +136,7 @@ class EvolveTrajectory(TrajectoryBase):
         """
 
         # populate parameters to ensure bounds-checking methods of the model can work properly
-        const_args = populate_dict_with_mass_parameters(input_parameters.copy())
+        const_args = populate_dict_with_mass_parameters(input_parameters)
         self.model.set_parameters(const_args)
 
         if solver_kwargs is None:
@@ -159,17 +159,15 @@ class EvolveTrajectory(TrajectoryBase):
                 model_bounds = self.model.get_parameter_bounds(input_parameters)
                 if model_bounds is not None:
                     bounds = model_bounds[parameter_to_adjust]
-            elif parameter_to_adjust in self.model.initial_state_vector_labels:
+            elif parameter_to_adjust in self.model.state_vector_labels:
                 # assign numeric value to state vector component in case no default is set.
                 # the value set should not matter, as the bounds on an input should not depend
                 # on the input value, but we still want to check for any other missing inputs
                 input_parameters[parameter_to_adjust] = 0.0
 
-                state_vector = self.model.state_vector_dict_to_array(
-                    input_parameters, initial=True
-                )
+                state_vector = self.model.state_vector_dict_to_array(input_parameters)
                 model_bounds = self.model.get_state_element_domain_of_validity_bounds(
-                    state_vector, parameter_to_adjust.rstrip("0")
+                    state_vector, parameter_to_adjust
                 )
                 if model_bounds is not None:
                     bounds = model_bounds
@@ -230,14 +228,14 @@ class EvolveTrajectory(TrajectoryBase):
         # pass all input parameters to the ODE model for flexibility
         const_args = populate_dict_with_mass_parameters(input_parameters.copy())
 
-        # set abstol to an array and rescale for the orbital phase variables
-        if isinstance(temp_kwargs["abstol"], (int, float)):
-            temp_kwargs["abstol"] = np.full(
-                self.model.num_state_elements, temp_kwargs["abstol"]
+        # set abs_tol to an array and rescale for the orbital phase variables
+        if isinstance(temp_kwargs["abs_tol"], (int, float)):
+            temp_kwargs["abs_tol"] = np.full(
+                self.model.num_state_elements, temp_kwargs["abs_tol"]
             )
             for key in self.model.phase_labels:
                 ind = self.model.state_element_index(key)
-                temp_kwargs["abstol"][ind] /= const_args["nu"]
+                temp_kwargs["abs_tol"][ind] /= const_args["nu"]
 
         if temp_kwargs["in_coordinate_time"]:
             self.t_conversion_factor = const_args["M"] * MTSUN_SI
@@ -256,7 +254,7 @@ class EvolveTrajectory(TrajectoryBase):
         t0 /= self.t_conversion_factor
 
         # unpack initial conditions into evolution variables
-        y0 = self.model.state_vector_dict_to_array(input_parameters, initial=True)
+        y0 = self.model.state_vector_dict_to_array(input_parameters)
 
         t_out, y_out = self.integrator(
             t0, y0, const_args, duration=duration, **temp_kwargs
@@ -265,6 +263,7 @@ class EvolveTrajectory(TrajectoryBase):
 
         result = build_trajectory_result(
             self.model,
+            input_parameters,
             t_out,
             y_out,
             duration * self.t_conversion_factor,

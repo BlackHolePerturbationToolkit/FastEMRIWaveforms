@@ -59,10 +59,6 @@ class ODEBase(ABC):
         raise NotImplementedError
 
     @property
-    def initial_state_vector_labels(self) -> list:
-        return [lb + "0" for lb in self.state_vector_labels]
-
-    @property
     @abstractmethod
     def parameter_labels(self) -> list[str]:
         """
@@ -250,9 +246,7 @@ class ODEBase(ABC):
             self.check_parameter_bounds(parameters)
         self.parameters = parameters
 
-    def state_vector_dict_to_array(
-        self, parameters: dict, initial: bool = False
-    ) -> np.ndarray:
+    def state_vector_dict_to_array(self, parameters: dict) -> np.ndarray:
         """
         This function converts a dictionary of state vector components to an array,
         populating default values for any missing components according to the `default_values` property.
@@ -260,24 +254,14 @@ class ODEBase(ABC):
 
         Arguments:
             parameters: A dictionary of state vector components.
-            initial: If True, the labels of the state vector components are assumed to be the
-            initial parameter labels, which have a trailing '0' (e.g. 'p0' instead of 'p').
-            Defaults to False.
 
         Returns:
             A state vector array.
         """
-        if initial:
-            temp = [
-                parameters.get(key, self.default_values.get(key))
-                for key in self.initial_state_vector_labels
-            ]
-
-        else:
-            temp = [
-                parameters.get(key, self.default_values.get(key + "0"))
-                for key in self.state_vector_labels
-            ]
+        temp = [
+            parameters.get(key, self.default_values.get(key))
+            for key in self.state_vector_labels
+        ]
 
         temp_arr = np.asarray(temp, dtype=float)
         if np.any(np.isnan(temp_arr)):
@@ -286,23 +270,17 @@ class ODEBase(ABC):
             )
         return temp_arr
 
-    def state_element_index(self, label: str, initial: bool = False) -> int:
+    def state_element_index(self, label: str) -> int:
         """
         This function returns the index of a state vector component.
 
         Arguments:
             label: The label of the state vector component.
-            initial: If True, the label is assumed to be the initial state vector
-                component label, which has a trailing '0' (e.g. 'p0' instead of 'p').
-                Defaults to False.
 
         Returns:
             The index of the state vector component.
         """
-        if initial:
-            return self.state_vector_labels.index(label[:-1])
-        else:
-            return self.state_vector_labels.index(label)
+        return self.state_vector_labels.index(label)
 
     def cache(self, state_vector: np.ndarray[tuple[int], np.dtype[np.float64]]):
         """
@@ -501,9 +479,9 @@ class InspiralBase(MultiscaleBinaryODEBase):
     @property
     def default_values(self) -> dict[str, float]:
         return {
-            "Phi_phi0": 0.0,
-            "Phi_theta0": 0.0,
-            "Phi_r0": 0.0,
+            "Phi_phi": 0.0,
+            "Phi_theta": 0.0,
+            "Phi_r": 0.0,
         }
 
     @property
