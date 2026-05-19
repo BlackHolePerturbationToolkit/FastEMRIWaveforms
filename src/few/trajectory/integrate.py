@@ -27,13 +27,13 @@ if TYPE_CHECKING:
     from .events.base import EventGroupBase
 
 
-def digest_rhs(rhs: Type[ODEBase] | str) -> Type[ODEBase]:
-    if isinstance(rhs, str):
+def digest_model(model: Type[ODEBase] | str) -> Type[ODEBase]:
+    if isinstance(model, str):
         try:
-            rhs = STOCK_TRAJECTORY_OPTIONS[rhs]
+            model = STOCK_TRAJECTORY_OPTIONS[model]
         except KeyError:
-            raise ValueError(f"The trajectory function {rhs} could not be found.")
-    return rhs
+            raise ValueError(f"The trajectory function {model} could not be found.")
+    return model
 
 
 class Integrate:
@@ -45,7 +45,7 @@ class Integrate:
     defined according to the `few.trajectory.ode` class structure.
 
     Args:
-        rhs: ODE base class defining right-hande side to integrate.
+        model: ODE base class defining right-hande side to integrate.
         events: List of events to trigger during integration. Events can be
             passed uninstantiated, but must be instantiated if they have
             constructor arguments. See the
@@ -55,12 +55,12 @@ class Integrate:
         max_iter: Maximum number of iterations for the integrator.
         batched: Whether to use the batched version of the integrator.
         The batched version is not currently supported.
-        **kwargs: Keyword arguments for the ODE RHS class, ``rhs``.
+        **kwargs: Keyword arguments for the ODE model class, ``model``.
     """
 
     def __init__(
         self,
-        rhs: Type[ODEBase] | str,
+        model: Type[ODEBase] | str,
         events: Optional[list["EventGroupBase" | Type["EventGroupBase"]]] = None,
         buffer_length: int = 10000,
         max_iter: Optional[int] = None,
@@ -68,27 +68,27 @@ class Integrate:
         **kwargs,
     ):
         get_logger().debug(
-            "Initializing integrator with rhs=%s, buffer_length=%s",
-            rhs,
+            "Initializing integrator with model=%s, buffer_length=%s",
+            model,
             buffer_length,
         )
         self.buffer_length = buffer_length
 
-        rhs = digest_rhs(rhs)
+        model = digest_model(model)
 
-        self.base_rhs = rhs
+        self.base_model = model
 
-        # load rhs
-        self.rhs = rhs(**kwargs)
+        # load model
+        self.model = model(**kwargs)
 
         self.batched = batched
         if not batched:
             self.dopr = DOPR853(
-                self._dopr_ode_wrap, state_vector_length=self.rhs.num_state_elements
+                self._dopr_ode_wrap, state_vector_length=self.model.num_state_elements
             )
         else:
             self.dopr = DOPR853Batched(
-                self._dopr_ode_wrap, state_vector_length=self.rhs.num_state_elements
+                self._dopr_ode_wrap, state_vector_length=self.model.num_state_elements
             )
 
         if max_iter is None:
@@ -110,9 +110,9 @@ class Integrate:
 
     def _dopr_ode_wrap(self, t, y, ydot):
         if self.batched:
-            self.rhs(y[:, 0], rhs=ydot[:, 0])
+            self.model(y[:, 0], rhs=ydot[:, 0])
         else:
-            self.rhs(y, rhs=ydot)
+            self.model(y, rhs=ydot)
         return ydot
 
     def take_step(
@@ -180,7 +180,7 @@ class Integrate:
         # Initialize step size based on the problem's scale
         scale = self.dopr.abstol
 
-        f0 = self.rhs(y0)
+        f0 = self.model(y0)
         interval_length = self.tmax - t0
 
         d0 = np.linalg.norm(y0 / scale) / self.nparams**0.5
@@ -198,7 +198,7 @@ class Integrate:
         # It is possible for the trajectory to have already stepped past any boundaries, leading to error
         # In this case it is hard to determine a good step size, so we just return the first estimate for h0
         try:
-            f1 = self.rhs(y1)  # type: ignore
+            f1 = self.model(y1)  # type: ignore
         except ValueError:
             return h0
 
@@ -235,7 +235,7 @@ class Integrate:
         self.save_point(t0, y)
 
         # call once at this first point to ensure things set up, and to check the domain of validity
-        self.rhs(y.copy(), first_eval=True)
+        self.model(y.copy(), first_eval=True)
 
         # run
         niter = 0
@@ -486,7 +486,7 @@ class Integrate:
         )
 
         self.integrate_backwards = integrate_backwards
-        self.rhs.integrate_backwards = integrate_backwards
+        self.model.integrate_backwards = integrate_backwards
 
         if max_step_size is None:
             self.max_step_size = np.inf
@@ -657,8 +657,8 @@ class Integrate:
         self.tmax = duration
         self.dt = dt
 
-        # Update RHS const_args
-        self.rhs.set_parameters(const_args)
+        # Update model const_args
+        self.model.set_parameters(const_args)
 
         # update settings, reset counters and tune initial step size
         self.initialize_integrator(t0, y0, **kwargs)

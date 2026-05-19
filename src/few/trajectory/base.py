@@ -46,7 +46,7 @@ class TrajectoryBase(Citable, abc.ABC):
         input_parameters: dict[str, float]
         | dict[str, np.ndarray[tuple[int], np.dtype[np.float64]]],
         *args,
-        T: float,
+        duration: float,
         integration_direction: str = "forwards",
         fix_step_size: bool = False,
         abstol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 1e-10,
@@ -68,10 +68,10 @@ class TrajectoryBase(Citable, abc.ABC):
                 mass ratio, eccentricity, etc. The specific parameters required will
                 depend on the trajectory module being used.
             *args: Further arguments passed to the trajectory module.
-            T: Total observation time in seconds. Sets the maximum time
+            duration: Total observation time in seconds. Sets the maximum time
                 for the integrator to run, and must be specified. If `integration_direction` is "both",
-                the trajectory will be integrated forwards until either the end of the trajectory is reached or time T is reached,
-                and then (if any duration remains) is integrated backwards until the total duration T has elapsed.
+                the trajectory will be integrated forwards until either the end of the trajectory is reached or time duration is reached,
+                and then (if any duration remains) is integrated backwards until the total duration has elapsed.
             integration_direction: If "forwards", the trajectory will be integrated forwards in time.
             If "backwards", the trajectory will be integrated backwards in time. If "both", the
             trajectory will be integrated both forwards and backwards in time,
@@ -150,7 +150,7 @@ class TrajectoryBase(Citable, abc.ABC):
             forwards_result = self.get_trajectory(
                 input_parameters,
                 *args,
-                T=T,
+                duration=duration,
                 integrate_backwards=False,
                 output_forwards_result=output_forwards_result,
                 **common_kwargs,
@@ -160,13 +160,13 @@ class TrajectoryBase(Citable, abc.ABC):
         if integration_direction != "forwards":
             if integration_direction == "both":
                 output_forwards_result = True
-                T = T - forwards_result.t[-1]
+                duration = duration - forwards_result.t[-1]
 
-            if T > 0:
+            if duration > 0:
                 backwards_result = self.get_trajectory(
                     input_parameters,
                     *args,
-                    T=T,
+                    duration=duration,
                     integrate_backwards=True,
                     output_forwards_result=output_forwards_result,
                     **common_kwargs,
