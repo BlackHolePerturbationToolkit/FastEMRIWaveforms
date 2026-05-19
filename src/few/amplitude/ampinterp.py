@@ -499,7 +499,7 @@ class StackedBicubicLinearInterpolatorInKernel(ParallelModuleBase):
         z = z[:, 0] + 1j * z[:, 1]
         return z
     
-class StackedTricubicInterpolatorInKernel(ParallelModuleBase):
+class StackedTricubicInterpolator(ParallelModuleBase):
     r"""Calculate a stack of tricubic splines to interpolate many functions sampled on the same 3D grids.
 
     This class is initialised by providing a stack of spline coefficients array with shape (Nx3, Ns, 2, Nx1*Nx2),
