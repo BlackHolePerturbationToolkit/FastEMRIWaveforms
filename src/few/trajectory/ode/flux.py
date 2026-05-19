@@ -159,12 +159,10 @@ class _KerrEccEqFluxBase(InspiralBase):
         )
 
     @property
-    def default_values(self) -> dict[str, float]:
-        return super().default_values | {"x": 1.0, "a": 0.0}
-
-    @property
     def parameter_labels(self) -> list[str]:
-        return super().parameter_labels + ["a", "x"]
+        return super().parameter_labels + [
+            "a",
+        ]
 
     @property
     def phase_labels(self) -> list[str]:
@@ -177,7 +175,6 @@ class _KerrEccEqFluxBase(InspiralBase):
             "m1": (0.0, np.inf),
             "m2": (0.0, np.inf),
             "a": (-AMAX, AMAX),
-            "x": (1.0, 1.0),
         }
         return bounds
 

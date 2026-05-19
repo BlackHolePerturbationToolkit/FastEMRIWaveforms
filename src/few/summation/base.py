@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ..utils.baseclasses import BackendLike, ParallelModuleBase, xp_ndarray
+from ..utils.globals import get_logger
 
 if TYPE_CHECKING:
     from ..amplitude.modegenerator import ModeResult
@@ -23,7 +24,7 @@ class SummationBase(ParallelModuleBase):
     def __init__(
         self,
         trajectory_result: "TrajectoryResult",
-        mode_result: "ModeResult",
+        mode_result: "ModeResult | None" = None,
         /,
         force_backend: BackendLike = None,
     ):
@@ -32,19 +33,19 @@ class SummationBase(ParallelModuleBase):
 
         Arguments:
             trajectory_result: A `TrajectoryResult` object containing the trajectory data.
-            mode_result: A `ModeResult` object containing the mode amplitudes along the trajectory.
+            mode_result: A `ModeResult` object containing the mode amplitudes along the trajectory. Can be set to None if the summation module
+            does not require mode amplitudes (e.g. for kludge waveform models), but is required for self-force waveform models.
             force_backend: Optional argument to specify the backend for parallelisation. Default is None, which uses the default backend.
-
         """
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
         self.trajectory_result = trajectory_result
         self.mode_result = mode_result
 
-        self.num_pts: int | None = None
+        self.num_pts: int = 0
         """Number of points in the output waveform."""
 
-        self.num_pts_pad: int | None = None
+        self.num_pts_pad: int = 0
         """Number of points to pad the output waveform with, if padding is enabled."""
 
         self.num_mode_groups: int | None = None
@@ -54,16 +55,21 @@ class SummationBase(ParallelModuleBase):
         """Array of group indices for each mode, if mode grouping is enabled."""
 
     @property
+    def output_frame(self) -> str:
+        """Output frame; either 'detector' (for kludge waveform models) or 'source' (for self-force waveform models)."""
+        return "source"
+
+    @property
     @abstractmethod
     def output_domain(self) -> str:
         """Output domain of the waveform; currently, either 'td' or 'fd'."""
         raise NotImplementedError
 
     @abstractmethod
-    def sum(self, *args, **kwargs):
+    def sum(self, *args, **kwargs) -> None:
         raise NotImplementedError
 
-    def set_number_of_input_points(
+    def _set_number_of_input_points(
         self,
         t_nodes: xp_ndarray,
         T: float | None = None,
@@ -118,10 +124,27 @@ class SummationBase(ParallelModuleBase):
         elif pad_output:
             self.num_pts_pad = floored_duration + 1 - self.num_pts
 
-    def _check_allocated_output_memory(self):
+    def _allocate_output_memory(self, out: xp_ndarray | None = None):
         """
-        Check if the output array has been allocated with the compatible dimensions, and ensure it is contiguous in memory.
+        Allocate memory for the output waveform based on sample cadence and mode grouping configuration.
+        If a custom output array is provided, ensures it has compatible dimensions and is contiguous in memory.
+
+        Arguments:
+            out: Optional output array to store the waveform. If None, a new array will be allocated.
         """
+        if out is not None:
+            self.out = out
+        else:
+            if self.mode_groups is not None:
+                self.out = self.xp.zeros(
+                    (self.num_mode_groups, self.num_pts + self.num_pts_pad),
+                    dtype=self.xp.complex128,
+                )
+            else:
+                self.out = self.xp.zeros(
+                    (self.num_pts + self.num_pts_pad,), dtype=self.xp.complex128
+                )
+
         if self.out.ndim == 1:
             if self.out.size < self.num_pts + self.num_pts_pad:
                 raise ValueError(
@@ -154,6 +177,22 @@ class SummationBase(ParallelModuleBase):
                 "Provided output array is not a C-contiguous array of dtype complex128."
             )
 
+    @property
+    def mode_grouping_options(self) -> list[str]:
+        """
+        List of in-built custom mode grouping options for this summation module.
+        """
+        return []
+
+    def perform_custom_mode_grouping(self, group_modes_by: str):
+        """
+        Resolve the mode grouping for the summation when a custom grouping option is specified.
+        This method should set the `self.mode_groups` and `self.num_mode_groups` attributes according to the specified grouping,
+        and should be overridden by summation modules which support custom grouping options.
+        The `group_modes_by` argument will be a string corresponding to one of the options in the `mode_grouping_options` attribute.
+        """
+        pass
+
     def __call__(
         self,
         *args,
@@ -163,6 +202,7 @@ class SummationBase(ParallelModuleBase):
         out: xp_ndarray | None = None,
         t_out: xp_ndarray | None = None,
         f_out: xp_ndarray | None = None,
+        modes_to_include: xp_ndarray | None = None,
         group_modes_by: xp_ndarray | str | None = None,
         **kwargs,
     ) -> xp_ndarray:
@@ -171,33 +211,30 @@ class SummationBase(ParallelModuleBase):
         Arguments:
             *args: Positional arguments to pass to the `sum` method.
             T: Maximum observing time in seconds.
-            dt: Time spacing between observations in seconds (inverse of sampling
-                rate). Default is 10.0.
+            dt: Cadence of observations in seconds (inverse of sampling rate).
             pad_output: If True, pads the output waveform with zeroes according to the specified
                 total observation time. Default is True.
             out: Optional output array to store the waveform. If None, a new array will be
-                allocated. If provided, the shape of the array should be compatible with the
+                allocated. If provided, the shape of the array must be compatible with the
                 number of output points determined by other input keyword arguments.
             t_out: Custom output time nodes, for time-domain output. If provided, the number of output points
                 is determined by the length of this array. **Note**: if `t_out` is unsorted, the output waveform
                 will require additional sorting operations after summation, which may increase memory costs and runtime.
             f_out: Custom output frequency nodes, for frequency-domain output. If provided, the number of output points
                 is determined by the length of this array.
+            modes_to_include: Optional array of mode indices to include in the summation. If None, all modes will be included.
+                Mode grouping is performed _after_ this selection has been performed. TODO: implement.
             group_modes_by: Optional grouping of modes in summation. The following options are available:
                 - None (default): no grouping, all modes are summed together into a one-dimensional output array.
-                - 'l': group modes by l, summing over m, k, n for each l. The output array will have shape (num_output_points, num_l_modes).
-                    Conjugate modes (m < 0) are returned separately (but probably shouldn't be...)
-                - 'm': group modes by m, summing over l, k, n for each m. The output array will have shape (num_output_points, num_m_modes).
-                    Conjugate modes (m < 0) are returned separately.
-                - 'multipole': group modes by multipole, summing over k, n for each (l, m) multipole. The output array will have shape (num_output_points, num_multipoles).
-                    Conjugate modes (m < 0) are returned separately.
+                - custom string: a custom mode grouping option supported by the specific summation module.
+                    See the `mode_grouping_options` attribute of the specific summation module for supported custom grouping options.
                 - custom grouping array: a custom grouping can be specified by providing an array of shape (num_modes,) containing integer
                     group labels for each mode. Conjugate modes will be given separately. **Warning**: memory issues may arise if the number of groups is large!
                 The output array will have shape (num_output_points, num_groups), where num_groups is the number of unique group labels in the input array.
                 All modes must be constructed with the same output configuration (domain and cadence / grid).
             **kwargs: Additional keyword arguments to pass to the `sum` method.
         """
-        self.set_number_of_input_points(
+        self._set_number_of_input_points(
             t_nodes=self.trajectory_result.t,
             T=T,
             dt=dt,
@@ -210,46 +247,102 @@ class SummationBase(ParallelModuleBase):
             self.mode_groups = None
 
         elif isinstance(group_modes_by, str):
-            # TODO: this is working right now, but is this the best place to do this?
-            if group_modes_by not in ["l", "m", "multipole"]:
-                raise ValueError(
-                    f"Invalid mode grouping option '{group_modes_by}'. Supported options are None, 'l', 'm', 'multipole', or a custom grouping array."
-                )
-            elif group_modes_by == "l":
-                unique_modes, self.mode_groups = self.xp.unique(
-                    self.mode_result.modes_arr[:, 0], return_inverse=True
-                )
-            elif group_modes_by == "m":
-                unique_modes, self.mode_groups = self.xp.unique(
-                    self.mode_result.modes_arr[:, 1], return_inverse=True
-                )
-            elif group_modes_by == "multipole":
-                unique_modes, self.mode_groups = self.xp.unique(
-                    self.mode_result.modes_arr[:, :2], axis=0, return_inverse=True
-                )
-            self.num_mode_groups = 2 * len(unique_modes)  # include conjugate modes
-            self.mode_groups = self.mode_groups.astype(np.int32)
+            if group_modes_by not in self.mode_grouping_options:
+                if len(self.mode_grouping_options) == 0:
+                    raise ValueError(
+                        "Custom mode grouping is not supported for this summation module."
+                    )
+                else:
+                    raise ValueError(
+                        f"Invalid custom mode grouping option '{group_modes_by}' for this summation module. Supported options are {self.mode_grouping_options}."
+                    )
+            else:
+                self.perform_custom_mode_grouping(group_modes_by)
+
         else:
-            self.num_mode_groups = 2 * len(
-                self.xp.unique(group_modes_by)
-            )  # include conjugate modes
             self.mode_groups = group_modes_by
 
-        if out is not None:
-            self.out = out
+        if self.mode_groups is not None:
+            self.mode_groups = self.xp.asarray(self.mode_groups, dtype=np.int32)
+            self.num_mode_groups = 2 * (
+                int(self.xp.max(self.mode_groups)) + 1
+            )  # include conjugate modes
         else:
-            if self.mode_groups is not None:
-                self.out = self.xp.zeros(
-                    (self.num_mode_groups, self.num_pts + self.num_pts_pad),
-                    dtype=self.xp.complex128,
-                )
-            else:
-                self.out = self.xp.zeros(
-                    (self.num_pts + self.num_pts_pad,), dtype=self.xp.complex128
-                )
+            self.num_mode_groups = None
 
-        self._check_allocated_output_memory()
-
-        # get the waveform summed in place
+        self._allocate_output_memory(out=out)
         self.sum(*args, dt=dt, t_out=t_out, f_out=f_out, **kwargs)
         return self.out
+
+
+class InterpolatedTDSummationBase(SummationBase):
+    """
+    Base class for summation modules which perform interpolation of input quantities, defining a helper method
+    for setting up interpolation configuration based on output-related keyword arguments.
+    """
+
+    @property
+    def output_domain(self) -> str:
+        return "td"
+
+    def _setup_kernel_args(
+        self,
+        dt: float | None = None,
+        t_out: xp_ndarray | None = None,
+    ) -> tuple[xp_ndarray, xp_ndarray, bool, bool, xp_ndarray | None, int]:
+        dt = 0.0 if t_out is not None else dt
+        if dt is None:
+            raise ValueError("Must provide dt or t_out for interpolated summation.")
+
+        unsorted = False
+        inverse_sort_order = None
+        # Set up custom grid and knot boundary indices for interpolation in the kernel
+        if t_out is None:
+            custom_t_grid = self.xp.zeros(
+                1, dtype=np.float64
+            )  # the kernel expects an array
+            use_custom_t_grid = False
+
+            dense_knot_boundary_inds = self.xp.ceil(
+                (self.t_knots - self.t_knots[0]) / dt
+            ).astype(np.int32)
+            if self.t_knots[-1] % dt == 0:
+                dense_knot_boundary_inds[-1] += 1
+            dense_knot_boundary_inds = self.xp.clip(
+                dense_knot_boundary_inds, 0, self.num_pts
+            )
+
+        else:
+            use_custom_t_grid = True
+
+            # check if t_out is unsorted: if so, sort and unsort after interpolation
+            # TODO: determine if we want to support this, as even just checking may increase runtime
+            custom_t_grid = self.xp.asarray(t_out, dtype=np.float64)
+            t_out_order = self.xp.argsort(custom_t_grid)
+
+            if not self.xp.all(t_out_order == self.xp.arange(self.num_pts)):
+                get_logger().warning(
+                    "t_out is unsorted. The output waveform will require additional sorting operations after summation, which may increase memory costs and runtime."
+                )
+                unsorted = True
+                inverse_sort_order = self.xp.argsort(t_out_order)
+                custom_t_grid = custom_t_grid[t_out_order]
+
+            dense_knot_boundary_inds = self.xp.searchsorted(
+                custom_t_grid, self.t_knots, side="right"
+            ).astype(np.int32)
+            dense_knot_boundary_inds[0] = 0  # ensure first knot is included
+            dense_knot_boundary_inds = self.xp.clip(
+                dense_knot_boundary_inds, 0, self.num_pts
+            )
+
+        device = self.xp.get_device() if self.backend.uses_gpu else -1
+
+        return (
+            dense_knot_boundary_inds,
+            custom_t_grid,
+            use_custom_t_grid,
+            unsorted,
+            inverse_sort_order,
+            device,
+        )

@@ -6,8 +6,8 @@ import numpy as np
 from multispline.spline import BicubicSpline, CubicSpline, TricubicSpline
 
 from ...utils.exceptions import (
-    FluxInterpolantOutofBoundsException,
-    FluxInterpolantOutofBoundsNoFallbackException,
+    InterpolantOutofBoundsException,
+    InterpolantOutofBoundsNoFallbackException,
 )
 from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
 from ...utils.mappings.kerrecceq import (
@@ -23,64 +23,65 @@ PMAX_SCHW = 47.6
 EMAX_SCHW = 0.755
 
 
-class FluxInterpolantBase(ABC):
+class InterpolantWithOptionalFallback(ABC):
     """
-    This base class acts as a scaffold for the flux interpolation requirements of specific models.
-    Subclasses are responsible for loading, storing and interpolating flux data.
+    This base class acts as a scaffold for the interpolation requirements of specific models.
+    Subclasses are responsible for loading, storing and interpolating data. Multiple datasets
+    can be handled by the same Interpolant class for more efficient access.
 
     They also implement safeguards against out-of-bounds interpolation, and can be provided with a callable
-    fall-back for calculating fluxes when the parameters are out of bounds (e.g. PN fluxes).
+    fall-back for when accessing the interpolant out of bounds (e.g. Post-Newtonian information).
     """
 
     def __init__(self, fallback: Optional[Callable] = None, **kwargs):
         """
-        Initialise the flux interpolant.
+        Initialise the interpolant.
 
         Arguments:
-            fallback: Optional class that can be used to calculate fluxes when the parameters are out of
-            bounds of the interpolant. This should be a callable that takes the same arguments as `get_fluxes` and returns
-            the fluxes in the same order.
+            fallback: Optional class that can be used when the interpolant is accessed with out-of-bounds
+            values. This should be a callable that takes the same arguments as `interpolate` and returns
+            the interpolated values in the same order.
             **kwargs: Additional keyword arguments, for flexibility. Also passed to the fallback when it is instantiated.
         """
         self.fallback = fallback(**kwargs) if fallback is not None else None
 
     @abstractmethod
-    def get_fluxes(self, *args, **kwargs) -> tuple[Union[float, np.ndarray]]:
+    def interpolate(self, *args, **kwargs) -> tuple[Union[float, np.ndarray]]:
         """
-        Method to return the fluxes for the given parameters. The specific parameters will depend on the model,
+        Method to return interpolated values for the given parameters. The specific parameters will depend on the model,
         but for the purposes of efficiency they are expected to be passed in as separate arguments rather than as a
         dictionary or other data structure.
 
         To implement bounds checking and fallback usage, define the `in_interpolant_bounds` method
-        and call it in this method; it should raise a `few.utils.exceptions.FluxInterpolantOutofBoundsException`
+        and call it in this method; it should raise a `few.utils.exceptions.InterpolantOutofBoundsException`
         when the input parameters are out of bounds.
 
-        Ensure that the return values should be the fluxes in the order expected by any dependent models.
+        Ensure that the return values should be in the order expected by any dependent models.
 
         Subclasses must implement this method.
 
         Parameters:
-            *args: Positional arguments for the flux calculation. The specific arguments and their order will depend on the model.
-            **kwargs: Keyword arguments for the flux calculation. The specific arguments will depend on the model.
+            *args: Positional arguments for interpolation. The specific arguments and their order will depend on the model.
+            **kwargs: Keyword arguments for interpolation. The specific arguments will depend on the model.
 
         Returns:
-            tuple(float or np.ndarray): The fluxes in the order expected by the model.
+            tuple(float or np.ndarray): The interpolated values in the order expected by the model.
         """
 
     def in_interpolant_bounds(self, *args, **kwargs):
         """
         Method to check whether the given parameters are within the bounds of the interpolant.
         If the parameters are in in bounds, this function does nothing. If they are out of bounds, a
-        `few.utils.exceptions.FluxInterpolantOutofBoundsException` error should be raised.
+        `few.utils.exceptions.InterpolantOutofBoundsException` error should be raised.
         This method is used to determine whether to use the interpolant or fall back to a different method (e.g. PN).
 
         If not implemented, this method does nothing (i.e. assumes the interpolant is valid for all parameters).
         """
         pass
 
-    def get_fluxes_from_fallback(self, *args, **kwargs) -> tuple[float, ...]:
+    def from_fallback(self, *args, **kwargs) -> tuple[float, ...]:
         """
-        Method to return the fluxes from a fall-back method (e.g. PN) for the given parameters.
+        Method to return values from a fall-back method (e.g. Post-Newtonian information) for the given parameters.
         This method is used when the parameters are out of bounds of the interpolant.
         By default, this will call the `fallback` callable provided at initialisation, but this method can be
         redefined to implement a different fall-back mechanism if desired.
@@ -114,17 +115,17 @@ class FluxInterpolantBase(ABC):
         self, *args, fallback_args=[], fallback_kwargs={}, **kwargs
     ) -> tuple[float, ...]:
         try:
-            return self.get_fluxes(*args, **kwargs)
-        except FluxInterpolantOutofBoundsException:
+            return self.interpolate(*args, **kwargs)
+        except InterpolantOutofBoundsException:
             try:
-                return self.get_fluxes_from_fallback(*fallback_args, **fallback_kwargs)
+                return self.from_fallback(*fallback_args, **fallback_kwargs)
             except NotImplementedError:
                 raise ValueError(
-                    "Flux interpolant evaluated out of bounds with no fallback in place."
+                    "Interpolant evaluated out of bounds with no fallback in place."
                 )
-        except FluxInterpolantOutofBoundsNoFallbackException:
+        except InterpolantOutofBoundsNoFallbackException:
             raise ValueError(
-                "Flux interpolant evaluated out of bounds with no fallback permitted."
+                "Interpolant evaluated out of bounds with no fallback permitted."
             )
 
 
@@ -141,7 +142,7 @@ def _ELdot_PN(e, yPN):
     return Edot_PN, Ldot_PN
 
 
-class SchwarzEccFluxInterpolant(FluxInterpolantBase):
+class SchwarzEccFluxInterpolant(InterpolantWithOptionalFallback):
     def __init__(
         self,
         **kwargs,
@@ -160,7 +161,7 @@ class SchwarzEccFluxInterpolant(FluxInterpolantBase):
         self.separatrix_buffer_dist_grid = 0.05
         """The buffer distance to the separatrix for the grid of this interpolant."""
 
-    def get_fluxes(
+    def interpolate(
         self, p: float, e: float, Omega_phi: float, convention: str = "pe"
     ) -> tuple[float, float]:
         self.in_interpolant_bounds(p, e)
@@ -185,21 +186,17 @@ class SchwarzEccFluxInterpolant(FluxInterpolantBase):
 
     def in_interpolant_bounds(self, p: float, e: float):
         if e < 0.0:
-            raise FluxInterpolantOutofBoundsNoFallbackException(
+            raise InterpolantOutofBoundsNoFallbackException(
                 "Interpolation: e below lower bound."
             )
         elif e > EMAX_SCHW:
-            raise FluxInterpolantOutofBoundsException(
-                "Interpolation: e above upper bound."
-            )
+            raise InterpolantOutofBoundsException("Interpolation: e above upper bound.")
         if p < 6 + 2 * e + 0.05:
-            raise FluxInterpolantOutofBoundsNoFallbackException(
+            raise InterpolantOutofBoundsNoFallbackException(
                 "Interpolation: p below lower bound."
             )
         elif p > PMAX_SCHW + 2.0 * e:
-            raise FluxInterpolantOutofBoundsException(
-                "Interpolation: p above upper bound."
-            )
+            raise InterpolantOutofBoundsException("Interpolation: p above upper bound.")
 
 
 @jit
@@ -230,7 +227,7 @@ def _edot_PN(p, e, risco, p_sep):
     )
 
 
-class KerrEccEqFluxInterpolant(FluxInterpolantBase):
+class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
     def __init__(
         self,
         downsample: Optional[list[tuple[int, int, int]]] = None,
@@ -363,27 +360,23 @@ class KerrEccEqFluxInterpolant(FluxInterpolantBase):
     def in_interpolant_bounds(self, u: float, w: float, z: float):
         edge_buffer = -1e-8
         if u < edge_buffer:
-            raise FluxInterpolantOutofBoundsNoFallbackException(
+            raise InterpolantOutofBoundsNoFallbackException(
                 "Interpolation: p below lower bound."
             )
         elif u > 1 - edge_buffer:
-            raise FluxInterpolantOutofBoundsException(
-                "Interpolation: p above upper bound."
-            )
+            raise InterpolantOutofBoundsException("Interpolation: p above upper bound.")
         if w < edge_buffer:
-            raise FluxInterpolantOutofBoundsNoFallbackException(
+            raise InterpolantOutofBoundsNoFallbackException(
                 "Interpolation: e below lower bound."
             )
         elif w > 1 - edge_buffer:
-            raise FluxInterpolantOutofBoundsException(
-                "Interpolation: e above upper bound."
-            )
+            raise InterpolantOutofBoundsException("Interpolation: e above upper bound.")
         if not (edge_buffer < z < 1 - edge_buffer):
-            raise FluxInterpolantOutofBoundsNoFallbackException(
+            raise InterpolantOutofBoundsNoFallbackException(
                 "Interpolation: a out of bounds."
             )
 
-    def get_fluxes(
+    def interpolate(
         self,
         a: float,
         p: float,

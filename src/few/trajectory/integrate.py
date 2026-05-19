@@ -27,13 +27,13 @@ if TYPE_CHECKING:
     from .events.base import EventGroupBase
 
 
-def digest_rhs(rhs: Type[ODEBase] | str) -> Type[ODEBase]:
-    if isinstance(rhs, str):
+def digest_model(model: Type[ODEBase] | str) -> Type[ODEBase]:
+    if isinstance(model, str):
         try:
-            rhs = STOCK_TRAJECTORY_OPTIONS[rhs]
+            model = STOCK_TRAJECTORY_OPTIONS[model]
         except KeyError:
-            raise ValueError(f"The trajectory function {rhs} could not be found.")
-    return rhs
+            raise ValueError(f"The trajectory function {model} could not be found.")
+    return model
 
 
 class Integrate:
@@ -45,7 +45,7 @@ class Integrate:
     defined according to the `few.trajectory.ode` class structure.
 
     Args:
-        rhs: ODE base class defining right-hande side to integrate.
+        model: ODE base class defining right-hande side to integrate.
         events: List of events to trigger during integration. Events can be
             passed uninstantiated, but must be instantiated if they have
             constructor arguments. See the
@@ -55,12 +55,12 @@ class Integrate:
         max_iter: Maximum number of iterations for the integrator.
         batched: Whether to use the batched version of the integrator.
         The batched version is not currently supported.
-        **kwargs: Keyword arguments for the ODE RHS class, ``rhs``.
+        **kwargs: Keyword arguments for the ODE model class, ``model``.
     """
 
     def __init__(
         self,
-        rhs: Type[ODEBase] | str,
+        model: Type[ODEBase] | str,
         events: Optional[list["EventGroupBase" | Type["EventGroupBase"]]] = None,
         buffer_length: int = 10000,
         max_iter: Optional[int] = None,
@@ -68,27 +68,27 @@ class Integrate:
         **kwargs,
     ):
         get_logger().debug(
-            "Initializing integrator with rhs=%s, buffer_length=%s",
-            rhs,
+            "Initializing integrator with model=%s, buffer_length=%s",
+            model,
             buffer_length,
         )
         self.buffer_length = buffer_length
 
-        rhs = digest_rhs(rhs)
+        model = digest_model(model)
 
-        self.base_rhs = rhs
+        self.base_model = model
 
-        # load rhs
-        self.rhs = rhs(**kwargs)
+        # load model
+        self.model = model(**kwargs)
 
         self.batched = batched
         if not batched:
             self.dopr = DOPR853(
-                self._dopr_ode_wrap, state_vector_length=self.rhs.num_state_elements
+                self._dopr_ode_wrap, state_vector_length=self.model.num_state_elements
             )
         else:
             self.dopr = DOPR853Batched(
-                self._dopr_ode_wrap, state_vector_length=self.rhs.num_state_elements
+                self._dopr_ode_wrap, state_vector_length=self.model.num_state_elements
             )
 
         if max_iter is None:
@@ -110,9 +110,9 @@ class Integrate:
 
     def _dopr_ode_wrap(self, t, y, ydot):
         if self.batched:
-            self.rhs(y[:, 0], rhs=ydot[:, 0])
+            self.model(y[:, 0], rhs=ydot[:, 0])
         else:
-            self.rhs(y, rhs=ydot)
+            self.model(y, rhs=ydot)
         return ydot
 
     def take_step(
@@ -134,13 +134,25 @@ class Integrate:
         """
         return self.dopr.take_step_single(t, h, y)
 
-    def log_failed_step(self, lastError: Exception) -> None:
+    def log_failed_step(
+        self,
+        t: float,
+        y: np.ndarray[tuple[int], np.dtype[np.float64]],
+        lastError: Exception,
+    ) -> None:
         """Add to and check failed step count.
 
         Raises:
             ValueError: Too many failed tries.
 
         """
+        get_logger().debug(
+            "Integrator step failed at t = %.2g, y = %s. This is try number %d for this step.",
+            t,
+            y,
+            self.bad_num + 1,
+        )
+
         # check for number of tries to fix this
         self.bad_num += 1
         self.bad_num_total += 1
@@ -166,9 +178,9 @@ class Integrate:
         """
 
         # Initialize step size based on the problem's scale
-        scale = self.dopr.abstol
+        scale = self.dopr.abs_tol
 
-        f0 = self.rhs(y0)
+        f0 = self.model(y0)
         interval_length = self.tmax - t0
 
         d0 = np.linalg.norm(y0 / scale) / self.nparams**0.5
@@ -186,7 +198,7 @@ class Integrate:
         # It is possible for the trajectory to have already stepped past any boundaries, leading to error
         # In this case it is hard to determine a good step size, so we just return the first estimate for h0
         try:
-            f1 = self.rhs(y1)  # type: ignore
+            f1 = self.model(y1)  # type: ignore
         except ValueError:
             return h0
 
@@ -223,7 +235,7 @@ class Integrate:
         self.save_point(t0, y)
 
         # call once at this first point to ensure things set up, and to check the domain of validity
-        self.rhs(y.copy(), first_eval=True)
+        self.model(y.copy(), first_eval=True)
 
         # run
         niter = 0
@@ -242,12 +254,14 @@ class Integrate:
                 t = t_prev
                 y[:] = y_prev[:]
                 h = h_old / 2
-                self.log_failed_step(e)
+                self.log_failed_step(t, y, e)
                 continue
 
             if not status:  # the step failed, but we retain the step size as this is the estimate for the next attempt
                 self.log_failed_step(
-                    ValueError("Step failed, but integrator did not raise an error.")
+                    t,
+                    y,
+                    ValueError("Step failed, but integrator did not raise an error."),
                 )
                 continue
 
@@ -259,6 +273,14 @@ class Integrate:
 
             # if it made it here, reset bad num
             self.bad_num = 0
+
+            get_logger().debug(
+                "Integrator step %d: t = %.5g, h = %.5g, y = %s",
+                niter,
+                t,
+                h,
+                y,
+            )
 
             # handle any events that may have been triggered
             t, y, spline_info, stop_check = self.handle_events(t, y, spline_info)
@@ -385,6 +407,13 @@ class Integrate:
         group_idx = cross_inds[event_idx]
         event_to_call = self.events[event_idx]  # the soonest event should be applied
 
+        get_logger().debug(
+            "Event %s triggered at t = %.2g, y = %s",
+            event_to_call.name,
+            cross_times[event_idx],
+            y,
+        )
+
         t_surf = cross_times[event_idx]
         s_surf = (t_surf - t_prev) / dT  # rescale factor for spline coefficients
 
@@ -422,8 +451,8 @@ class Integrate:
         self,
         t0,
         y0,
-        abstol: float = 1e-10,
-        reltol: float = 0.0,
+        abs_tol: float = 1e-10,
+        rel_tol: float = 0.0,
         fix_step_size: bool = False,
         integrate_backwards: bool = False,
         max_step_size: Optional[float] = None,
@@ -432,8 +461,8 @@ class Integrate:
         """Setup the integrator.
 
         Args:
-            abstol: Absolute tolerance of the integrator.
-            reltol: Relative tolerance of the integrator.
+            abs_tol: Absolute tolerance of the integrator.
+            rel_tol: Relative tolerance of the integrator.
             fix_step_size: If ``True``, use fixed stepping.
             integrate_backwards: If ``True``, integrate backwards.
             max_step_size: Maximum step size for the integrator. Default is None (no maximum).
@@ -441,13 +470,23 @@ class Integrate:
 
         """
         self.dopr.initialise_integrator(
-            abstol=abstol,
-            reltol=reltol,
+            abs_tol=abs_tol,
+            rel_tol=rel_tol,
             fix_step_size=fix_step_size,
             state_vector_length=len(y0),
         )
+
+        get_logger().debug(
+            "Integrator initialized with abs_tol=%s, rel_tol=%s, fix_step_size=%s, integrate_backwards=%s, max_step_size=%s",
+            abs_tol,
+            rel_tol,
+            fix_step_size,
+            integrate_backwards,
+            max_step_size,
+        )
+
         self.integrate_backwards = integrate_backwards
-        self.rhs.integrate_backwards = integrate_backwards
+        self.model.integrate_backwards = integrate_backwards
 
         if max_step_size is None:
             self.max_step_size = np.inf
@@ -472,6 +511,8 @@ class Integrate:
         else:
             raise ValueError("If using fixed stepping, dt must be provided.")
 
+        get_logger().debug("Initial step size set to %s", self.h_init)
+
         self.status = None
 
         # # reset events and distance tracking
@@ -482,7 +523,7 @@ class Integrate:
     @property
     def tolerance(self) -> float:
         """Absolute tolerance of the integrator."""
-        return self.dopr.abstol
+        return self.dopr.abs_tol
 
     @property
     def fix_step_size(self) -> bool:
@@ -569,12 +610,19 @@ class Integrate:
         t: float,
         y: np.ndarray,
         spline_info: Optional[np.ndarray],
-        stop_check: bool,
+        stopping_condition_triggered: bool,
     ) -> None:
+        get_logger().debug(
+            "Finishing function called with t = %s, y = %s, stopping_condition_triggered = %s",
+            t,
+            y,
+            stopping_condition_triggered,
+        )
+
         if self.fix_step_size:  # do nothing, last step will be the last regularly-spaced point before termination
             return
 
-        if not stop_check:
+        if not stopping_condition_triggered:
             # t > tmax
             t_prev = self.t[-1]
             s_end = (self.tmax - t_prev) / (t - t_prev)
@@ -597,7 +645,7 @@ class Integrate:
         y0: np.ndarray,
         const_args: Optional[dict] = None,
         dt: Optional[float] = None,
-        T: float = np.inf,
+        duration: float = np.inf,
         **kwargs,
     ) -> Tuple[np.ndarray, ...]:
         """
@@ -606,11 +654,11 @@ class Integrate:
         # set number of parameters
         self.nparams = len(y0)
 
-        self.tmax = T
+        self.tmax = duration
         self.dt = dt
 
-        # Update RHS const_args
-        self.rhs.set_parameters(const_args)
+        # Update model const_args
+        self.model.set_parameters(const_args)
 
         # update settings, reset counters and tune initial step size
         self.initialize_integrator(t0, y0, **kwargs)

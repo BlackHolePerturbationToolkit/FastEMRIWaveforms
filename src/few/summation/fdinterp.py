@@ -2,7 +2,8 @@
 
 import numpy as np
 
-from ..summation.interpolatedmodesum import CubicSplineInterpolant
+from ..summation.interpolant import CubicSplineInterpolant
+from ..trajectory.geodesic import get_fundamental_frequencies
 
 # Cython imports
 # Python imports
@@ -12,7 +13,6 @@ from ..utils.baseclasses import (
 )
 from ..utils.citations import REFERENCE
 from ..utils.constants import MTSUN_SI
-from ..trajectory.geodesic import get_fundamental_frequencies
 from .base import SummationBase
 
 # for special functions
@@ -269,7 +269,11 @@ class FDInterpolatedModeSum(SummationBase, SchwarzschildEccentric):
         new_freqs = freqs_spline(t_new)
 
         # mode frequencies along the sparse trajectory
-        seg_freqs = m_arr[:, None] * f_phi[None, :] + k_arr[:,None] * f_theta[None,:] + n_arr[:, None] * f_r[None, :]
+        seg_freqs = (
+            m_arr[:, None] * f_phi[None, :]
+            + k_arr[:, None] * f_theta[None, :]
+            + n_arr[:, None] * f_r[None, :]
+        )
 
         # properly orders each segment without absolute value
         tmp_freqs_base_sorted_segs = self.xp.sort(

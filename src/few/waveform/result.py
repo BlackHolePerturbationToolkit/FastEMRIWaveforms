@@ -1,4 +1,0 @@
-class WaveformResult:
-    """placeholder"""
-
-    pass

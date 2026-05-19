@@ -1,12 +1,11 @@
-# Interpolated summation of modes in python for the FastEMRIWaveforms Package
-
-import numpy as np
+from typing import TYPE_CHECKING
 
 from few.utils.globals import get_logger
 
-# Python imports
-from ..utils.baseclasses import ParallelModuleBase, xp_ndarray
-from .base import SummationBase
+from ..utils.baseclasses import ParallelModuleBase
+
+if TYPE_CHECKING:
+    from ..utils.baseclasses import xp_ndarray
 
 
 class CubicSplineInterpolant(ParallelModuleBase):
@@ -32,7 +31,7 @@ class CubicSplineInterpolant(ParallelModuleBase):
             :class:`few.utils.baseclasses.ParallelModuleBase`.
     """
 
-    def __init__(self, t: np.ndarray, y_all: np.ndarray, **kwargs):
+    def __init__(self, t: "xp_ndarray", y_all: "xp_ndarray", **kwargs):
         ParallelModuleBase.__init__(self, **kwargs)
 
         y_all = self.xp.atleast_2d(y_all)
@@ -117,26 +116,28 @@ class CubicSplineInterpolant(ParallelModuleBase):
         return cls.GPU_RECOMMENDED()
 
     @property
-    def y(self) -> np.ndarray:
+    def y(self) -> "xp_ndarray":
         """y values associated with the spline"""
         return self.interp_array.reshape(self.reshape_shape)[0].T
 
     @property
-    def c1(self) -> np.ndarray:
+    def c1(self) -> "xp_ndarray":
         """constants for the linear term"""
         return self.interp_array.reshape(self.reshape_shape)[1].T
 
     @property
-    def c2(self) -> np.ndarray:
+    def c2(self) -> "xp_ndarray":
         """constants for the quadratic term"""
         return self.interp_array.reshape(self.reshape_shape)[2].T
 
     @property
-    def c3(self) -> np.ndarray:
+    def c3(self) -> "xp_ndarray":
         """constants for the cubic term"""
         return self.interp_array.reshape(self.reshape_shape)[3].T
 
-    def _get_inds(self, tnew: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def _get_inds(
+        self, tnew: "xp_ndarray"
+    ) -> tuple["xp_ndarray", "xp_ndarray", "xp_ndarray"]:
         # find where in the old t array the new t values split
 
         inds = self.xp.zeros((self.ninterps, tnew.shape[1]), dtype=int)
@@ -152,13 +153,13 @@ class CubicSplineInterpolant(ParallelModuleBase):
         inds_bad_left = tnew < self.t[:, 0][:, None]
         inds_bad_right = tnew > self.t[:, -1][:, None]
 
-        if np.any(inds < 0) or np.any(inds >= self.t.shape[1]):
+        if self.xp.any(inds < 0) or self.xp.any(inds >= self.t.shape[1]):
             get_logger().warning(
                 "(CubicSplineInterpolant) Warning: New t array outside bounds of input t array. These points are filled with edge values."
             )
         return inds, inds_bad_left, inds_bad_right
 
-    def __call__(self, tnew: np.ndarray, deriv_order: int = 0) -> np.ndarray:
+    def __call__(self, tnew: "xp_ndarray", deriv_order: int = 0) -> "xp_ndarray":
         """Evaluation function for the spline
 
         Put in an array of new t values at which all interpolants will be
@@ -204,7 +205,7 @@ class CubicSplineInterpolant(ParallelModuleBase):
         # x value for spline
 
         # indexes for which spline
-        inds0 = np.tile(np.arange(self.ninterps), (tnew.shape[1], 1)).T
+        inds0 = self.xp.tile(self.xp.arange(self.ninterps), (tnew.shape[1], 1)).T
         t_here = self.t[(inds0.flatten(), inds.flatten())].reshape(
             self.ninterps, tnew.shape[1]
         )
@@ -255,158 +256,3 @@ class CubicSplineInterpolant(ParallelModuleBase):
                 raise ValueError("deriv_order must be within 0 <= deriv_order <= 3.")
 
         return out.squeeze()
-
-
-class InterpolatedModeSum(SummationBase):
-    """Create waveform by interpolating mode amplitudes and phases and summing them together.
-
-    On initialisation, this class creates cubic spline interpolants for the mode amplitudes.
-    Then, when called, these interpolants are evaluated at the requested time nodes and summed
-    together with the appropriate ylm values to create the final waveform.
-
-    """
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-
-        # TODO: write a custom method for constructing this array that pads missing phases in an input list of labels with zeroes
-        # ------
-        phase_interp_coeffs = self.trajectory_result.spline_coeffs[
-            :,
-            [
-                self.trajectory_result.state_element_index("Phi_phi"),
-                self.trajectory_result.state_element_index("Phi_phi"),
-                self.trajectory_result.state_element_index("Phi_r"),
-            ],
-            :,
-        ]
-
-        self.phase_interp_array = self.xp.transpose(
-            self.xp.asarray(phase_interp_coeffs), [2, 0, 1]
-        ).flatten()
-        # ------
-
-        teuk_modes = self.mode_result.amplitudes
-        y_all = self.xp.concatenate((teuk_modes.T.real, teuk_modes.T.imag), axis=0)
-
-        self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
-        spline = self.build_with_same_backend(
-            CubicSplineInterpolant, args=[self.t_knots, y_all]
-        )
-        self.spline = spline
-
-    @property
-    def get_waveform(self) -> callable:
-        """GPU or CPU waveform generation."""
-        return self.backend.get_waveform_wrap
-
-    @classmethod
-    def supported_backends(cls):
-        return cls.GPU_RECOMMENDED()
-
-    @property
-    def output_domain(self) -> str:
-        return "td"
-
-    def sum(
-        self,
-        /,
-        dt: float | None = None,
-        t_out: xp_ndarray | None = None,
-        **kwargs,
-    ):
-        r"""Construct waveform with desired output cadence from interpolation data constructed
-        on initialisation.
-
-        Arguments:
-            dt: Time spacing between observations in seconds. Ignored if t_out is provided.
-            t_out: Custom output time nodes, for time-domain output. Time nodes out of the interpolation
-            domain will be filled with zeroes.
-            **kwargs: For flexibility, not used in this module.
-        """
-
-        dt = 0.0 if t_out is not None else dt
-        if dt is None:
-            raise ValueError("Must provide dt or t_out for interpolated summation.")
-
-        unsorted = False
-        # Set up custom grid and knot boundary indices for interpolation in the kernel
-        if t_out is None:
-            custom_t_grid = self.xp.zeros(
-                1, dtype=np.float64
-            )  # the kernel expects an array
-            use_custom_t_grid = False
-
-            dense_knot_boundary_inds = self.xp.ceil(
-                (self.t_knots - self.t_knots[0]) / dt
-            ).astype(np.int32)
-            if self.t_knots[-1] % dt == 0:
-                dense_knot_boundary_inds[-1] += 1
-            dense_knot_boundary_inds = self.xp.clip(
-                dense_knot_boundary_inds, 0, self.num_pts
-            )
-
-        else:
-            use_custom_t_grid = True
-
-            # check if t_out is unsorted: if so, sort and unsort after interpolation
-            # TODO: determine if we want to support this, as even just checking may increase runtime
-            custom_t_grid = self.xp.asarray(t_out, dtype=np.float64)
-            t_out_order = self.xp.argsort(custom_t_grid)
-
-            if not self.xp.all(t_out_order == self.xp.arange(self.num_pts)):
-                get_logger().warning(
-                    "t_out is unsorted. The output waveform will require additional sorting operations after summation, which may increase memory costs and runtime."
-                )
-                unsorted = True
-                inverse_sort_order = self.xp.argsort(t_out_order)
-                custom_t_grid = custom_t_grid[t_out_order]
-
-            dense_knot_boundary_inds = self.xp.searchsorted(
-                custom_t_grid, self.t_knots, side="right"
-            ).astype(np.int32)
-            dense_knot_boundary_inds[0] = 0  # ensure first knot is included
-            dense_knot_boundary_inds = self.xp.clip(
-                dense_knot_boundary_inds, 0, self.num_pts
-            )
-
-        device = (
-            0 if not self.backend.uses_cuda else int(self.xp.cuda.runtime.getDevice())
-        )
-
-        group_modes = self.mode_groups is not None
-        if group_modes:
-            group_inds = self.xp.asarray(self.mode_groups)
-            num_mode_groups = self.num_mode_groups
-        else:
-            group_inds = self.xp.zeros(1, dtype=np.int32)
-            num_mode_groups = 0
-
-        self.get_waveform(
-            self.out.reshape(
-                -1, copy=False
-            ),  # ensure output is C-contiguous when flattened
-            self.t_knots,
-            self.spline.interp_array,
-            self.xp.asarray(self.phase_interp_array),
-            self.xp.asarray(self.mode_result.ylms),
-            self.xp.asarray(self.mode_result.modes_arr.T).flatten().astype(np.int32),
-            dense_knot_boundary_inds,
-            len(self.trajectory_result),
-            self.spline.ninterps
-            // 2,  # number of modes is half the number of interpolants since we stacked real and imag parts
-            self.out.shape[-1],
-            use_custom_t_grid,
-            custom_t_grid,
-            dt,
-            group_modes,
-            num_mode_groups // 2,
-            group_inds,
-            device,
-        )
-
-        if unsorted:
-            if self.mode_groups is not None:
-                self.out[:] = self.out[:, inverse_sort_order]
-            else:
-                self.out[:] = self.out[inverse_sort_order]

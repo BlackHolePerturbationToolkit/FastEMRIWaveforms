@@ -37,7 +37,7 @@ class EvolveTrajectory(TrajectoryBase):
     See the documentation for examples on how to do this.
 
     args:
-        rhs: Function name for the ode to use in the integration.
+        model: Model class for the ode solver to use in the integration.
             This must be given as a keyword argument, even though it is required. To get inbuilt
             stock options for this argument, check :const:`few.trajectory.models.STOCK_TRAJECTORY_OPTIONS`.
         events: A list of event group classes (subclassed from
@@ -56,16 +56,12 @@ class EvolveTrajectory(TrajectoryBase):
         **kwargs: Any keyword arguments for the integrator and ODE classes in
             :class:`few.trajectory.integrate` and
             :class:`few.trajectory.ode`.
-
-    Raises:
-        ValueError: :code:`rhs` kwarg not given or not available.
-        ValueError: File necessary for ODE not found.
     """
 
     def __init__(
         self,
         *args,
-        rhs: Union[str, Type[MultiscaleBinaryODEBase]],
+        model: Union[str, Type[MultiscaleBinaryODEBase]],
         events: Optional[list[EventGroupBase]] = None,
         include_default_stopping_condition: bool = True,
         error_on_grid_boundary: bool = False,
@@ -84,19 +80,19 @@ class EvolveTrajectory(TrajectoryBase):
             )
 
         self.integrator = Integrate(
-            rhs,
+            model,
             events=events,
             **kwargs,
         )
         """class: Integrator class for the trajectory."""
 
-        self.rhs = self.integrator.rhs
+        self.model = self.integrator.model
 
         self.specific_kwarg_keys = [
             "t0",
             "dt",
-            "abstol",
-            "reltol",
+            "abs_tol",
+            "rel_tol",
             "fix_step_size",
             "buffer_length",
             "integrate_backwards",
@@ -110,10 +106,10 @@ class EvolveTrajectory(TrajectoryBase):
         """Return citations related to this module"""
         return [REFERENCE.KERR_SEPARATRIX] + super().module_references()
 
-    def adjust_input_parameter_for_T(
+    def adjust_input_parameter_for_duration(
         self,
         input_parameters: dict[str, float],
-        T: float,
+        duration: float,
         parameter_to_adjust: str,
         bounds: Optional[tuple[float, float]] = None,
         add_to_input_parameters: bool = False,
@@ -121,66 +117,66 @@ class EvolveTrajectory(TrajectoryBase):
         **kwargs,
     ) -> float:
         """
-        Adjust an input parameter to achieve a desired trajectory duration T. This is performed numerically by
-        root-finding for the value of the input parameter that gives the desired T using `scipy.optimize.brentq`.
+        Adjust an input parameter to achieve a desired trajectory duration duration. This is performed numerically by
+        root-finding for the value of the input parameter that gives the desired duration using `scipy.optimize.brentq`.
 
         Parameters:
             input_parameters: Dictionary of input parameters for the trajectory.
-            T: Desired total observation time in seconds.
+            duration: Desired total observation time in seconds.
             parameter_to_adjust: The input parameter label corresponding to the parameter to adjust during root-finding.
             bounds: Optional tuple of (lower_bound, upper_bound) for the root finding. If not provided,
-                bounds will attempt to be inferred from the bounds-checking methods of the RHS provided on instantiation
+                bounds will attempt to be inferred from the bounds-checking methods of the model provided on instantiation
                 of the trajectory solver. If bounds cannot be obtained this way, an error will be raised.
             add_to_input_parameters: If True, the adjusted parameter value will be added to the input_parameters dictionary. Default is False.
             solver_kwargs: Optional dictionary of keyword arguments to pass to the root-finding solver. Default is None.
             **kwargs: Any additional keyword arguments to pass to the trajectory solver during root-finding.
 
         Returns:
-            The value of the adjusted parameter that gives the desired T.
+            The value of the adjusted parameter that gives the desired duration.
         """
 
-        # populate parameters to ensure bounds-checking methods of the RHS can work properly
-        const_args = populate_dict_with_mass_parameters(input_parameters.copy())
-        self.rhs.set_parameters(const_args)
+        # populate parameters to ensure bounds-checking methods of the model can work properly
+        const_args = populate_dict_with_mass_parameters(input_parameters)
+        self.model.set_parameters(const_args)
 
         if solver_kwargs is None:
             solver_kwargs = {}
 
-        T_max_root = T * 2.0  # twice the desired time, to bracket the root
+        duration_max_root = (
+            duration * 2.0
+        )  # twice the desired time, to bracket the root
 
         def get_time_root(value):
             inputs = input_parameters.copy()
             inputs[parameter_to_adjust] = value
-            result = self(inputs, T=T_max_root, **kwargs)
+            result = self(inputs, duration=duration_max_root, **kwargs)
             if len(result) == 0:
-                return -T
-            return result.t[-1] - T
+                return -duration
+            return result.t[-1] - duration
 
         if bounds is None:
-            if parameter_to_adjust in self.rhs.parameter_labels:
-                rhs_bounds = self.rhs.get_parameter_bounds(input_parameters)
-                if rhs_bounds is not None:
-                    bounds = rhs_bounds[parameter_to_adjust]
-            elif parameter_to_adjust in self.rhs.initial_state_vector_labels:
+            if parameter_to_adjust in self.model.parameter_labels:
+                model_bounds = self.model.get_parameter_bounds(input_parameters)
+                if model_bounds is not None:
+                    bounds = model_bounds[parameter_to_adjust]
+            elif parameter_to_adjust in self.model.state_vector_labels:
                 # assign numeric value to state vector component in case no default is set.
                 # the value set should not matter, as the bounds on an input should not depend
                 # on the input value, but we still want to check for any other missing inputs
                 input_parameters[parameter_to_adjust] = 0.0
 
-                state_vector = self.rhs.state_vector_dict_to_array(
-                    input_parameters, initial=True
+                state_vector = self.model.state_vector_dict_to_array(input_parameters)
+                model_bounds = self.model.get_state_element_domain_of_validity_bounds(
+                    state_vector, parameter_to_adjust
                 )
-                rhs_bounds = self.rhs.get_state_element_domain_of_validity_bounds(
-                    state_vector, parameter_to_adjust.rstrip("0")
-                )
-                if rhs_bounds is not None:
-                    bounds = rhs_bounds
+                if model_bounds is not None:
+                    bounds = model_bounds
             else:
                 raise ValueError(
-                    f"Parameter to adjust '{parameter_to_adjust}' not found in RHS parameter labels or state vector labels. Cannot perform root finding."
+                    f"Parameter to adjust '{parameter_to_adjust}' not found in model parameter labels or state vector labels. Cannot perform root finding."
                 )
 
-            if rhs_bounds is None:
+            if model_bounds is None:
                 raise ValueError(
                     f"ODE class does not provide bounds for parameter '{parameter_to_adjust}'. Please provide bounds for root finding."
                 )
@@ -205,8 +201,7 @@ class EvolveTrajectory(TrajectoryBase):
         self,
         input_parameters: dict[str, float],
         /,
-        T: float,
-        integration_direction: bool = False,
+        duration: float = np.inf,
         output_forwards_result: bool = False,
         **kwargs,
     ) -> TrajectoryResult:
@@ -216,7 +211,7 @@ class EvolveTrajectory(TrajectoryBase):
         args:
             input_parameters: Dictionary of input parameters for the trajectory.
                 See the documentation of the specific ODE model being used for details.
-            T: Total integration time in seconds.
+            duration: Total integration time in seconds. If not supplied, the integrator will run until a stopping condition is triggered.
             integrate_backwards: Whether to integrate backwards in time.
             output_forwards_result: If True, when `integrate_backwards` is True,
             the returned `TrajectoryResult` will be converted to a forward-integration result.
@@ -226,20 +221,21 @@ class EvolveTrajectory(TrajectoryBase):
             Tuple of (t, y) output by integrator.
 
         """
+
         # transfer kwargs from parent class
         temp_kwargs = {key: kwargs[key] for key in self.specific_kwarg_keys}
 
-        # pass all input parameters to the ODE RHS for flexibility
+        # pass all input parameters to the ODE model for flexibility
         const_args = populate_dict_with_mass_parameters(input_parameters.copy())
 
-        # set abstol to an array and rescale for the orbital phase variables
-        if isinstance(temp_kwargs["abstol"], (int, float)):
-            temp_kwargs["abstol"] = np.full(
-                self.rhs.num_state_elements, temp_kwargs["abstol"]
+        # set abs_tol to an array and rescale for the orbital phase variables
+        if isinstance(temp_kwargs["abs_tol"], (int, float)):
+            temp_kwargs["abs_tol"] = np.full(
+                self.model.num_state_elements, temp_kwargs["abs_tol"]
             )
-            for key in self.rhs.phase_labels:
-                ind = self.rhs.state_element_index(key)
-                temp_kwargs["abstol"][ind] /= const_args["nu"]
+            for key in self.model.phase_labels:
+                ind = self.model.state_element_index(key)
+                temp_kwargs["abs_tol"][ind] /= const_args["nu"]
 
         if temp_kwargs["in_coordinate_time"]:
             self.t_conversion_factor = const_args["M"] * MTSUN_SI
@@ -247,7 +243,7 @@ class EvolveTrajectory(TrajectoryBase):
             self.t_conversion_factor = 1
 
         # convert inputs according to whether they are in coordinate time
-        T = T / self.t_conversion_factor
+        duration = duration / self.t_conversion_factor
         if temp_kwargs["dt"] is not None:
             temp_kwargs["dt"] = temp_kwargs["dt"] / self.t_conversion_factor
         temp_kwargs["max_step_size"] = (
@@ -258,16 +254,19 @@ class EvolveTrajectory(TrajectoryBase):
         t0 /= self.t_conversion_factor
 
         # unpack initial conditions into evolution variables
-        y0 = self.rhs.state_vector_dict_to_array(input_parameters, initial=True)
+        y0 = self.model.state_vector_dict_to_array(input_parameters)
 
-        t_out, y_out = self.integrator(t0, y0, const_args, T=T, **temp_kwargs)
+        t_out, y_out = self.integrator(
+            t0, y0, const_args, duration=duration, **temp_kwargs
+        )
         t_out = t_out * self.t_conversion_factor
 
         result = build_trajectory_result(
-            self.rhs,
+            self.model,
+            input_parameters,
             t_out,
             y_out,
-            T * self.t_conversion_factor,
+            duration * self.t_conversion_factor,
             spline_coeffs=self.integrator.spline_coeffs,
             event_trigger_locations=self.integrator.event_trigger_locations,
         )
@@ -319,14 +318,14 @@ def get_0PA_frequencies(
     return (OmegaPhi, OmegaTheta, OmegaR)
 
 
-def get_inspiral_parameters_at_minimum_eccentricity(rhs, result):
+def get_inspiral_parameters_at_minimum_eccentricity(model, result):
     """Get inspiral parameters at minimum eccentricity.
 
     This is useful for setting the initial conditions for the trajectory when
     starting at the minimum eccentricity.
 
     args:
-        rhs: ODE function for the trajectory.
+        model: ODE model for the trajectory.
         result: TrajectoryResult object containing the trajectory data.
 
     returns:
@@ -337,7 +336,7 @@ def get_inspiral_parameters_at_minimum_eccentricity(rhs, result):
 
     def minfunc(t):
         traj_here = result(t)[:, 0]
-        edot_here = rhs(traj_here)[rhs.state_element_index("e")]
+        edot_here = model(traj_here)[model.state_element_index("e")]
         return edot_here
 
     t_min = brentq(minfunc, result.t[0], result.t[-1])

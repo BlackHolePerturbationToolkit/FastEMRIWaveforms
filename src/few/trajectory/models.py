@@ -101,7 +101,7 @@ class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
         return ["p", "e", "Phi_phi", "Phi_r"]
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
-        return y[0], y[1], self.parameters["x"]
+        return y[0], y[1], 1.0
 
     def _error_bounds(
         self, state_vector: np.ndarray, label: str, grid: bool = False
@@ -116,9 +116,6 @@ class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
         elif label == "e":
             emax = self._max_e(p, x, a, grid_bound=grid)
             return (0.0, emax)
-
-        elif label == "x":
-            return (1.0, 1.0)
         else:
             return None
 
