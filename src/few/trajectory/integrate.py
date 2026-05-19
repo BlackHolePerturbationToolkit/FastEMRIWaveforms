@@ -178,7 +178,7 @@ class Integrate:
         """
 
         # Initialize step size based on the problem's scale
-        scale = self.dopr.abstol
+        scale = self.dopr.abs_tol
 
         f0 = self.model(y0)
         interval_length = self.tmax - t0
@@ -451,8 +451,8 @@ class Integrate:
         self,
         t0,
         y0,
-        abstol: float = 1e-10,
-        reltol: float = 0.0,
+        abs_tol: float = 1e-10,
+        rel_tol: float = 0.0,
         fix_step_size: bool = False,
         integrate_backwards: bool = False,
         max_step_size: Optional[float] = None,
@@ -461,8 +461,8 @@ class Integrate:
         """Setup the integrator.
 
         Args:
-            abstol: Absolute tolerance of the integrator.
-            reltol: Relative tolerance of the integrator.
+            abs_tol: Absolute tolerance of the integrator.
+            rel_tol: Relative tolerance of the integrator.
             fix_step_size: If ``True``, use fixed stepping.
             integrate_backwards: If ``True``, integrate backwards.
             max_step_size: Maximum step size for the integrator. Default is None (no maximum).
@@ -470,16 +470,16 @@ class Integrate:
 
         """
         self.dopr.initialise_integrator(
-            abstol=abstol,
-            reltol=reltol,
+            abs_tol=abs_tol,
+            rel_tol=rel_tol,
             fix_step_size=fix_step_size,
             state_vector_length=len(y0),
         )
 
         get_logger().debug(
-            "Integrator initialized with abstol=%s, reltol=%s, fix_step_size=%s, integrate_backwards=%s, max_step_size=%s",
-            abstol,
-            reltol,
+            "Integrator initialized with abs_tol=%s, rel_tol=%s, fix_step_size=%s, integrate_backwards=%s, max_step_size=%s",
+            abs_tol,
+            rel_tol,
             fix_step_size,
             integrate_backwards,
             max_step_size,
@@ -523,7 +523,7 @@ class Integrate:
     @property
     def tolerance(self) -> float:
         """Absolute tolerance of the integrator."""
-        return self.dopr.abstol
+        return self.dopr.abs_tol
 
     @property
     def fix_step_size(self) -> bool:

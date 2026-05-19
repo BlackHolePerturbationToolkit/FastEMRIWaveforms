@@ -419,13 +419,13 @@ class DOPR853:
 
     def initialise_integrator(
         self,
-        abstol=1e-11,
-        reltol=0.0,
+        abs_tol=1e-11,
+        rel_tol=0.0,
         fix_step_size=False,
         state_vector_length=None,
     ):
-        self.abstol = abstol
-        self.reltol = reltol
+        self.abs_tol = abs_tol
+        self.rel_tol = rel_tol
         self.fix_step = fix_step_size
         self.previous_step_rejected = False
 
@@ -467,7 +467,7 @@ class DOPR853:
         solNew,
         h,
     ):
-        scale = self.abstol + np.maximum(np.abs(solOld), np.abs(solNew)) * self.reltol
+        scale = self.abs_tol + np.maximum(np.abs(solOld), np.abs(solNew)) * self.rel_tol
 
         err53 = (
             np.dot(self.K.T, self.E53arr).T / scale
@@ -624,13 +624,13 @@ class DOPR853Batched:
 
     def initialise_integrator(
         self,
-        abstol=1e-10,
-        reltol=0.0,
+        abs_tol=1e-10,
+        rel_tol=0.0,
         fix_step_size=False,
         state_vector_length=None,
     ):
-        self.abstol = abstol
-        self.reltol = reltol
+        self.abs_tol = abs_tol
+        self.rel_tol = rel_tol
         self.fix_step = fix_step_size
         self.state_vector_length = state_vector_length
         self.previous_step_rejected = self.xp.zeros(
@@ -680,8 +680,8 @@ class DOPR853Batched:
         h,
     ):
         scale = (
-            self.abstol
-            + self.xp.maximum(self.xp.abs(solOld), self.xp.abs(solNew)) * self.reltol
+            self.abs_tol
+            + self.xp.maximum(self.xp.abs(solOld), self.xp.abs(solNew)) * self.rel_tol
         )
 
         err53 = (
