@@ -130,18 +130,15 @@ class StackedBicubicInterpolator(ParallelModuleBase):
             grid_indices = self.xp.asarray(grid_indices, dtype=self.xp.int32)
 
         # TODO: perform this in the kernel
-        c_in = c[grid_indices].flatten()
-
-        grid_indices =  self.xp.arange(len(grid_indices), dtype=self.xp.int32)
+        c_in = c.flatten()
 
         num_indiv_c = 2 * len(grid_indices)  # Re and Im
         len_indiv_c = self.len_indiv_c
-        total_num_grid_modes = 2 * self.num_grids
 
         z = self.xp.zeros((num_indiv_c * mx1))
 
         self.interp2D(
-            z, tx1, nx1, tx2, nx2, c_in, grid_indices, len(grid_indices), total_num_grid_modes, kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c
+            z, tx1, nx1, tx2, nx2, c_in, grid_indices, len(grid_indices), kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c
         )
 
         z = z.reshape(num_indiv_c // 2, 2, mx1).transpose(2, 1, 0)
@@ -488,15 +485,15 @@ class StackedBicubicLinearInterpolatorInKernel(ParallelModuleBase):
         c_in = self.coeff_flatten
 
         num_indiv_c = 2 * len(grid_indices)  # Re and Im
-        total_num_grid_modes = 2 * self.num_grids
         len_indiv_c = self.len_indiv_c
+        num_grids = self.num_grids
 
         z = self.xp.zeros((num_indiv_c * mx1))
 
         self.interp3D(
             z, tx1, nx1, tx2, nx2, tx3, nx3, c_in,
-            grid_indices, len(grid_indices), total_num_grid_modes,
-            kx1, kx2, x1, mx1, x2, mx2, x3, mx3, num_indiv_c, len_indiv_c
+            grid_indices, len(grid_indices),
+            kx1, kx2, x1, mx1, x2, mx2, x3, mx3, num_grids, len_indiv_c
         )
 
         z = z.reshape(num_indiv_c // 2, 2, mx1).transpose(2, 1, 0)
@@ -638,14 +635,13 @@ class StackedUniformTricubicInterpolator(ParallelModuleBase):
         c_in = self.coeff_flatten
 
         num_indiv_c = 2 * len(grid_indices)  # Re and Im
-        total_num_grid_modes = 2 * self.num_grids
         len_indiv_c = self.len_indiv_c
 
         z = self.xp.zeros((num_indiv_c * mx1))
 
         self.interp3D(
             z, tx1, nx1, tx2, nx2, tx3, nx3, c_in,
-            grid_indices, len(grid_indices), total_num_grid_modes,
+            grid_indices, len(grid_indices),
             kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3, num_indiv_c, len_indiv_c
         )
 

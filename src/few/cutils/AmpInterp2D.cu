@@ -99,7 +99,7 @@ void uniform_bivariate_bspline_evaluation_subroutine(
 CUDA_KERNEL
 void interp2D_bivariate_fp_bspline(
   double* z, const double* tx1, int nx1, const double* tx2, int nx2,
-  double* c, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
+  double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
   int num_indiv_c, size_t len_indiv_c)
 {
@@ -162,7 +162,7 @@ void interp2D_bivariate_fp_bspline(
 
 void interp2D_bivariate_fp_bspline_wrap(
   double* z, const double* tx1, int nx1, const double* tx2, int nx2,
-  double* c, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
+  double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
   int num_indiv_c, size_t len_indiv_c)
 {
@@ -178,29 +178,12 @@ void interp2D_bivariate_fp_bspline_wrap(
   {
     throw std::invalid_argument("num_indiv_c must be exactly 2 * num_grid_indices.");
   }
-  if (total_num_grid_modes < num_indiv_c)
-  {
-    throw std::invalid_argument("total_num_grid_modes is too small for selected modes.");
-  }
-  if (total_num_grid_modes % 2 != 0)
-  {
-    throw std::invalid_argument("total_num_grid_modes must be even.");
-  }
 
   // Layout validation: FITPACK layout enforces (n - k - 1) sizing footprints
   int expected_fp_len = (nx1 - kx1 - 1) * (nx2 - kx2 - 1);
   if (len_indiv_c != (size_t)expected_fp_len)
   {
     throw std::invalid_argument("len_indiv_c does not match 2D FITPACK layout requirements.");
-  }
-
-  int total_num_grids = total_num_grid_modes / 2;
-  for (int i = 0; i < num_grid_indices; i++)
-  {
-    if (grid_indices[i] < 0 || grid_indices[i] >= total_num_grids)
-    {
-      throw std::invalid_argument("grid_indices contains an out-of-bounds entry.");
-    }
   }
 
   #ifdef __CUDACC__
@@ -210,14 +193,14 @@ void interp2D_bivariate_fp_bspline_wrap(
   int num_blocks = (mx1 + NUM_THREADS - 1) / NUM_THREADS;
   dim3 grid(num_blocks, num_indiv_c);
   interp2D_bivariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size>>>(
-    z, tx1, nx1, tx2, nx2, c, grid_indices, num_grid_indices, total_num_grid_modes,
+    z, tx1, nx1, tx2, nx2, c, grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c
   );
   gpuErrchk(cudaPeekAtLastError());
   gpuErrchk(cudaDeviceSynchronize());
   #else
   interp2D_bivariate_fp_bspline(
-    z, tx1, nx1, tx2, nx2, c, grid_indices, num_grid_indices, total_num_grid_modes,
+    z, tx1, nx1, tx2, nx2, c, grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c
   );
   #endif
@@ -230,7 +213,7 @@ void interp2D_bivariate_fp_bspline_wrap(
 CUDA_KERNEL
 void interp2D_uniform_bivariate_bspline(
   double* z, int nx1, int nx2,
-  const double* c, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
+  const double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
   int num_indiv_c, size_t len_indiv_c,
   double x1_min, double dx1, double x2_min, double dx2)
@@ -267,7 +250,7 @@ void interp2D_uniform_bivariate_bspline(
 
 void interp2D_uniform_bivariate_bspline_wrap(
   double* z, int nx1, int nx2,
-  const double* c, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
+  const double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
   int num_indiv_c, size_t len_indiv_c,
   double x1_min, double dx1, double x2_min, double dx2)
@@ -298,7 +281,7 @@ void interp2D_uniform_bivariate_bspline_wrap(
   dim3 grid(num_blocks, num_indiv_c);
 
   interp2D_uniform_bivariate_bspline<<<grid, num_threads, 0>>>(
-    z, nx1, nx2, c, grid_indices, num_grid_indices, total_num_grid_modes,
+    z, nx1, nx2, c, grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c,
     x1_min, dx1, x2_min, dx2
   );
@@ -306,7 +289,7 @@ void interp2D_uniform_bivariate_bspline_wrap(
   gpuErrchk(cudaDeviceSynchronize());
   #else
   interp2D_uniform_bivariate_bspline(
-    z, nx1, nx2, c, grid_indices, num_grid_indices, total_num_grid_modes,
+    z, nx1, nx2, c, grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c,
     x1_min, dx1, x2_min, dx2
   );
