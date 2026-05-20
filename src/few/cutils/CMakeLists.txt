@@ -504,6 +504,53 @@ if(FEW_WITH_GPU)
 endif()
 
 # ---------------------
+# --- pyAmpInterp1D ---
+# ---------------------
+
+# I. Process pyampinterp1D.pyx into a C++ file
+add_custom_command(
+  OUTPUT "pyampinterp1D.cxx"
+  COMMENT "Cythonize pyampinterp1D.pyx into pyampinterp1D.cxx"
+  COMMAND
+    Python::Interpreter -m cython
+    "${CMAKE_CURRENT_SOURCE_DIR}/pyampinterp1D.pyx" --output-file
+    "${CMAKE_CURRENT_BINARY_DIR}/pyampinterp1D.cxx" -3 -+ --module-name
+    "pyAmpInterp1D" -I "${CMAKE_CURRENT_SOURCE_DIR}"
+  DEPENDS "pyampinterp1D.pyx"
+  VERBATIM)
+
+# II. Declare the CPU backend
+if(FEW_WITH_CPU)
+  add_custom_command(
+    OUTPUT "AmpInterp1D.cxx"
+    COMMENT "Copy AmpInterp1D.cu to AmpInterp1D.cxx"
+    COMMAND
+      ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/AmpInterp1D.cu"
+      "${CMAKE_CURRENT_BINARY_DIR}/AmpInterp1D.cxx"
+    DEPENDS "AmpInterp1D.cu"
+    VERBATIM)
+
+  python_add_library(few_cpu_pyAmpInterp1D MODULE WITH_SOABI pyampinterp1D.cxx
+                     AmpInterp1D.cxx)
+  apply_cpu_backend_common_options(pyAmpInterp1D)
+
+  target_sources(
+    few_cpu_pyAmpInterp1D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
+                                 global.h splutils.hh AmpInterp1D.hh)
+
+endif()
+
+# III. Declare the GPU backend
+if(FEW_WITH_GPU)
+  python_add_library(few_gpu_pyAmpInterp1D MODULE WITH_SOABI pyampinterp1D.cxx
+                     AmpInterp1D.cu)
+  apply_gpu_backend_common_options(pyAmpInterp1D)
+  target_sources(
+    few_gpu_pyAmpInterp1D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
+                                 global.h splutils.hh AmpInterp1D.hh)
+endif()
+
+# ---------------------
 # --- pyAmpInterp2D ---
 # ---------------------
 
@@ -536,7 +583,7 @@ if(FEW_WITH_CPU)
 
   target_sources(
     few_cpu_pyAmpInterp2D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
-                                 global.h AmpInterp2D.hh)
+                                 global.h splutils.hh AmpInterp2D.hh)
 
 endif()
 
@@ -547,7 +594,7 @@ if(FEW_WITH_GPU)
   apply_gpu_backend_common_options(pyAmpInterp2D)
   target_sources(
     few_gpu_pyAmpInterp2D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
-                                 global.h AmpInterp2D.hh)
+                                 global.h splutils.hh AmpInterp2D.hh)
 endif()
 
 # ---------------------
@@ -583,7 +630,7 @@ if(FEW_WITH_CPU)
 
   target_sources(
     few_cpu_pyAmpInterp3D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
-                                 global.h AmpInterp3D.hh)
+                                 global.h splutils.hh AmpInterp3D.hh)
 
 endif()
 
@@ -594,5 +641,5 @@ if(FEW_WITH_GPU)
   apply_gpu_backend_common_options(pyAmpInterp3D)
   target_sources(
     few_gpu_pyAmpInterp3D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
-                                 global.h AmpInterp3D.hh)
+                                 global.h splutils.hh AmpInterp3D.hh)
 endif()

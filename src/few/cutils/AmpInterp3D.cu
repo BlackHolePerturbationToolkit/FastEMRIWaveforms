@@ -1,80 +1,10 @@
-#include "global.h"
-
 #include "AmpInterp2D.hh"
 #include "AmpInterp3D.hh"
 
 #define NUM_THREADS 256
 
-FEW_INLINE CUDA_CALLABLE_MEMBER void fpbspl(const double* t, int k, double x, int l, double* h)
-{
-/*  subroutine fpbspl evaluates the (k+1) non-zero b-splines of
-    degree k at t(l) <= x < t(l+1) using the stable recurrence
-    relation of de boor and cox. */
-  int i, j, li, lj;
-  double f;
-  double hh[5] = {0};
-  h[0] = 1;
-  for (j = 1; j <= k; j++) {
-    for (i = 0; i < k; i++) {
-      hh[i] = h[i];
-    }
-    h[0] = 0;
-    for (i = 0; i < j; i++) {
-      li = l + i;
-      lj = li - j;
-      f = hh[i] / (t[li] - t[lj]);
-      h[i] += f * (t[li] - x);
-      h[i + 1] = f * (x - t[lj]);
-    }
-  }
-}
-
 CUDA_CALLABLE_MEMBER
-void bicubic_bspline_evaluation_subroutine(
-    double* z,
-    const double* c,
-    int nx2,
-    int kx1,
-    int kx2,
-    int lx1,
-    int lx2,
-    const double* wx1,
-    const double* wx2)
-{
-    // Evaluate the spline at the given point using the provided basis function values and coefficients.
-
-    // Arguments:
-    // z output value of spline at (x,y)
-    // c coefficients array of B-spline
-    // nx2 number of coefficients in x2 direction
-    // kx1 degree of B-spline in x1 direction
-    // kx2 degree of B-spline in x2 direction
-    // lx1 index of left knot in x1 direction
-    // lx2 index of left knot in x2 direction
-    // wx1 precomputed basis function values in x1 direction
-    // wx2 precomputed basis function values in x2 direction
-
-    int i1, j1, kx1_1, kx2_1, l, l1, l2, nkx2_1;
-    double sp;
-
-    kx1_1 = kx1 + 1; // degree + 1 gives number of nonzero basis functions
-    kx2_1 = kx2 + 1; // degree + 1 gives number of nonzero basis functions
-    nkx2_1 = nx2 - kx2_1; // stride to move to next row of coefficients
-
-    l1 = lx1 * nkx2_1 + lx2;
-    sp = 0;
-    for (i1 = 0; i1 < kx1_1; i1++) {
-        l2 = l1;
-        for (j1 = 0; j1 < kx2_1; j1++) {
-                sp += c[l2++] * wx1[i1] * wx2[j1];
-        }
-        l1 += nkx2_1;
-    }
-    *z = sp;
-}
-
-CUDA_CALLABLE_MEMBER
-void tricubic_bspline_evaluation_subroutine(
+void trivariate_bspline_evaluation_subroutine(
     double* z,
     const double* c,
     int nx2,
@@ -130,62 +60,96 @@ void tricubic_bspline_evaluation_subroutine(
     *z = sp;
 }
 
+// Only supports uniform knots, but allows for arbitrary degree up to 5. Uses mirror boundary conditions for out-of-bounds access.
+// To go to higher order, one needs to increase the max size allocated to wx1, wx2, wx3 
 CUDA_CALLABLE_MEMBER
-void precompute_domain_idx_and_basis_values_subroutine(
-    const double* tx,
-    int nx,
-    int kx,
-    double x,
-    int* domain_idx,
-    double* basis_values)
+void uniform_trivariate_bspline_evaluation_subroutine(
+    double* z, // output array
+    const double* c, // coefficients
+    int nx1, int nx2, int nx3, // number of points in each dimension of interpolated grid
+    int kx1, int kx2, int kx3, // order of spline in each dimension
+    double x1, double x2, double x3, // input value in each dimension
+    double x1_min, double dx1, // minimum x1 and uniform dx1 spacing of interpolated grid
+    double x2_min, double dx2, // minimum x2 and uniform dx2 spacing of interpolated grid
+    double x3_min, double dx3) // minimum x3 and uniform dx3 spacing of interpolated grid
 {
-    int l;
-    int kx1 = kx + 1;
-    int nkx1 = nx - kx1;
-    double arg;
-    double tb;
-    double te;
+    // 1. Transform coordinates to continuous index space
+    double cx1 = (x1 - x1_min) / dx1;
+    double cx2 = (x2 - x2_min) / dx2;
+    double cx3 = (x3 - x3_min) / dx3;
 
-    tb = tx[kx1 - 1];
-    te = tx[nkx1];
-    l = kx1;
-    arg = x;
-    if (arg < tb)
-    {
-        arg = tb;
+    // 2. Compute left-most neighborhood anchor indices
+    // This formula dynamically aligns the window for both even and odd splines
+    int start_idx1 = (int)floor(cx1 - (kx1 + 1.0) / 2.0);
+    int start_idx2 = (int)floor(cx2 - (kx2 + 1.0) / 2.0);
+    int start_idx3 = (int)floor(cx3 - (kx3 + 1.0) / 2.0);
+
+    // 3. Compute fractional offsets relative to the START of the window
+    // Cox-De Boor requires the offset measured from the leftmost tracking node
+    double tx1 = cx1 - (start_idx1 + 1);
+    double tx2 = cx2 - (start_idx2 + 1);
+    double tx3 = cx3 - (start_idx3 + 1);
+
+    // Add a quick device check to protect your stack registers
+    if (kx1 > MAX_SPLINE_DEGREE || kx2 > MAX_SPLINE_DEGREE || kx3 > MAX_SPLINE_DEGREE) {
+        *z = 0.0;
+        return;
     }
-    if (arg > te)
-    {
-        arg = te;
+
+    // 3. Compute dynamic weights (up to max supported degree MAX_WEIGHTS_SIZE = MAX_SPLINE_DEGREE + 1)
+    double wx1[MAX_WEIGHTS_SIZE], wx2[MAX_WEIGHTS_SIZE], wx3[MAX_WEIGHTS_SIZE];
+    uniform_weights(tx1, kx1, wx1);
+    uniform_weights(tx2, kx2, wx2);
+    uniform_weights(tx3, kx3, wx3);
+
+    double sp = 0.0;
+
+    // 4. Evaluate the (kx1+1) x (kx2+1) x (kx3+1) neighborhood
+    for (int i = 0; i <= kx1; i++) {
+        int sx1 = mirror_boundary(start_idx1 + i, nx1);
+        double w1 = wx1[i];
+
+        for (int j = 0; j <= kx2; j++) {
+            int sx2 = mirror_boundary(start_idx2 + j, nx2);
+            double w2 = wx2[j];
+            
+            size_t slice_offset = ((size_t)sx1 * nx2 + sx2) * nx3;
+
+            for (int k = 0; k <= kx3; k++) {
+                int sx3 = mirror_boundary(start_idx3 + k, nx3);
+                double w3 = wx3[k];
+
+                sp += c[slice_offset + sx3] * w1 * w2 * w3;
+            }
+        }
     }
-    while (!(arg < tx[l] || l == nkx1))
-    {
-        l++;
-    }
-    fpbspl(tx, kx, arg, l, basis_values);
-    *domain_idx = l - kx1;
+    *z = sp;
 }
 
+// ===========================================================================
+// EVALUATION METHOD BIVARIATE + LINEAR FOR FITPACK/VARIABLE-KNOT COEFFICIENTS
+// ===========================================================================
+
 CUDA_KERNEL
-void interp3D_bicubic_linear(
+void interp3D_bivariate_bspline_plus_linear(
        double* z, const double* tx1, int nx1, const double* tx2, int nx2,
        const double* tx3, int nx3,
        double* c, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
        int kx1, int kx2, const double* x1, int mx1,
        const double* x2, int mx2, const double* x3, int mx3,
-       int num_indiv_c, int len_indiv_c)
+       int num_indiv_c, size_t len_indiv_c)
 {
-  #ifdef __CUDACC__
+#ifdef __CUDACC__
   extern __shared__  unsigned char shared_mem[];
   double *shared_mem_in = (double*) shared_mem;
-  #else
+#else
   double* shared_mem_in = new double[nx1 + nx2];
-  #endif
+#endif
 
   double *tx1_shared = &shared_mem_in[0];
   double *tx2_shared = &shared_mem_in[nx1];
 
-  #ifdef __CUDACC__
+#ifdef __CUDACC__
   int start_block = blockIdx.y;
   int block_inc = gridDim.y;
 
@@ -194,7 +158,7 @@ void interp3D_bicubic_linear(
 
   int full_loop_start = threadIdx.x + blockDim.x * blockIdx.x;
   int full_loop_inc = blockDim.x * gridDim.x;
-  #else
+#else
   int start_block = 0;
   int block_inc = 1;
 
@@ -203,31 +167,30 @@ void interp3D_bicubic_linear(
 
   int full_loop_start = 0;
   int full_loop_inc = 1;
-  #endif
+#endif
 
   for (int c_i = start_block; c_i < num_indiv_c; c_i += block_inc)
   {
-    for (int i = start_thread; i < nx1; i += thread_inc)
-    {
-      tx1_shared[i] = tx1[i];
-    }
-    for (int i = start_thread; i < nx2; i += thread_inc)
-    {
-      tx2_shared[i] = tx2[i];
-    }
+#ifdef __CUDACC__
+    for (int i = threadIdx.x; i < nx1; i += blockDim.x) tx1_shared[i] = tx1[i];
+    for (int i = threadIdx.x; i < nx2; i += blockDim.x) tx2_shared[i] = tx2[i];
     CUDA_SYNC_THREADS;
+#else
+    for (int i = 0; i < nx1; ++i) tx1_shared[i] = tx1[i];
+    for (int i = 0; i < nx2; ++i) tx2_shared[i] = tx2[i];
+#endif
 
     for (int i = full_loop_start; i < mx1; i += full_loop_inc)
     {
+      int lx1 = 0;
+      int lx2 = 0;
       int x3_lo = 0;
       int x3_hi = 0;
       double dx3 = 0.0;
-      int lx1;
-      int lx2;
-      double wx[6] = {0.};
-      double wy[6] = {0.};
+      double wx[MAX_WEIGHTS_SIZE] = {0.};
+      double wy[MAX_WEIGHTS_SIZE] = {0.};
 
-        precompute_domain_idx_and_basis_values_subroutine(
+      precompute_domain_idx_and_basis_values_subroutine(
           tx1_shared,
           nx1,
           kx1,
@@ -235,7 +198,7 @@ void interp3D_bicubic_linear(
           &lx1,
           wx);
 
-        precompute_domain_idx_and_basis_values_subroutine(
+      precompute_domain_idx_and_basis_values_subroutine(
           tx2_shared,
           nx2,
           kx2,
@@ -279,16 +242,13 @@ void interp3D_bicubic_linear(
         }
       }
 
-      int selected_grid = grid_indices[c_i / 2];
-      int selected_reim = c_i % 2;
-      int full_mode_index = 2 * selected_grid + selected_reim;
-
-      size_t base_lo = (size_t) (x3_lo * total_num_grid_modes + full_mode_index) * (size_t) len_indiv_c;
-      size_t base_hi = (size_t) (x3_hi * total_num_grid_modes + full_mode_index) * (size_t) len_indiv_c;
+      int full_mode_index = compute_full_mode_index_from_ci(grid_indices, c_i);
+      size_t base_lo = (size_t)(x3_lo * total_num_grid_modes + full_mode_index) * len_indiv_c;
+      size_t base_hi = (size_t)(x3_hi * total_num_grid_modes + full_mode_index) * len_indiv_c;
 
       double z_lo;
       double z_hi;
-      bicubic_bspline_evaluation_subroutine(
+      bivariate_bspline_evaluation_subroutine(
           &z_lo,
           &c[base_lo],
           nx2,
@@ -299,7 +259,7 @@ void interp3D_bicubic_linear(
           wx,
           wy);
 
-      bicubic_bspline_evaluation_subroutine(
+      bivariate_bspline_evaluation_subroutine(
           &z_hi,
           &c[base_hi],
           nx2,
@@ -314,19 +274,19 @@ void interp3D_bicubic_linear(
     }
   }
 
-  #ifdef __CUDACC__
-  #else
+#ifdef __CUDACC__
+#else
   delete[] shared_mem_in;
-  #endif
+#endif
 }
 
-void interp3D_bicubic_linear_wrap(
+void interp3D_bivariate_bspline_plus_linear_wrap(
     double* z, const double* tx1, int nx1, const double* tx2, int nx2, 
     const double* tx3, int nx3, double* c,
     const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
     int kx1, int kx2, const double* x1, int mx1,
     const double* x2, int mx2, const double* x3, int mx3,
-    int num_indiv_c, int len_indiv_c)
+  int num_indiv_c, size_t len_indiv_c)
 {
   if (mx1 != mx2 || mx1 != mx3)
   {
@@ -353,6 +313,13 @@ void interp3D_bicubic_linear_wrap(
     throw std::invalid_argument("total_num_grid_modes must be even (real/imag pairs).");
   }
 
+  // Layout tracks a 2D FITPACK footprint for dimensions 1 and 2
+  int expected_len = (nx1 - kx1 - 1) * (nx2 - kx2 - 1);
+  if (len_indiv_c != (size_t)expected_len)
+  {
+    throw std::invalid_argument("len_indiv_c does not match 2D FITPACK footprint layout requirements ((nx1-kx1-1) * (nx2-kx2-1)).");
+  }
+
   int total_num_grids = total_num_grid_modes / 2;
   for (int i = 0; i < num_grid_indices; i++)
   {
@@ -366,13 +333,13 @@ void interp3D_bicubic_linear_wrap(
   auto shared_memory_size = nx1 * sizeof(double) + nx2 * sizeof(double);
 
   gpuErrchk(cudaFuncSetAttribute(
-    interp3D_bicubic_linear,
+    interp3D_bivariate_bspline_plus_linear,
     cudaFuncAttributeMaxDynamicSharedMemorySize,
     shared_memory_size));
 
   int num_blocks = std::ceil((mx1 + NUM_THREADS - 1) / NUM_THREADS);
   dim3 grid(num_blocks, num_indiv_c);
-  interp3D_bicubic_linear<<<grid, NUM_THREADS, shared_memory_size>>>(
+  interp3D_bivariate_bspline_plus_linear<<<grid, NUM_THREADS, shared_memory_size>>>(
     z,
     tx1, nx1, tx2, nx2, tx3, nx3, c,
     grid_indices, num_grid_indices, total_num_grid_modes,
@@ -382,7 +349,7 @@ void interp3D_bicubic_linear_wrap(
   gpuErrchk(cudaPeekAtLastError());
   gpuErrchk(cudaDeviceSynchronize());
   #else
-  interp3D_bicubic_linear(
+  interp3D_bivariate_bspline_plus_linear(
     z,
     tx1, nx1, tx2, nx2, tx3, nx3, c,
     grid_indices, num_grid_indices, total_num_grid_modes,
@@ -392,197 +359,21 @@ void interp3D_bicubic_linear_wrap(
   #endif
 }
 
-CUDA_KERNEL
-void interp3D_tricubic_with_ddx3(
-       double* z, const double* tx1, int nx1, const double* tx2, int nx2,
-       const double* tx3, int nx3,
-       double* c, double* c_ddx3, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
-       int kx1, int kx2, const double* x1, int mx1,
-       const double* x2, int mx2, const double* x3, int mx3,
-       int num_indiv_c, int len_indiv_c)
-{
-  #ifdef __CUDACC__
-  extern __shared__  unsigned char shared_mem[];
-  double *shared_mem_in = (double*) shared_mem;
-  #else
-  double* shared_mem_in = new double[nx1 + nx2];
-  #endif
-
-  double *tx1_shared = &shared_mem_in[0];
-  double *tx2_shared = &shared_mem_in[nx1];
-
-  #ifdef __CUDACC__
-  int start_block = blockIdx.y;
-  int block_inc = gridDim.y;
-
-  int start_thread = threadIdx.x;
-  int thread_inc = blockDim.x;
-
-  int full_loop_start = threadIdx.x + blockDim.x * blockIdx.x;
-  int full_loop_inc = blockDim.x * gridDim.x;
-  #else
-  int start_block = 0;
-  int block_inc = 1;
-
-  int start_thread = 0;
-  int thread_inc = 1;
-
-  int full_loop_start = 0;
-  int full_loop_inc = 1;
-  #endif
-
-  for (int c_i = start_block; c_i < num_indiv_c; c_i += block_inc)
-  {
-    for (int i = start_thread; i < nx1; i += thread_inc)
-    {
-      tx1_shared[i] = tx1[i];
-    }
-    for (int i = start_thread; i < nx2; i += thread_inc)
-    {
-      tx2_shared[i] = tx2[i];
-    }
-    CUDA_SYNC_THREADS;
-
-    for (int i = full_loop_start; i < mx1; i += full_loop_inc)
-    {
-      int x3_lo = 0;
-      int x3_hi = 0;
-      double dx3 = 0.0;
-      int lx1;
-      int lx2;
-      double wx[6] = {0.};
-      double wy[6] = {0.};
-
-        precompute_domain_idx_and_basis_values_subroutine(
-          tx1_shared,
-          nx1,
-          kx1,
-          x1[i],
-          &lx1,
-          wx);
-
-        precompute_domain_idx_and_basis_values_subroutine(
-          tx2_shared,
-          nx2,
-          kx2,
-          x2[i],
-          &lx2,
-          wy);
-
-        double denom = 0.0;
-        if (nx3 > 1)
-        {
-            double x3_arg = x3[i];
-            if (x3_arg <= tx3[0])
-            {
-            x3_lo = 0;
-            x3_hi = 1;
-            dx3 = 0.0;
-            }
-            else if (x3_arg >= tx3[nx3 - 1])
-            {
-            x3_lo = nx3 - 2;
-            x3_hi = nx3 - 1;
-            dx3 = 1.0;
-            }
-            else
-            {
-            x3_hi = 1;
-            while (x3_hi < nx3 && x3_arg > tx3[x3_hi])
-            {
-                x3_hi++;
-            }
-            x3_lo = x3_hi - 1;
-
-            denom = tx3[x3_hi] - tx3[x3_lo];
-            if (denom > 0.0)
-            {
-                dx3 = (x3_arg - tx3[x3_lo]) / denom;
-            }
-            else
-            {
-                dx3 = 0.0;
-            }
-            }
-        }
-
-        int selected_grid = grid_indices[c_i / 2];
-        int selected_reim = c_i % 2;
-        int full_mode_index = 2 * selected_grid + selected_reim;
-
-        size_t base_lo = (size_t) (x3_lo * total_num_grid_modes + full_mode_index) * (size_t) len_indiv_c;
-        size_t base_hi = (size_t) (x3_hi * total_num_grid_modes + full_mode_index) * (size_t) len_indiv_c;
-
-        double z_lo;
-        double z_hi;
-        bicubic_bspline_evaluation_subroutine(
-            &z_lo,
-            &c[base_lo],
-            nx2,
-            kx1,
-            kx2,
-            lx1,
-            lx2,
-            wx,
-            wy);
-
-        bicubic_bspline_evaluation_subroutine(
-            &z_hi,
-            &c[base_hi],
-            nx2,
-            kx1,
-            kx2,
-            lx1,
-            lx2,
-            wx,
-            wy);
-
-        double ddz_lo;
-        double ddz_hi;
-        bicubic_bspline_evaluation_subroutine(
-            &ddz_lo,
-            &c_ddx3[base_lo],
-            nx2,
-            kx1,
-            kx2,
-            lx1,
-            lx2,
-            wx,
-            wy);
-
-        bicubic_bspline_evaluation_subroutine(
-            &ddz_hi,
-            &c_ddx3[base_hi],
-            nx2,
-            kx1,
-            kx2,
-            lx1,
-            lx2,
-            wx,
-            wy);
-
-        double h2 = denom * denom / 6.0;
-        double one_minus_dx3 = 1.0 - dx3;
-        z[c_i * mx1 + i] = one_minus_dx3 * z_lo + dx3 * z_hi + denom * denom / 6.0 * ( one_minus_dx3 * (one_minus_dx3 * one_minus_dx3 - 1.0) * ddz_lo + dx3 * (dx3 * dx3 - 1.0) * ddz_hi );
-    }
-  }
-
-  #ifdef __CUDACC__
-  #else
-  delete[] shared_mem_in;
-  #endif
-}
+// ===========================================================================
+// EVALUATION METHOD TRIVARIATE FOR FITPACK/VARIABLE-KNOT COEFFICIENTS
+// ===========================================================================
 
 CUDA_KERNEL
-void interp3D_tricubic(
-       double* z, const double* tx1, int nx1, const double* tx2, int nx2,
-       const double* tx3, int nx3,
-       double* c, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
-       int kx1, int kx2, int kx3, const double* x1, int mx1,
-       const double* x2, int mx2, const double* x3, int mx3,
-       int num_indiv_c, int len_indiv_c)
+void interp3D_trivariate_fp_bspline(
+  double* z, const double* tx1, int nx1, const double* tx2, int nx2,
+  const double* tx3, int nx3,
+  double* c, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
+  int kx1, int kx2, int kx3, const double* x1, int mx1,
+  const double* x2, int mx2, const double* x3, int mx3,
+  int num_indiv_c, size_t len_indiv_c)
 {
   // Kernel for constructing a tricubic B-spline interpolant for each of the selected modes and evaluating it at the given points.
+  // This uses the FITPACK algorithm for choosing knots, but generalized to 3D
   //
   // Arguments:
   // z output array of interpolated values at points (x1,x2,x3)
@@ -654,15 +445,21 @@ void interp3D_tricubic(
       tx3_shared[i] = tx3[i];
     }
     CUDA_SYNC_THREADS;
+    int selected_grid = grid_indices[c_i / 2];
+    int selected_reim = c_i % 2;
+    int full_mode_index = 2 * selected_grid + selected_reim;
+
+    size_t mode_base_offset = (size_t)full_mode_index * (size_t) len_indiv_c;
+    const double* c_mode = &c[mode_base_offset];
 
     for (int i = full_loop_start; i < mx1; i += full_loop_inc)
     {
       int lx1;
       int lx2;
       int lx3;
-      double wx[6] = {0.};
-      double wy[6] = {0.};
-      double wz[6] = {0.};
+      double wx[MAX_WEIGHTS_SIZE] = {0.};
+      double wy[MAX_WEIGHTS_SIZE] = {0.};
+      double wz[MAX_WEIGHTS_SIZE] = {0.};
 
       precompute_domain_idx_and_basis_values_subroutine(
         tx1_shared,
@@ -689,9 +486,9 @@ void interp3D_tricubic(
         wz);
 
       double z_i;
-      tricubic_bspline_evaluation_subroutine(
+      trivariate_bspline_evaluation_subroutine(
           &z_i,
-          c,
+          c_mode,
           nx2,
           nx3,
           kx1,
@@ -705,7 +502,7 @@ void interp3D_tricubic(
           wz
         );
 
-        z[c_i * mx1 + i] = z_i;
+      z[c_i * mx1 + i] = z_i;
     }
   }
 
@@ -715,13 +512,13 @@ void interp3D_tricubic(
   #endif
 }
 
-void interp3D_tricubic_with_ddx3_wrap(
-    double* z, const double* tx1, int nx1, const double* tx2, int nx2, 
-    const double* tx3, int nx3, double* c, double* c_ddx3,
-    const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
-    int kx1, int kx2, const double* x1, int mx1,
-    const double* x2, int mx2, const double* x3, int mx3,
-    int num_indiv_c, int len_indiv_c)
+void interp3D_trivariate_fp_bspline_wrap(
+  double* z, const double* tx1, int nx1, const double* tx2, int nx2,
+  const double* tx3, int nx3,
+  double* c, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
+  int kx1, int kx2, int kx3, const double* x1, int mx1,
+  const double* x2, int mx2, const double* x3, int mx3,
+  int num_indiv_c, size_t len_indiv_c)
 {
   if (mx1 != mx2 || mx1 != mx3)
   {
@@ -748,6 +545,13 @@ void interp3D_tricubic_with_ddx3_wrap(
     throw std::invalid_argument("total_num_grid_modes must be even (real/imag pairs).");
   }
 
+  // FITPACK layout uses edge-padded knots: (n - k - 1) coefficients per dimension
+  int expected_fp_len = (nx1 - kx1 - 1) * (nx2 - kx2 - 1) * (nx3 - kx3 - 1);
+  if (len_indiv_c != (size_t)expected_fp_len)
+  {
+    throw std::invalid_argument("len_indiv_c does not match FITPACK boundary knot layout requirements ((nx-kx-1) product).");
+  }
+
   int total_num_grids = total_num_grid_modes / 2;
   for (int i = 0; i < num_grid_indices; i++)
   {
@@ -758,50 +562,100 @@ void interp3D_tricubic_with_ddx3_wrap(
   }
 
   #ifdef __CUDACC__
-  auto shared_memory_size = nx1 * sizeof(double) + nx2 * sizeof(double);
+  auto shared_memory_size = (nx1 + nx2 + nx3) * sizeof(double);
 
   gpuErrchk(cudaFuncSetAttribute(
-    interp3D_tricubic_with_ddx3,
+    interp3D_trivariate_fp_bspline,
     cudaFuncAttributeMaxDynamicSharedMemorySize,
     shared_memory_size));
 
   int num_blocks = std::ceil((mx1 + NUM_THREADS - 1) / NUM_THREADS);
   dim3 grid(num_blocks, num_indiv_c);
-  interp3D_tricubic_with_ddx3<<<grid, NUM_THREADS, shared_memory_size>>>(
+  interp3D_trivariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size>>>(
     z,
-    tx1, nx1, tx2, nx2, tx3, nx3, c, c_ddx3,
+    tx1, nx1, tx2, nx2, tx3, nx3, c,
     grid_indices, num_grid_indices, total_num_grid_modes,
-    kx1, kx2, x1, mx1, x2, mx2, x3, mx3,
+    kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3,
     num_indiv_c, len_indiv_c
   );
   gpuErrchk(cudaPeekAtLastError());
   gpuErrchk(cudaDeviceSynchronize());
   #else
-  interp3D_tricubic_with_ddx3(
+  interp3D_trivariate_fp_bspline(
     z,
-    tx1, nx1, tx2, nx2, tx3, nx3, c, c_ddx3,
+    tx1, nx1, tx2, nx2, tx3, nx3, c,
     grid_indices, num_grid_indices, total_num_grid_modes,
-    kx1, kx2, x1, mx1, x2, mx2, x3, mx3,
+    kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3,
     num_indiv_c, len_indiv_c
   );
   #endif
 }
 
-void interp3D_tricubic_wrap(
-       double* z, const double* tx1, int nx1, const double* tx2, int nx2,
-       const double* tx3, int nx3,
-       double* c, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
-       int kx1, int kx2, int kx3, const double* x1, int mx1,
-       const double* x2, int mx2, const double* x3, int mx3,
-       int num_indiv_c, int len_indiv_c)
+// ===========================================================================
+// EVALUATION METHOD FOR TRIVARIATE UNIFORM SPACING COEFFICIENTS (SCIPY SPLINE_FILTER STYLE)
+// ===========================================================================
+
+CUDA_KERNEL
+void interp3D_uniform_trivariate_bspline(
+       double* z, int nx1, int nx2, int nx3,
+       const double* c, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
+       int kx1, int kx2, int kx3,
+       const double* x1, int mx1, const double* x2, int mx2, const double* x3, int mx3,
+       int num_indiv_c, size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3)
+{
+  #ifdef __CUDACC__
+  int start_block = blockIdx.y;
+  int block_inc = gridDim.y;
+  int full_loop_start = threadIdx.x + blockDim.x * blockIdx.x;
+  int full_loop_inc = blockDim.x * gridDim.x;
+  #else
+  int start_block = 0;
+  int block_inc = 1;
+  int full_loop_start = 0;
+  int full_loop_inc = 1;
+  #endif
+
+  for (int c_i = start_block; c_i < num_indiv_c; c_i += block_inc)
+  {
+    int selected_grid = grid_indices[c_i / 2];
+    int selected_reim = c_i % 2;
+    int full_mode_index = 2 * selected_grid + selected_reim;
+
+    size_t mode_base_offset = (size_t)full_mode_index * len_indiv_c;
+    const double* c_mode = &c[mode_base_offset];
+
+    for (int i = full_loop_start; i < mx1; i += full_loop_inc)
+    {
+      double z_i;
+      uniform_trivariate_bspline_evaluation_subroutine(
+          &z_i,
+          c_mode,
+          nx1, nx2, nx3,
+          kx1, kx2, kx3,
+          x1[i], x2[i], x3[i],
+          x1_min, dx1,
+          x2_min, dx2,
+          x3_min, dx3
+      );
+
+      z[c_i * mx1 + i] = z_i;
+    }
+  }
+}
+
+// Wrapper function matching your structural conventions
+void interp3D_uniform_trivariate_bspline_wrap(
+       double* z, int nx1, int nx2, int nx3,
+       const double* c, const int* grid_indices, int num_grid_indices, int total_num_grid_modes,
+       int kx1, int kx2, int kx3,
+       const double* x1, int mx1, const double* x2, int mx2, const double* x3, int mx3,
+       int num_indiv_c, size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3)
 {
   if (mx1 != mx2 || mx1 != mx3)
   {
     throw std::invalid_argument("mx1, mx2, and mx3 must all be the same value.");
-  }
-  if (nx3 < 1)
-  {
-    throw std::invalid_argument("nx3 must be at least 1.");
   }
   if (num_grid_indices < 1)
   {
@@ -811,50 +665,38 @@ void interp3D_tricubic_wrap(
   {
     throw std::invalid_argument("num_indiv_c must be exactly 2 * num_grid_indices.");
   }
-  if (total_num_grid_modes < num_indiv_c)
-  {
-    throw std::invalid_argument("total_num_grid_modes is too small for selected modes.");
-  }
-  if (total_num_grid_modes % 2 != 0)
-  {
-    throw std::invalid_argument("total_num_grid_modes must be even (real/imag pairs).");
-  }
 
-  int total_num_grids = total_num_grid_modes / 2;
-  for (int i = 0; i < num_grid_indices; i++)
+  // For uniform spline_filter style, coefficients map 1:1 to grid points
+  size_t expected_dense_len = (size_t)nx1 * nx2 * nx3;
+  if (len_indiv_c != expected_dense_len)
   {
-    if (grid_indices[i] < 0 || grid_indices[i] >= total_num_grids)
-    {
-      throw std::invalid_argument("grid_indices contains an out-of-bounds entry.");
-    }
+    throw std::invalid_argument("len_indiv_c does not match dense uniform coefficient dimensions (nx1 * nx2 * nx3).");
   }
 
   #ifdef __CUDACC__
-  auto shared_memory_size = nx1 * sizeof(double) + nx2 * sizeof(double);
-
-  gpuErrchk(cudaFuncSetAttribute(
-    interp3D_tricubic,
-    cudaFuncAttributeMaxDynamicSharedMemorySize,
-    shared_memory_size));
-
-  int num_blocks = std::ceil((mx1 + NUM_THREADS - 1) / NUM_THREADS);
+  int num_threads = NUM_THREADS;
+  int num_blocks = (mx1 + num_threads - 1) / num_threads;
   dim3 grid(num_blocks, num_indiv_c);
-  interp3D_tricubic<<<grid, NUM_THREADS, shared_memory_size>>>(
-    z,
-    tx1, nx1, tx2, nx2, tx3, nx3, c,
+
+  // No dynamic shared memory initialization needed
+  interp3D_uniform_trivariate_bspline<<<grid, num_threads, 0>>>(
+    z, nx1, nx2, nx3, c,
     grid_indices, num_grid_indices, total_num_grid_modes,
-    kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3,
-    num_indiv_c, len_indiv_c
+    kx1, kx2, kx3,
+    x1, mx1, x2, mx2, x3, mx3,
+    num_indiv_c, len_indiv_c,
+    x1_min, dx1, x2_min, dx2, x3_min, dx3
   );
   gpuErrchk(cudaPeekAtLastError());
   gpuErrchk(cudaDeviceSynchronize());
   #else
-  interp3D_tricubic(
-    z,
-    tx1, nx1, tx2, nx2, tx3, nx3, c,
+  interp3D_uniform_trivariate_bspline(
+    z, nx1, nx2, nx3, c,
     grid_indices, num_grid_indices, total_num_grid_modes,
-    kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3,
-    num_indiv_c, len_indiv_c
+    kx1, kx2, kx3,
+    x1, mx1, x2, mx2, x3, mx3,
+    num_indiv_c, len_indiv_c,
+    x1_min, dx1, x2_min, dx2, x3_min, dx3
   );
   #endif
 }

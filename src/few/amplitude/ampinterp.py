@@ -125,18 +125,23 @@ class StackedBicubicInterpolator(ParallelModuleBase):
         assert mx1 == mx2
 
         if grid_indices is None:
-            grid_indices = self.xp.arange(self.num_grids)
+            grid_indices = self.xp.arange(self.num_grids, dtype=self.xp.int32)
+        else:
+            grid_indices = self.xp.asarray(grid_indices, dtype=self.xp.int32)
 
         # TODO: perform this in the kernel
         c_in = c[grid_indices].flatten()
 
+        grid_indices =  self.xp.arange(len(grid_indices), dtype=self.xp.int32)
+
         num_indiv_c = 2 * len(grid_indices)  # Re and Im
         len_indiv_c = self.len_indiv_c
+        total_num_grid_modes = 2 * self.num_grids
 
         z = self.xp.zeros((num_indiv_c * mx1))
 
         self.interp2D(
-            z, tx1, nx1, tx2, nx2, c_in, kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c
+            z, tx1, nx1, tx2, nx2, c_in, grid_indices, len(grid_indices), total_num_grid_modes, kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c
         )
 
         z = z.reshape(num_indiv_c // 2, 2, mx1).transpose(2, 1, 0)
@@ -418,7 +423,7 @@ class StackedBicubicLinearInterpolatorInKernel(ParallelModuleBase):
     @property
     def interp3D(self) -> callable:
         """GPU or CPU interp3D"""
-        return self.backend.interp3D_bicubic_linear
+        return self.backend.interp3D_bivariate_linear
 
     @classmethod
     def supported_backends(cls):
@@ -499,10 +504,10 @@ class StackedBicubicLinearInterpolatorInKernel(ParallelModuleBase):
         z = z[:, 0] + 1j * z[:, 1]
         return z
     
-class StackedTricubicInterpolator(ParallelModuleBase):
-    r"""Calculate a stack of tricubic splines to interpolate many functions sampled on the same 3D grids.
+class StackedUniformTricubicInterpolator(ParallelModuleBase):
+    r"""Calculate a stack of tricubic splines to interpolate many functions sampled on the same uniform3D grids.
 
-    This class is initialised by providing a stack of spline coefficients array with shape (Nx3, Ns, 2, Nx1*Nx2),
+    This class is initialised by providing a stack of spline coefficients array with shape (Ns, 2, Nx1*Nx2*Nx3),
     where :math:`Ns` is the number of functions to be interpolated, and :math:`Nx1`, :math:`Nx2`, and :math:`Nx3` are the number of
     spline coefficients in the :math:`x1`, :math:`x2`, and :math:`x3` directions, respectively. The dimension of size 2 holds the real and imaginary
     parts of the coefficients, and linear interpolation is performed in the :math:`x3` direction.
@@ -518,8 +523,8 @@ class StackedTricubicInterpolator(ParallelModuleBase):
         x1_knots: The knots in the x1 direction.
         x2_knots: The knots in the x2 direction.
         x3_knots: The knots in the x3 direction.
-        coefficients: The stacked grid of bicubic spline coefficients to be interpolated. The dimension of size 0 should 
-        correspond to the x3 direction, and the dimension of size 1 should correspond to the different mode amplitude grids.
+        coefficients: The stacked grid of bicubic spline coefficients to be interpolated. The 0-dimension 
+        should correspond to the different mode amplitude grids.
         **kwargs: Optional keyword arguments for the base class:
             :class:`few.utils.baseclasses.ParallelModuleBase`.
     """
@@ -568,7 +573,7 @@ class StackedTricubicInterpolator(ParallelModuleBase):
     @property
     def interp3D(self) -> callable:
         """GPU or CPU interp3D"""
-        return self.backend.interp3D_tricubic
+        return self.backend.interp3D_uniform
 
     @classmethod
     def supported_backends(cls):

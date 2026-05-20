@@ -62,8 +62,12 @@ class MissingHardware(BackendUnavailableException):
 @dataclasses.dataclass
 class BackendMethods:
     pyWaveform: typing.Callable[(...), None]
+    interp1D: typing.Callable[(...), None]
+    interp1D_uniform: typing.Callable[(...), None]
     interp2D: typing.Callable[(...), None]
-    interp3D_bicubic_linear: typing.Callable[(...), None]
+    interp2D_uniform: typing.Callable[(...), None]
+    interp3D_bivariate_linear: typing.Callable[(...), None]
+    interp3D_uniform: typing.Callable[(...), None]
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
     get_waveform_generic_fd_wrap: typing.Callable[(...), None]
@@ -79,8 +83,12 @@ class Backend:
     """Backend unique name"""
 
     pyWaveform: typing.Callable[(...), None]
+    interp1D: typing.Callable[(...), None]
+    interp1D_uniform: typing.Callable[(...), None]
     interp2D: typing.Callable[(...), None]
-    interp3D_bicubic_linear: typing.Callable[(...), None]
+    interp2D_uniform: typing.Callable[(...), None]
+    interp3D_bivariate_linear: typing.Callable[(...), None]
+    interp3D_uniform: typing.Callable[(...), None]
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
     get_waveform_generic_fd_wrap: typing.Callable[(...), None]
@@ -113,8 +121,12 @@ class Backend:
         self.name = name
 
         self.pyWaveform = methods.pyWaveform
+        self.interp1D = methods.interp1D
+        self.interp1D_uniform = methods.interp1D_uniform
         self.interp2D = methods.interp2D
-        self.interp3D_bicubic_linear = methods.interp3D_bicubic_linear
+        self.interp2D_uniform = methods.interp2D_uniform
+        self.interp3D_bivariate_linear = methods.interp3D_bivariate_linear
+        self.interp3D_uniform = methods.interp3D_uniform
         self.interpolate_arrays_wrap = methods.interpolate_arrays_wrap
         self.get_waveform_wrap = methods.get_waveform_wrap
         self.get_waveform_generic_fd_wrap = methods.get_waveform_generic_fd_wrap
@@ -168,6 +180,7 @@ class CpuBackend(Backend):
     def cpu_methods_loader() -> BackendMethods:
         try:
             import few_backend_cpu.pyAAK
+            import few_backend_cpu.pyAmpInterp1D
             import few_backend_cpu.pyAmpInterp2D
             import few_backend_cpu.pyAmpInterp3D
             import few_backend_cpu.pyinterp
@@ -186,8 +199,12 @@ class CpuBackend(Backend):
 
         return BackendMethods(
             pyWaveform=few_backend_cpu.pyAAK.pyWaveform,
+            interp1D=few_backend_cpu.pyAmpInterp1D.interp1D,
             interp2D=few_backend_cpu.pyAmpInterp2D.interp2D,
-            interp3D_bicubic_linear=few_backend_cpu.pyAmpInterp3D.interp3D_bicubic_linear,
+            interp3D_bivariate_linear=few_backend_cpu.pyAmpInterp3D.interp3D_bivariate_bspline_plus_linear,
+            interp1D_uniform=few_backend_cpu.pyAmpInterp1D.interp1D_uniform,
+            interp2D_uniform=few_backend_cpu.pyAmpInterp2D.interp2D_uniform,
+            interp3D_uniform=few_backend_cpu.pyAmpInterp3D.interp3D_uniform,
             interpolate_arrays_wrap=few_backend_cpu.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cpu.pyinterp.get_waveform_wrap,
             get_waveform_generic_fd_wrap=few_backend_cpu.pyinterp.get_waveform_generic_fd_wrap,
@@ -425,6 +442,7 @@ class Cuda11xBackend(_CudaBackend):
     def cuda11x_module_loader():
         try:
             import few_backend_cuda11x.pyAAK
+            import few_backend_cuda11x.pyAmpInterp1D
             import few_backend_cuda11x.pyAmpInterp2D
             import few_backend_cuda11x.pyAmpInterp3D
             import few_backend_cuda11x.pyinterp
@@ -443,8 +461,12 @@ class Cuda11xBackend(_CudaBackend):
 
         return BackendMethods(
             pyWaveform=few_backend_cuda11x.pyAAK.pyWaveform,
+            interp1D=few_backend_cuda11x.pyAmpInterp1D.interp1D,
             interp2D=few_backend_cuda11x.pyAmpInterp2D.interp2D,
-            interp3D_bicubic_linear=few_backend_cuda11x.pyAmpInterp3D.interp3D_bicubic_linear,
+            interp3D_bivariate_linear=few_backend_cuda11x.pyAmpInterp3D.interp3D_bivariate_bspline_plus_linear,
+            interp1D_uniform=few_backend_cuda11x.pyAmpInterp1D.interp1D_uniform,
+            interp2D_uniform=few_backend_cuda11x.pyAmpInterp2D.interp2D_uniform,
+            interp3D_uniform=few_backend_cuda11x.pyAmpInterp3D.interp3D_uniform,
             interpolate_arrays_wrap=few_backend_cuda11x.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cuda11x.pyinterp.get_waveform_wrap,
             get_waveform_generic_fd_wrap=few_backend_cuda11x.pyinterp.get_waveform_generic_fd_wrap,
@@ -525,6 +547,7 @@ class Cuda12xBackend(_CudaBackend):
     def cuda12x_module_loader():
         try:
             import few_backend_cuda12x.pyAAK
+            import few_backend_cuda12x.pyAmpInterp1D
             import few_backend_cuda12x.pyAmpInterp2D
             import few_backend_cuda12x.pyAmpInterp3D
             import few_backend_cuda12x.pyinterp
@@ -543,8 +566,12 @@ class Cuda12xBackend(_CudaBackend):
 
         return BackendMethods(
             pyWaveform=few_backend_cuda12x.pyAAK.pyWaveform,
+            interp1D=few_backend_cuda12x.pyAmpInterp1D.interp1D,
             interp2D=few_backend_cuda12x.pyAmpInterp2D.interp2D,
-            interp3D_bicubic_linear=few_backend_cuda12x.pyAmpInterp3D.interp3D_bicubic_linear,
+            interp3D_bivariate_linear=few_backend_cuda12x.pyAmpInterp3D.interp3D_bivariate_bspline_plus_linear,
+            interp1D_uniform=few_backend_cuda12x.pyAmpInterp1D.interp1D_uniform,
+            interp2D_uniform=few_backend_cuda12x.pyAmpInterp2D.interp2D_uniform,
+            interp3D_uniform=few_backend_cuda12x.pyAmpInterp3D.interp3D_uniform,
             interpolate_arrays_wrap=few_backend_cuda12x.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cuda12x.pyinterp.get_waveform_wrap,
             get_waveform_generic_fd_wrap=few_backend_cuda12x.pyinterp.get_waveform_generic_fd_wrap,

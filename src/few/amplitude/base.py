@@ -355,6 +355,7 @@ class ModeIndicesLMBase(ABC, ParallelModuleBase):
                     raise ValueError(
                         f"Could not find mode {failed_mode}."
                     )
+
                 mode_indices = self.special_index_map_arr[
                     *specific_modes_arr.T,
                 ] # find locations of the modes in the special index map array

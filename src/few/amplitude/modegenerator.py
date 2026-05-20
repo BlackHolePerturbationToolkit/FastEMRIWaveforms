@@ -413,20 +413,17 @@ class ModeGenerator(ParallelModuleBase):
 
                 # TODO: Fix code so that derivatives are given for the last point
                 if isinstance(parameters, TrajectoryResult):
-                    f_phi = parameters.get("Phi_phi", order = 0)
-                    f_phi[:-1] = parameters.get("Phi_phi", order=1)
+                    f_phi = parameters.get("Phi_phi", order = 1)
                     f_phi[-1] = f_phi[-2]  # set last value to second to last value to avoid issues with diff and time segments
                     
                     if self.xp.any(k_arr != 0):
-                        f_theta = parameters.get("Phi_theta", order = 0)
-                        f_theta[:-1] = parameters.get("Phi_theta", order=1)
+                        f_theta = parameters.get("Phi_theta", order = 1)
                         f_theta[-1] = f_theta[-2] 
                     else:
                         f_theta = parameters.get("Phi_theta", default = 0.0, cast_to_npoint_array=True)
 
                     if self.xp.any(n_arr != 0):
-                        f_r = parameters.get("Phi_r", order = 0)
-                        f_r[:-1] = parameters.get("Phi_r", order=1)
+                        f_r = parameters.get("Phi_r", order = 1)
                         f_r[-1] = f_r[-2]
                     else:
                         f_r = parameters.get("Phi_r", default = 0.0, cast_to_npoint_array=True)
