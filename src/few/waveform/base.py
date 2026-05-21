@@ -127,7 +127,7 @@ class WaveformModelBase(ParallelModuleBase):
         super().__init__(force_backend=force_backend)
 
         self.trajectory_generator = self.trajectory_interface(
-            rhs=self.trajectory_model, **kwargs
+            model=self.trajectory_model, **kwargs
         )
 
         self.amplitude_generator = (

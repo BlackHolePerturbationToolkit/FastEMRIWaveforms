@@ -25,7 +25,7 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
         # TODO: write a custom method for constructing this array that pads missing phases in an input list of labels with zeroes
         # ------
         phase_interp_coeffs = self.trajectory_result.get_spline_coefficients_for_labels(
-            ["Phi_phi", "Phi_phi", "Phi_r"]
+            ["Phi_phi", "Phi_theta", "Phi_r"]
         )
 
         self.phase_interp_array = self.xp.transpose(
