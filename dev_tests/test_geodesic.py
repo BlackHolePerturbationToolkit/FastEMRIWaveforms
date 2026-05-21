@@ -11,15 +11,15 @@ def test_separatrix():
     # check the separatrix is respected
     np.testing.assert_allclose(
         sep, 
-        0.08473564430346685
+        2.5007620045187697
     )
 
 def test_fundamental_frequencies():
     from few.trajectory.geodesic import get_fundamental_frequencies
-    Omega_phi, _, Omega_r = get_fundamental_frequencies(0.0, INPUTS['p'], INPUTS['e'], 1.0)
+    Omega_phi, _, Omega_r = get_fundamental_frequencies(INPUTS['a'], INPUTS['p'], INPUTS['e'], 1.0)
     np.testing.assert_allclose(
         Omega_phi, 
-        0.03697429660919742
+        0.08473564430346685
     )
     np.testing.assert_allclose(
         Omega_r, 
