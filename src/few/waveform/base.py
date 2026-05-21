@@ -174,7 +174,7 @@ class WaveformModelBase(ParallelModuleBase):
             self.mode_generator(trajectory_result, **(amplitude_kwargs or {}))
             if self.mode_generator is not None
             else None
-        )
+        )  # TODO: Mode Generator: if mode selection is set to None, then just generate all the modes
         summation_class = self.summation_options.get(output_domain, None)
         if summation_class is None:
             raise ValueError(

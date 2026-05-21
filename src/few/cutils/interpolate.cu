@@ -445,7 +445,7 @@ CUDA_KERNEL
 void make_waveform(cmplx *waveform,
                   double *interp_array, double *phase_interp_array, cmplx *Ylms_in, int *mode_inds,
                   double *t_knots, int *dense_knot_boundary_inds, int start_knot_idx, int n_knots, int num_teuk_modes, int n_out_array,
-                  double delta_t, bool use_custom_t_grid, double *custom_t_grid, bool group_modes, int num_groups, int *group_inds
+                  double t0, double delta_t, bool use_custom_t_grid, double *custom_t_grid, bool group_modes, int num_groups, int *group_inds
                   )
 {
 
@@ -633,7 +633,7 @@ void make_waveform(cmplx *waveform,
         t = custom_t_grid[i];
       }
       else {
-        t = delta_t * i;
+        t = t0 + delta_t * i;
       }
 
       x = t - start_t;
@@ -714,7 +714,7 @@ void make_waveform(cmplx *waveform,
 // function for building interpolated EMRI waveform from python
 void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                   cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
-                  bool use_custom_t_grid, double *custom_t_grid, double delta_t, bool group_modes, int num_groups, int *group_inds, int dev)
+                  bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds, int dev)
 {
 
 #ifdef __CUDACC__
@@ -743,7 +743,7 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
     make_waveform<<<gridDim, NUM_THREADS, 0, streams[i]>>>(d_waveform,
                                                             interp_array, phase_interp_array, d_Ylms, mode_inds, t_knots,
                                                             dense_knot_bounds, i, n_knots, num_teuk_modes, n_out_array,
-                                                            delta_t, use_custom_t_grid, custom_t_grid, group_modes, num_groups, group_inds);
+                                                            t0, delta_t, use_custom_t_grid, custom_t_grid, group_modes, num_groups, group_inds);
     cudaDeviceSynchronize();
     gpuErrchk(cudaGetLastError());
 
@@ -758,7 +758,7 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
     make_waveform(d_waveform,
                   interp_array, phase_interp_array, d_Ylms, mode_inds, t_knots,
                   dense_knot_bounds, i, n_knots, num_teuk_modes, n_out_array,
-                  delta_t, use_custom_t_grid, custom_t_grid, group_modes, num_groups, group_inds);
+                  t0, delta_t, use_custom_t_grid, custom_t_grid, group_modes, num_groups, group_inds);
 #endif
   }
 

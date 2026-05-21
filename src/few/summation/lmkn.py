@@ -71,6 +71,7 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
     def sum(
         self,
         /,
+        t0: float | None = None,
         dt: float | None = None,
         t_out: "xp_ndarray | None" = None,
         **kwargs,
@@ -86,13 +87,15 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
         """
 
         (
+            t0,
+            dt,
             dense_knot_boundary_inds,
             custom_t_grid,
             use_custom_t_grid,
             unsorted,
             inverse_sort_order,
             device,
-        ) = self._setup_kernel_args(dt=dt, t_out=t_out)
+        ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
 
         if self.mode_groups is not None and self.num_mode_groups is not None:
             group_modes = True
@@ -104,9 +107,6 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
             group_inds = self.xp.zeros(
                 1, dtype=np.int32
             )  # dummy group_inds since not grouping modes
-
-        if use_custom_t_grid:
-            dt = 1.0  # dummy dt since not using regular grid, but kernel expects a float for dt
 
         self.get_waveform(
             self.out.reshape(
@@ -124,6 +124,7 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
             self.out.shape[-1],
             use_custom_t_grid,
             custom_t_grid,
+            t0,
             dt,
             group_modes,
             num_mode_groups // 2,
