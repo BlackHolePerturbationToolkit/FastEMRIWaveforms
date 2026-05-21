@@ -12,6 +12,244 @@ from ..utils.baseclasses import (
     xp_ndarray,
 )
 
+class StackedCubicInterpolator(ParallelModuleBase):
+    r"""Calculate a stack of cubic splines to interpolate many complex functions sampled on the same 1D grids.
+
+    This class is initialised by providing a stack of spline coefficients array with shape (Ns, 2, Nx1),
+    where :math:`Ns` is the number of functions to be interpolated, and :math:`Nx1` is the number of
+    spline coefficients in the :math:`x1` direction. The dimension of size 2 holds the real and imaginary
+    parts of the coefficients.
+    
+    These coefficients can be computed for user-supplied data with the TODO METHOD method of this class.
+
+    When called with arguments :math:`(x1)`, the cubic spline interpolant is evaluated at these coordinates for
+    all sets of coefficients.
+
+    This module is available for GPU and CPU.
+
+    args:
+        x1_knots: The knots in the x1 direction.
+        coefficients: The stacked grid of cubic spline coefficients to be interpolated.
+        **kwargs: Optional keyword arguments for the base class:
+            :class:`few.utils.baseclasses.ParallelModuleBase`.
+    """
+
+    num_grids: int
+    """Total number of mode amplitude grids this interpolant stores."""
+
+    knots: list[xp_ndarray]
+    """Arrays holding spline knots in each dimension."""
+
+    coeff: xp_ndarray
+    """Array holding all spline coefficient information."""
+
+    len_indiv_c: int
+    """Total number of coefficients per mode amplitude grid."""
+
+    def __init__(
+        self,
+        x1_knots: xp_ndarray,
+        coefficients: xp_ndarray,
+        force_backend: BackendLike = None,
+    ):
+        ParallelModuleBase.__init__(self, force_backend=force_backend)
+
+        self.num_grids = len(coefficients)
+
+        assert coefficients.ndim == 3, "Coefficients must be a 3D array."
+        assert coefficients.shape[1] == 2
+        assert coefficients.shape[2] == (x1_knots.shape[0] - 4)
+
+        self.knots = self.xp.asarray(x1_knots)
+
+        self.coeff = self.xp.asarray(coefficients)
+        """np.ndarray: Array holding all spline coefficient information."""
+
+        self.coeff_flatten = self.coeff.flatten()
+        self.len_indiv_c = self.coeff.shape[2]
+
+    @property
+    def interp1D(self) -> callable:
+        """GPU or CPU interp1D"""
+        return self.backend.interp1D
+
+    @classmethod
+    def supported_backends(cls):
+        return cls.GPU_RECOMMENDED()
+
+    def __call__(
+        self,
+        x1: Union[float, xp_ndarray],
+        *args,
+        grid_indices: Optional[xp_ndarray] = None,
+        **kwargs,
+    ) -> xp_ndarray:
+        """
+        Evaluate the spline at given positions.
+
+        Args:
+            x1: First interpolation parameter.
+            grid_indices: Array indices of grids to be interpolated (optional; defaults to all grids).
+        Returns:
+            Complex interpolated values at the requested points.
+        """
+        x1 = self.xp.asarray(x1)
+
+        tx1 = self.knots
+        c = self.coeff
+        kx1 = 3
+
+        shape = x1.shape
+        x1 = x1.ravel()
+
+        if x1.size == 0:
+            return np.zeros(shape, dtype=x1.dtype)
+
+        nx1 = tx1.shape[0]
+        mx1 = x1.shape[0]
+
+        if grid_indices is None:
+            grid_indices = self.xp.arange(self.num_grids, dtype=self.xp.int32)
+        else:
+            grid_indices = self.xp.asarray(grid_indices, dtype=self.xp.int32)
+
+        c_in = self.coeff_flatten
+
+        num_indiv_c = 2 * len(grid_indices)  # Re and Im
+        len_indiv_c = self.len_indiv_c
+
+        z = self.xp.zeros((num_indiv_c * mx1))
+
+        self.interp1D(
+            z, tx1, nx1, c_in, grid_indices, len(grid_indices), kx1, x1, mx1, len_indiv_c
+        )
+
+        z = z.reshape(num_indiv_c // 2, 2, mx1).transpose(2, 1, 0)
+
+        z = z[:, 0] + 1j * z[:, 1]
+        return z
+    
+class StackedUniformCubicInterpolator(ParallelModuleBase):
+    r"""Calculate a stack of cubic splines to interpolate many complex functions sampled on the same uniform 1D grids.
+
+    This class is initialised by providing a stack of spline coefficients array with shape (Ns, 2, Nx1),
+    where :math:`Ns` is the number of functions to be interpolated, and :math:`Nx1` is the number of
+    spline coefficients in the :math:`x1` direction. The dimension of size 2 holds the real and imaginary
+    parts of the coefficients.
+    
+    These coefficients can be computed for user-supplied data with the TODO METHOD method of this class.
+
+    When called with arguments :math:`(x1)`, the cubic spline interpolant is evaluated at these coordinates for
+    all sets of coefficients.
+
+    This module is available for GPU and CPU.
+
+    args:
+        x1_knots: The knots in the x1 direction.
+        coefficients: The stacked grid of cubic spline coefficients to be interpolated.
+        **kwargs: Optional keyword arguments for the base class:
+            :class:`few.utils.baseclasses.ParallelModuleBase`.
+    """
+
+    num_grids: int
+    """Total number of mode amplitude grids this interpolant stores."""
+
+    knots: list[xp_ndarray]
+    """Arrays holding spline knots in each dimension."""
+
+    coeff: xp_ndarray
+    """Array holding all spline coefficient information."""
+
+    len_indiv_c: int
+    """Total number of coefficients per mode amplitude grid."""
+
+    def __init__(
+        self,
+        x1_knots: xp_ndarray,
+        coefficients: xp_ndarray,
+        force_backend: BackendLike = None,
+    ):
+        ParallelModuleBase.__init__(self, force_backend=force_backend)
+
+        self.num_grids = len(coefficients)
+
+        assert coefficients.ndim == 3, "Coefficients must be a 3D array."
+        assert coefficients.shape[1] == 2
+        assert coefficients.shape[2] == (x1_knots.shape[0])
+
+        self.x1_min = x1_knots[0]
+        self.dx1 = x1_knots[1] - x1_knots[0]
+        self.nx1 = x1_knots.shape[0]
+
+        assert np.allclose(np.diff(x1_knots), self.dx1), "x1_knots must be uniformly spaced."
+
+        self.coeff = self.xp.asarray(coefficients)
+        """np.ndarray: Array holding all spline coefficient information."""
+
+        self.coeff_flatten = self.coeff.flatten()
+        self.len_indiv_c = self.coeff.shape[2]
+
+    @property
+    def interp1D(self) -> callable:
+        """GPU or CPU interp1D"""
+        return self.backend.interp1D_uniform
+
+    @classmethod
+    def supported_backends(cls):
+        return cls.GPU_RECOMMENDED()
+
+    def __call__(
+        self,
+        x1: Union[float, xp_ndarray],
+        *args,
+        grid_indices: Optional[xp_ndarray] = None,
+        **kwargs,
+    ) -> xp_ndarray:
+        """
+        Evaluate the spline at given positions.
+
+        Args:
+            x1: First interpolation parameter.
+            grid_indices: Array indices of grids to be interpolated (optional; defaults to all grids).
+        Returns:
+            Complex interpolated values at the requested points.
+        """
+        x1 = self.xp.asarray(x1)
+
+        kx1 = 3
+        dx1 = self.dx1
+        x1_min = self.x1_min
+        nx1 = self.nx1
+
+        shape = x1.shape
+        x1 = x1.ravel()
+
+        if x1.size == 0:
+            return np.zeros(shape, dtype=x1.dtype)
+
+        mx1 = x1.shape[0]
+
+        if grid_indices is None:
+            grid_indices = self.xp.arange(self.num_grids, dtype=self.xp.int32)
+        else:
+            grid_indices = self.xp.asarray(grid_indices, dtype=self.xp.int32)
+
+        c_in = self.coeff_flatten
+
+        num_indiv_c = 2 * len(grid_indices)  # Re and Im
+        len_indiv_c = self.len_indiv_c
+
+        z = self.xp.zeros((num_indiv_c * mx1))
+
+        self.interp1D(
+            z, nx1, c_in, grid_indices, len(grid_indices), kx1, x1, mx1, len_indiv_c, x1_min, dx1
+        )
+
+        z = z.reshape(num_indiv_c // 2, 2, mx1).transpose(2, 1, 0)
+
+        z = z[:, 0] + 1j * z[:, 1]
+        return z
+
 class StackedBicubicInterpolator(ParallelModuleBase):
     r"""Calculate a stack of bicubic splines to interpolate many complex functions sampled on the same 2D grids.
 
@@ -69,6 +307,8 @@ class StackedBicubicInterpolator(ParallelModuleBase):
 
         self.coeff = self.xp.asarray(coefficients)
         """np.ndarray: Array holding all spline coefficient information."""
+
+        self.coeff_flatten = self.coeff.flatten()
 
         self.len_indiv_c = self.coeff.shape[2]
 
@@ -129,8 +369,7 @@ class StackedBicubicInterpolator(ParallelModuleBase):
         else:
             grid_indices = self.xp.asarray(grid_indices, dtype=self.xp.int32)
 
-        # TODO: perform this in the kernel
-        c_in = c.flatten()
+        c_in = self.coeff_flatten
 
         num_indiv_c = 2 * len(grid_indices)  # Re and Im
         len_indiv_c = self.len_indiv_c
@@ -138,7 +377,7 @@ class StackedBicubicInterpolator(ParallelModuleBase):
         z = self.xp.zeros((num_indiv_c * mx1))
 
         self.interp2D(
-            z, tx1, nx1, tx2, nx2, c_in, grid_indices, len(grid_indices), kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c
+            z, tx1, nx1, tx2, nx2, c_in, grid_indices, len(grid_indices), kx1, kx2, x1, mx1, x2, mx2, len_indiv_c
         )
 
         z = z.reshape(num_indiv_c // 2, 2, mx1).transpose(2, 1, 0)
@@ -146,7 +385,149 @@ class StackedBicubicInterpolator(ParallelModuleBase):
         z = z[:, 0] + 1j * z[:, 1]
         return z
     
-class StackedBicubicLinearInterpolator(ParallelModuleBase):
+class StackedUniformBicubicInterpolator(ParallelModuleBase):
+    r"""Calculate a stack of bicubic splines to interpolate many complex functions sampled on the same uniform 2D grids.
+
+    This class is initialised by providing a stack of spline coefficients array with shape (Ns, 2, Nx1*Nx2),
+    where :math:`Ns` is the number of functions to be interpolated, and :math:`Nx1` and :math:`Nx2` are the number of
+    spline coefficients in the :math:`x1` and :math:`x2` directions, respectively. The dimension of size 2 holds the real and imaginary
+    parts of the coefficients.
+    
+    These coefficients can be computed for user-supplied data with the TODO METHOD method of this class.
+
+    When called with arguments :math:`(x1, x2)`, the bicubic spline interpolant is evaluated at these coordinates for
+    all sets of coefficients.
+
+    This module is available for GPU and CPU.
+
+    args:
+        x1_knots: The knots in the x1 direction.
+        x2_knots: The knots in the x2 direction.
+        coefficients: The stacked grid of bicubic spline coefficients to be interpolated.
+        **kwargs: Optional keyword arguments for the base class:
+            :class:`few.utils.baseclasses.ParallelModuleBase`.
+    """
+
+    num_grids: int
+    """Total number of mode amplitude grids this interpolant stores."""
+
+    knots: list[xp_ndarray]
+    """Arrays holding spline knots in each dimension."""
+
+    coeff: xp_ndarray
+    """Array holding all spline coefficient information."""
+
+    len_indiv_c: int
+    """Total number of coefficients per mode amplitude grid."""
+
+    def __init__(
+        self,
+        x1_knots: xp_ndarray,
+        x2_knots: xp_ndarray,
+        coefficients: xp_ndarray,
+        force_backend: BackendLike = None,
+    ):
+        ParallelModuleBase.__init__(self, force_backend=force_backend)
+
+        self.num_grids = len(coefficients)
+
+        assert coefficients.ndim == 3, "Coefficients must be a 3D array."
+        assert coefficients.shape[1] == 2
+        assert coefficients.shape[2] == (x1_knots.shape[0]) * (x2_knots.shape[0])
+
+        self.x1_min = x1_knots[0]
+        self.dx1 = x1_knots[1] - x1_knots[0]
+        self.nx1 = x1_knots.shape[0]
+
+        self.x2_min = x2_knots[0]
+        self.dx2 = x2_knots[1] - x2_knots[0]
+        self.nx2 = x2_knots.shape[0]
+        assert np.allclose(np.diff(x1_knots), self.dx1), "x1_knots must be uniformly spaced."
+        assert np.allclose(np.diff(x2_knots), self.dx2), "x2_knots must be uniformly spaced."
+
+        self.coeff = self.xp.asarray(coefficients)
+        """np.ndarray: Array holding all spline coefficient information."""
+
+        self.coeff_flatten = self.coeff.flatten()
+
+        self.len_indiv_c = self.coeff.shape[2]
+
+    @property
+    def interp2D(self) -> callable:
+        """GPU or CPU interp2D"""
+        return self.backend.interp2D_uniform
+
+    @classmethod
+    def supported_backends(cls):
+        return cls.GPU_RECOMMENDED()
+
+    def __call__(
+        self,
+        x1: Union[float, xp_ndarray],
+        x2: Union[float, xp_ndarray],
+        *args,
+        grid_indices: Optional[xp_ndarray] = None,
+        **kwargs,
+    ) -> xp_ndarray:
+        """
+        Evaluate the spline at given positions.
+
+        Args:
+            x1: First interpolation parameter.
+            x2: Second interpolation parameter.
+            grid_indices: Array indices of grids to be interpolated (optional; defaults to all grids).
+        Returns:
+            Complex interpolated values at the requested points.
+        """
+        x1 = self.xp.asarray(x1)
+        x2 = self.xp.asarray(x2)
+
+        kx1 = kx2 = 3
+        x1_min = self.x1_min
+        dx1 = self.dx1
+        nx1 = self.nx1
+        x2_min = self.x2_min
+        dx2 = self.dx2
+        nx2 = self.nx2
+
+        # standard Numpy broadcasting
+        if x1.shape != x2.shape:
+            x1, x2 = np.broadcast_arrays(x1, x2)
+
+        shape = x1.shape
+        x1 = x1.ravel()
+        x2 = x2.ravel()
+
+        if x1.size == 0 or x2.size == 0:
+            return np.zeros(shape, dtype=x1.dtype)
+
+        mx1 = x1.shape[0]
+        mx2 = x2.shape[0]
+
+        assert mx1 == mx2
+
+        if grid_indices is None:
+            grid_indices = self.xp.arange(self.num_grids, dtype=self.xp.int32)
+        else:
+            grid_indices = self.xp.asarray(grid_indices, dtype=self.xp.int32)
+
+        c_in = self.coeff_flatten
+
+        num_indiv_c = 2 * len(grid_indices)  # Re and Im
+        len_indiv_c = self.len_indiv_c
+
+        z = self.xp.zeros((num_indiv_c * mx1))
+
+        self.interp2D(
+            z, nx1, nx2, c_in, grid_indices, len(grid_indices), kx1, kx2, x1, mx1, x2, mx2, len_indiv_c, x1_min, dx1, x2_min, dx2
+        )
+
+        z = z.reshape(num_indiv_c // 2, 2, mx1).transpose(2, 1, 0)
+
+        z = z[:, 0] + 1j * z[:, 1]
+        return z
+    
+class StackedBicubicLinearInterpolatorLegacy(ParallelModuleBase):
     r"""Calculate a stack of bicubic + linear splines to interpolate many functions sampled on the same 3D grids.
 
     This class is initialised by providing a stack of spline coefficients array with shape (Nx3, Ns, 2, Nx1*Nx2),
@@ -351,7 +732,7 @@ class StackedBicubicLinearInterpolator(ParallelModuleBase):
         """
         return self._evaluate_interpolant_at_x3(x1, x2, x3, *args, grid_indices=grid_indices, **kwargs)
     
-class StackedBicubicLinearInterpolatorInKernel(ParallelModuleBase):
+class StackedBicubicLinearInterpolator(ParallelModuleBase):
     r"""Calculate a stack of bicubic + linear splines to interpolate many functions sampled on the same 3D grids.
 
     This class is initialised by providing a stack of spline coefficients array with shape (Nx3, Ns, 2, Nx1*Nx2),
@@ -547,11 +928,21 @@ class StackedUniformTricubicInterpolator(ParallelModuleBase):
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-        self.knots = [
-            self.xp.asarray(x1_knots),
-            self.xp.asarray(x2_knots),
-            self.xp.asarray(x3_knots),
-        ]
+        self.x1_min = x1_knots[0]
+        self.dx1 = x1_knots[1] - x1_knots[0]
+        self.nx1 = x1_knots.shape[0]
+
+        self.x2_min = x2_knots[0]
+        self.dx2 = x2_knots[1] - x2_knots[0]
+        self.nx2 = x2_knots.shape[0]
+
+        self.x3_min = x3_knots[0]
+        self.dx3 = x3_knots[1] - x3_knots[0]
+        self.nx3 = x3_knots.shape[0]
+        
+        assert np.allclose(np.diff(x1_knots), self.dx1), "x1_knots must be uniformly spaced."
+        assert np.allclose(np.diff(x2_knots), self.dx2), "x2_knots must be uniformly spaced."
+        assert np.allclose(np.diff(x3_knots), self.dx3), "x3_knots must be uniformly spaced."
 
         self.coeff = self.xp.asarray(coefficients)
         """np.ndarray: Array holding all spline coefficient information."""
@@ -559,13 +950,12 @@ class StackedUniformTricubicInterpolator(ParallelModuleBase):
         self.coeff_flatten = self.coeff.flatten()
         """Flattened array holding all spline coefficient information."""
 
-        assert self.coeff.ndim == 4, "Coefficients must be a 4D array."
-        assert self.coeff.shape[0] == self.knots[2].shape[0]
-        assert self.coeff.shape[2] == 2
-        assert self.coeff.shape[3] == (self.knots[0].shape[0] - 4) * (self.knots[1].shape[0] - 4)
+        assert self.coeff.ndim == 3, "Coefficients must be a 3D array."
+        assert self.coeff.shape[1] == 2
+        assert self.coeff.shape[2] == self.nx1 * self.nx2 * self.nx3 
 
-        self.num_grids = coefficients.shape[1]
-        self.len_indiv_c = self.coeff.shape[3]
+        self.num_grids = coefficients.shape[0]
+        self.len_indiv_c = self.coeff.shape[2]
 
     @property
     def interp3D(self) -> callable:
@@ -603,8 +993,16 @@ class StackedUniformTricubicInterpolator(ParallelModuleBase):
         if x3.size == 1:
             x3 = self.xp.ones_like(x1) * x3
 
-        tx1, tx2, tx3 = self.knots
         kx1 = kx2 = kx3 = 3
+        x1_min = self.x1_min
+        dx1 = self.dx1
+        nx1 = self.nx1
+        x2_min = self.x2_min
+        dx2 = self.dx2
+        nx2 = self.nx2
+        x3_min = self.x3_min
+        dx3 = self.dx3
+        nx3 = self.nx3
 
         # # standard Numpy broadcasting
         # if x1.shape != x2.shape != x3.shape:
@@ -618,9 +1016,6 @@ class StackedUniformTricubicInterpolator(ParallelModuleBase):
         if x1.size == 0 or x2.size == 0 or x3.size == 0:
             return np.zeros(shape, dtype=x1.dtype)
 
-        nx1 = tx1.shape[0]
-        nx2 = tx2.shape[0]
-        nx3 = tx3.shape[0]
         mx1 = x1.shape[0]
         mx2 = x2.shape[0]
         mx3 = x3.shape[0]
@@ -640,9 +1035,10 @@ class StackedUniformTricubicInterpolator(ParallelModuleBase):
         z = self.xp.zeros((num_indiv_c * mx1))
 
         self.interp3D(
-            z, tx1, nx1, tx2, nx2, tx3, nx3, c_in,
+            z, nx1, nx2, nx3, c_in,
             grid_indices, len(grid_indices),
-            kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3, num_indiv_c, len_indiv_c
+            kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3, len_indiv_c,
+            x1_min, dx1, x2_min, dx2, x3_min, dx3
         )
 
         z = z.reshape(num_indiv_c // 2, 2, mx1).transpose(2, 1, 0)

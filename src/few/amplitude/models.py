@@ -17,8 +17,8 @@ from ..utils.mappings.schwarzecc import schwarzecc_p_to_y
 from .base import AmplitudeLMKNAPEXBase, DefaultParameterBase
 from .ampinterp import (
     StackedBicubicInterpolator,
+    StackedBicubicLinearInterpolatorLegacy,
     StackedBicubicLinearInterpolator,
-    StackedBicubicLinearInterpolatorInKernel,
 )
 from ..utils.citations import REFERENCE
 
@@ -74,8 +74,8 @@ class AmpInterpKerrEccEq(DefaultParameterBase, AmplitudeLMKNAPEXBase):
 
     filename: str
 
-    interp_A: StackedBicubicLinearInterpolatorInKernel
-    interp_B: StackedBicubicLinearInterpolatorInKernel
+    interp_A: StackedBicubicLinearInterpolator
+    interp_B: StackedBicubicLinearInterpolator
 
     z_values: xp_ndarray
     downsample_Z: int
@@ -117,7 +117,7 @@ class AmpInterpKerrEccEq(DefaultParameterBase, AmplitudeLMKNAPEXBase):
             num_modes_A = coeffsA.shape[1]
 
             self.interp_A = self.build_with_same_backend(
-                    StackedBicubicLinearInterpolatorInKernel,
+                    StackedBicubicLinearInterpolator,
                     args=[
                         w_knots,
                         u_knots,
@@ -141,7 +141,7 @@ class AmpInterpKerrEccEq(DefaultParameterBase, AmplitudeLMKNAPEXBase):
                 num_modes_B = coeffsB.shape[1]
 
                 self.interp_B = self.build_with_same_backend(
-                    StackedBicubicLinearInterpolatorInKernel,
+                    StackedBicubicLinearInterpolator,
                     args=[
                         w_knots,
                         u_knots,
@@ -486,7 +486,7 @@ class AmpInterpKerrGeneric(DefaultParameterBase, AmplitudeLMKNAPEXBase):
             x_knots = f["x_knots"][()]
 
             self.interp_A = self.build_with_same_backend(
-                StackedBicubicLinearInterpolator,
+                StackedBicubicLinearInterpolatorLegacy,
                 args=[
                     w_knots,
                     u_knots,

@@ -76,7 +76,7 @@ void interp1D_univariate_fp_bspline(
        double* z, const double* tx1, int nx1,
        double* c, const int* grid_indices, int num_grid_indices,
        int kx1, const double* x1, int mx1,
-       int num_indiv_c, size_t len_indiv_c)
+       size_t len_indiv_c)
 {
   #ifdef __CUDACC__
   extern __shared__  unsigned char shared_mem[];
@@ -97,6 +97,7 @@ void interp1D_univariate_fp_bspline(
   int full_loop_inc = 1;
   #endif
 
+  int num_indiv_c = 2 * num_grid_indices;
   for (int c_i = start_block; c_i < num_indiv_c; c_i += block_inc)
   {
     #ifdef __CUDACC__
@@ -132,15 +133,11 @@ void interp1D_univariate_fp_bspline_wrap(
        double* z, const double* tx1, int nx1,
        double* c, const int* grid_indices, int num_grid_indices,
        int kx1, const double* x1, int mx1,
-       int num_indiv_c, size_t len_indiv_c)
+       size_t len_indiv_c)
 {
   if (num_grid_indices < 1)
   {
     throw std::invalid_argument("num_grid_indices must be at least 1.");
-  }
-  if (num_indiv_c != 2 * num_grid_indices)
-  {
-    throw std::invalid_argument("num_indiv_c must be exactly 2 * num_grid_indices.");
   }
 
   // Layout validation: 1D FITPACK footprint equals (n - k - 1)
@@ -155,6 +152,7 @@ void interp1D_univariate_fp_bspline_wrap(
   gpuErrchk(cudaFuncSetAttribute(interp1D_univariate_fp_bspline, cudaFuncAttributeMaxDynamicSharedMemorySize, shared_memory_size));
 
   int num_blocks = (mx1 + NUM_THREADS - 1) / NUM_THREADS;
+  int num_indiv_c = 2 * num_grid_indices;
   dim3 grid(num_blocks, num_indiv_c);
   interp1D_univariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size>>>(
     z, tx1, nx1, c, grid_indices, num_grid_indices,
@@ -165,7 +163,7 @@ void interp1D_univariate_fp_bspline_wrap(
   #else
   interp1D_univariate_fp_bspline(
     z, tx1, nx1, c, grid_indices, num_grid_indices,
-    kx1, x1, mx1, num_indiv_c, len_indiv_c
+    kx1, x1, mx1, len_indiv_c
   );
   #endif
 }
@@ -179,7 +177,7 @@ void interp1D_uniform_univariate_bspline(
        double* z, int nx1,
        const double* c, const int* grid_indices, int num_grid_indices,
        int kx1, const double* x1, int mx1,
-       int num_indiv_c, size_t len_indiv_c,
+       size_t len_indiv_c,
        double x1_min, double dx1)
 {
   #ifdef __CUDACC__
@@ -194,6 +192,7 @@ void interp1D_uniform_univariate_bspline(
   int full_loop_inc = 1;
   #endif
 
+  int num_indiv_c = 2 * num_grid_indices;
   for (int c_i = start_block; c_i < num_indiv_c; c_i += block_inc)
   {
     int full_mode_index = compute_full_mode_index_from_ci(grid_indices, c_i);
@@ -215,16 +214,12 @@ void interp1D_uniform_univariate_bspline_wrap(
        double* z, int nx1,
        const double* c, const int* grid_indices, int num_grid_indices,
        int kx1, const double* x1, int mx1,
-  int num_indiv_c, size_t len_indiv_c,
+       size_t len_indiv_c,
        double x1_min, double dx1)
 {
   if (num_grid_indices < 1)
   {
     throw std::invalid_argument("num_grid_indices must be at least 1.");
-  }
-  if (num_indiv_c != 2 * num_grid_indices)
-  {
-    throw std::invalid_argument("num_indiv_c must be exactly 2 * num_grid_indices.");
   }
 
   // Uniform validation checking: Enforces dense 1:1 footprint for 1D arrays
@@ -237,18 +232,19 @@ void interp1D_uniform_univariate_bspline_wrap(
   #ifdef __CUDACC__
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
+  int num_indiv_c = 2 * num_grid_indices;
   dim3 grid(num_blocks, num_indiv_c);
 
   interp1D_uniform_univariate_bspline<<<grid, num_threads, 0>>>(
     z, nx1, c, grid_indices, num_grid_indices,
-    kx1, x1, mx1, num_indiv_c, len_indiv_c, x1_min, dx1
+    kx1, x1, mx1, len_indiv_c, x1_min, dx1
   );
   gpuErrchk(cudaPeekAtLastError());
   gpuErrchk(cudaDeviceSynchronize());
   #else
   interp1D_uniform_univariate_bspline(
     z, nx1, c, grid_indices, num_grid_indices,
-    kx1, x1, mx1, num_indiv_c, len_indiv_c, x1_min, dx1
+    kx1, x1, mx1, len_indiv_c, x1_min, dx1
   );
   #endif
 }

@@ -101,7 +101,7 @@ void interp2D_bivariate_fp_bspline(
   double* z, const double* tx1, int nx1, const double* tx2, int nx2,
   double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
-  int num_indiv_c, size_t len_indiv_c)
+  size_t len_indiv_c)
 {
   #ifdef __CUDACC__
   extern __shared__  unsigned char shared_mem[];
@@ -125,6 +125,7 @@ void interp2D_bivariate_fp_bspline(
   int full_loop_inc = 1;
   #endif
 
+  int num_indiv_c = 2 * num_grid_indices;
   for (int c_i = start_block; c_i < num_indiv_c; c_i += block_inc)
   {
   #ifdef __CUDACC__
@@ -164,7 +165,7 @@ void interp2D_bivariate_fp_bspline_wrap(
   double* z, const double* tx1, int nx1, const double* tx2, int nx2,
   double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
-  int num_indiv_c, size_t len_indiv_c)
+  size_t len_indiv_c)
 {
   if (mx1 != mx2)
   {
@@ -173,10 +174,6 @@ void interp2D_bivariate_fp_bspline_wrap(
   if (num_grid_indices < 1)
   {
     throw std::invalid_argument("num_grid_indices must be at least 1.");
-  }
-  if (num_indiv_c != 2 * num_grid_indices)
-  {
-    throw std::invalid_argument("num_indiv_c must be exactly 2 * num_grid_indices.");
   }
 
   // Layout validation: FITPACK layout enforces (n - k - 1) sizing footprints
@@ -191,17 +188,18 @@ void interp2D_bivariate_fp_bspline_wrap(
   gpuErrchk(cudaFuncSetAttribute(interp2D_bivariate_fp_bspline, cudaFuncAttributeMaxDynamicSharedMemorySize, shared_memory_size));
 
   int num_blocks = (mx1 + NUM_THREADS - 1) / NUM_THREADS;
+  int num_indiv_c = 2 * num_grid_indices;
   dim3 grid(num_blocks, num_indiv_c);
   interp2D_bivariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size>>>(
     z, tx1, nx1, tx2, nx2, c, grid_indices, num_grid_indices,
-    kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c
+    kx1, kx2, x1, mx1, x2, mx2, len_indiv_c
   );
   gpuErrchk(cudaPeekAtLastError());
   gpuErrchk(cudaDeviceSynchronize());
   #else
   interp2D_bivariate_fp_bspline(
     z, tx1, nx1, tx2, nx2, c, grid_indices, num_grid_indices,
-    kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c
+    kx1, kx2, x1, mx1, x2, mx2, len_indiv_c
   );
   #endif
 }
@@ -215,7 +213,7 @@ void interp2D_uniform_bivariate_bspline(
   double* z, int nx1, int nx2,
   const double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
-  int num_indiv_c, size_t len_indiv_c,
+  size_t len_indiv_c,
   double x1_min, double dx1, double x2_min, double dx2)
 {
   #ifdef __CUDACC__
@@ -230,6 +228,7 @@ void interp2D_uniform_bivariate_bspline(
   int full_loop_inc = 1;
   #endif
 
+  int num_indiv_c = 2 * num_grid_indices;
   for (int c_i = start_block; c_i < num_indiv_c; c_i += block_inc)
   {
     int full_mode_index = compute_full_mode_index_from_ci(grid_indices, c_i);
@@ -252,7 +251,7 @@ void interp2D_uniform_bivariate_bspline_wrap(
   double* z, int nx1, int nx2,
   const double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
-  int num_indiv_c, size_t len_indiv_c,
+  size_t len_indiv_c,
   double x1_min, double dx1, double x2_min, double dx2)
 {
   if (mx1 != mx2)
@@ -262,10 +261,6 @@ void interp2D_uniform_bivariate_bspline_wrap(
   if (num_grid_indices < 1)
   {
     throw std::invalid_argument("num_grid_indices must be at least 1.");
-  }
-  if (num_indiv_c != 2 * num_grid_indices)
-  {
-    throw std::invalid_argument("num_indiv_c must be exactly 2 * num_grid_indices.");
   }
 
   // Uniform validation checking: Enforces the clean, dense 1:1 footprint
@@ -290,7 +285,7 @@ void interp2D_uniform_bivariate_bspline_wrap(
   #else
   interp2D_uniform_bivariate_bspline(
     z, nx1, nx2, c, grid_indices, num_grid_indices,
-    kx1, kx2, x1, mx1, x2, mx2, num_indiv_c, len_indiv_c,
+    kx1, kx2, x1, mx1, x2, mx2, len_indiv_c,
     x1_min, dx1, x2_min, dx2
   );
   #endif
