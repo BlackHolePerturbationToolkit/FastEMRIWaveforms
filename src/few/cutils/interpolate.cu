@@ -659,6 +659,9 @@ void make_waveform(cmplx *waveform,
 
         if (group_modes) {
           group_idx = group_inds_arr[j];
+          if (group_idx < 0) {
+            continue; // skip modes that are not being included in any group
+          }
         }
 
         partial_mode = gcmplx::exp(minus_I * (m * Phi_phi_i + k * Phi_theta_i + n * Phi_r_i)) * (mode_re_y[j] + mode_re_c1[j] * x + mode_re_c2[j] * x2 + mode_re_c3[j] * x3 + complexI * (mode_im_y[j] + mode_im_c1[j] * x + mode_im_c2[j] * x2 + mode_im_c3[j] * x3));
