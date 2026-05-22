@@ -72,7 +72,8 @@ class SummationBase(ParallelModuleBase):
     def _set_number_of_input_points(
         self,
         t_nodes: xp_ndarray,
-        T: float | None = None,
+        t0: float | None = None,
+        duration: float | None = None,
         dt: float | None = None,
         pad_output: bool = True,
         t_or_f_out: xp_ndarray | None = None,
@@ -87,10 +88,11 @@ class SummationBase(ParallelModuleBase):
         Arguments:
             t_nodes: Time nodes of the input trajectory. When `pad_output=False`, the number of output points
             is determined by the input trajectory time nodes and the sample cadence `dt`.
-            T: Maximum observing time in seconds. When `pad_output=True`, the number
-            of output points is determined by ::math::`floor(T / dt) * dt + 1` if the last
-            time node of the input trajectory is less than T, and by the input trajectory time nodes otherwise.
+            duration: Observing duration in seconds. When `pad_output=True`, the number
+            of output points is determined by ::math::`floor(duration / dt) * dt + 1` if the last
+            time node of the input trajectory is less than duration, and by the input trajectory time nodes otherwise.
             If not provided, the maximum duration requested for the trajectory evaluation will be used.
+            t0: Reference observing time. If not provided, the initial time of the input trajectory will be used.
             dt: Time cadence of observations in seconds.
             pad_output: If True, pads the output waveform with zeroes according to the specified
             total observation time. Default is True.
@@ -111,14 +113,19 @@ class SummationBase(ParallelModuleBase):
             self.num_pts_pad = 0
             return
 
-        t0 = t_nodes[0]
+        t0 = t_nodes[0] if t0 is None else t0
+        if not ((t0 >= t_nodes[0]) and (t0 <= t_nodes[-1])):
+            raise ValueError(
+                f"Reference time t0={t0} is out of bounds of the input trajectory time nodes [{t_nodes[0]}, {t_nodes[-1]}]."
+            )
+
         self.num_pts = int((t_nodes[-1] - t0) / dt) + 1
         self.num_pts_pad = 0
 
-        if T is None:
-            T = self.trajectory_result.t_max
+        if duration is None:
+            duration = self.trajectory_result.t_max
 
-        floored_duration = int((T - t0) / dt) * dt
+        floored_duration = int((duration - t0) / dt) * dt
         if floored_duration < t_nodes[-1].item():
             self.num_pts = int(floored_duration / dt) + 1
         elif pad_output:
@@ -196,7 +203,8 @@ class SummationBase(ParallelModuleBase):
     def __call__(
         self,
         *args,
-        T: float | None = None,
+        t0: float | None = None,
+        duration: float | None = None,
         dt: float | None = None,
         pad_output: bool = True,
         out: xp_ndarray | None = None,
@@ -210,7 +218,8 @@ class SummationBase(ParallelModuleBase):
 
         Arguments:
             *args: Positional arguments to pass to the `sum` method.
-            T: Maximum observing time in seconds.
+            t0: Reference observing time. If not provided, the initial time of the input trajectory will be used.
+            duration: Observing duration in seconds.
             dt: Cadence of observations in seconds (inverse of sampling rate).
             pad_output: If True, pads the output waveform with zeroes according to the specified
                 total observation time. Default is True.
@@ -235,8 +244,9 @@ class SummationBase(ParallelModuleBase):
             **kwargs: Additional keyword arguments to pass to the `sum` method.
         """
         self._set_number_of_input_points(
+            t0=t0,
             t_nodes=self.trajectory_result.t,
-            T=T,
+            duration=duration,
             dt=dt,
             pad_output=pad_output,
             t_or_f_out=t_out if self.output_domain == "td" else f_out,
@@ -271,7 +281,7 @@ class SummationBase(ParallelModuleBase):
             self.num_mode_groups = None
 
         self._allocate_output_memory(out=out)
-        self.sum(*args, dt=dt, t_out=t_out, f_out=f_out, **kwargs)
+        self.sum(*args, t0=t0, dt=dt, t_out=t_out, f_out=f_out, **kwargs)
         return self.out
 
 
@@ -287,9 +297,13 @@ class InterpolatedTDSummationBase(SummationBase):
 
     def _setup_kernel_args(
         self,
+        t0: float | None = None,
         dt: float | None = None,
         t_out: xp_ndarray | None = None,
-    ) -> tuple[xp_ndarray, xp_ndarray, bool, bool, xp_ndarray | None, int]:
+    ) -> tuple[
+        float, float, xp_ndarray, xp_ndarray, bool, bool, xp_ndarray | None, int
+    ]:
+        t0 = 0.0 if t0 is None else t0
         dt = 0.0 if t_out is not None else dt
         if dt is None:
             raise ValueError("Must provide dt or t_out for interpolated summation.")
@@ -303,9 +317,9 @@ class InterpolatedTDSummationBase(SummationBase):
             )  # the kernel expects an array
             use_custom_t_grid = False
 
-            dense_knot_boundary_inds = self.xp.ceil(
-                (self.t_knots - self.t_knots[0]) / dt
-            ).astype(np.int32)
+            dense_knot_boundary_inds = self.xp.ceil((self.t_knots - t0) / dt).astype(
+                np.int32
+            )
             if self.t_knots[-1] % dt == 0:
                 dense_knot_boundary_inds[-1] += 1
             dense_knot_boundary_inds = self.xp.clip(
@@ -339,6 +353,8 @@ class InterpolatedTDSummationBase(SummationBase):
         device = self.xp.get_device() if self.backend.uses_gpu else -1
 
         return (
+            t0,
+            dt,
             dense_knot_boundary_inds,
             custom_t_grid,
             use_custom_t_grid,

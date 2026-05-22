@@ -12,7 +12,7 @@ cdef extern from "interpolate.hh":
 
     void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                     cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
-                    bool use_custom_t_grid, double *custom_t_grid, double delta_t, bool group_modes, int num_groups, int *group_inds, int dev);
+                    bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds, int dev);
 
     void get_waveform_generic_fd(cmplx *waveform,
              double *interp_array, double *phase_interp_t, double *phase_interp_coeffs,
@@ -55,6 +55,7 @@ def get_waveform_wrap(*args, **kwargs):
         n_out_array,
         use_custom_t_grid,
         custom_t_grid,
+        t0,
         delta_t,
         group_modes,
         num_groups,
@@ -85,6 +86,7 @@ def get_waveform_wrap(*args, **kwargs):
         n_out_array,
         use_custom_t_grid,
         <double *>custom_t_grid_in,
+        t0,
         delta_t,
         group_modes,
         num_groups,

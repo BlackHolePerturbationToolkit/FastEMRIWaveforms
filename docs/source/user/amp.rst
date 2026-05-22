@@ -1,28 +1,18 @@
 
 .. _amplitude-label:
 
-Amplitude Package
+Amplitude Models
 -----------------
 
-.. automodule:: few.amplitude
-
-.. autoclass:: few.amplitude.base.AmplitudeBase
+.. automodule:: few.amplitude.models
     :members:
     :show-inheritance:
     :inherited-members:
 
-ROMAN Network
-^^^^^^^^^^^^^^
-
-.. automodule:: few.amplitude.romannet
-    :members:
-    :show-inheritance:
-    :inherited-members:
-
-2D Cubic Spline Interpolation
+Spline Interpolation
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. automodule:: few.amplitude.ampinterp2d
+.. automodule:: few.amplitude.ampinterp
     :members:
     :show-inheritance:
     :inherited-members:

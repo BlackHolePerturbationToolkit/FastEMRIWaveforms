@@ -4,38 +4,38 @@
 Summation Package
 ------------------
 
-.. automodule:: few.summation
+.. .. automodule:: few.summation
 
-.. autoclass:: few.summation.base.SummationBase
-    :members:
-    :show-inheritance:
-    :inherited-members:
+.. .. autoclass:: few.summation.base.SummationBase
+..     :members:
+..     :show-inheritance:
+..     :inherited-members:
 
-Interpolated Summation
-~~~~~~~~~~~~~~~~~~~~~~~
+.. Interpolated Summation
+.. ~~~~~~~~~~~~~~~~~~~~~~~
 
-.. automodule:: few.summation.interpolatedmodesum
-    :members:
-    :show-inheritance:
-    :inherited-members:
+.. .. automodule:: few.summation.interpolatedmodesum
+..     :members:
+..     :show-inheritance:
+..     :inherited-members:
 
-.. automodule:: few.summation.fdinterp
-    :members:
-    :show-inheritance:
-    :inherited-members:
+.. .. automodule:: few.summation.fdinterp
+..     :members:
+..     :show-inheritance:
+..     :inherited-members:
 
-Direct Summation
-~~~~~~~~~~~~~~~~~~
+.. Direct Summation
+.. ~~~~~~~~~~~~~~~~~~
 
-.. automodule:: few.summation.directmodesum
-    :members:
-    :show-inheritance:
-    :inherited-members:
+.. .. automodule:: few.summation.directmodesum
+..     :members:
+..     :show-inheritance:
+..     :inherited-members:
 
-AAK Summation / Waveform Generator
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. AAK Summation / Waveform Generator
+.. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. automodule:: few.summation.aakwave
-    :members:
-    :show-inheritance:
-    :inherited-members:
+.. .. automodule:: few.summation.aakwave
+..     :members:
+..     :show-inheritance:
+..     :inherited-members:
