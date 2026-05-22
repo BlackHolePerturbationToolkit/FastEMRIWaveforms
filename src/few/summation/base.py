@@ -1,5 +1,5 @@
 from abc import abstractmethod
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Tuple
 
 import numpy as np
 
@@ -185,6 +185,14 @@ class SummationBase(ParallelModuleBase):
             )
 
     @property
+    def coefficients(self) -> Tuple["xp_ndarray", ...]:
+        """
+        Return all interpolation coefficients used for summation. The specific coefficients returned will depend on the summation module and its configuration.
+        This will generally return the spline coefficients for the mode amplitudes and phases along the trajectory.
+        """
+        return ()
+
+    @property
     def mode_grouping_options(self) -> list[str]:
         """
         List of in-built custom mode grouping options for this summation module.
@@ -219,8 +227,9 @@ class SummationBase(ParallelModuleBase):
         Arguments:
             *args: Positional arguments to pass to the `sum` method.
             t0: Reference observing time. If not provided, the initial time of the input trajectory will be used.
-            duration: Observing duration in seconds.
-            dt: Cadence of observations in seconds (inverse of sampling rate).
+            Will be ignored if `t_out` is provided.
+            duration: Observing duration in seconds. Will be ignored if `t_out` is provided.
+            dt: Cadence of observations in seconds (inverse of sampling rate). Will be ignored if `t_out` is provided.
             pad_output: If True, pads the output waveform with zeroes according to the specified
                 total observation time. Default is True.
             out: Optional output array to store the waveform. If None, a new array will be
