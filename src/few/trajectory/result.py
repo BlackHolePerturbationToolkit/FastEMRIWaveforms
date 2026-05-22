@@ -94,27 +94,14 @@ class TrajectoryResult[Citable]:
         """
         return self.state_vector
 
-    def get_spline_phase_coeffs(
-        self, backwards_phase_correction: bool = True
-    ) -> np.ndarray | None:
+    def get_spline_phase_coeffs(self) -> np.ndarray | None:
         """
         Get the spline coefficients corresponding to the phase parameters only.
-
-        Parameters:
-            backwards_phase_correction: If True, and this trajectory was integrated backwards in time,
-            shifts the spline coefficients such that the interpolated solution is
-            consistent with a forward integration from the termination point given the same
-            initial phases. Defaults to True.
         """
         if self.spline_coeffs is None:
             return None
         inds = [self.state_element_index(name) for name in self.phase_labels]
         spline_phase_coeffs = self.spline_coeffs[:, inds, :].copy()
-
-        if backwards_phase_correction and self.integrate_backwards:
-            spline_phase_coeffs[:, :, 0] -= (
-                self.state_vector[inds, -1] + self.state_vector[inds, 0]
-            )[:, None]
 
         return spline_phase_coeffs
 
@@ -283,7 +270,6 @@ class TrajectoryResult[Citable]:
         self,
         t_new: np.ndarray,
         order: int = 0,
-        backwards_phase_correction: bool = True,
         truncate: bool = True,
     ) -> TrajectoryResult:
         """Evaluate the continuous solution at new time points.
@@ -291,10 +277,6 @@ class TrajectoryResult[Citable]:
         args:
             t_new: New time points at which to evaluate the solution.
             order: Derivative order of the spline to evaluate. Defaults to 0.
-            backwards_phase_correction: If True, shifts the phase parameters
-            if this trajectory was integrated backwards in time such that the interpolated solution is
-            consistent with a forward integration from the termination point given the same
-            initial phases. Only applies for `order=0`. Defaults to True.
             truncate: If True, truncates the output to only include time points within the range of the original solution.
                 If False, these points will contain NaNs. Defaults to True.
 
@@ -304,20 +286,13 @@ class TrajectoryResult[Citable]:
 
         if self.spline_coeffs is not None:
             t_new = np.atleast_1d(t_new)
-            t_in_mask = (t_new >= 0.0) & (t_new <= self.t.max())
+            t_in_mask = (t_new >= self.t.min()) & (t_new <= self.t.max())
 
             result = np.zeros((t_new.size, self.num_state_elements)) + np.nan
             if np.any(t_in_mask):
                 result[t_in_mask, :] = evaluate_dense_output_given_coefficients(
                     t_new[t_in_mask], self.t, self.spline_coeffs, order=order
                 )
-
-            if backwards_phase_correction and self.integrate_backwards and order == 0:
-                for key in self.phase_labels:
-                    ind = self.state_element_index(key)
-                    result[:, ind] -= (
-                        self.state_vector[ind, -1] + self.state_vector[ind, 0]
-                    )
 
             new_traj = result.T
         else:
@@ -381,8 +356,7 @@ class TrajectoryResult[Citable]:
         Add two TrajectoryResults together by concatenating their trajectories in time.
         This requires that the parameters, state vector labels, and phase labels of the two TrajectoryResults are the same.
         It is assumed that the trajectories are contiguous in time (i.e. the end point of the first trajectory matches the
-        start point of the second trajectory). Phase variables will accumulate across the two trajectories,
-        and non-phase state vector components will be continuous across the two trajectories. The `t_max`
+        start point of the second trajectory). The `t_max`
         attribute will be overwritten with that of the added `TrajectoryResult`.
 
         Parameters:
@@ -404,12 +378,14 @@ class TrajectoryResult[Citable]:
         new_t = np.concatenate([self.t, self.t[-1] + other.t[1:]])
         state_vector_to_add = other.state_vector[:, 1:].copy()
 
-        for key in self.phase_labels:
-            idx = self.state_element_index(key)
-            state_vector_to_add[idx, :] += self.state_vector[idx, -1]
-
         new_state_vector = np.concatenate(
             [self.state_vector, state_vector_to_add], axis=1
+        )
+
+        new_spline_coeffs = (
+            np.concatenate([self.spline_coeffs[:-1], other.spline_coeffs], axis=0)
+            if self.spline_coeffs is not None and other.spline_coeffs is not None
+            else None
         )
 
         return TrajectoryResult(
@@ -420,27 +396,20 @@ class TrajectoryResult[Citable]:
             t=new_t,
             t_max=other.t_max,
             state_vector=new_state_vector,
+            spline_coeffs=new_spline_coeffs,
         )
 
-    def __call__(
-        self, t_new: np.ndarray, order: int = 0, backwards_phase_correction: bool = True
-    ) -> TrajectoryResult:
+    def __call__(self, t_new: np.ndarray, order: int = 0) -> TrajectoryResult:
         """Evaluate the continuous solution at new time points.
 
         args:
             t_new: New time points at which to evaluate the solution.
             order: Derivative order of the spline to evaluate. Defaults to 0.
-            backwards_phase_correction: If True, shifts the phase parameters
-            if this trajectory was integrated backwards in time such that the interpolated solution is
-            consistent with a forward integration from the termination point given the same
-            initial phases. Only applies for `order=0`. Defaults to True.
 
         returns:
             TrajectoryResult containing the interpolated solution at new time points.
         """
-        return self.interpolate_solution(
-            t_new, order=order, backwards_phase_correction=backwards_phase_correction
-        )
+        return self.interpolate_solution(t_new, order=order)
 
 
 def build_trajectory_result(
@@ -482,22 +451,22 @@ def convert_to_forwards_result(traj_result: TrajectoryResult) -> TrajectoryResul
 
     new_t = (traj_result.t[-1] - traj_result.t[::-1]).copy()
     state_vector = traj_result.state_vector[:, ::-1].copy()
-    for key in traj_result.phase_labels:
-        idx = traj_result.state_element_index(key)
-        state_vector[traj_result.state_element_index(key), :] -= (
-            traj_result.state_vector[idx, -1] + traj_result.state_vector[idx, 0]
-        )
+    # for key in traj_result.phase_labels:
+    #     idx = traj_result.state_element_index(key)
+    #     state_vector[traj_result.state_element_index(key), :] -= (
+    #         traj_result.state_vector[idx, -1] + traj_result.state_vector[idx, 0]
+    #     )
 
     spline_coeffs = traj_result.spline_coeffs
     if spline_coeffs is not None:
         spline_coeffs = np.roll(spline_coeffs[::-1], axis=0, shift=-1)
 
-        for key in traj_result.phase_labels:
-            idx = traj_result.state_element_index(key)
-            # spline_coeffs[:, idx, 1::2] *= -1.0
-            spline_coeffs[:, idx, 0] -= (
-                traj_result.state_vector[idx, -1] + traj_result.state_vector[idx, 0]
-            )
+        # for key in traj_result.phase_labels:
+        #     idx = traj_result.state_element_index(key)
+        #     # spline_coeffs[:, idx, 1::2] *= -1.0
+        #     spline_coeffs[:, idx, 0] -= (
+        #         traj_result.state_vector[idx, -1] + traj_result.state_vector[idx, 0]
+        #     )
 
         new_spline_coeffs = (
             spline_coeffs.copy()

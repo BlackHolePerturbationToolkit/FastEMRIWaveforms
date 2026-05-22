@@ -172,6 +172,7 @@ class TrajectoryBase(Citable, abc.ABC):
                     **common_kwargs,
                     **kwargs,
                 )
+                backwards_dur = backwards_result.t[-1]
 
         if integration_direction == "forwards":
             result = forwards_result
@@ -179,6 +180,9 @@ class TrajectoryBase(Citable, abc.ABC):
             result = backwards_result
         elif integration_direction == "both":
             if backwards_result is not None:
+                backwards_result.t -= (
+                    backwards_dur  # shift backwards result to negative times
+                )
                 result = backwards_result + forwards_result
             else:
                 result = forwards_result
