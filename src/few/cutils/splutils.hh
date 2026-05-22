@@ -77,6 +77,15 @@ FEW_INLINE CUDA_CALLABLE_MEMBER void precompute_domain_idx_and_basis_values_subr
     *domain_idx = l - kx1;
 }
 
+FEW_INLINE CUDA_CALLABLE_MEMBER int floor_int(double x)
+{
+#ifdef __CUDA_ARCH__
+    return __double2int_rd(x);   // GPU: single-instruction floor+cast
+#else
+    return (int)floor(x);        // CPU: standard math library
+#endif
+}
+
 // -----------------------------------------------------------------------------
 // AmpInterp layout helpers (mode indexing and per-mode pointer arithmetic)
 // These are small, AmpInterp-specific helpers; colocating them with other

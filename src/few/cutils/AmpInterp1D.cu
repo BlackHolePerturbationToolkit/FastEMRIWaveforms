@@ -43,7 +43,7 @@ void uniform_univariate_bspline_evaluation_subroutine(
     double cx1 = (x1 - x1_min) / dx1;
 
     // 2. Compute left-most neighborhood anchor index
-    int start_idx1 = (int)floor(cx1 - (kx1 + 1.0) / 2.0);
+    int start_idx1 = floor_int(cx1 - (kx1 - 1.0) / 2.0);
 
     // 3. Compute fractional offset relative to the START of the window
     double tx1 = cx1 - (start_idx1 + 1);
@@ -54,7 +54,7 @@ void uniform_univariate_bspline_evaluation_subroutine(
         return;
     }
 
-    double wx1[MAX_WEIGHTS_SIZE];
+    double wx1[MAX_WEIGHTS_SIZE] = {0.};
     uniform_weights(tx1, kx1, wx1);
 
     double sp = 0.0;

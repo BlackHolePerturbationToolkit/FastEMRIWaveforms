@@ -80,9 +80,9 @@ void uniform_trivariate_bspline_evaluation_subroutine(
 
     // 2. Compute left-most neighborhood anchor indices
     // This formula dynamically aligns the window for both even and odd splines
-    int start_idx1 = (int)floor(cx1 - (kx1 + 1.0) / 2.0);
-    int start_idx2 = (int)floor(cx2 - (kx2 + 1.0) / 2.0);
-    int start_idx3 = (int)floor(cx3 - (kx3 + 1.0) / 2.0);
+    int start_idx1 = floor_int(cx1 - (kx1 - 1.0) / 2.0);
+    int start_idx2 = floor_int(cx2 - (kx2 - 1.0) / 2.0);
+    int start_idx3 = floor_int(cx3 - (kx3 - 1.0) / 2.0);
 
     // 3. Compute fractional offsets relative to the START of the window
     // Cox-De Boor requires the offset measured from the leftmost tracking node
@@ -97,7 +97,7 @@ void uniform_trivariate_bspline_evaluation_subroutine(
     }
 
     // 3. Compute dynamic weights (up to max supported degree MAX_WEIGHTS_SIZE = MAX_SPLINE_DEGREE + 1)
-    double wx1[MAX_WEIGHTS_SIZE], wx2[MAX_WEIGHTS_SIZE], wx3[MAX_WEIGHTS_SIZE];
+    double wx1[MAX_WEIGHTS_SIZE] = {0.}, wx2[MAX_WEIGHTS_SIZE] = {0.}, wx3[MAX_WEIGHTS_SIZE] = {0.};
     uniform_weights(tx1, kx1, wx1);
     uniform_weights(tx2, kx2, wx2);
     uniform_weights(tx3, kx3, wx3);
