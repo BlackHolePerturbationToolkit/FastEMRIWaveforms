@@ -204,7 +204,8 @@ def to_SSB_frame(
     phiS: float,
     qK: float,
     phiK: float,
-) -> "xp_ndarray":
+) -> None:
+    # TODO this probably shouldn't be in "utils/inputs.py"
     """Transform strain information from the source frame to the SSB frame.
 
        The strain information is assumed to be complex, of form `h = h_plus + i * h_cross`,
@@ -218,7 +219,8 @@ def to_SSB_frame(
     complex_strain: xp_ndarray
         The complex strain information in the source frame, of the form `h = h_plus + i * h_cross`.
         This can be in either time or frequency domain, and can be in the form of mode amplitudes,
-        modes / multipoles or the full (i.e., mode-summed) strain.
+        modes / multipoles or the full (i.e., mode-summed) strain. Will be modified in place
+        to produce the complex strain in the SSB frame.
     qS: float
         The polar angle of the source in the SSB frame.
     phiS: float
@@ -227,14 +229,9 @@ def to_SSB_frame(
         The polar angle of the black hole spin in the SSB frame.
     phiK: float
         The azimuthal angle of the black hole spin in the SSB frame.
-
-    Returns
-    -------
-    xp_ndarray
-        The complex strain in the SSB frame, of the same shape as the input `complex_strain`.
     """
     psi = polarisation_angle(qS, phiS, qK, phiK)
-    return complex_strain * np.exp(-2j * psi)
+    complex_strain *= np.exp(-2j * psi)
 
 
 def get_source_frame_viewing_angles(

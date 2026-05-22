@@ -54,3 +54,13 @@ def get_model(specification: dict):
     if model is None:
         raise ValueError(f"No model available for specification: {specification}")
     return model
+
+
+class GSFEccentricWaveform(WaveformModelBase):
+    @property
+    def trajectory_model(self):
+        return KerrEccEqFluxPEX
+
+    @property
+    def amplitude_model(self):
+        return AmpInterpKerrEccEq

@@ -7,6 +7,7 @@ from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.lmkn import LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
 from ..utils.baseclasses import ParallelModuleBase
+from ..utils.constants import MRSUN_SI
 from ..utils.inputs import (
     populate_dict_with_angular_parameters,
     populate_dict_with_mass_parameters,
@@ -176,6 +177,7 @@ class WaveformModelBase(ParallelModuleBase):
             if self.mode_generator is not None
             else None
         )  # TODO: Mode Generator: if mode selection is set to None, then just generate all the modes
+
         if output_domain is None:
             summation_class = None
         else:
@@ -206,7 +208,6 @@ class WaveformGenerator(ParallelModuleBase):
     - `get_polarisations`: Returns the two gravitational wave polarisations as functions of time or frequency.
     - `get_modes`: Returns waveform modes as functions of time or frequency.
     - `get_multipoles`: Returns waveform multipoles as functions of time or frequency.
-    - `get_interpolation_coefficients`: Returns the coefficients of the spline interpolants used for waveform generation, for use in external applications.
     - `get_interpolation_coefficients`: Returns the coefficients of the spline interpolants used for waveform generation, for use in external applications.
     """
 
@@ -252,6 +253,8 @@ class WaveformGenerator(ParallelModuleBase):
         else:
             self.instantiated_summation_module = None
 
+        self.rescaling_factor = input_parameters["mu"] * MRSUN_SI
+
     def _to_frame(self, frame: str, complex_strain: "xp_ndarray") -> "xp_ndarray":
         if self.instantiated_summation_module is None:
             raise ValueError(
@@ -275,16 +278,21 @@ class WaveformGenerator(ParallelModuleBase):
             frame == "detector"
             and self.instantiated_summation_module.output_frame == "source"
         ):
-            return to_SSB_frame(
+            to_SSB_frame(
                 complex_strain,
                 self.input_parameters["qS"],
                 self.input_parameters["phiS"],
                 self.input_parameters["qK"],
                 self.input_parameters["phiK"],
             )
+            return complex_strain
 
     def get_interpolation_coefficients(self) -> Tuple["xp_ndarray", ...]:
-        return self.instantiated_summation_module.interpolation_coefficients
+        if self.instantiated_summation_module is None:
+            raise ValueError(
+                "No summation module instantiated, so no interpolation coefficients available."
+            )
+        return self.instantiated_summation_module.coefficients
 
     @overload
     def get_modes(
