@@ -270,7 +270,7 @@ class TrajectoryResult[Citable]:
         self,
         t_new: np.ndarray,
         order: int = 0,
-        truncate: bool = True,
+        truncate: bool = False,
     ) -> TrajectoryResult:
         """Evaluate the continuous solution at new time points.
 
@@ -278,7 +278,7 @@ class TrajectoryResult[Citable]:
             t_new: New time points at which to evaluate the solution.
             order: Derivative order of the spline to evaluate. Defaults to 0.
             truncate: If True, truncates the output to only include time points within the range of the original solution.
-                If False, these points will contain NaNs. Defaults to True.
+                If False, these points will contain NaNs. Defaults to False.
 
         returns:
             TrajectoryResult containing the interpolated solution at new time points.
