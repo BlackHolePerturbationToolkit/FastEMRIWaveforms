@@ -273,6 +273,7 @@ void interp2D_uniform_bivariate_bspline_wrap(
   #ifdef __CUDACC__
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
+  int num_indiv_c = 2 * num_grid_indices;
   dim3 grid(num_blocks, num_indiv_c);
 
   interp2D_uniform_bivariate_bspline<<<grid, num_threads, 0>>>(
