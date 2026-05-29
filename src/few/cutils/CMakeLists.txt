@@ -504,142 +504,56 @@ if(FEW_WITH_GPU)
 endif()
 
 # ---------------------
-# --- pyAmpInterp1D ---
+# ---- pyAmpInterp ----
 # ---------------------
 
 # I. Process pyampinterp1D.pyx into a C++ file
 add_custom_command(
-  OUTPUT "pyampinterp1D.cxx"
-  COMMENT "Cythonize pyampinterp1D.pyx into pyampinterp1D.cxx"
+  OUTPUT "pyampinterp.cxx"
+  COMMENT "Cythonize pyampinterp.pyx into pyampinterp.cxx"
   COMMAND
     Python::Interpreter -m cython
-    "${CMAKE_CURRENT_SOURCE_DIR}/pyampinterp1D.pyx" --output-file
-    "${CMAKE_CURRENT_BINARY_DIR}/pyampinterp1D.cxx" -3 -+ --module-name
-    "pyAmpInterp1D" -I "${CMAKE_CURRENT_SOURCE_DIR}"
-  DEPENDS "pyampinterp1D.pyx"
+    "${CMAKE_CURRENT_SOURCE_DIR}/pyampinterp.pyx" --output-file
+    "${CMAKE_CURRENT_BINARY_DIR}/pyampinterp.cxx" -3 -+ --module-name
+    "pyAmpInterp" -I "${CMAKE_CURRENT_SOURCE_DIR}"
+  DEPENDS "pyampinterp.pyx"
   VERBATIM)
 
 # II. Declare the CPU backend
 if(FEW_WITH_CPU)
   add_custom_command(
-    OUTPUT "AmpInterp1D.cxx"
-    COMMENT "Copy AmpInterp1D.cu to AmpInterp1D.cxx"
+    OUTPUT "AmpInterpWrappers.cxx"
+    COMMENT "Copy AmpInterpWrappers.cu to AmpInterpWrappers.cxx"
     COMMAND
-      ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/AmpInterp1D.cu"
-      "${CMAKE_CURRENT_BINARY_DIR}/AmpInterp1D.cxx"
-    DEPENDS "AmpInterp1D.cu"
+      ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/AmpInterpWrappers.cu"
+      "${CMAKE_CURRENT_BINARY_DIR}/AmpInterpWrappers.cxx"
+    DEPENDS "AmpInterpWrappers.cu"
     VERBATIM)
-
-  python_add_library(few_cpu_pyAmpInterp1D MODULE WITH_SOABI pyampinterp1D.cxx
-                     AmpInterp1D.cxx)
-  apply_cpu_backend_common_options(pyAmpInterp1D)
-
-  target_sources(
-    few_cpu_pyAmpInterp1D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
-                                 global.h splutils.hh AmpInterp1D.hh)
-
-endif()
-
-# III. Declare the GPU backend
-if(FEW_WITH_GPU)
-  python_add_library(few_gpu_pyAmpInterp1D MODULE WITH_SOABI pyampinterp1D.cxx
-                     AmpInterp1D.cu)
-  apply_gpu_backend_common_options(pyAmpInterp1D)
-  target_sources(
-    few_gpu_pyAmpInterp1D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
-                                 global.h splutils.hh AmpInterp1D.hh)
-endif()
-
-# ---------------------
-# --- pyAmpInterp2D ---
-# ---------------------
-
-# I. Process pyampinterp2D.pyx into a C++ file
-add_custom_command(
-  OUTPUT "pyampinterp2D.cxx"
-  COMMENT "Cythonize pyampinterp2D.pyx into pyampinterp2D.cxx"
-  COMMAND
-    Python::Interpreter -m cython
-    "${CMAKE_CURRENT_SOURCE_DIR}/pyampinterp2D.pyx" --output-file
-    "${CMAKE_CURRENT_BINARY_DIR}/pyampinterp2D.cxx" -3 -+ --module-name
-    "pyAmpInterp2D" -I "${CMAKE_CURRENT_SOURCE_DIR}"
-  DEPENDS "pyampinterp2D.pyx"
-  VERBATIM)
-
-# II. Declare the CPU backend
-if(FEW_WITH_CPU)
   add_custom_command(
-    OUTPUT "AmpInterp2D.cxx"
-    COMMENT "Copy AmpInterp2D.cu to AmpInterp2D.cxx"
+    OUTPUT "AmpInterpKernels.cxx"
+    COMMENT "Copy AmpInterpKernels.cu to AmpInterpKernels.cxx"
     COMMAND
-      ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/AmpInterp2D.cu"
-      "${CMAKE_CURRENT_BINARY_DIR}/AmpInterp2D.cxx"
-    DEPENDS "AmpInterp2D.cu"
+      ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/AmpInterpKernels.cu"
+      "${CMAKE_CURRENT_BINARY_DIR}/AmpInterpKernels.cxx"
+    DEPENDS "AmpInterpKernels.cu"
     VERBATIM)
 
-  python_add_library(few_cpu_pyAmpInterp2D MODULE WITH_SOABI pyampinterp2D.cxx
-                     AmpInterp2D.cxx)
-  apply_cpu_backend_common_options(pyAmpInterp2D)
+  python_add_library(few_cpu_pyAmpInterp MODULE WITH_SOABI pyampinterp.cxx
+                     AmpInterpKernels.cxx AmpInterpWrappers.cxx)
+  apply_cpu_backend_common_options(pyAmpInterp)
 
-  target_sources(
-    few_cpu_pyAmpInterp2D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
-                                 global.h splutils.hh AmpInterp2D.hh)
+  target_sources(few_cpu_pyAmpInterp PUBLIC FILE_SET HEADERS FILES
+               cuda_complex.hpp global.h
+               AmpInterpKernels.hh AmpInterpWrappers.hh)
 
 endif()
 
 # III. Declare the GPU backend
 if(FEW_WITH_GPU)
-  python_add_library(few_gpu_pyAmpInterp2D MODULE WITH_SOABI pyampinterp2D.cxx
-                     AmpInterp2D.cu)
-  apply_gpu_backend_common_options(pyAmpInterp2D)
-  target_sources(
-    few_gpu_pyAmpInterp2D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
-                                 global.h splutils.hh AmpInterp2D.hh)
-endif()
-
-# ---------------------
-# --- pyAmpInterp3D ---
-# ---------------------
-
-# I. Process pyampinterp3D.pyx into a C++ file
-add_custom_command(
-  OUTPUT "pyampinterp3D.cxx"
-  COMMENT "Cythonize pyampinterp3D.pyx into pyampinterp3D.cxx"
-  COMMAND
-    Python::Interpreter -m cython
-    "${CMAKE_CURRENT_SOURCE_DIR}/pyampinterp3D.pyx" --output-file
-    "${CMAKE_CURRENT_BINARY_DIR}/pyampinterp3D.cxx" -3 -+ --module-name
-    "pyAmpInterp3D" -I "${CMAKE_CURRENT_SOURCE_DIR}"
-  DEPENDS "pyampinterp3D.pyx"
-  VERBATIM)
-
-# II. Declare the CPU backend
-if(FEW_WITH_CPU)
-  add_custom_command(
-    OUTPUT "AmpInterp3D.cxx"
-    COMMENT "Copy AmpInterp3D.cu to AmpInterp3D.cxx"
-    COMMAND
-      ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/AmpInterp3D.cu"
-      "${CMAKE_CURRENT_BINARY_DIR}/AmpInterp3D.cxx"
-    DEPENDS "AmpInterp3D.cu"
-    VERBATIM)
-
-  python_add_library(few_cpu_pyAmpInterp3D MODULE WITH_SOABI pyampinterp3D.cxx
-                     AmpInterp3D.cxx)
-  apply_cpu_backend_common_options(pyAmpInterp3D)
-
-  target_sources(
-    few_cpu_pyAmpInterp3D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
-                                 global.h splutils.hh AmpInterp3D.hh)
-
-endif()
-
-# III. Declare the GPU backend
-if(FEW_WITH_GPU)
-  python_add_library(few_gpu_pyAmpInterp3D MODULE WITH_SOABI pyampinterp3D.cxx
-                     AmpInterp3D.cu)
-  apply_gpu_backend_common_options(pyAmpInterp3D)
-  target_sources(
-    few_gpu_pyAmpInterp3D PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp
-                                 global.h splutils.hh AmpInterp3D.hh)
+  python_add_library(few_gpu_pyAmpInterp MODULE WITH_SOABI pyampinterp.cxx
+                     AmpInterpKernels.cu AmpInterpWrappers.cu)
+  apply_gpu_backend_common_options(pyAmpInterp)
+  target_sources(few_gpu_pyAmpInterp PUBLIC FILE_SET HEADERS FILES
+               cuda_complex.hpp global.h
+               AmpInterpKernels.hh AmpInterpWrappers.hh)
 endif()

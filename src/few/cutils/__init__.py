@@ -180,9 +180,7 @@ class CpuBackend(Backend):
     def cpu_methods_loader() -> BackendMethods:
         try:
             import few_backend_cpu.pyAAK
-            import few_backend_cpu.pyAmpInterp1D
-            import few_backend_cpu.pyAmpInterp2D
-            import few_backend_cpu.pyAmpInterp3D
+            import few_backend_cpu.pyAmpInterp
             import few_backend_cpu.pyinterp
             import few_backend_cpu.pymatmul
         except (ModuleNotFoundError, ImportError) as e:
@@ -199,12 +197,12 @@ class CpuBackend(Backend):
 
         return BackendMethods(
             pyWaveform=few_backend_cpu.pyAAK.pyWaveform,
-            interp1D=few_backend_cpu.pyAmpInterp1D.interp1D,
-            interp2D=few_backend_cpu.pyAmpInterp2D.interp2D,
-            interp3D_bivariate_linear=few_backend_cpu.pyAmpInterp3D.interp3D_bivariate_bspline_plus_linear,
-            interp1D_uniform=few_backend_cpu.pyAmpInterp1D.interp1D_uniform,
-            interp2D_uniform=few_backend_cpu.pyAmpInterp2D.interp2D_uniform,
-            interp3D_uniform=few_backend_cpu.pyAmpInterp3D.interp3D_uniform,
+            interp1D=few_backend_cpu.pyAmpInterp.interp1D,
+            interp2D=few_backend_cpu.pyAmpInterp.interp2D,
+            interp3D_bivariate_linear=few_backend_cpu.pyAmpInterp.interp3D_bivariate_bspline_plus_linear,
+            interp1D_uniform=few_backend_cpu.pyAmpInterp.interp1D_uniform,
+            interp2D_uniform=few_backend_cpu.pyAmpInterp.interp2D_uniform,
+            interp3D_uniform=few_backend_cpu.pyAmpInterp.interp3D_uniform,
             interpolate_arrays_wrap=few_backend_cpu.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cpu.pyinterp.get_waveform_wrap,
             get_waveform_generic_fd_wrap=few_backend_cpu.pyinterp.get_waveform_generic_fd_wrap,
@@ -442,9 +440,7 @@ class Cuda11xBackend(_CudaBackend):
     def cuda11x_module_loader():
         try:
             import few_backend_cuda11x.pyAAK
-            import few_backend_cuda11x.pyAmpInterp1D
-            import few_backend_cuda11x.pyAmpInterp2D
-            import few_backend_cuda11x.pyAmpInterp3D
+            import few_backend_cuda11x.pyAmpInterp
             import few_backend_cuda11x.pyinterp
             import few_backend_cuda11x.pymatmul
         except (ModuleNotFoundError, ImportError) as e:
@@ -461,12 +457,12 @@ class Cuda11xBackend(_CudaBackend):
 
         return BackendMethods(
             pyWaveform=few_backend_cuda11x.pyAAK.pyWaveform,
-            interp1D=few_backend_cuda11x.pyAmpInterp1D.interp1D,
-            interp2D=few_backend_cuda11x.pyAmpInterp2D.interp2D,
-            interp3D_bivariate_linear=few_backend_cuda11x.pyAmpInterp3D.interp3D_bivariate_bspline_plus_linear,
-            interp1D_uniform=few_backend_cuda11x.pyAmpInterp1D.interp1D_uniform,
-            interp2D_uniform=few_backend_cuda11x.pyAmpInterp2D.interp2D_uniform,
-            interp3D_uniform=few_backend_cuda11x.pyAmpInterp3D.interp3D_uniform,
+            interp1D=few_backend_cuda11x.pyAmpInterp.interp1D,
+            interp2D=few_backend_cuda11x.pyAmpInterp.interp2D,
+            interp3D_bivariate_linear=few_backend_cuda11x.pyAmpInterp.interp3D_bivariate_bspline_plus_linear,
+            interp1D_uniform=few_backend_cuda11x.pyAmpInterp.interp1D_uniform,
+            interp2D_uniform=few_backend_cuda11x.pyAmpInterp.interp2D_uniform,
+            interp3D_uniform=few_backend_cuda11x.pyAmpInterp.interp3D_uniform,
             interpolate_arrays_wrap=few_backend_cuda11x.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cuda11x.pyinterp.get_waveform_wrap,
             get_waveform_generic_fd_wrap=few_backend_cuda11x.pyinterp.get_waveform_generic_fd_wrap,
@@ -547,9 +543,7 @@ class Cuda12xBackend(_CudaBackend):
     def cuda12x_module_loader():
         try:
             import few_backend_cuda12x.pyAAK
-            import few_backend_cuda12x.pyAmpInterp1D
-            import few_backend_cuda12x.pyAmpInterp2D
-            import few_backend_cuda12x.pyAmpInterp3D
+            import few_backend_cuda12x.pyAmpInterp
             import few_backend_cuda12x.pyinterp
             import few_backend_cuda12x.pymatmul
         except (ModuleNotFoundError, ImportError) as e:
@@ -566,12 +560,12 @@ class Cuda12xBackend(_CudaBackend):
 
         return BackendMethods(
             pyWaveform=few_backend_cuda12x.pyAAK.pyWaveform,
-            interp1D=few_backend_cuda12x.pyAmpInterp1D.interp1D,
-            interp2D=few_backend_cuda12x.pyAmpInterp2D.interp2D,
-            interp3D_bivariate_linear=few_backend_cuda12x.pyAmpInterp3D.interp3D_bivariate_bspline_plus_linear,
-            interp1D_uniform=few_backend_cuda12x.pyAmpInterp1D.interp1D_uniform,
-            interp2D_uniform=few_backend_cuda12x.pyAmpInterp2D.interp2D_uniform,
-            interp3D_uniform=few_backend_cuda12x.pyAmpInterp3D.interp3D_uniform,
+            interp1D=few_backend_cuda12x.pyAmpInterp.interp1D,
+            interp2D=few_backend_cuda12x.pyAmpInterp.interp2D,
+            interp3D_bivariate_linear=few_backend_cuda12x.pyAmpInterp.interp3D_bivariate_bspline_plus_linear,
+            interp1D_uniform=few_backend_cuda12x.pyAmpInterp.interp1D_uniform,
+            interp2D_uniform=few_backend_cuda12x.pyAmpInterp.interp2D_uniform,
+            interp3D_uniform=few_backend_cuda12x.pyAmpInterp.interp3D_uniform,
             interpolate_arrays_wrap=few_backend_cuda12x.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cuda12x.pyinterp.get_waveform_wrap,
             get_waveform_generic_fd_wrap=few_backend_cuda12x.pyinterp.get_waveform_generic_fd_wrap,
