@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Optional
 
 import numpy as np
 
-from ..summation.interpolant import CubicSplineInterpolant
+from ..utils.splines import StackedCubicSplineInterpolant
 from ..utils.citations import REFERENCE
 from .conversions import (
     PolarQuasiKeplerianSol,
@@ -198,17 +198,17 @@ class TrajectoryResult[Citable]:
 
         return return_value
 
-    def _get_spline_interpolant(self) -> CubicSplineInterpolant:
+    def _get_spline_interpolant(self) -> StackedCubicSplineInterpolant:
         """Get a cubic spline interpolant for the solution as a fallback.
 
         If first use, this constructs the interpolant from the adaptive solution
         and caches it for subsequent calls.
 
         returns:
-            CubicSplineInterpolant for the solution.
+            StackedCubicSplineInterpolant for the solution.
         """
         if not hasattr(self, "_spline_interpolant"):
-            self._spline_interpolant = CubicSplineInterpolant(
+            self._spline_interpolant = StackedCubicSplineInterpolant(
                 t=self.t,
                 y_all=self.state_vector,
             )

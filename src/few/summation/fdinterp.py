@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from ..summation.interpolant import CubicSplineInterpolant
+from ..interpolate.piecewise import StackedCubicSplineInterpolant
 from ..trajectory.geodesic import get_fundamental_frequencies
 
 # Cython imports
@@ -255,9 +255,9 @@ class FDInterpolatedModeSum(SummationBase, SchwarzschildEccentric):
         # spline: freqs, phases, and amplitudes for the summation kernel
         # freqs_spline: only the frequencies [f(t)]
         freqs_spline = self.build_with_same_backend(
-            CubicSplineInterpolant, args=[t, y_all_freqs]
+            StackedCubicSplineInterpolant, args=[t, y_all_freqs]
         )
-        spline = self.build_with_same_backend(CubicSplineInterpolant, args=[t, y_all])
+        spline = self.build_with_same_backend(StackedCubicSplineInterpolant, args=[t, y_all])
 
         # t_new is a denser (but not completely dense) set
         # of time values to help estimate where/when turnovers occur

@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, Callable
 import numpy as np
 
 from .base import InterpolatedTDSummationBase, SummationBase
-from .interpolant import CubicSplineInterpolant
+from ..interpolate.piecewise import StackedCubicSplineInterpolant
 
 if TYPE_CHECKING:
     from ..utils.baseclasses import xp_ndarray
@@ -38,7 +38,7 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
 
         self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
         self.spline = self.build_with_same_backend(
-            CubicSplineInterpolant, args=[self.t_knots, y_all]
+            StackedCubicSplineInterpolant, args=[self.t_knots, y_all]
         )
 
     @property

@@ -2,12 +2,11 @@
 import h5py
 import numpy as np
 from copy import deepcopy
-from typing import Optional, Union, List
+from typing import Optional, Union
 from scipy.interpolate import RectBivariateSpline
 
 from ..utils.baseclasses import (
     BackendLike,
-    ParallelModuleBase,
     xp_ndarray,
 )
 from ..utils.globals import get_file_manager, get_logger
@@ -15,10 +14,9 @@ from ..trajectory.geodesic import get_separatrix
 from ..utils.mappings.kerrecceq import kerrecceq_forward_map
 from ..utils.mappings.schwarzecc import schwarzecc_p_to_y
 from .base import AmplitudeLMKNAPEXBase, DefaultParameterBase
-from .ampinterp import (
-    StackedBicubicInterpolator,
-    StackedBicubicLinearInterpolatorLegacy,
-    StackedBicubicLinearInterpolator,
+from ..utils.splines import (
+    StackedBicubicBSplineEvaluator,
+    StackedLinearBicubicBSplineEvaluator,
 )
 from ..utils.citations import REFERENCE
 
@@ -74,8 +72,8 @@ class AmpInterpKerrEccEq(DefaultParameterBase, AmplitudeLMKNAPEXBase):
 
     filename: str
 
-    interp_A: StackedBicubicLinearInterpolator
-    interp_B: StackedBicubicLinearInterpolator
+    interp_A: StackedLinearBicubicBSplineEvaluator
+    interp_B: StackedLinearBicubicBSplineEvaluator
 
     z_values: xp_ndarray
     downsample_Z: int
@@ -117,7 +115,7 @@ class AmpInterpKerrEccEq(DefaultParameterBase, AmplitudeLMKNAPEXBase):
             num_modes_A = coeffsA.shape[1]
 
             self.interp_A = self.build_with_same_backend(
-                    StackedBicubicLinearInterpolator,
+                    StackedLinearBicubicBSplineEvaluator,
                     args=[
                         w_knots,
                         u_knots,
@@ -141,7 +139,7 @@ class AmpInterpKerrEccEq(DefaultParameterBase, AmplitudeLMKNAPEXBase):
                 num_modes_B = coeffsB.shape[1]
 
                 self.interp_B = self.build_with_same_backend(
-                    StackedBicubicLinearInterpolator,
+                    StackedLinearBicubicBSplineEvaluator,
                     args=[
                         w_knots,
                         u_knots,
@@ -285,7 +283,7 @@ class AmpInterpSchwarzEcc(DefaultParameterBase, AmplitudeLMKNAPEXBase):
     filename: str
     """Coefficient filename."""
 
-    interp_A: StackedBicubicInterpolator
+    interp_A: StackedBicubicBSplineEvaluator
 
     def __init__(
         self,
@@ -368,7 +366,7 @@ class AmpInterpSchwarzEcc(DefaultParameterBase, AmplitudeLMKNAPEXBase):
                 tck_last_entry[i, 1] = spl2D[mode][1].tck[2]
 
         self.interp_A = self.build_with_same_backend(
-                StackedBicubicInterpolator,
+                StackedBicubicBSplineEvaluator,
                 args=[
                     example_spl.tck[0],
                     example_spl.tck[1],
@@ -486,7 +484,7 @@ class AmpInterpKerrGeneric(DefaultParameterBase, AmplitudeLMKNAPEXBase):
             x_knots = f["x_knots"][()]
 
             self.interp_A = self.build_with_same_backend(
-                StackedBicubicLinearInterpolatorLegacy,
+                StackedBicubicBSplineEvaluator,
                 args=[
                     w_knots,
                     u_knots,

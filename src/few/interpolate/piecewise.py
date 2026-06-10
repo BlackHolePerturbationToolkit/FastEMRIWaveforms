@@ -1,15 +1,16 @@
-from typing import TYPE_CHECKING
+# Piecewise spline interpolation
 
-from few.utils.globals import get_logger
+# Cython/C++ imports
+# Python imports
+from ..utils.baseclasses import (
+    ParallelModuleBase,
+    xp_ndarray,
+)
 
-from ..utils.baseclasses import ParallelModuleBase
+from ..utils.globals import get_logger
 
-if TYPE_CHECKING:
-    from ..utils.baseclasses import xp_ndarray
-
-
-class CubicSplineInterpolant(ParallelModuleBase):
-    """GPU-accelerated Multiple Cubic Splines
+class StackedCubicSplineInterpolant(ParallelModuleBase):
+    """Interpolant class for multiple stacked cubic splines on a GPU or CPU.
 
     This class produces multiple cubic splines on a GPU. It has a CPU option
     as well. The cubic splines are produced with "not-a-knot" boundary

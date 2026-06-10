@@ -37,8 +37,7 @@ void interp1D_univariate_fp_bspline_wrap(
   gpuErrchk(cudaFuncSetAttribute(interp1D_univariate_fp_bspline, cudaFuncAttributeMaxDynamicSharedMemorySize, shared_memory_size));
 
   int num_blocks = (mx1 + NUM_THREADS - 1) / NUM_THREADS;
-  int num_indiv_c = 2 * num_grid_indices;
-  dim3 grid(num_blocks, num_indiv_c);
+  dim3 grid(num_blocks, num_grid_indices);
   interp1D_univariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size>>>(
     z, tx1, nx1, c, grid_indices, num_grid_indices,
     kx1, x1, mx1, len_indiv_c
@@ -57,7 +56,7 @@ void interp1D_univariate_fp_bspline_wrap(
 // 2. EVALUATION METHOD FOR UNIFORM SPACING COEFFICIENTS (SCIPY SPLINE FILTER STYLE)
 // ============================================================================
 
-void interp1D_uniform_univariate_bspline_wrap(
+void interp1D_mirror_uniform_bspline_wrap(
        double* z, int nx1,
        const double* c, const int* grid_indices, int num_grid_indices,
        int kx1, const double* x1, int mx1,
@@ -79,17 +78,16 @@ void interp1D_uniform_univariate_bspline_wrap(
   #ifdef __CUDACC__
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
-  int num_indiv_c = 2 * num_grid_indices;
-  dim3 grid(num_blocks, num_indiv_c);
+  dim3 grid(num_blocks, num_grid_indices);
 
-  interp1D_uniform_univariate_bspline<<<grid, num_threads, 0>>>(
+  interp1D_mirror_uniform_bspline<<<grid, num_threads, 0>>>(
     z, nx1, c, grid_indices, num_grid_indices,
     kx1, x1, mx1, len_indiv_c, x1_min, dx1
   );
   gpuErrchk(cudaPeekAtLastError());
   gpuErrchk(cudaDeviceSynchronize());
   #else
-  interp1D_uniform_univariate_bspline(
+  interp1D_mirror_uniform_bspline(
     z, nx1, c, grid_indices, num_grid_indices,
     kx1, x1, mx1, len_indiv_c, x1_min, dx1
   );
@@ -135,8 +133,7 @@ void interp2D_bivariate_fp_bspline_wrap(
   gpuErrchk(cudaFuncSetAttribute(interp2D_bivariate_fp_bspline, cudaFuncAttributeMaxDynamicSharedMemorySize, shared_memory_size));
 
   int num_blocks = (mx1 + NUM_THREADS - 1) / NUM_THREADS;
-  int num_indiv_c = 2 * num_grid_indices;
-  dim3 grid(num_blocks, num_indiv_c);
+  dim3 grid(num_blocks, num_grid_indices);
   interp2D_bivariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size>>>(
     z, tx1, nx1, tx2, nx2, c, grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, len_indiv_c
@@ -155,7 +152,7 @@ void interp2D_bivariate_fp_bspline_wrap(
 // EVALUATION METHOD FOR UNIFORM SPACING COEFFICIENTS (SCIPY SPLINE_FILTER STYLE)
 // ==============================================================================
 
-void interp2D_uniform_bivariate_bspline_wrap(
+void interp2D_mirror_uniform_bspline_wrap(
   double* z, int nx1, int nx2,
   const double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
@@ -181,10 +178,9 @@ void interp2D_uniform_bivariate_bspline_wrap(
   #ifdef __CUDACC__
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
-  int num_indiv_c = 2 * num_grid_indices;
-  dim3 grid(num_blocks, num_indiv_c);
+  dim3 grid(num_blocks, num_grid_indices);
 
-  interp2D_uniform_bivariate_bspline<<<grid, num_threads, 0>>>(
+  interp2D_mirror_uniform_bspline<<<grid, num_threads, 0>>>(
     z, nx1, nx2, c, grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, len_indiv_c,
     x1_min, dx1, x2_min, dx2
@@ -192,7 +188,7 @@ void interp2D_uniform_bivariate_bspline_wrap(
   gpuErrchk(cudaPeekAtLastError());
   gpuErrchk(cudaDeviceSynchronize());
   #else
-  interp2D_uniform_bivariate_bspline(
+  interp2D_mirror_uniform_bspline(
     z, nx1, nx2, c, grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, len_indiv_c,
     x1_min, dx1, x2_min, dx2
@@ -213,12 +209,12 @@ void interp2D_uniform_bivariate_bspline_wrap(
 // ===========================================================================
 
 void interp3D_bivariate_bspline_plus_linear_wrap(
-    double* z, const double* tx1, int nx1, const double* tx2, int nx2, 
+    double* z, const double* tx1, int nx1, const double* tx2, int nx2,
     const double* tx3, int nx3, double* c,
     const int* grid_indices, int num_grid_indices,
     int kx1, int kx2, const double* x1, int mx1,
     const double* x2, int mx2, const double* x3, int mx3,
-    int num_grids, size_t len_indiv_c)
+    int total_num_grid_modes, size_t len_indiv_c)
 {
   if (mx1 != mx2 || mx1 != mx3)
   {
@@ -249,13 +245,13 @@ void interp3D_bivariate_bspline_plus_linear_wrap(
     shared_memory_size));
 
   int num_blocks = std::ceil((mx1 + NUM_THREADS - 1) / NUM_THREADS);
-  dim3 grid(num_blocks, 2 * num_grid_indices);
+  dim3 grid(num_blocks, num_grid_indices);
   interp3D_bivariate_bspline_plus_linear<<<grid, NUM_THREADS, shared_memory_size>>>(
     z,
     tx1, nx1, tx2, nx2, tx3, nx3, c,
     grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, x3, mx3,
-    num_grids, len_indiv_c
+    total_num_grid_modes, len_indiv_c
   );
   gpuErrchk(cudaPeekAtLastError());
   gpuErrchk(cudaDeviceSynchronize());
@@ -265,7 +261,7 @@ void interp3D_bivariate_bspline_plus_linear_wrap(
     tx1, nx1, tx2, nx2, tx3, nx3, c,
     grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, x3, mx3,
-    num_grids, len_indiv_c
+    total_num_grid_modes, len_indiv_c
   );
   #endif
 }
@@ -311,8 +307,7 @@ void interp3D_trivariate_fp_bspline_wrap(
     shared_memory_size));
 
   int num_blocks = std::ceil((mx1 + NUM_THREADS - 1) / NUM_THREADS);
-  int num_indiv_c = 2 * num_grid_indices;
-  dim3 grid(num_blocks, num_indiv_c);
+  dim3 grid(num_blocks, num_grid_indices);
   interp3D_trivariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size>>>(
     z,
     tx1, nx1, tx2, nx2, tx3, nx3, c,
@@ -338,7 +333,7 @@ void interp3D_trivariate_fp_bspline_wrap(
 // ===========================================================================
 
 // Wrapper function matching your structural conventions
-void interp3D_uniform_trivariate_bspline_wrap(
+void interp3D_mirror_uniform_bspline_wrap(
        double* z, int nx1, int nx2, int nx3,
        const double* c, const int* grid_indices, int num_grid_indices,
        int kx1, int kx2, int kx3,
@@ -365,11 +360,10 @@ void interp3D_uniform_trivariate_bspline_wrap(
   #ifdef __CUDACC__
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
-  int num_indiv_c = 2 * num_grid_indices;
-  dim3 grid(num_blocks, num_indiv_c);
+  dim3 grid(num_blocks, num_grid_indices);
 
   // No dynamic shared memory initialization needed
-  interp3D_uniform_trivariate_bspline<<<grid, num_threads, 0>>>(
+  interp3D_mirror_uniform_bspline<<<grid, num_threads, 0>>>(
     z, nx1, nx2, nx3, c,
     grid_indices, num_grid_indices,
     kx1, kx2, kx3,
@@ -380,13 +374,247 @@ void interp3D_uniform_trivariate_bspline_wrap(
   gpuErrchk(cudaPeekAtLastError());
   gpuErrchk(cudaDeviceSynchronize());
   #else
-  interp3D_uniform_trivariate_bspline(
+  interp3D_mirror_uniform_bspline(
     z, nx1, nx2, nx3, c,
     grid_indices, num_grid_indices,
     kx1, kx2, kx3,
     x1, mx1, x2, mx2, x3, mx3,
     len_indiv_c,
     x1_min, dx1, x2_min, dx2, x3_min, dx3
+  );
+  #endif
+}
+
+// ========================================================
+// ========================================================
+// ========================================================
+// NOT-A-KNOT UNIFORM B-SPLINE WRAPPERS
+// ========================================================
+// ========================================================
+// ========================================================
+
+void interp1D_nak_uniform_bspline_wrap(
+       double* z, int nx1,
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, const double* x1, int mx1,
+       size_t len_indiv_c,
+       double x1_min, double dx1,
+       bool extrapolate)
+{
+  if (num_grid_indices < 1)
+    throw std::invalid_argument("num_grid_indices must be at least 1.");
+
+  if (len_indiv_c != (size_t)nx1)
+    throw std::invalid_argument("len_indiv_c does not match NAK 1D layout (nx1).");
+
+  #ifdef __CUDACC__
+  int num_threads = NUM_THREADS;
+  int num_blocks = (mx1 + num_threads - 1) / num_threads;
+  dim3 grid(num_blocks, num_grid_indices);
+  interp1D_nak_uniform_bspline<<<grid, num_threads, 0>>>(
+    z, nx1, c, grid_indices, num_grid_indices,
+    kx1, x1, mx1, len_indiv_c, x1_min, dx1, extrapolate
+  );
+  gpuErrchk(cudaPeekAtLastError());
+  gpuErrchk(cudaDeviceSynchronize());
+  #else
+  interp1D_nak_uniform_bspline(
+    z, nx1, c, grid_indices, num_grid_indices,
+    kx1, x1, mx1, len_indiv_c, x1_min, dx1, extrapolate
+  );
+  #endif
+}
+
+void interp2D_nak_uniform_bspline_wrap(
+       double* z, int nx1, int nx2,
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2,
+       bool extrapolate)
+{
+  if (mx1 != mx2)
+    throw std::invalid_argument("mx1 and mx2 must be the same value.");
+  if (num_grid_indices < 1)
+    throw std::invalid_argument("num_grid_indices must be at least 1.");
+
+  if (len_indiv_c != (size_t)nx1 * nx2)
+    throw std::invalid_argument("len_indiv_c does not match NAK 2D layout (nx1 * nx2).");
+
+  #ifdef __CUDACC__
+  int num_threads = NUM_THREADS;
+  int num_blocks = (mx1 + num_threads - 1) / num_threads;
+  dim3 grid(num_blocks, num_grid_indices);
+  interp2D_nak_uniform_bspline<<<grid, num_threads, 0>>>(
+    z, nx1, nx2, c, grid_indices, num_grid_indices,
+    kx1, kx2, x1, mx1, x2, mx2, len_indiv_c,
+    x1_min, dx1, x2_min, dx2, extrapolate
+  );
+  gpuErrchk(cudaPeekAtLastError());
+  gpuErrchk(cudaDeviceSynchronize());
+  #else
+  interp2D_nak_uniform_bspline(
+    z, nx1, nx2, c, grid_indices, num_grid_indices,
+    kx1, kx2, x1, mx1, x2, mx2, len_indiv_c,
+    x1_min, dx1, x2_min, dx2, extrapolate
+  );
+  #endif
+}
+
+void interp3D_nak_uniform_bspline_wrap(
+       double* z, int nx1, int nx2, int nx3,
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, int kx3,
+       const double* x1, int mx1, const double* x2, int mx2, const double* x3, int mx3,
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3,
+       bool extrapolate)
+{
+  if (mx1 != mx2 || mx1 != mx3)
+    throw std::invalid_argument("mx1, mx2, and mx3 must all be the same value.");
+  if (num_grid_indices < 1)
+    throw std::invalid_argument("num_grid_indices must be at least 1.");
+
+  if (len_indiv_c != (size_t)nx1 * nx2 * nx3)
+    throw std::invalid_argument("len_indiv_c does not match NAK 3D layout (nx1 * nx2 * nx3).");
+
+  #ifdef __CUDACC__
+  int num_threads = NUM_THREADS;
+  int num_blocks = (mx1 + num_threads - 1) / num_threads;
+  dim3 grid(num_blocks, num_grid_indices);
+  interp3D_nak_uniform_bspline<<<grid, num_threads, 0>>>(
+    z, nx1, nx2, nx3, c, grid_indices, num_grid_indices,
+    kx1, kx2, kx3,
+    x1, mx1, x2, mx2, x3, mx3,
+    len_indiv_c,
+    x1_min, dx1, x2_min, dx2, x3_min, dx3, extrapolate
+  );
+  gpuErrchk(cudaPeekAtLastError());
+  gpuErrchk(cudaDeviceSynchronize());
+  #else
+  interp3D_nak_uniform_bspline(
+    z, nx1, nx2, nx3, c, grid_indices, num_grid_indices,
+    kx1, kx2, kx3,
+    x1, mx1, x2, mx2, x3, mx3,
+    len_indiv_c,
+    x1_min, dx1, x2_min, dx2, x3_min, dx3, extrapolate
+  );
+  #endif
+}
+
+// ========================================================
+// ========================================================
+// ========================================================
+// CLAMPED UNIFORM B-SPLINE WRAPPERS
+// ========================================================
+// ========================================================
+// ========================================================
+
+void interp1D_clamped_uniform_bspline_wrap(
+       double* z, int nx1,
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, const double* x1, int mx1,
+       size_t len_indiv_c,
+       double x1_min, double dx1,
+       bool extrapolate)
+{
+  if (num_grid_indices < 1)
+    throw std::invalid_argument("num_grid_indices must be at least 1.");
+
+  if (len_indiv_c != (size_t)(nx1 + kx1 - 1))
+    throw std::invalid_argument("len_indiv_c does not match clamped 1D layout (nx1 + kx1 - 1).");
+
+  #ifdef __CUDACC__
+  int num_threads = NUM_THREADS;
+  int num_blocks = (mx1 + num_threads - 1) / num_threads;
+  dim3 grid(num_blocks, num_grid_indices);
+  interp1D_clamped_uniform_bspline<<<grid, num_threads, 0>>>(
+    z, nx1, c, grid_indices, num_grid_indices,
+    kx1, x1, mx1, len_indiv_c, x1_min, dx1, extrapolate
+  );
+  gpuErrchk(cudaPeekAtLastError());
+  gpuErrchk(cudaDeviceSynchronize());
+  #else
+  interp1D_clamped_uniform_bspline(
+    z, nx1, c, grid_indices, num_grid_indices,
+    kx1, x1, mx1, len_indiv_c, x1_min, dx1, extrapolate
+  );
+  #endif
+}
+
+void interp2D_clamped_uniform_bspline_wrap(
+       double* z, int nx1, int nx2,
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2,
+       bool extrapolate)
+{
+  if (mx1 != mx2)
+    throw std::invalid_argument("mx1 and mx2 must be the same value.");
+  if (num_grid_indices < 1)
+    throw std::invalid_argument("num_grid_indices must be at least 1.");
+
+  if (len_indiv_c != (size_t)(nx1 + kx1 - 1) * (nx2 + kx2 - 1))
+    throw std::invalid_argument("len_indiv_c does not match clamped 2D layout ((nx1+kx1-1) * (nx2+kx2-1)).");
+
+  #ifdef __CUDACC__
+  int num_threads = NUM_THREADS;
+  int num_blocks = (mx1 + num_threads - 1) / num_threads;
+  dim3 grid(num_blocks, num_grid_indices);
+  interp2D_clamped_uniform_bspline<<<grid, num_threads, 0>>>(
+    z, nx1, nx2, c, grid_indices, num_grid_indices,
+    kx1, kx2, x1, mx1, x2, mx2, len_indiv_c,
+    x1_min, dx1, x2_min, dx2, extrapolate
+  );
+  gpuErrchk(cudaPeekAtLastError());
+  gpuErrchk(cudaDeviceSynchronize());
+  #else
+  interp2D_clamped_uniform_bspline(
+    z, nx1, nx2, c, grid_indices, num_grid_indices,
+    kx1, kx2, x1, mx1, x2, mx2, len_indiv_c,
+    x1_min, dx1, x2_min, dx2, extrapolate
+  );
+  #endif
+}
+
+void interp3D_clamped_uniform_bspline_wrap(
+       double* z, int nx1, int nx2, int nx3,
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, int kx3,
+       const double* x1, int mx1, const double* x2, int mx2, const double* x3, int mx3,
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3,
+       bool extrapolate)
+{
+  if (mx1 != mx2 || mx1 != mx3)
+    throw std::invalid_argument("mx1, mx2, and mx3 must all be the same value.");
+  if (num_grid_indices < 1)
+    throw std::invalid_argument("num_grid_indices must be at least 1.");
+
+  if (len_indiv_c != (size_t)(nx1 + kx1 - 1) * (nx2 + kx2 - 1) * (nx3 + kx3 - 1))
+    throw std::invalid_argument("len_indiv_c does not match clamped 3D layout ((nx1+kx1-1)*(nx2+kx2-1)*(nx3+kx3-1)).");
+
+  #ifdef __CUDACC__
+  int num_threads = NUM_THREADS;
+  int num_blocks = (mx1 + num_threads - 1) / num_threads;
+  dim3 grid(num_blocks, num_grid_indices);
+  interp3D_clamped_uniform_bspline<<<grid, num_threads, 0>>>(
+    z, nx1, nx2, nx3, c, grid_indices, num_grid_indices,
+    kx1, kx2, kx3,
+    x1, mx1, x2, mx2, x3, mx3,
+    len_indiv_c,
+    x1_min, dx1, x2_min, dx2, x3_min, dx3, extrapolate
+  );
+  gpuErrchk(cudaPeekAtLastError());
+  gpuErrchk(cudaDeviceSynchronize());
+  #else
+  interp3D_clamped_uniform_bspline(
+    z, nx1, nx2, nx3, c, grid_indices, num_grid_indices,
+    kx1, kx2, kx3,
+    x1, mx1, x2, mx2, x3, mx3,
+    len_indiv_c,
+    x1_min, dx1, x2_min, dx2, x3_min, dx3, extrapolate
   );
   #endif
 }

@@ -63,11 +63,17 @@ class MissingHardware(BackendUnavailableException):
 class BackendMethods:
     pyWaveform: typing.Callable[(...), None]
     interp1D: typing.Callable[(...), None]
-    interp1D_uniform: typing.Callable[(...), None]
+    interp1D_mirror_uniform: typing.Callable[(...), None]
+    interp1D_nak_uniform: typing.Callable[(...), None]
+    interp1D_clamped_uniform: typing.Callable[(...), None]
     interp2D: typing.Callable[(...), None]
-    interp2D_uniform: typing.Callable[(...), None]
+    interp2D_mirror_uniform: typing.Callable[(...), None]
+    interp2D_nak_uniform: typing.Callable[(...), None]
+    interp2D_clamped_uniform: typing.Callable[(...), None]
     interp3D_bivariate_linear: typing.Callable[(...), None]
-    interp3D_uniform: typing.Callable[(...), None]
+    interp3D_mirror_uniform: typing.Callable[(...), None]
+    interp3D_nak_uniform: typing.Callable[(...), None]
+    interp3D_clamped_uniform: typing.Callable[(...), None]
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
     get_waveform_generic_fd_wrap: typing.Callable[(...), None]
@@ -84,11 +90,17 @@ class Backend:
 
     pyWaveform: typing.Callable[(...), None]
     interp1D: typing.Callable[(...), None]
-    interp1D_uniform: typing.Callable[(...), None]
+    interp1D_mirror_uniform: typing.Callable[(...), None]
+    interp1D_nak_uniform: typing.Callable[(...), None]
+    interp1D_clamped_uniform: typing.Callable[(...), None]
     interp2D: typing.Callable[(...), None]
-    interp2D_uniform: typing.Callable[(...), None]
+    interp2D_mirror_uniform: typing.Callable[(...), None]
+    interp2D_nak_uniform: typing.Callable[(...), None]
+    interp2D_clamped_uniform: typing.Callable[(...), None]
     interp3D_bivariate_linear: typing.Callable[(...), None]
-    interp3D_uniform: typing.Callable[(...), None]
+    interp3D_mirror_uniform: typing.Callable[(...), None]
+    interp3D_nak_uniform: typing.Callable[(...), None]
+    interp3D_clamped_uniform: typing.Callable[(...), None]
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
     get_waveform_generic_fd_wrap: typing.Callable[(...), None]
@@ -122,11 +134,17 @@ class Backend:
 
         self.pyWaveform = methods.pyWaveform
         self.interp1D = methods.interp1D
-        self.interp1D_uniform = methods.interp1D_uniform
+        self.interp1D_mirror_uniform = methods.interp1D_mirror_uniform
+        self.interp1D_nak_uniform = methods.interp1D_nak_uniform
+        self.interp1D_clamped_uniform = methods.interp1D_clamped_uniform
         self.interp2D = methods.interp2D
-        self.interp2D_uniform = methods.interp2D_uniform
+        self.interp2D_mirror_uniform = methods.interp2D_mirror_uniform
+        self.interp2D_nak_uniform = methods.interp2D_nak_uniform
+        self.interp2D_clamped_uniform = methods.interp2D_clamped_uniform
         self.interp3D_bivariate_linear = methods.interp3D_bivariate_linear
-        self.interp3D_uniform = methods.interp3D_uniform
+        self.interp3D_mirror_uniform = methods.interp3D_mirror_uniform
+        self.interp3D_nak_uniform = methods.interp3D_nak_uniform
+        self.interp3D_clamped_uniform = methods.interp3D_clamped_uniform
         self.interpolate_arrays_wrap = methods.interpolate_arrays_wrap
         self.get_waveform_wrap = methods.get_waveform_wrap
         self.get_waveform_generic_fd_wrap = methods.get_waveform_generic_fd_wrap
@@ -200,9 +218,15 @@ class CpuBackend(Backend):
             interp1D=few_backend_cpu.pyAmpInterp.interp1D,
             interp2D=few_backend_cpu.pyAmpInterp.interp2D,
             interp3D_bivariate_linear=few_backend_cpu.pyAmpInterp.interp3D_bivariate_bspline_plus_linear,
-            interp1D_uniform=few_backend_cpu.pyAmpInterp.interp1D_uniform,
-            interp2D_uniform=few_backend_cpu.pyAmpInterp.interp2D_uniform,
-            interp3D_uniform=few_backend_cpu.pyAmpInterp.interp3D_uniform,
+            interp1D_mirror_uniform=few_backend_cpu.pyAmpInterp.interp1D_mirror_uniform,
+            interp1D_nak_uniform=few_backend_cpu.pyAmpInterp.interp1D_nak_uniform,
+            interp1D_clamped_uniform=few_backend_cpu.pyAmpInterp.interp1D_clamped_uniform,
+            interp2D_mirror_uniform=few_backend_cpu.pyAmpInterp.interp2D_mirror_uniform,
+            interp2D_nak_uniform=few_backend_cpu.pyAmpInterp.interp2D_nak_uniform,
+            interp2D_clamped_uniform=few_backend_cpu.pyAmpInterp.interp2D_clamped_uniform,
+            interp3D_mirror_uniform=few_backend_cpu.pyAmpInterp.interp3D_mirror_uniform,
+            interp3D_nak_uniform=few_backend_cpu.pyAmpInterp.interp3D_nak_uniform,
+            interp3D_clamped_uniform=few_backend_cpu.pyAmpInterp.interp3D_clamped_uniform,
             interpolate_arrays_wrap=few_backend_cpu.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cpu.pyinterp.get_waveform_wrap,
             get_waveform_generic_fd_wrap=few_backend_cpu.pyinterp.get_waveform_generic_fd_wrap,
@@ -460,9 +484,15 @@ class Cuda11xBackend(_CudaBackend):
             interp1D=few_backend_cuda11x.pyAmpInterp.interp1D,
             interp2D=few_backend_cuda11x.pyAmpInterp.interp2D,
             interp3D_bivariate_linear=few_backend_cuda11x.pyAmpInterp.interp3D_bivariate_bspline_plus_linear,
-            interp1D_uniform=few_backend_cuda11x.pyAmpInterp.interp1D_uniform,
-            interp2D_uniform=few_backend_cuda11x.pyAmpInterp.interp2D_uniform,
-            interp3D_uniform=few_backend_cuda11x.pyAmpInterp.interp3D_uniform,
+            interp1D_mirror_uniform=few_backend_cuda11x.pyAmpInterp.interp1D_mirror_uniform,
+            interp1D_nak_uniform=few_backend_cuda11x.pyAmpInterp.interp1D_nak_uniform,
+            interp1D_clamped_uniform=few_backend_cuda11x.pyAmpInterp.interp1D_clamped_uniform,
+            interp2D_mirror_uniform=few_backend_cuda11x.pyAmpInterp.interp2D_mirror_uniform,
+            interp2D_nak_uniform=few_backend_cuda11x.pyAmpInterp.interp2D_nak_uniform,
+            interp2D_clamped_uniform=few_backend_cuda11x.pyAmpInterp.interp2D_clamped_uniform,
+            interp3D_mirror_uniform=few_backend_cuda11x.pyAmpInterp.interp3D_mirror_uniform,
+            interp3D_nak_uniform=few_backend_cuda11x.pyAmpInterp.interp3D_nak_uniform,
+            interp3D_clamped_uniform=few_backend_cuda11x.pyAmpInterp.interp3D_clamped_uniform,
             interpolate_arrays_wrap=few_backend_cuda11x.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cuda11x.pyinterp.get_waveform_wrap,
             get_waveform_generic_fd_wrap=few_backend_cuda11x.pyinterp.get_waveform_generic_fd_wrap,
@@ -563,9 +593,15 @@ class Cuda12xBackend(_CudaBackend):
             interp1D=few_backend_cuda12x.pyAmpInterp.interp1D,
             interp2D=few_backend_cuda12x.pyAmpInterp.interp2D,
             interp3D_bivariate_linear=few_backend_cuda12x.pyAmpInterp.interp3D_bivariate_bspline_plus_linear,
-            interp1D_uniform=few_backend_cuda12x.pyAmpInterp.interp1D_uniform,
-            interp2D_uniform=few_backend_cuda12x.pyAmpInterp.interp2D_uniform,
-            interp3D_uniform=few_backend_cuda12x.pyAmpInterp.interp3D_uniform,
+            interp1D_mirror_uniform=few_backend_cuda12x.pyAmpInterp.interp1D_mirror_uniform,
+            interp1D_nak_uniform=few_backend_cuda12x.pyAmpInterp.interp1D_nak_uniform,
+            interp1D_clamped_uniform=few_backend_cuda12x.pyAmpInterp.interp1D_clamped_uniform,
+            interp2D_mirror_uniform=few_backend_cuda12x.pyAmpInterp.interp2D_mirror_uniform,
+            interp2D_nak_uniform=few_backend_cuda12x.pyAmpInterp.interp2D_nak_uniform,
+            interp2D_clamped_uniform=few_backend_cuda12x.pyAmpInterp.interp2D_clamped_uniform,
+            interp3D_mirror_uniform=few_backend_cuda12x.pyAmpInterp.interp3D_mirror_uniform,
+            interp3D_nak_uniform=few_backend_cuda12x.pyAmpInterp.interp3D_nak_uniform,
+            interp3D_clamped_uniform=few_backend_cuda12x.pyAmpInterp.interp3D_clamped_uniform,
             interpolate_arrays_wrap=few_backend_cuda12x.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cuda12x.pyinterp.get_waveform_wrap,
             get_waveform_generic_fd_wrap=few_backend_cuda12x.pyinterp.get_waveform_generic_fd_wrap,
