@@ -246,21 +246,21 @@ class ModeIndicesLMBase(ABC, ParallelModuleBase):
         special_index_shape[2:] = special_index_shape[2:] * 2 + 1
         self.index_map_m_positive_arr = (
             self.xp.zeros(
-                tuple(special_index_shape),
+                tuple(self.xp.asnumpy(special_index_shape) if hasattr(self.xp, 'asnumpy') else special_index_shape),
                 dtype=self.xp.int32,
             )
             - 1
         )
         self.index_map_m_negative_arr = (
             self.xp.zeros(
-                tuple(special_index_shape),
+                tuple(self.xp.asnumpy(special_index_shape) if hasattr(self.xp, 'asnumpy') else special_index_shape),
                 dtype=self.xp.int32,
             )
             - 1
         )
         self.special_index_map_arr = (
             self.xp.zeros(
-                tuple(special_index_shape),
+                tuple(self.xp.asnumpy(special_index_shape) if hasattr(self.xp, 'asnumpy') else special_index_shape),
                 dtype=self.xp.int32,
             )
             - 1

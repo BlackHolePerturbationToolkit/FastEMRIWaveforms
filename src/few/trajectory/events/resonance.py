@@ -153,17 +153,17 @@ class ResonanceBase(EventGroupBase):
         f_phi = f_theta = f_r = f_tidal = 0.0
 
         if spline_info is None:
-            rhs = integrator.rhs(y)
-            if "Phi_phi" in integrator.rhs.state_vector_labels:
-                f_phi = rhs[integrator.rhs.state_vector_labels.index("Phi_phi")] / (
+            model = integrator.model(y)
+            if "Phi_phi" in integrator.model.state_vector_labels:
+                f_phi = model[integrator.model.state_vector_labels.index("Phi_phi")] / (
                     2 * np.pi
                 )
-            if "Phi_theta" in integrator.rhs.state_vector_labels:
-                f_theta = rhs[integrator.rhs.state_vector_labels.index("Phi_theta")] / (
-                    2 * np.pi
-                )
-            if "Phi_r" in integrator.rhs.state_vector_labels:
-                f_r = rhs[integrator.rhs.state_vector_labels.index("Phi_r")] / (
+            if "Phi_theta" in integrator.model.state_vector_labels:
+                f_theta = model[
+                    integrator.model.state_vector_labels.index("Phi_theta")
+                ] / (2 * np.pi)
+            if "Phi_r" in integrator.model.state_vector_labels:
+                f_r = model[integrator.model.state_vector_labels.index("Phi_r")] / (
                     2 * np.pi
                 )
         else:
@@ -174,17 +174,17 @@ class ResonanceBase(EventGroupBase):
             )
 
             # Probably a better way to structure this
-            if "Phi_phi" in integrator.rhs.state_vector_labels:
+            if "Phi_phi" in integrator.model.state_vector_labels:
                 f_phi = state_derivative_at_s[
-                    integrator.rhs.state_vector_labels.index("Phi_phi")
+                    integrator.model.state_vector_labels.index("Phi_phi")
                 ] / (2 * np.pi)
-            if "Phi_theta" in integrator.rhs.state_vector_labels:
+            if "Phi_theta" in integrator.model.state_vector_labels:
                 f_theta = state_derivative_at_s[
-                    integrator.rhs.state_vector_labels.index("Phi_theta")
+                    integrator.model.state_vector_labels.index("Phi_theta")
                 ] / (2 * np.pi)
-            if "Phi_r" in integrator.rhs.state_vector_labels:
+            if "Phi_r" in integrator.model.state_vector_labels:
                 f_r = state_derivative_at_s[
-                    integrator.rhs.state_vector_labels.index("Phi_r")
+                    integrator.model.state_vector_labels.index("Phi_r")
                 ] / (2 * np.pi)
 
         if self.tidal_perturber_frequency is not None:
