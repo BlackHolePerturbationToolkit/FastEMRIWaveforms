@@ -7,7 +7,7 @@ from ..utils.baseclasses import BackendLike, ParallelModuleBase, xp_ndarray
 from ..utils.globals import get_logger
 
 if TYPE_CHECKING:
-    from ..amplitude.modegenerator import ModeResult
+    from ..amplitude.generator import ModeResult
     from ..trajectory.result import TrajectoryResult
 
 

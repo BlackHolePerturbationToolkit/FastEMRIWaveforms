@@ -10,17 +10,26 @@ from ..utils.constants import MTSUN_SI
 from ..utils.inputs import populate_dict_with_mass_parameters
 
 # Python imports
+from ..odeint.base import ODEBase, EventGroupBase
 from .base import TrajectoryBase
-from .events import EventGroupBase, SeparatrixGridDefaultStoppingCondition
+from .events import SeparatrixGridDefaultStoppingCondition
 from .geodesic import get_fundamental_frequencies
-from .integrate import Integrate
+from ..odeint.integrate import Integrate
 from .ode.base import MultiscaleBinaryODEBase
 from .result import (
     TrajectoryResult,
     build_trajectory_result,
     convert_to_forwards_result,
 )
+from .models import STOCK_TRAJECTORY_OPTIONS
 
+def digest_model(model: Type[ODEBase] | str) -> Type[ODEBase]:
+    if isinstance(model, str):
+        try:
+            model = STOCK_TRAJECTORY_OPTIONS[model]
+        except KeyError:
+            raise ValueError(f"The trajectory function {model} could not be found.")
+    return model
 
 class EvolveTrajectory(TrajectoryBase):
     """Trajectory module.
@@ -78,6 +87,8 @@ class EvolveTrajectory(TrajectoryBase):
                     error_on_grid_boundary=error_on_grid_boundary
                 )
             )
+
+        model = digest_model(model)
 
         self.integrator = Integrate(
             model,

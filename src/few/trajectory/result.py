@@ -5,14 +5,14 @@ from typing import TYPE_CHECKING, Optional
 
 import numpy as np
 
-from ..utils.splines import StackedCubicSplineInterpolant
+from ..interpolate.piecewise import StackedCubicSplineInterpolant
 from ..utils.citations import REFERENCE
 from .conversions import (
     PolarQuasiKeplerianSol,
     RadialQuasiKeplerianSol,
     boyer_lindquist_phases_to_darwin_phases,
 )
-from .dopr853 import (
+from ..odeint.dopr853 import (
     dense_output_at_indices,
     evaluate_dense_output_given_coefficients,
     extend_spline_coefficients_to_final_interval,

@@ -1,6 +1,5 @@
 from ..geodesic import get_separatrix
-from .base import EventGroupBase
-
+from ...odeint.base import EventGroupBase
 
 class SeparatrixGridDefaultStoppingCondition(EventGroupBase):
     """

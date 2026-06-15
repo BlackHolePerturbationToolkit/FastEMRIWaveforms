@@ -14,11 +14,15 @@ class AmplitudeResultBase:
 
 @dataclass
 class AmplitudeResultOptional:
+    t: Optional[xp_ndarray] = None
+    mode_frequencies: Optional[xp_ndarray] = None
     which_frequency_modes: Optional[str] = "plus_m"
     minus_frequency_modes: Optional[dict] = None
     minus_frequency_mode_prefactors: Optional[xp_ndarray] = None
     minus_frequency_symmetry_operator: Optional[callable] = None 
-    m0_mask: Optional[xp_ndarray] = None
+    m_zero_mask: Optional[xp_ndarray] = None
+    l_arr: Optional[xp_ndarray] = None
+    m_arr: Optional[xp_ndarray] = None
 
 @dataclass
 class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResultBase):
@@ -37,15 +41,26 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         minus_frequency_mode_prefactors: Array of prefactors associated with the minus frequency modes (optional).
         minus_frequency_symmetry_operator: Function that applies the minus frequency symmetry to the amplitudes before multiplying by the prefactors (optional). 
                                             By default, this is the complex conjugation operator.
-        m0_mask: Mask for m=0 modes (optional).
+        m_zero_mask: Mask for m=0 modes (optional).
+        l_arr: Array of l mode indices (optional).
+        m_arr: Array of m mode indices (optional).
     """
 
     def __post_init__(self):
         if self.backend is None:
             self.backend = get_backend('cpu')
         self.xp = self.backend.xp
+        """Array module associated with the backend."""
+
         self.modes_arr = self.xp.array(list(self.modes.values())).T
+        """Array of mode indices. Shape (number of modes, number of mode indices). For example, if mode indices are (l,m,k,n), then shape is (number of modes, 4)."""
         
+        if self.l_arr is None:
+            self.l_arr = self.modes_arr[:, 0]
+    
+        if self.m_arr is None:
+            self.m_arr = self.modes_arr[:, 1]
+
         # TODO: double check indexing of amplitudes and modes
         assert self.modes_arr.shape[0] == self.amplitudes.shape[-1], "Conjugate modes and amplitudes must have the same length. Currently {} and {}.".format(self.modes_arr.shape[0], self.amplitudes.shape[-1])
         assert self.which_frequency_modes in ["all", "plus_m", "plus_frequency"], "which_frequency_modes must be 'all', 'plus_m', or 'plus_frequency'."
@@ -66,10 +81,10 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         else:
             self.minus_frequency_symmetry_operator = self.xp.conj
 
-        if self.m0_mask is not None:
-            assert self.m0_mask.shape[0] == self.amplitudes.shape[-1], "m=0 mask and amplitudes must have the same length."
+        if self.m_zero_mask is not None:
+            assert self.m_zero_mask.shape[0] == self.amplitudes.shape[-1], "m=0 mask and amplitudes must have the same length."
         else:
-            self.m0_mask = ( self.modes["m"] == 0 )
+            self.m_zero_mask = ( self.modes["m"] == 0 )
     
     @property
     def mode_labels(self) -> list:
@@ -226,7 +241,7 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         elif self.which_frequency_modes == "plus_m":
             return self.xp.concatenate((
                 self.amplitudes,
-                self.get_minus_frequency_amplitudes()[:, ~self.m0_mask]
+                self.get_minus_frequency_amplitudes()[:, ~self.m_zero_mask]
             ), axis = -1)
         elif self.which_frequency_modes == "plus_frequency":
             return self.xp.concatenate((
@@ -245,7 +260,7 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         elif self.which_frequency_modes == "plus_m":
             return self.xp.concatenate((
                 self.modes_arr,
-                self.minus_frequency_modes_arr[~self.m0_mask]
+                self.minus_frequency_modes_arr[~self.m_zero_mask]
             ))
         elif self.which_frequency_modes == "plus_frequency":
             return self.xp.concatenate((
@@ -264,3 +279,31 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
             raise ValueError("If modes is a string, it must be 'all'.")
         
         return self.get_amplitudes(modes)
+    
+@dataclass
+class SphericalHarmonicResult:
+    ylms: xp_ndarray
+    l_arr: xp_ndarray
+    m_arr: xp_ndarray
+    theta: Union[xp_ndarray, float]
+    phi: Union[xp_ndarray, float]
+    m_positive_mask: Optional[xp_ndarray] = None
+    m_zero_mask: Optional[xp_ndarray] = None
+    m_negative_mask: Optional[xp_ndarray] = None
+
+    def __post_init__(self):
+        if self.m_positive_mask is None:
+            self.m_positive_mask = self.m_arr > 0
+        if self.m_zero_mask is None:
+            self.m_zero_mask = self.m_arr == 0
+        if self.m_negative_mask is None:
+            self.m_negative_mask = self.m_arr < 0
+
+    def get_harmonics(self) -> xp_ndarray:
+        return self.ylms
+    
+    def get_angles(self) -> tuple:
+        return self.theta_arr, self.phi_arr
+    
+    def get_modes(self) -> tuple:
+        return self.l_arr, self.m_arr

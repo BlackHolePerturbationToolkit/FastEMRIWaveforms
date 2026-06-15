@@ -6,12 +6,14 @@ from math import pi as PI
 from typing import Optional, Union
 
 import numpy as np
+
+from few.amplitude.base import ModeLibrary
 from ..utils.harmonic import Wigner
 
 # base classes
-from ..utils.baseclasses import ParallelModuleBase
+from ..utils.baseclasses import ParallelModuleBase, xp_ndarray
 from ..utils.numba import jit
-# from ..utils.harmonic import COEFF_TABLE_SM2, _sm2_ylm_kernel_inner
+from .result import SphericalHarmonicResult
 
 I = 1j
 
@@ -32,7 +34,12 @@ class GetYlms(ParallelModuleBase):
             :class:`few.utils.baseclasses.ParallelModuleBase`.
     """
 
-    def __init__(self, spin_weight: int = -2, include_minus_m: bool = False, lmax: int = 10, **kwargs: Optional[dict]):
+    def __init__(self, 
+        spin_weight: int = -2, 
+        include_minus_m: bool = False, 
+        lmax: int = 10, 
+        **kwargs: Optional[dict]
+    ):
         ParallelModuleBase.__init__(self, **kwargs)
         self.spin_weight = spin_weight
         self.include_minus_m = include_minus_m
@@ -108,3 +115,53 @@ class GetYlms(ParallelModuleBase):
         return self.xp.asarray(
             self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, l, m, theta, phi)
         )
+    
+class SphericalHarmonicGenerator(ParallelModuleBase):
+    r"""Class for generating spherical harmonics for FastEMRIWaveforms.
+
+    This class generates the spherical harmonics based on a given set of mode amplitudes and viewing angles."""
+
+    def __init__(self,
+            mode_library: ModeLibrary,
+            s: int = -2,
+            **kwargs):
+    
+        ParallelModuleBase.__init__(self, **kwargs)
+        
+        self.mode_library = mode_library
+        """ModeLibrary object containing the mode indices."""
+        
+        self.generator = GetYlms(spin_weight=s, lmax=self.mode_library.lmax, **kwargs)
+        """GetYlms object for generating the spherical harmonics based on the l and m values of the modes in the mode library."""
+
+    def __getattr__(self, name):
+        # Only called when normal attribute lookup fails
+        if hasattr(self.mode_library, name):
+            return getattr(self.mode_library, name)
+        raise AttributeError(f"'SphericalHarmonicGenerator' has no attribute '{name}'")
+
+    def __call__(self,
+            theta: float,
+            phi: float,
+            specific_modes: Optional[xp_ndarray] = None
+        ) -> SphericalHarmonicResult:
+        
+        ylms = self.generator(self.mode_library.unique_l, self.mode_library.unique_m, theta, phi)[
+                self.mode_library.inverse_lm
+            ]
+        
+        # TODO: this is a bit inefficient since it generates all the ylms and then filters, but it is simpler to implement and 
+        # the number of modes is not huge, so should be fine for now. Can optimize later if needed.
+        if specific_modes is not None:
+            specific_mode_indices = self.mode_library.get_mode_indices(specific_modes)
+            ylms = ylms[specific_mode_indices]
+        
+        ylm_result = SphericalHarmonicResult(
+            ylms = ylms,
+            l_arr = self.mode_library.l_arr,
+            m_arr = self.mode_library.m_arr,
+            theta = theta,
+            phi = phi,
+        )
+        
+        return ylm_result

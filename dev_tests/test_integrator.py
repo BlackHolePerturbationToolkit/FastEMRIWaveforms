@@ -1,7 +1,7 @@
 """Tests for the DOPR853 integrator on toy problems with known analytic solutions."""
 
 import numpy as np
-from few.trajectory.dopr853 import DOPR853
+from few.odeint.dopr853 import DOPR853
 
 def run_dopr853(ode_func, y0, t_end, h0=0.1, abs_tol=1e-11, rel_tol=1e-11):
     y0 = np.asarray(y0, dtype=np.float64)

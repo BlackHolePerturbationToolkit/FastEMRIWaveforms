@@ -4,7 +4,7 @@ by subclassing `few.trajectory.events.EventGroupBase`. A default stopping condit
 or the grid boundary on backward integration, is provided in `few.trajectory.events.SeparatrixGridDefaultStoppingCondition`, and is included by default in the inspiral trajectory class.
 """
 
-from .base import EventGroupBase as EventGroupBase
+# from ...odeint.base import EventGroupBase as EventGroupBase
 from .defaults import (
     SeparatrixGridDefaultStoppingCondition as SeparatrixGridDefaultStoppingCondition,
 )

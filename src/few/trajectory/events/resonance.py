@@ -2,11 +2,11 @@ from typing import TYPE_CHECKING, Any, Callable
 
 import numpy as np
 
-from ..dopr853 import evaluate_single_dense_output_given_coefficients
-from .base import EventGroupBase
+from ...odeint.dopr853 import evaluate_single_dense_output_given_coefficients
+from ...odeint.base import EventGroupBase
 
 if TYPE_CHECKING:
-    from few.trajectory.integrate import Integrate
+    from few.odeint.integrate import Integrate
 
 # class ResonanceEventBase(EventGroupBase):
 #     def __init__(
@@ -63,7 +63,6 @@ if TYPE_CHECKING:
 TIDAL_PERTURBER_CALL_SIGNATURE = Callable[
     [np.ndarray[tuple[int], np.dtype[np.float64]], "Integrate"], float
 ]
-
 
 class ResonanceBase(EventGroupBase):
     def __init__(
@@ -153,17 +152,17 @@ class ResonanceBase(EventGroupBase):
         f_phi = f_theta = f_r = f_tidal = 0.0
 
         if spline_info is None:
-            model = integrator.model(y)
-            if "Phi_phi" in integrator.model.state_vector_labels:
-                f_phi = model[integrator.model.state_vector_labels.index("Phi_phi")] / (
+            rhs = integrator.rhs(y)
+            if "Phi_phi" in integrator.rhs.state_vector_labels:
+                f_phi = rhs[integrator.rhs.state_vector_labels.index("Phi_phi")] / (
                     2 * np.pi
                 )
-            if "Phi_theta" in integrator.model.state_vector_labels:
-                f_theta = model[
-                    integrator.model.state_vector_labels.index("Phi_theta")
-                ] / (2 * np.pi)
-            if "Phi_r" in integrator.model.state_vector_labels:
-                f_r = model[integrator.model.state_vector_labels.index("Phi_r")] / (
+            if "Phi_theta" in integrator.rhs.state_vector_labels:
+                f_theta = rhs[integrator.rhs.state_vector_labels.index("Phi_theta")] / (
+                    2 * np.pi
+                )
+            if "Phi_r" in integrator.rhs.state_vector_labels:
+                f_r = rhs[integrator.rhs.state_vector_labels.index("Phi_r")] / (
                     2 * np.pi
                 )
         else:
@@ -174,17 +173,17 @@ class ResonanceBase(EventGroupBase):
             )
 
             # Probably a better way to structure this
-            if "Phi_phi" in integrator.model.state_vector_labels:
+            if "Phi_phi" in integrator.rhs.state_vector_labels:
                 f_phi = state_derivative_at_s[
-                    integrator.model.state_vector_labels.index("Phi_phi")
+                    integrator.rhs.state_vector_labels.index("Phi_phi")
                 ] / (2 * np.pi)
-            if "Phi_theta" in integrator.model.state_vector_labels:
+            if "Phi_theta" in integrator.rhs.state_vector_labels:
                 f_theta = state_derivative_at_s[
-                    integrator.model.state_vector_labels.index("Phi_theta")
+                    integrator.rhs.state_vector_labels.index("Phi_theta")
                 ] / (2 * np.pi)
-            if "Phi_r" in integrator.model.state_vector_labels:
+            if "Phi_r" in integrator.rhs.state_vector_labels:
                 f_r = state_derivative_at_s[
-                    integrator.model.state_vector_labels.index("Phi_r")
+                    integrator.rhs.state_vector_labels.index("Phi_r")
                 ] / (2 * np.pi)
 
         if self.tidal_perturber_frequency is not None:

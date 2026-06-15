@@ -1,7 +1,7 @@
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Any, Tuple, Type, overload
 
-from ..amplitude.modegenerator import ModeGenerator
+from ..amplitude.generator import ModeGenerator
 from ..amplitude.ylm import GetYlms
 from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.lmkn import LMKNInterpolatedTDModeSum
@@ -16,7 +16,7 @@ from ..utils.inputs import (
 
 if TYPE_CHECKING:
     from ..amplitude.base import AmplitudeBase
-    from ..amplitude.modegenerator import ModeResult
+    from ..amplitude.generator import ModeResult
     from ..summation.base import SummationBase
     from ..trajectory.base import TrajectoryBase
     from ..trajectory.ode.base import MultiscaleBinaryODEBase
