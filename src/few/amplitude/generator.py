@@ -5,16 +5,14 @@ from typing import Optional, Union
 
 import numpy as np
 
-from .result import AmplitudeResultBase, AmplitudeResult
 from .base import AmplitudeBase
 from ..trajectory.interface import EvolveTrajectory
 from ..trajectory.result import TrajectoryResult
-from ..utils.baseclasses import ParallelModuleBase, ParallelResultBase
+from ..utils.baseclasses import ParallelModuleBase
 from ..utils.baseclasses import BackendLike, xp_ndarray
 from ..utils.globals import get_logger
 from .ylm import SphericalHarmonicGenerator
 from .selector import ModeSelector, ModeResult
-
 
 class ModeGenerator(ParallelModuleBase):
     r"""Filter teukolsky amplitudes based on power contribution.
@@ -252,7 +250,7 @@ class ModeGenerator(ParallelModuleBase):
 
 
 def get_selected_modes_from_initial_conditions(
-    mode_selector_module: ModeGenerator,
+    amplitude_module: AmplitudeBase,
     traj_module: EvolveTrajectory,
     m1: float,
     m2: float,
@@ -272,7 +270,7 @@ def get_selected_modes_from_initial_conditions(
     and the mode selector module to select the modes based on the trajectory.
 
     args:
-        mode_selector_module: Instance of the ModeGenerator class.
+        amplitude_module: Instance of the AmplitudeBase class.
         traj_module: Instance of the EvolveTrajectory class.
         m1: Mass of the primary black hole in solar masses.
         m2: Mass of the secondary black hole in solar masses.
@@ -297,53 +295,20 @@ def get_selected_modes_from_initial_conditions(
 
     y0 = [p0, e0, x0, 0.0, 0.0, 0.0]  # initial conditions for the trajectory
     const_args = dict(m1=m1, m2=m2)
-    t, y = traj_module(y0, const_args, **traj_kwargs)
-    p, e, x, Phi_phi, Phi_theta, Phi_r = y
+    traj_result = traj_module(y0, const_args, **traj_kwargs)
 
-    freqs = traj_module.interpolate(t, order=1)[:, 3:6] / 2 / np.pi
-
-    online_mode_selection_args = dict(
-        f_phi=freqs[:, 0],
-        f_theta=freqs[:, 1],
-        f_r=freqs[:, 2],
-    )
-
-    if mode_selector_kwargs.get("return_sort_inds", False):
-        teuk_modes_out, ylms_out, ls, ms, ks, ns, inds_sort = mode_selector_module(
-            t,
-            a,
-            p,
-            e,
-            x,
-            theta,
-            phi,
-            online_mode_selection_args=online_mode_selection_args,
-            **mode_selector_kwargs,
-        )
-    else:
-        teuk_modes_out, ylms_out, ls, ms, ks, ns = mode_selector_module(
-            t,
-            a,
-            p,
-            e,
-            x,
-            theta,
-            phi,
-            online_mode_selection_args=online_mode_selection_args,
-            **mode_selector_kwargs,
-        )
-        inds_sort = None
+    mode_gen = ModeGenerator(amplitude_generator=amplitude_module, **mode_selector_kwargs)
+    mode_result = mode_gen(traj_result)
 
     return_dict = dict(
-        teuk_modes=teuk_modes_out,
-        ylms=ylms_out,
-        ls=ls,
-        ms=ms,
-        ks=ks,
-        ns=ns,
-        trajectory=(t, y),
-        online_mode_selection_args=online_mode_selection_args,
-        inds_sort=inds_sort,
+        modes = mode_result.modes,
+        ylms = mode_result.ylms,
+        ls = mode_result.ls,
+        ms = mode_result.ms,
+        ks = mode_result.ks,
+        ns = mode_result.ns,
+        trajectory=(traj_result.t, traj_result.y),
+        inds_sort=mode_result.sort_by_snr_indices,
     )
 
     return return_dict

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Literal, Optional, Tuple, Type
 import numpy as np
 from scipy.optimize import brentq
 
-from ..trajectory.dopr853 import (
+from .dopr853 import (
     DOPR853,
     DOPR853Batched,
     evaluate_single_dense_output_given_coefficients,
@@ -15,8 +15,7 @@ from ..trajectory.dopr853 import (
 
 # Python imports
 from ..utils.globals import get_logger
-from .models import STOCK_TRAJECTORY_OPTIONS
-from .ode.base import ODEBase
+from .base import ODEBase
 
 INNER_THRESHOLD = 1e-10
 PERCENT_STEP = 0.25
@@ -24,18 +23,7 @@ MAX_ITER = 1000
 
 
 if TYPE_CHECKING:
-    from .events.base import EventGroupBase
-
-
-def digest_model(model: Type[ODEBase] | str) -> Type[ODEBase]:
-    if isinstance(model, str):
-        try:
-            model = STOCK_TRAJECTORY_OPTIONS[model]
-        except KeyError:
-            raise ValueError(f"The trajectory function {model} could not be found.")
-    return model
-
-
+    from .base import EventGroupBase
 class Integrate:
     """
     Interface to DOPR853 integrator for ODEs.
@@ -60,7 +48,7 @@ class Integrate:
 
     def __init__(
         self,
-        model: Type[ODEBase] | str,
+        model: Type[ODEBase],
         events: Optional[list["EventGroupBase" | Type["EventGroupBase"]]] = None,
         buffer_length: int = 10000,
         max_iter: Optional[int] = None,
@@ -73,8 +61,6 @@ class Integrate:
             buffer_length,
         )
         self.buffer_length = buffer_length
-
-        model = digest_model(model)
 
         self.base_model = model
 
