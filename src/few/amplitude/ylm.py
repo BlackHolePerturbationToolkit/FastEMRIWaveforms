@@ -124,15 +124,20 @@ class SphericalHarmonicGenerator(ParallelModuleBase):
     def __init__(self,
             mode_library: ModeLibrary,
             s: int = -2,
+            force_backend: Optional[str] = None,
             **kwargs):
     
-        ParallelModuleBase.__init__(self, **kwargs)
+        ParallelModuleBase.__init__(self, force_backend=force_backend, **kwargs)
         
         self.mode_library = mode_library
         """ModeLibrary object containing the mode indices."""
         
         self.generator = GetYlms(spin_weight=s, lmax=self.mode_library.lmax, **kwargs)
         """GetYlms object for generating the spherical harmonics based on the l and m values of the modes in the mode library."""
+
+    @classmethod
+    def supported_backends(cls):
+        return cls.GPU_RECOMMENDED()
 
     def __getattr__(self, name):
         # Only called when normal attribute lookup fails

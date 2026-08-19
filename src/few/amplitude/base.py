@@ -75,7 +75,7 @@ class ModeLibrary(ParallelModuleBase):
 
         self.mode_labels = mode_labels
 
-        self.modemax = self.xp.max(mode_numbers, axis=0)
+        self.modemax = self.xp.max(self.xp.abs(mode_numbers), axis=0)
 
         self.lmax = self.modemax[0]
         self.mmax = self.modemax[1]

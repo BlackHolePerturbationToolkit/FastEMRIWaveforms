@@ -2,7 +2,7 @@ from abc import abstractmethod
 from typing import TYPE_CHECKING, Any, Tuple, Type, overload
 
 from ..amplitude.generator import ModeGenerator
-from ..amplitude.ylm import GetYlms
+from ..amplitude.ylm import SphericalHarmonicGenerator, GetYlms
 from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.lmkn import LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
@@ -58,7 +58,7 @@ class WaveformModelBase(ParallelModuleBase):
     amplitude_generator: "AmplitudeBase | None"
     """Instance of the amplitude module"""
 
-    ylm_gen: GetYlms
+    ylm_gen: SphericalHarmonicGenerator | None
     """Instance of the Ylm module"""
 
     mode_generator: "ModeGenerator | None"
@@ -95,7 +95,7 @@ class WaveformModelBase(ParallelModuleBase):
         the `amplitude_model` is not the standard spin-weighted spherical harmonics, or if a different method for computing the
         harmonics is desired.
         """
-        return GetYlms
+        return SphericalHarmonicGenerator
 
     @property
     @abstractmethod
@@ -135,15 +135,15 @@ class WaveformModelBase(ParallelModuleBase):
             self.amplitude_model(**kwargs) if self.amplitude_model is not None else None
         )
 
-        self.ylm_gen = self.ylm_generator(**kwargs)
-
         self.mode_generator = (
             self.mode_generator_class(
-                self.amplitude_generator, ylm_generator=self.ylm_gen, **kwargs
+                self.amplitude_generator, **kwargs
             )
             if self.amplitude_generator is not None
             else None
         )
+
+        self.ylm_gen = self.mode_generator.ylm_generator if self.mode_generator is not None else None
 
     def __call__(
         self,
@@ -168,12 +168,21 @@ class WaveformModelBase(ParallelModuleBase):
         """
         populate_dict_with_mass_parameters(input_parameters)
         populate_dict_with_angular_parameters(input_parameters)
+        print(input_parameters)
 
         trajectory_result = self.trajectory_generator(
             input_parameters, **(trajectory_kwargs or {})
         )
+
+        theta = input_parameters.get("theta", None)
+        phi = input_parameters.get("phi", None)
+
+        if theta is None or phi is None:
+            raise ValueError(
+                "Input parameters must include 'theta' and 'phi' for waveform generation."
+            )
         mode_result = (
-            self.mode_generator(trajectory_result, **(amplitude_kwargs or {}))
+            self.mode_generator(trajectory_result, theta, phi, **(amplitude_kwargs or {}))
             if self.mode_generator is not None
             else None
         )  # TODO: Mode Generator: if mode selection is set to None, then just generate all the modes
