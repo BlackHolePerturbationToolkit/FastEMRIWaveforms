@@ -11,7 +11,7 @@ from ..trajectory.result import TrajectoryResult
 from ..utils.baseclasses import ParallelModuleBase
 from ..utils.baseclasses import BackendLike, xp_ndarray
 from ..utils.globals import get_logger
-from .ylm import SphericalHarmonicGenerator
+from .ylm import ModeHarmonicGenerator
 from .selector import ModeSelector, ModeResult
 
 class ModeGenerator(ParallelModuleBase):
@@ -38,7 +38,7 @@ class ModeGenerator(ParallelModuleBase):
             This should be an instance of a class that has a
             :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
             and returns the Ylm values for the modes.
-            Default is :class:`few.utils.ylm.GetYlms`, which generates Ylm values
+            Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates Ylm values
             for the modes based on the l and m indices.
         mode_selection: Determines the type of mode
             filtering to perform. If None, use default mode filtering provided
@@ -76,7 +76,7 @@ class ModeGenerator(ParallelModuleBase):
     def __init__(
         self,
         amplitude_generator: AmplitudeBase,
-        ylm_generator: Optional[SphericalHarmonicGenerator] = None,
+        ylm_generator: Optional[ModeHarmonicGenerator] = None,
         specific_modes: Optional[xp_ndarray] = None,
         include_minus_modes: Optional[bool] = True,
         mode_selection_threshold: float = 1e-5,
@@ -90,7 +90,7 @@ class ModeGenerator(ParallelModuleBase):
         self.mode_library = amplitude_generator.mode_library
 
         if ylm_generator is None:
-            self.ylm_generator = SphericalHarmonicGenerator(mode_library = self.mode_library, force_backend = force_backend, **kwargs)
+            self.ylm_generator = ModeHarmonicGenerator(mode_library = self.mode_library, force_backend = force_backend, **kwargs)
         else:
             self.ylm_generator = ylm_generator
 

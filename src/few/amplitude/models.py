@@ -79,7 +79,7 @@ def load_region_amplitude_data(
     return w_knots, u_knots, z_knots, coeffs
 
 class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
-    """Calculate Teukolsky amplitudes in the Kerr eccentric equatorial regime with a bicubic spline + linear
+    """Calculate waveform mode amplitudes in the Kerr eccentric equatorial regime with a bicubic spline + linear
     interpolation scheme.
 
     When called with arguments :math:`(a, p, e, x)`, these parameters are transformed into a set of
@@ -98,8 +98,7 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
 
     filename: str
 
-    interp_A: StackedLinearBicubicBSplineEvaluator
-    interp_B: StackedLinearBicubicBSplineEvaluator
+    interp_dict: dict[str, StackedLinearBicubicBSplineEvaluator]
 
     z_values: xp_ndarray
     downsample_Z: int
@@ -128,29 +127,21 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
 
         file_path = get_file_manager().get_file(self.filename)
 
-        w_knots, u_knots, z_knots, coeffsA = load_region_amplitude_data(file_path, region_ref="A")
-        self.interp_A = self.build_with_same_backend(
-            StackedLinearBicubicBSplineEvaluator,
-            args=[
-                w_knots,
-                u_knots,
-                z_knots,
-                coeffsA,
-            ],
-        )
-        w_knots, u_knots, z_knots, coeffsB = load_region_amplitude_data(file_path, region_ref="B")
-        self.interp_B = self.build_with_same_backend(
-            StackedLinearBicubicBSplineEvaluator,
-            args=[
-                w_knots,
-                u_knots,
-                z_knots,
-                coeffsB,
-            ],
-        )
+        self.interp_dict = {}
+        for region_ref in ["A", "B"]:
+            w_knots, u_knots, z_knots, coeffsA = load_region_amplitude_data(file_path, region_ref=region_ref)
+            self.interp_dict[region_ref] = self.build_with_same_backend(
+                StackedLinearBicubicBSplineEvaluator,
+                args=[
+                    w_knots,
+                    u_knots,
+                    z_knots,
+                    coeffsA,
+                ],
+            )
         
-        num_modes_A = self.interp_A.num_grids
-        num_modes_B = self.interp_B.num_grids
+        num_modes_A = self.interp_dict["A"].num_grids
+        num_modes_B = self.interp_dict["B"].num_grids
 
         assert num_modes_A == num_modes_B if hasattr(self, "interp_B") else True, "Number of modes in region A and region B must be the same."
         assert num_modes_A == self.num_modes, "Number of modes in region A must match the number of modes specified by the mode indices."
@@ -173,8 +164,8 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
             mode_indices: Optional[Union[list, xp_ndarray]] = None,
         ) -> xp_ndarray:
         """
-        Subfunction for evaluating Teukolsky amplitudes for a given set of parameters (a,p,e,x). This function must be implemented in child classes.
-    
+        Subfunction for evaluating waveform mode amplitudes for a given set of parameters (a,p,e,x). This function must be implemented in child classes.
+        
         Args:
             a: Dimensionless spin parameter of MBH.
             p: Dimensionless semi-latus rectum.
@@ -227,12 +218,12 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
             (region_mask.size, num_modes_eval), dtype=self.xp.complex128
         )
         if self.xp.any(region_mask):
-            amps[region_mask, :] = self.interp_A(
+            amps[region_mask, :] = self.interp_dict["A"](
                 w[region_mask], u[region_mask], z_check, grid_indices=mode_indices
             )
 
         if self.xp.any(~region_mask):
-            amps[~region_mask, :] = self.interp_B(
+            amps[~region_mask, :] = self.interp_dict["B"](
                 w[~region_mask], u[~region_mask], z_check, grid_indices=mode_indices
             )
 
@@ -264,7 +255,7 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
         return self._transform_to_positive_x(a, p, e, x, specific_modes_arr)
 
 class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
-    """Calculate Teukolsky amplitudes in the Schwarzschild eccentric regime with a bicubic spline interpolation.
+    """Calculate waveform mode amplitudes in the Schwarzschild eccentric regime with a bicubic spline interpolation.
 
     When called with arguments :math:`(a, p, e, x)`, these parameters are transformed into a set of
     interpolation coordinates and the bicubic spline interpolant is evaluated at these coordinates for
@@ -285,7 +276,7 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
     filename: str
     """Coefficient filename."""
 
-    interp_A: StackedBicubicBSplineEvaluator
+    interp: StackedBicubicBSplineEvaluator
 
     def __init__(
         self,
@@ -369,7 +360,7 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
                 tck_last_entry[i, 0] = spl2D[mode][0].tck[2]
                 tck_last_entry[i, 1] = spl2D[mode][1].tck[2]
 
-        self.interp_A = self.build_with_same_backend(
+        self.interp = self.build_with_same_backend(
                 StackedBicubicBSplineEvaluator,
                 args=[
                     example_spl.tck[0],
@@ -378,7 +369,7 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
                 ],
             )
 
-        assert self.num_stored_modes == self.interp_A.num_grids
+        assert self.num_stored_modes == self.interp.num_grids
 
     @property
     def interp2D(self) -> callable:
@@ -391,10 +382,10 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
             p: Union[float, xp_ndarray],
             e: Union[float, xp_ndarray],
             x: Union[float, xp_ndarray],
-            mode_indices: Optional[Union[list, xp_ndarray]] = None,
+            mode_indices: Optional[xp_ndarray] = None,
         ) -> xp_ndarray:
         """
-        Subfunction for evaluating Teukolsky amplitudes for a given set of parameters (a,p,e,x). This function must be implemented in child classes.
+        Subfunction for evaluating waveform mode amplitudes for a given set of parameters (a,p,e,x). This function must be implemented in child classes.
     
         Args:
             a: Dimensionless spin parameter of MBH.
@@ -422,9 +413,9 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
         u = u.ravel()
 
         if w.size == 0 or u.size == 0:
-            return np.zeros(shape, dtype=self.interp_A.coeff.dtype)
+            return np.zeros(shape, dtype=self.interp.coeff.dtype)
 
-        z = self.interp_A(w, u, grid_indices=mode_indices)
+        z = self.interp(w, u, grid_indices=mode_indices)
 
         return z
     
@@ -446,7 +437,7 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
             e: Eccentricity.
             x: Cosine of orbital inclination.
             specific_modes_arr: Indices of modes to be generated. If None, all modes are generated. Can either
-                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
+                be a 1D array of mode indices or a 2D array of (l, m, k, n) values. Defaults to None.
 
         Returns:
             Transformed a, p, e, x, transformation prefactors, and relevant mode indices.
@@ -455,121 +446,9 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
 
     def __reduce__(self):
         return (self.__class__, (self.filename,))
-# class AmpInterpKerrGeneric(AmplitudeLMKNAPEXBase):
-#     def __init__(
-#         self,
-#         force_backend = None,
-#         **kwargs,
-#     ):
-#         mode_builder = ModeBuilder(force_backend=force_backend)
-#         mode_indices = mode_builder(lmax=6, nmax=30)
-#         AmplitudeLMKNAPEXBase.__init__(self, 
-#             mode_indices=mode_indices, 
-#             default_values = [0.7, None, None, None],
-#             force_backend=force_backend
-#         )
-#         self.filename = (
-#             "ScottGenericAmps_1.h5"
-#         )
-
-#         # from few import get_file_manager
-
-#         # file_path = get_file_manager().get_file(self.filename)
-
-#         # with h5py.File(file_path, "r") as f:
-#         with h5py.File('./ScottGenericAmps_1.h5') as f:
-#             coeffsA = f["CoeffsRegionA"][()]
-#             w_knots = f["w_knots"][()]
-#             u_knots = f["u_knots"][()]
-#             x_knots = f["x_knots"][()]
-
-#             self.interp_A = self.build_with_same_backend(
-#                 StackedBicubicBSplineEvaluator,
-#                 args=[
-#                     w_knots,
-#                     u_knots,
-#                     x_knots,
-#                     coeffsA,
-#                 ],
-#             )
-
-#     def _evaluate_amplitudes(
-#             self,
-#             a: Union[float, xp_ndarray],
-#             p: Union[float, xp_ndarray],
-#             e: Union[float, xp_ndarray],
-#             x: Union[float, xp_ndarray],
-#             mode_indices: Optional[Union[list, xp_ndarray]] = None,
-#         ) -> xp_ndarray:
-#         """
-#         Subfunction for evaluating Teukolsky amplitudes for a given set of parameters (a,p,e,x). This function must be implemented in child classes.
-    
-#         Args:
-#             a: Dimensionless spin parameter of MBH.
-#             p: Dimensionless semi-latus rectum.
-#             e: Eccentricity.
-#             x: Cosine of orbital inclination.
-#             mode_indices: Indices of modes to be generated (optional; defaults to all modes). Must be
-#                 a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode
-#                 (l[i1], m[i1], k[i1], n[i1]), i2 is the index of the second mode (l[i2], m[i2], k[i2], n[i2]), etc.
-#         Returns:
-#             An array of complex mode amplitudes.
-#         """
-#         if not isinstance(a, float):
-#             assert self.xp.all(a == a[0]), "All spins must be the same value."
-
-#         assert self.xp.all(a * x <= 0.0) or self.xp.all(
-#             a * x >= 0.0
-#         )  # either all prograde or all retrograde
-#         assert self.xp.all(a == 0.7)
-
-#         pLSO = self.xp.asarray(get_separatrix(a.item(), e, x))
-#         u = self.xp.log2((p - pLSO + 8.999)/9)**0.25
-#         w = (e / (0.25 + 0.25 * u**2))**0.5
-
-#         u = self.xp.asarray(u)
-#         w = self.xp.asarray(w)
-#         x = self.xp.asarray(x)
-
-#         for elem in [u, w, x]:
-#             if self.xp.any((elem < 0) | (elem > 1)):
-#                 raise ValueError("Amplitude interpolant accessed out-of-bounds.")
-        
-#         amps = self.interp_A(
-#             w, u, x[:,None], grid_indices=mode_indices
-#         )
-
-#         return amps
-    
-#     def _adjust_parameters_and_mode_indices(
-#             self,
-#             a: Union[float, xp_ndarray],
-#             p: Union[float, xp_ndarray],
-#             e: Union[float, xp_ndarray],
-#             x: Union[float, xp_ndarray],
-#             specific_modes_arr: Optional[xp_ndarray] = None
-#         ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
-#         """
-#         Subfunction for transforming parameters and mode indices as needed for evaluation. This function must be implemented in child classes.
-#         This may include transforming to positive x, etc.
-
-#         Args:
-#             a: Dimensionless spin parameter of MBH.
-#             p: Dimensionless semi-latus rectum.
-#             e: Eccentricity.
-#             x: Cosine of orbital inclination.
-#             specific_modes_arr: Indices of modes to be generated. If None, all modes are generated. Can either
-#                 Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
-
-#         Returns:
-#             Transformed a, p, e, x, transformation prefactors, and relevant mode indices.
-#         """
-#         # perform identity transformation because I do not know the data set (ZN)
-#         mode_indices = self.get_mode_indices(specific_modes_arr)
-#         return a, p, e, x, self.xp.ones_like(mode_indices), mode_indices
     
 class RomanAmplitude(AmplitudeLMKNAPEXBase):
-    """Calculate Teukolsky amplitudes with a ROMAN.
+    """Calculate waveform mode amplitudes with a ROMAN.
 
     ROMAN stands for reduced-order models with artificial neurons. Please see
     the documentations for
@@ -656,11 +535,11 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
 
         # get information about this specific model from the file
         with h5py.File(get_file_manager().get_file(self.data_file), "r") as fp:
-            num_teuk_modes = fp.attrs["num_teuk_modes"]
+            num_mode_amps = fp.attrs["num_teuk_modes"]
             transform_factor = fp.attrs["transform_factor"]
             self.break_index = fp.attrs["break_index"]
 
-        assert self.num_stored_modes == num_teuk_modes
+        assert self.num_stored_modes == num_mode_amps
         self.transform_factor_inv = 1 / transform_factor
 
         self.buffer_length = buffer_length
@@ -754,11 +633,11 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
             e: Union[float, xp_ndarray], 
             x: Union[float, xp_ndarray], 
             *args, 
-            mode_indices: Optional[Union[list, xp_ndarray]] = None,
-            renormalize_amps: Optional[bool] =True, 
+            mode_indices: Optional[xp_ndarray] = None,
+            renormalize_amps: Optional[bool] = True, 
             **kwargs
         ) -> xp_ndarray:
-        """Calculate Teukolsky amplitudes for Schwarzschild eccentric.
+        """Calculate waveform mode amplitudes for Schwarzschild eccentric.
 
         This function takes the inputs the trajectory in :math:`(p,e)` as arrays
         and returns the complex amplitude of all modes to adiabatic order at
@@ -813,8 +692,8 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
         self.temp_mats[0][: 2 * input_len] = input
 
         # setup arrays
-        # teukolsky mode (final output)
-        teuk_modes = self.xp.zeros(
+        # waveform mode amplitudes (final output)
+        mode_amps = self.xp.zeros(
             (input_len * self.num_stored_modes,), dtype=self.xp.complex128
         )
 
@@ -842,7 +721,7 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
 
         # transform the neural net ouput back to the amplitude space
         self.transform_output(
-            teuk_modes,
+            mode_amps,
             self.transform_matrix.T.flatten(),
             nn_out_mat,
             mat_out,
@@ -852,8 +731,8 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
             self.num_stored_modes,
         )
 
-        # reshape the teukolsky modes
-        teuk_modes = teuk_modes.reshape(self.num_stored_modes, input_len).T
+        # reshape the waveform mode amplitudes
+        mode_amps = mode_amps.reshape(self.num_stored_modes, input_len).T
 
         # norm with respect to the flux interpolated by the bicubic spline
         if renormalize_amps:
@@ -861,7 +740,7 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
             amp_for_norm = self.xp.sum(
                 self.xp.abs(
                     self.xp.concatenate(
-                        [teuk_modes, self.xp.conj(teuk_modes[:, self.m0mask])],
+                        [mode_amps, self.xp.conj(mode_amps[:, ~self.m0mask])],
                         axis=1,
                     )
                 )
@@ -871,12 +750,12 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
 
             # normalize
             factor = amp_norm / amp_for_norm
-            teuk_modes = teuk_modes * factor[:, None]
+            mode_amps = mode_amps * factor[:, None]
 
         if mode_indices is not None:
-            return teuk_modes[:, mode_indices]
+            return mode_amps[:, mode_indices]
         else:
-            return teuk_modes
+            return mode_amps
         
 STOCK_AMPLITUDE_OPTIONS = {
     "AmpInterpKerrEccEq": AmpInterpKerrEccEq,

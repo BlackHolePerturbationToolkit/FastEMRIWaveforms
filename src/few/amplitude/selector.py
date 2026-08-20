@@ -12,7 +12,7 @@ from ..trajectory.result import TrajectoryResult
 from ..utils.baseclasses import ParallelModuleBase, ParallelResultBase
 from ..utils.baseclasses import BackendLike, xp_ndarray
 from ..utils.globals import get_logger
-from .ylm import GetYlms
+from .ylm import SpinWeightedSphericalHarmonics
 
 
 def get_mode_frequencies(f_phi, f_theta, f_r, m, k, n):
@@ -21,7 +21,6 @@ def get_mode_frequencies(f_phi, f_theta, f_r, m, k, n):
         + f_theta[:, None] * k[None, :]
         + f_r[:, None] * n[None, :]
     )
-
 
 @dataclass
 class ModeResultBase:
@@ -44,9 +43,9 @@ class ModeResult(ModeResultOptional, AmplitudeResult, ParallelResultBase, ModeRe
 
 
 class ModeSelector(ParallelModuleBase):
-    r"""Filter teukolsky amplitudes based on power contribution.
+    r"""Filter waveform modes based on power contribution.
 
-    This module generates teukolsky modes and their associated ylms given an input
+    This module generates waveform modes and their associated ylms given an input
     trajectory, then filters these modes according to either a list of requested modes or the
     the power contribution from each mode. Mode filtering is performed to (roughly) achieve the
     requested mismatch with the minimum number of modes. If a sensitivity curve is provided, mode filtering
@@ -58,17 +57,17 @@ class ModeSelector(ParallelModuleBase):
 
     args:
         mode_library: ModeLibrary object containing the mode indices and labels for the modes to be generated.
-        amplitude_result: Object that generates the teukolsky amplitudes
-            for the modes. This should be an instance of a class that has a
-            :code:`__call__` method that takes the parameters :math:`(a, p, e, x)`
-            and returns the teukolsky amplitudes for the modes.
+        amplitude_result: Object that generates the amplitudes
+            for the waveform modes. This should be an instance of a class that has a
+            :code:`__call__` method that takes in model parameters or trajectory data
+            and returns the amplitudes for the modes.
             It should also have mode-related attributes obtained from subclassing
             `few.utils.baseclasses.SphericalHarmonic`.
         ylm_result: Object that generates the Ylm values for the modes.
             This should be an instance of a class that has a
             :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
             and returns the Ylm values for the modes.
-            Default is :class:`few.utils.ylm.GetYlms`, which generates Ylm values
+            Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates Ylm values
             for the modes based on the l and m indices.
         include_minus_modes: If True, then include :math:`(-m, -k, -n)` mode when
             computing a :math:`(m, k, n)` mode. This only affects modes if :code:`mode_selection`
@@ -126,10 +125,10 @@ class ModeSelector(ParallelModuleBase):
         include_minus_modes: Optional[bool] = True,
         mode_selection_threshold: Optional[float] = 1e-5,
     ) -> ModeResult:
-        r"""Call to sort and filer teukolsky modes.
+        r"""Call to sort and filer waveform modes.
 
         This is the call function that takes an inspiral trajectory and
-        returns the teukolsky modes and ylms required to produce a waveform
+        returns the waveform modes and ylms required to produce a waveform
         of either a given mismatch or the requested mode content.
 
         args:
@@ -195,13 +194,16 @@ class ModeSelector(ParallelModuleBase):
                 mode_freqs.shape
             )
 
+            zero_modes = self.xp.where(power == 0.0)
+            mode_psds[zero_modes] = 1.0  # avoid division by zero for modes that have no power
+
         # estimate the SNR^2 contribution of each mode in each time segment, then sum over time segments to get total SNR^2 contribution of each mode
         mode_snr2_ests = ((power / mode_psds)[:-1] * node_times[:, None]).sum(0)
 
         # sort the power for a cumulative summation
-        inds_sort = self.xp.argsort(mode_snr2_ests)[::-1]
-        mode_snr2_ests = mode_snr2_ests[inds_sort] 
-        cumsum = self.xp.cumsum(mode_snr2_ests)
+        inds_sort = self.xp.argsort(mode_snr2_ests)[::-1] # sort in descending order of SNR^2 contribution
+        sorted_mode_snr2_ests = mode_snr2_ests[inds_sort]  # sort the SNR^2 estimates in descending order of contribution
+        cumsum = self.xp.cumsum(sorted_mode_snr2_ests) # cumulative sum of the SNR^2 contributions of the modes in descending order
 
         # initialize and indices array for keeping modes
         inds_keep = self.xp.full(cumsum.shape, True)
@@ -213,23 +215,6 @@ class ModeSelector(ParallelModuleBase):
 
         # finds indices of each mode to be kept
         keep_modes_temp = inds_sort[inds_keep]
-
-        # # adjust the index arrays to make -m indices equal to +m indices
-        # # if +m or -m contributes, we keep both because of structure of CUDA kernel
-        # keep_modes_temp = keep_modes_temp * (
-        #     keep_modes_temp < self.mode_library.num_m_zero_up
-        # ) + (keep_modes_temp - self.mode_library.num_m_1_up) * (
-        #     keep_modes_temp >= self.mode_library.num_m_zero_up
-        # )
-        # # if keep_modes_temp < self.mode_library.num_m_zero_up set to zero
-        # keep_modes_temp2 = keep_modes_temp * (
-        #     keep_modes_temp < self.mode_library.num_m_zero_up
-        # )
-        # # if keep_modes_temp >= self.mode_library.num_m_zero_up, set to keep_modes_temp - self.mode_library.num_m_1_up
-        # # note that these indices will have been set to zero in the previous line, so this will just add the correct indices back in
-        # keep_modes_temp2 += (keep_modes_temp - self.mode_library.num_m_1_up) * (
-        #     keep_modes_temp >= self.mode_library.num_m_zero_up
-        # )
 
         # essentially sorts the indices of the modes to be kept, removes duplicates, and
         # provides the inverse indices to undo the sorting.
@@ -265,7 +250,7 @@ class ModeSelector(ParallelModuleBase):
 
         amplitudes_out = amplitudes[:, keep_modes]
 
-        estimated_mode_snr_out = np.sqrt(mode_snr2_ests[inds_keep])
+        estimated_mode_snr_out = np.sqrt(mode_snr2_ests[keep_modes])
 
         # setup up teuk mode and ylm returns
         mode_data = ModeResult(
@@ -275,6 +260,7 @@ class ModeSelector(ParallelModuleBase):
             backend = self.backend,
             estimated_mode_snr = estimated_mode_snr_out,
             sort_by_snr_indices = inv_inds,
+            mode_frequencies = amplitude_result.mode_frequencies[:, keep_modes]
         )
 
         return mode_data

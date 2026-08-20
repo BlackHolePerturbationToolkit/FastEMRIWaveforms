@@ -1,8 +1,6 @@
 from dataclasses import dataclass
 from typing import Optional, Union
 
-import numpy as np
-
 from ..utils.baseclasses import ParallelResultBase
 from ..utils.globals import get_backend
 from ..utils.baseclasses import xp_ndarray
@@ -129,59 +127,57 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         else:
             raise ValueError(f"Parameter {name} not found.")
     
-    def _get_mode_mask(self,
-            mode: Union[list, xp_ndarray]
-        ) -> Union[float, xp_ndarray]:
-        """Get mode mask for specific mode.
+    @property
+    def _mode_index_map(self) -> dict:
+        """Lazily-built map from a mode tuple (e.g. (l, m, k, n)) to (column index, is_minus_frequency).
 
-        Args:
-            mode: Mode index array, (e.g.,  [l, m, k, n]).
-        Returns:
-            Mask for the location of the amplitude in <self.modes_arr>.
+        column index indexes into both `self.amplitudes`/`self.mode_frequencies` (for directly stored
+        modes) and `self.minus_frequency_modes_arr` (for modes only reachable via the minus-frequency
+        symmetry) since both are ordered/sized identically to the stored modes.
         """
-        return self.xp.all( self.modes_arr == mode, axis=1 )
+        if not hasattr(self, "_mode_index_map_cache"):
+            index_map = {
+                tuple(int(x) for x in mode): (i, False)
+                for i, mode in enumerate(self.modes_arr)
+            }
+            if self.minus_frequency_modes_arr is not None:
+                for i, mode in enumerate(self.minus_frequency_modes_arr):
+                    index_map.setdefault(tuple(int(x) for x in mode), (i, True))
+            self._mode_index_map_cache = index_map
+        return self._mode_index_map_cache
 
-    def _get_minus_frequency_mode_mask(
+    def _resolve_mode_indices(
             self,
-            mode: Union[list, xp_ndarray]
-        ) -> Union[float, xp_ndarray]:
-        """Get minus frequency mode mask for specific mode.
+            modes: Union[list, xp_ndarray]
+        ) -> tuple[xp_ndarray, xp_ndarray, bool]:
+        """Resolve mode tuples to column indices for indexing `self.amplitudes`/`self.mode_frequencies`.
 
         Args:
-            mode: Mode index array, (e.g.,  [l, m, k, n]).
+            modes: Mode index array, (e.g. [l, m, k, n]), or array of mode index arrays.
         Returns:
-            Mask for the location of the amplitude in <self.minus_frequency_modes_arr>.
+            Tuple of (indices, is_minus_frequency, was_1d).
         """
-        if self.minus_frequency_modes_arr is None:
-            raise ValueError("No minus frequency modes available.")
-        return self.xp.all( self.minus_frequency_modes_arr == mode, axis=1 )
+        modes = self.xp.asarray(modes)
+        if modes.ndim not in (1, 2):
+            raise ValueError("Modes must be a 1D or 2D list/array.")
+        if modes.shape[-1] != len(self.mode_labels):
+            raise ValueError(f"Mode indices must have {len(self.mode_labels)} entries corresponding to {self.mode_labels}, but has {modes.shape[-1]} entries.")
 
-    def _get_amplitude(
-            self, 
-            mode: Union[list, xp_ndarray]
-        ) -> float:
-        """Get amplitude for specific mode.
-        Args:
-            mode: Mode index array, (e.g.,  [l, m, k, n]).
-        Returns:
-            Amplitude for the specified mode. If the mode does not exist, returns infinity.
-        """
-        mask = self._get_mode_mask(mode) # mask for the location of the mode amplitude in modes_arr
-        if not self.xp.any(mask): # if no true values in the mask
-            if self.minus_frequency_modes_arr is not None: # check for minus frequency modes
-                conj_mask = self._get_minus_frequency_mode_mask(mode)
-                if self.xp.any(conj_mask): # if the minus frequency mode exists
-                    store = self.minus_frequency_symmetry_operator(self.amplitudes[:, conj_mask].ravel()) * self.minus_frequency_mode_prefactors[conj_mask][0]
-                else: # else this mode does not exist
-                    store = self.xp.inf
-            else: # else this mode does not exist
-                store = self.xp.inf
-        else:
-            store = self.amplitudes.T[mask].ravel()
+        was_1d = modes.ndim == 1
+        modes_2d = modes[None, :] if was_1d else modes
 
-        return store
+        index_map = self._mode_index_map
+        resolved = [index_map.get(tuple(int(x) for x in mode)) for mode in modes_2d]
 
-    def get_amplitudes(self, 
+        missing = [mode for mode, entry in zip(modes_2d, resolved) if entry is None]
+        if missing:
+            raise ValueError(f"Mode {self.mode_labels} = {self.xp.asarray(missing)} not found.")
+
+        indices = self.xp.asarray([entry[0] for entry in resolved])
+        is_minus_frequency = self.xp.asarray([entry[1] for entry in resolved])
+        return indices, is_minus_frequency, was_1d
+
+    def get_amplitudes(self,
             modes: Optional[Union[list, xp_ndarray]] = None
         ) -> Union[float, xp_ndarray]:
         """Get amplitude for specific mode.
@@ -191,33 +187,41 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         Returns:
             Amplitude for the specified modes.
         """
-        
         if modes is None:
             return self.amplitudes
-        
-        modes = self.xp.asarray(modes)
-        idx_num = modes.shape[-1]
-        if idx_num != len(self.mode_labels):
-            raise ValueError(f"Mode indices must have {len(self.mode_labels)} entries corresponding to {self.mode_labels}, but has {idx_num} entries.")
 
-        # if only searching for one mode
-        if modes.ndim == 1:
-            store = self._get_amplitude(modes)
-            if self.xp.all(store == 0.0):
-                raise ValueError(f"Mode {self.mode_labels} = {modes} not found.")
-        # if searching for multiple modes
-        elif modes.ndim == 2:
-            store = np.zeros((self.amplitudes.shape[0], len(modes)), dtype=self.amplitudes.dtype)
-            for i in range(len(modes)):
-                store[:, i] = self._get_amplitude(modes[i])
+        indices, is_minus_frequency, was_1d = self._resolve_mode_indices(modes)
 
-            missing_modes_mask = (self.xp.abs(store) == self.xp.inf)[0]
-            if self.xp.any(missing_modes_mask):
-                raise ValueError(f"Mode {self.mode_labels} = {modes[missing_modes_mask]} not found.")
-        else:
-            raise ValueError("Modes must be a 1D or 2D list/array.")
-        
-        return store
+        store = self.amplitudes[:, indices].copy()
+        if self.xp.any(is_minus_frequency):
+            store[:, is_minus_frequency] = (
+                self.minus_frequency_symmetry_operator(store[:, is_minus_frequency])
+                * self.minus_frequency_mode_prefactors[indices[is_minus_frequency]]
+            )
+
+        return store[:, 0] if was_1d else store
+
+    def get_mode_frequencies(self,
+            modes: Optional[Union[list, xp_ndarray]] = None
+        ) -> Union[float, xp_ndarray]:
+        """Get mode frequency for specific mode.
+
+        Args:
+            modes: Optional. If None, return mode_frequencies. Otherwise, mode index array, (e.g.,  [l, m, k, n]) or an array of mode indices (e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2]]).
+        Returns:
+            Mode frequency for the specified modes.
+        """
+        if self.mode_frequencies is None:
+            raise ValueError("Mode frequencies were not computed for this result.")
+        if modes is None:
+            return self.mode_frequencies
+
+        indices, is_minus_frequency, was_1d = self._resolve_mode_indices(modes)
+
+        store = self.mode_frequencies[:, indices].copy()
+        store[:, is_minus_frequency] *= -1  # minus-frequency modes have the opposite sign
+
+        return store[:, 0] if was_1d else store
     
     def get_minus_frequency_amplitudes(self) -> xp_ndarray:
         """Get minus frequency amplitudes.
