@@ -23,11 +23,11 @@ To install the latest version of `fastemriwaveforms` using `pip`, simply run:
 # For CPU-only version
 pip install fastemriwaveforms
 
-# For GPU-enabled versions with CUDA 11.Y.Z
-pip install fastemriwaveforms-cuda11x
-
 # For GPU-enabled versions with CUDA 12.Y.Z
 pip install fastemriwaveforms-cuda12x
+
+# For GPU-enabled versions with CUDA 13.Y.Z
+pip install fastemriwaveforms-cuda13x
 ```
 
 To know your CUDA version, run the tool `nvidia-smi` in a terminal a check the CUDA version reported in the table header:
@@ -64,16 +64,16 @@ import few
 To verify the available backends, execute:
 
 ```py3
->>> for backend in ["cpu", "cuda11x", "cuda12x", "cuda", "gpu"]:
+>>> for backend in ["cpu", "cuda12x", "cuda13x", "cuda", "gpu"]:
 ...     print(f" - Backend '{backend}': {"available" if few.has_backend(backend) else "unavailable"}")
  - Backend 'cpu': available
- - Backend 'cuda11x': unavailable
  - Backend 'cuda12x': unavailable
+ - Backend 'cuda13x': unavailable
  - Backend 'cuda': unavailable
  - Backend 'gpu': unavailable
 ```
 
-Note that the `cuda` backend is an alias for either `cuda11x` or `cuda12x`. If any is available, then the `cuda` backend is available.
+Note that the `cuda` backend is an alias for either `cuda12x` and `cuda13x`. If any is available, then the `cuda` backend is available.
 Similarly, the `gpu` backend is (for now) an alias for `cuda`.
 
 If you expected a backend to be available but it is not, run the following command to obtain an error
@@ -111,11 +111,7 @@ Once FEW is properly configured and the required backends are available, consult
 To install this software from source, you will need:
 
 - A C++ compiler (g++, clang++, ...)
-- A Python version supported by [scikit-build-core](https://github.com/scikit-build/scikit-build-core) (>=3.7 as of Jan. 2025)
-
-Certain installation steps require the external `LAPACK` library and its C bindings (provided by `LAPACKE`).
-If these libraries and their header files (particularly `lapacke.h`) are present on your system, they will be detected and used automatically. For non-standard installation locations, refer to the options below.
-By default, if `LAPACKE` is unavailable, the installation process will automatically download its sources and incorporate them into the compilation. While this extends installation time, it ensures successful compilation.
+- Python 3.12 or newer (wheels are built and tested for 3.12, 3.13 and 3.14)
 
 To enable GPU support, the NVIDIA CUDA Compiler (`nvcc`) must be available in your system PATH, along with the
 [CUDA toolkit](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/index.html) (including the
@@ -137,8 +133,7 @@ Create an environment (these instructions are platform-agnostic; however, platfo
 [detailed installation documentation](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html) for more information):
 
 ```
-conda create -n few_env -y -c conda-forge --override-channels |
-    cxx-compiler pkgconfig conda-forge/label/lapack_rc::liblapacke
+conda create -n few_env -y -c conda-forge --override-channels cxx-compiler
 ```
 
 Activate the environment:
@@ -221,7 +216,7 @@ Installation failures on ARM64-based systems may result from the build system fa
 Building wheels for collected packages: fastemriwaveforms
   Building editable for fastemriwaveforms (pyproject.toml) ... error
   error: subprocess-exited-with-error
-  
+
   × Building editable for fastemriwaveforms (pyproject.toml) did not run successfully.
   │ exit code: 1
   ╰─> [19 lines of output]
@@ -233,19 +228,19 @@ Building wheels for collected packages: fastemriwaveforms
       loading initial cache file /var/folders/78/stbtx34d7vj939lq8bmh39wrx379gb/T/tmpmu9ql0ir/build/CMakeInit.txt
       CMake Error at /private/var/folders/78/stbtx34d7vj939lq8bmh39wrx379gb/T/pip-build-env-zkr3orcy/normal/lib/python3.12/site-packages/cmake/data/share/cmake-4.3/Modules/CMakeDetermineCXXCompiler.cmake:47 (message):
         Could not find the compiler specified in the environment variable CXX:
-      
+
         x86_64-apple-darwin13.4.0-clang++.
-      
+
       Call Stack (most recent call first):
         CMakeLists.txt:9 (project)
-      
-      
+
+
       CMake Error: CMAKE_CXX_COMPILER not set, after EnableLanguage
       -- Configuring incomplete, errors occurred!
-      
+
       *** CMake configuration failed
       [end of output]
-  
+
   note: This error originates from a subprocess, and is likely not a problem with pip.
   ERROR: Failed building editable for fastemriwaveforms
 Failed to build fastemriwaveforms
