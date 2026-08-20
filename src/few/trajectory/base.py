@@ -56,7 +56,7 @@ class TrajectoryBase(Citable, abc.ABC):
         dt: Optional[float] = None,
         t0: float = 0.0,
         max_step_size: float = np.inf,
-        buffer_length: int = 1000,
+        buffer_length: int = 200,
         output_forwards_result: bool = False,
         **kwargs,
     ) -> TrajectoryResult:

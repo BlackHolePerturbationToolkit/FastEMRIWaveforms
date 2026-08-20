@@ -21,6 +21,7 @@ from .ode.flux import (
     _KerrEccEqFluxBase,
     _SchwarzEccFluxBase,
 )
+from .ode.kernels import pn5_rhs
 from .ode.pn5 import (
     dEdt8H_5PNe10,
     dedt8H_5PNe10,
@@ -200,7 +201,7 @@ class PN5(InspiralBase):
                 "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
             )
             parameters["a"] = 1e-6
-        self.parameters = parameters
+        self.parameters.update(parameters)
 
     @property
     def parameter_labels(self) -> list[str]:
@@ -213,6 +214,14 @@ class PN5(InspiralBase):
     @property
     def state_vector_labels(self) -> list[str]:
         return ["p", "e", "Y", "Phi_phi", "Phi_theta", "Phi_r"]
+
+    def get_rhs_kernel(self):
+        if self.check_error_bounds:
+            return None
+        return pn5_rhs
+
+    def get_rhs_kernel_args(self) -> tuple:
+        return (float(self.parameters["a"]), float(self.parameters["nu"]))
 
     def evaluate_rhs(self, ydot: np.ndarray, y: np.ndarray) -> None:
         p, e, Y = y[:3]
