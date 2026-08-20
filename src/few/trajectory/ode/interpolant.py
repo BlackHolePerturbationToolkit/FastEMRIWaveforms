@@ -10,15 +10,10 @@ from ...utils.exceptions import (
     InterpolantOutofBoundsNoFallbackException,
 )
 from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
-from ...utils.mappings.kerrecceq import (
-    DELTAPMIN,
-    _kerrecceq_flux_forward_map,
-    apex_of_UWYZ,
-    apex_of_uwyz,
-)
 from ...utils.multispline_wrappers import pack_bicubic_spline, pack_tricubic_spline
+
 from ...utils.numba import jit
-from ..geodesic import get_separatrix
+from ..geodesic import get_separatrix, get_kerr_geo_constants_of_motion
 
 PMAX_SCHW = 47.6
 EMAX_SCHW = 0.755
@@ -288,6 +283,7 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
         super().__init__(**kwargs)  # call parent constructor to set up fallback
 
         from ...utils.globals import get_file_manager
+        from ...utils.mappings.kerrecceq import DELTAPMIN
 
         fp = "KerrEccEqFluxData.h5"
 
@@ -318,6 +314,11 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
         downsample: list[tuple[int, int, int]],
         regionA: bool = True,
     ):
+        from ...utils.mappings.kerrecceq import (
+            apex_of_UWYZ,
+            apex_of_uwyz,
+        )
+                
         u = np.linspace(0, 1, fluxRegion.attrs["NU"])[:: downsample[0]]
         w = np.linspace(0, 1, fluxRegion.attrs["NW"])[:: downsample[1]]
         z = np.linspace(0, 1, fluxRegion.attrs["NZ"])[:: downsample[2]]
@@ -448,6 +449,8 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
         p_sep: Optional[float] = None,
         convention: str = "pe",
     ) -> tuple[float, float]:
+        from ...utils.mappings.kerrecceq import _kerrecceq_flux_forward_map
+
         if p_sep is None:
             p_sep = get_separatrix(a, e, x)
 
@@ -477,5 +480,208 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
             raise ValueError(
                 f"Unsupported convention {convention} for flux output. Supported conventions are 'EL' and 'pe'."
             )
+
+        return y1dot, y2dot
+
+@jit
+def _rdot_PN_scaling(p):
+    return p ** (-3)
+
+@jit
+def _xdot_PN_scaling(p):
+    return p ** (-5.5)
+
+@jit
+def _Edot_PN_scaling(p):
+    return p ** (-5)
+
+@jit
+def _Ldot_PN_scaling(p):
+    return p ** (-7 / 2)
+
+
+class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
+    def __init__(
+        self,
+        downsample: Optional[list[tuple[int, int, int]]] = None,
+        **kwargs,
+    ):
+        super().__init__(**kwargs)  # call parent constructor to set up fallback
+
+        from ...utils.globals import get_file_manager
+        from ...utils.mappings.kerrspherical import DELTAPMIN
+
+        fp = "KerrSphericalFluxData_v2.h5"
+
+        if downsample is None:
+            downsample = [(1, 1, 1), (1, 1, 1)]
+
+        downsample_inner = downsample[0]
+        downsample_outer = downsample[1]
+
+        fm = get_file_manager()
+        file_path = fm.get_file(fp)
+
+        with h5py.File(file_path, "r") as fluxData:
+            self._set_interpolants_for_region(
+                fluxData["regionA"], downsample_inner, regionA=True
+            )
+
+            self._set_interpolants_for_region(
+                fluxData["regionB"], downsample_outer, regionA=False
+            )
+
+        self.separatrix_buffer_dist_grid = DELTAPMIN
+        """The buffer distance to the separatrix for the grid of this interpolant."""
+
+    def _set_interpolants_for_region(
+        self,
+        fluxRegion: h5py.Group,
+        downsample: list[tuple[int, int, int]],
+        regionA: bool = True,
+    ):
+        from ...utils.mappings.kerrspherical import apex_of_uwyz as apex_of_uwyz_spher
+        from ...utils.mappings.kerrspherical import apex_of_UWYZ as apex_of_UWYZ_spher
+
+        u = np.linspace(0, 1, fluxRegion.attrs["NU"])[:: downsample[0]]
+        y = np.linspace(0, 1, fluxRegion.attrs["NY"])[:: downsample[1]]
+        z = np.linspace(0, 1, fluxRegion.attrs["NZ"])[:: downsample[2]]
+
+        ugrid, ygrid, zgrid = np.asarray(np.meshgrid(u, y, z, indexing="ij")).reshape(
+            3, -1
+        )
+
+        if regionA:
+            agrid, pgrid, egrid, xgrid = apex_of_uwyz_spher(
+                ugrid, np.ones_like(zgrid), ygrid, zgrid
+            )
+        else:
+            agrid, pgrid, egrid, xgrid = apex_of_UWYZ_spher(
+                ugrid, np.zeros_like(zgrid), ygrid, zgrid, True
+            )
+
+        pdot = fluxRegion["pdot"][()]
+        xdot = fluxRegion["xdot_norm"][()]
+        Edot = fluxRegion["Edot"][()]
+        Ldot = fluxRegion["Ldot"][()]
+
+        psepgrid = get_separatrix(agrid, egrid, xgrid)
+        norm = (pgrid - psepgrid).reshape(pdot.shape)
+        pdot_norm = norm * pdot / _rdot_PN_scaling(pgrid).reshape(pdot.shape)
+        xdot_norm = xdot / _xdot_PN_scaling(pgrid).reshape(xdot.shape)
+
+        Edot_norm = Edot / _Edot_PN_scaling(pgrid).reshape(Edot.shape)
+        Ldot_norm = Ldot / _Ldot_PN_scaling(pgrid).reshape(Ldot.shape)
+
+        if regionA:
+            self.Edot_splA = TricubicSpline(u, y, z, Edot_norm)
+            self.Ldot_splA = TricubicSpline(u, y, z, Ldot_norm)
+        else:
+            self.Edot_splB = TricubicSpline(u, y, z, Edot_norm)
+            self.Ldot_splB = TricubicSpline(u, y, z, Ldot_norm)
+
+        if regionA:
+            self.pdot_splA = TricubicSpline(u, y, z, pdot_norm)
+            self.xdot_splA = TricubicSpline(u, y, z, xdot_norm)
+        else:
+            self.pdot_splB = TricubicSpline(u, y, z, pdot_norm)
+            self.xdot_splB = TricubicSpline(u, y, z, xdot_norm)
+
+    def in_interpolant_bounds(self, u: float, y: float, z: float):
+        edge_buffer = -1e-8
+        if u < edge_buffer:
+            raise InterpolantOutofBoundsNoFallbackException(
+                "Interpolation: p below lower bound."
+            )
+        elif u > 1 - edge_buffer:
+            raise InterpolantOutofBoundsException("Interpolation: p above upper bound.")
+        if y < edge_buffer:
+            raise InterpolantOutofBoundsNoFallbackException(
+                "Interpolation: x below lower bound."
+            )
+        elif y > 1 - edge_buffer:
+            raise InterpolantOutofBoundsException("Interpolation: x above upper bound.")
+        if not (edge_buffer < z < 1 - edge_buffer):
+            raise InterpolantOutofBoundsNoFallbackException(
+                "Interpolation: a out of bounds."
+            )
+
+    def _Qdot_from_ELdot(self, a, En, Lz, Qc, p, Edot, Ldot):
+        # Common sub-expressions to simplify the calculation
+        term_a_en_lz = -a * En + Lz
+        term_a_lz_en = -a * Lz + En * (a**2 + p**2)
+        term_circ = -a**2 + 2*p - p**2
+        term_q_comp = -(term_a_en_lz**2) - p**2 - Qc
+        
+        # The repeating large polynomial term
+        poly_const = (-2*a**2 + 2*a**2 * En**2 - 2*Lz**2 + 12*p - 12*p**2 + 12*En**2 * p**2 - 2*Qc)
+        
+        # Common Denominator
+        # Mathematica: -((2-2p)*(2p*term_circ + 4*En*p*term_a_lz_en - 2*term_q_comp + 2*p*term_q_comp)) + term_circ*poly_const
+        denom = (-( (2 - 2*p) * (2*p*term_circ + 4*En*p*term_a_lz_en - 2*term_q_comp + 2*p*term_q_comp) ) 
+                + term_circ * poly_const)
+
+        # Numerator for Ldot term
+        num_ldot = (
+            (2 * term_a_en_lz * (2 - 2*p) - 4*a*En*p) * (-2*p*term_circ - 4*En*p*term_a_lz_en + 2*term_q_comp - 2*p*term_q_comp) +
+            (2 * term_a_en_lz * term_circ - 2*a*term_a_lz_en) * poly_const
+        )
+
+        # Numerator for Edot term
+        num_edot = (
+            (-2*a*term_a_en_lz * (2 - 2*p) + 4*En*p*(a**2 + p**2) + 4*p*term_a_lz_en) *
+            (-2*p*term_circ - 4*En*p*term_a_lz_en + 2*term_q_comp - 2*p*term_q_comp) +
+            (-2*a*term_a_en_lz * term_circ + 2*(a**2 + p**2)*term_a_lz_en) * poly_const
+        )
+
+        return - (Ldot * num_ldot / denom) - (Edot * num_edot / denom)
+
+    def interpolate(
+        self,
+        a: float,
+        p: float,
+        e: float,
+        x: float,
+        p_sep: Optional[float] = None,
+        convention: str = "pex",
+    ) -> tuple[float, float]:
+        
+        from ...utils.mappings.kerrspherical import _kerrspherical_flux_forward_map
+
+        if p_sep is None:
+            p_sep = get_separatrix(a, e, x)
+
+        u, _, y, z, in_region_A = _kerrspherical_flux_forward_map(a, p, 0.0, x, p_sep)  #  type: ignore
+
+        # self.in_interpolant_bounds(u, w, z)
+
+        # if convention == "ELQ":
+        #     if in_region_A:
+        #         Edot = -self.Edot_splA(u, y, z) * _Edot_PN_scaling(p)
+        #         Ldot = -self.Ldot_splA(u, y, z) * _Ldot_PN_scaling(p)
+        #     else:
+        #         Edot = -self.Edot_splB(u, y, z) * _Edot_PN_scaling(p)
+        #         Ldot = -self.Ldot_splB(u, y, z) * _Ldot_PN_scaling(p)
+
+        #     if a < 0:
+        #         Ldot *= -1
+            
+        #     E, L, Q = get_kerr_geo_constants_of_motion(a, p, e, x)
+
+        #     y1dot, y2dot, y3dot = Edot, Ldot, self._Qdot_from_ELdot(a, E, L, Q, p, Edot, Ldot)
+        # elif convention == "pex":
+            
+        if in_region_A:
+            pdot = -self.pdot_splA(u, y, z) / ( p - p_sep ) * _rdot_PN_scaling(p)
+            xdot = -self.xdot_splA(u, y, z) * (1.0 - x * x) * _xdot_PN_scaling(p)
+        else:
+            pdot = -self.pdot_splB(u, y, z) / ( p - p_sep ) * _rdot_PN_scaling(p)
+            xdot = -self.xdot_splB(u, y, z) * (1.0 - x * x) * _xdot_PN_scaling(p)
+
+        y1dot, y2dot = pdot, xdot
+        # else:
+        #     raise ValueError(
+        #         f"Unsupported convention {convention} for flux output. Supported conventions are 'EL' and 'pe'."
+        #     )
 
         return y1dot, y2dot

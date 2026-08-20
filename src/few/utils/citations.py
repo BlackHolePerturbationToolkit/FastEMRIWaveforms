@@ -248,6 +248,7 @@ class REFERENCE(enum.Enum):
     FD = "Speri:2023jte"
     KERR_ECC_EQ = "Chapman-Bird:2025xtd"
     ANGLE_CONVERSION = "Lynch:2024hco"
+    KERR_SPHERICAL = "Nasipak:2026###"
 
     def __str__(self) -> str:
         return str(self.value)

@@ -1,5 +1,5 @@
-from ..amplitude.models import AmpInterpKerrEccEq
-from ..trajectory.models import KerrEccEqFluxPEX
+from ..amplitude.models import AmpInterpKerrEccEq, AmpInterpKerrSpherical
+from ..trajectory.models import KerrEccEqFluxPEX, KerrSphericalFluxPEX
 from .base import WaveformModelBase
 
 
@@ -64,3 +64,12 @@ class GSFEccentricWaveform(WaveformModelBase):
     @property
     def amplitude_model(self):
         return AmpInterpKerrEccEq
+
+class GSFSphericalWaveform(WaveformModelBase):
+    @property
+    def trajectory_model(self):
+        return KerrSphericalFluxPEX
+
+    @property
+    def amplitude_model(self):
+        return AmpInterpKerrSpherical

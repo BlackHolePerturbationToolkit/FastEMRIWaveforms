@@ -16,9 +16,9 @@ from .geodesic import (
 from .ode.base import InspiralBase
 from .ode.flux import (
     EMAX_SCHW,
-    PMAX_REGIONB,
     PMAX_SCHW,
     _KerrEccEqFluxBase,
+    _KerrSphericalFluxBase,
     _SchwarzEccFluxBase,
 )
 from .ode.kernels import pn5_rhs
@@ -107,6 +107,7 @@ class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
     def _error_bounds(
         self, state_vector: np.ndarray, label: str, grid: bool = False
     ) -> Optional[tuple[float, float]]:
+        from ..utils.mappings.kerrecceq import PMAX_REGIONB
         p, e, x = self.get_pex(state_vector)
         a = self.parameters["a"]
 
@@ -152,6 +153,65 @@ class KerrEccEqFluxELQ(_KerrEccEqFluxBase):
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return ELQ_to_pex(self.parameters["a"], y[0], y[1], 0.0)
+
+
+class KerrSphericalFluxPEX(_KerrSphericalFluxBase):
+    @property
+    def state_vector_labels(self) -> list[str]:
+        return ["p", "x", "Phi_phi", "Phi_theta"]
+
+    def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
+        return y[0], 0, y[1]
+
+    def _error_bounds(
+        self, state_vector: np.ndarray, label: str, grid: bool = False
+    ) -> Optional[tuple[float, float]]:
+        from ..utils.mappings.kerrspherical import PMAX_REGIONB
+        p, e, x = self.get_pex(state_vector)
+        a = self.parameters["a"]
+
+        if label == "p":
+            min_p = self._min_p(e, x, a, grid_bound=grid)
+            return (min_p + 1e-8, PMAX_REGIONB)
+
+        elif label == "e":
+            emax = self._max_e(p, x, a, grid_bound=grid)
+            return (0.0, emax)
+        else:
+            return None
+
+    def get_state_element_error_bounds(
+        self, state_vector: np.ndarray | dict[str, float], label: str
+    ) -> Optional[tuple[float, float]]:
+        if isinstance(state_vector, dict):
+            state_vector = self.state_vector_dict_to_array(state_vector)
+
+        if self.flux_interpolant.fallback is None:
+            return self._error_bounds(state_vector, label, grid=True)
+
+    def get_state_element_domain_of_validity_bounds(
+        self, state_vector: np.ndarray | dict[str, float], label: str
+    ) -> Optional[tuple[float, float]]:
+        if isinstance(state_vector, dict):
+            state_vector = self.state_vector_dict_to_array(state_vector)
+        if self.flux_interpolant.fallback is None:
+            bounds = self._error_bounds(state_vector, label, grid=False)
+            if label == "p" and self.integrate_backwards and bounds is not None:
+                bounds = (bounds[0] - 1e-5, bounds[1])
+            return bounds
+
+
+# class KerrSphericalFluxELQ(_KerrSphericalFluxBase):
+#     """
+#     N.B. Bounds checking is not performed for ELQ coordinates.
+#     """
+
+#     @property
+#     def state_vector_labels(self) -> list[str]:
+#         return ["E", "L", "Phi_phi", "Phi_r"]
+
+#     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
+#         return ELQ_to_pex(self.parameters["a"], y[0], y[1], y[2])
 
 
 class PN5(InspiralBase):
@@ -253,5 +313,7 @@ STOCK_TRAJECTORY_OPTIONS: dict[str, Type["ODEBase"]] = {
     "SchwarzEccFluxELQ": SchwarzEccFluxELQ,
     "KerrEccEqFluxPEX": KerrEccEqFluxPEX,
     "KerrEccEqFluxELQ": KerrEccEqFluxELQ,
+    "KerrSphericalFluxPEX": KerrSphericalFluxPEX,
+    # "KerrSphericalFluxELQ": KerrSphericalFluxELQ,
     "PN5": PN5,
 }

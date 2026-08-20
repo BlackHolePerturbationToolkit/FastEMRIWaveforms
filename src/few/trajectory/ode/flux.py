@@ -7,21 +7,18 @@ from ...trajectory.geodesic import (
     get_fundamental_frequencies,
     get_separatrix,
 )
-from ...utils.mappings.kerrecceq import (
-    AMAX,
-    DELTAPMIN,
-    EMAX,
-    PMAX_REGIONB,
-    p_of_u_flux,
-    u_of_p_flux,
-    u_where_w_is_unity,
-    w_of_euz_flux,
-    z_of_a,
-)
+
+from ...utils.mappings.kerrecceq import DELTAPMIN as DELTAPMIN_KERRECCEQ
+from ...utils.mappings.kerrspherical import DELTAPMIN as DELTAPMIN_KERRSPHERICAL
+
 from ...utils.numba import jit_no_cache
 from ...utils.utility import _brentq_jit
 from .base import InspiralBase
-from .interpolant import KerrEccEqFluxInterpolant, SchwarzEccFluxInterpolant
+from .interpolant import (
+    KerrEccEqFluxInterpolant, 
+    SchwarzEccFluxInterpolant,
+    KerrSphericalFluxInterpolant
+)
 from .kernels import (
     SEPARATRIX_TOL,
     kerr_ecc_eq_flux_elq_rhs,
@@ -29,9 +26,6 @@ from .kernels import (
     schwarz_ecc_flux_elq_rhs,
     schwarz_ecc_flux_pex_rhs,
 )
-
-PMAX = PMAX_REGIONB
-PISCO_MIN = get_separatrix(AMAX, 0, 1)
 
 PISCO_MIN_SCHW = get_separatrix(0, 0, 1) + 1e-5
 PMAX_SCHW = 47.6
@@ -153,6 +147,10 @@ def _emax_w(e, args):
     """
     Function for root-finding the maximum e-value on the domain for a given a, p, x = 1.
     """
+    from ...utils.mappings.kerrecceq import (
+        u_of_p_flux,
+        w_of_euz_flux,
+    )
     a = args[0]
     p = args[1]
     z = args[2]
@@ -187,7 +185,7 @@ class _KerrEccEqFluxBase(InspiralBase):
     """
 
     def __init__(
-        self, *args, downsample=None, separatrix_buffer_dist=2 * DELTAPMIN, **kwargs
+        self, *args, downsample=None, separatrix_buffer_dist=2 * DELTAPMIN_KERRECCEQ, **kwargs
     ):
         super().__init__(*args, separatrix_buffer_dist=separatrix_buffer_dist, **kwargs)
         self.flux_interpolant = KerrEccEqFluxInterpolant(
@@ -209,6 +207,7 @@ class _KerrEccEqFluxBase(InspiralBase):
     def get_parameter_bounds(
         self, parameters: dict[str, float]
     ) -> dict[str, tuple[float, float]]:
+        from ...utils.mappings.kerrecceq import AMAX
         bounds = {
             "m1": (0.0, np.inf),
             "m2": (0.0, np.inf),
@@ -224,6 +223,12 @@ class _KerrEccEqFluxBase(InspiralBase):
         p_sep: Optional[float] = None,
         grid_bound: bool = False,
     ) -> float:
+        from ...utils.mappings.kerrecceq import (
+            p_of_u_flux,
+            u_where_w_is_unity,
+            w_of_euz_flux,
+            z_of_a,
+        )
         if grid_bound:
             sep_buffer = self.flux_interpolant.separatrix_buffer_dist_grid
         else:
@@ -241,6 +246,7 @@ class _KerrEccEqFluxBase(InspiralBase):
         return max(p_of_u_flux(u_min, p_sep), p_sep + sep_buffer)
 
     def _max_e(self, p: float, x: float, a: float, grid_bound: bool = False) -> float:
+        from ...utils.mappings.kerrecceq import EMAX, z_of_a
         if grid_bound:
             sep_buffer = self.flux_interpolant.separatrix_buffer_dist_grid
         else:
@@ -266,6 +272,7 @@ class _KerrEccEqFluxBase(InspiralBase):
         return emax
 
     def distance_to_backward_boundary(self, state_vector):
+        from ...utils.mappings.kerrecceq import PMAX_REGIONB as PMAX
         if self.flux_interpolant.fallback is not None:
             p, e, x = self.get_pex(state_vector)
             e_max = self._max_e(p, x, self.parameters["a"])
@@ -349,3 +356,132 @@ class _KerrEccEqFluxBase(InspiralBase):
         ydot[1] = y2dot
         ydot[2] = Omega_phi
         ydot[3] = Omega_r
+
+
+class _KerrSphericalFluxBase(InspiralBase):
+    """
+    Kerr spherical flux ODE class.
+
+    Args:
+        downsample: List of two 3-tuples of integers to downsample the flux grid in u, y, z. The first list element
+        refers to the inner grid, the second to the outer. Useful for testing error convergence. Defaults to None (no downsampling).
+        separatrix_buffer_dist: Distance from the separatrix to enforce as a buffer zone. Defaults to `2e-3`.
+        **kwargs: Additional keyword arguments passed to the base class.
+
+    """
+
+    def __init__(
+        self, 
+        *args, 
+        downsample=None, 
+        separatrix_buffer_dist=2 * DELTAPMIN_KERRSPHERICAL, 
+        **kwargs
+    ):
+        super().__init__(*args, separatrix_buffer_dist=separatrix_buffer_dist, **kwargs)
+        self.flux_interpolant = KerrSphericalFluxInterpolant(
+            downsample=downsample,
+            separatrix_buffer_dist=self.separatrix_buffer_dist,
+            **kwargs,
+        )
+
+    @property
+    def parameter_labels(self) -> list[str]:
+        return super().parameter_labels + [
+            "a",
+        ]
+
+    @property
+    def phase_labels(self) -> list[str]:
+        return ["Phi_phi", "Phi_theta"]
+
+    def get_parameter_bounds(
+        self, parameters: dict[str, float]
+    ) -> dict[str, tuple[float, float]]:
+        from ...utils.mappings.kerrspherical import AMAX
+        bounds = {
+            "m1": (0.0, np.inf),
+            "m2": (0.0, np.inf),
+            "a": (-AMAX, AMAX),
+        }
+        return bounds
+
+    def _min_p(
+            self,
+            e: float,
+            x: float,
+            a: float,
+            p_sep: Optional[float] = None,
+            grid_bound: bool = False,
+        ) -> float:
+
+            if grid_bound:
+                sep_buffer = self.flux_interpolant.separatrix_buffer_dist_grid
+            else:
+                sep_buffer = self.separatrix_buffer_dist
+
+            p_sep = get_separatrix(a, e, x)
+    
+            return p_sep + sep_buffer
+
+    def _max_e(self, p: float, x: float, a: float, grid_bound: bool = False) -> float:
+
+        return 0.0
+
+    def distance_to_outer_grid_boundary(self, state_vector):
+        from ...utils.mappings.kerrspherical import PMAX_REGIONB as PMAX
+        if self.flux_interpolant.fallback is not None:
+            p, e, x = self.get_pex(state_vector)
+
+            # Subtract a small value to avoid numerical issues at the boundary
+            dist_p = (PMAX - 1e-9) - p
+
+            if dist_p < 0:
+                mult = -1
+            else:
+                mult = 1
+
+            dist = mult * abs(dist_p)
+            return dist
+        else:
+            return 1e100
+        
+    def get_forcing_functions(
+        self,
+        a: float,
+        p: float,
+        e: float,
+        x: float,
+        p_sep: Optional[float] = None,
+    ) -> tuple[float, float]:
+        y1dot, y2dot = self.flux_interpolant(
+            a,
+            p,
+            e,
+            x,
+            p_sep=p_sep,
+            convention="pex",
+            fallback_args=(a, p, e, x),
+            fallback_kwargs={"convention": "pex", "p_sep": p_sep},
+        )
+        return (
+            y1dot * self.parameters["nu"], 
+            y2dot * self.parameters["nu"]
+            )
+            
+    def evaluate_rhs(
+        self,
+        ydot: np.ndarray[tuple[int], np.dtype[np.float64]],
+        y: np.ndarray[tuple[int], np.dtype[np.float64]],
+    ) -> None:
+        a = self.parameters["a"]
+        p, e, x = self.get_pex(y)
+        Omega_phi, Omega_theta, _ = get_fundamental_frequencies(a, p, e, x)
+
+        if x < 0:
+            Omega_phi += 2.0 * Omega_theta
+
+        y1dot, y2dot = self.get_forcing_functions(a, p, e, x, p_sep=self.p_sep_cache)
+        ydot[0] = y1dot
+        ydot[1] = y2dot
+        ydot[2] = Omega_phi
+        ydot[3] = Omega_theta
