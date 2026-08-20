@@ -1,12 +1,15 @@
-"""
-Efficient implementations of complete elliptic integrals, obtained by applying
-the duplication theorem to compute Carlson's symmetric forms.
+r"""
+Efficient implementations of elliptic integrals.
 
-Largely derived from Carlson's algorithms in the SLATEC library. The RJ algorithm
-is based upon that of the scipy special function `elliprj`.
+The complete integrals :math:`K`, :math:`E` and :math:`\Pi` are all special cases of
+Bulirsch's `cel`, and are evaluated with its quadratically-convergent AGM iteration.
+
+The incomplete integrals are obtained by applying the duplication theorem to compute
+Carlson's symmetric forms, largely derived from Carlson's algorithms in the SLATEC
+library. The RJ algorithm is based upon that of the scipy special function `elliprj`.
 """
 
-from math import acos, acosh, asin, atan, atanh, cos, exp, floor, log, pi, sin, sqrt
+from math import acos, acosh, asin, atan, atanh, cos, exp, floor, pi, sin, sqrt
 
 import numpy as np
 
@@ -297,32 +300,97 @@ def RD(x: float, y: float, z: float, tol: float = 5e-4, max_iter: int = 100) -> 
 
 
 @jit
+def cel(kc: float, p: float, a: float, b: float, ca: float = 1e-9) -> float:
+    r"""
+    Computes Bulirsch's general complete elliptic integral,
+
+    .. math::
+        \mathrm{cel}(k_c, p, a, b) = \int_0^{\pi/2}
+            \frac{a \cos^2\theta + b \sin^2\theta}
+                 {(\cos^2\theta + p \sin^2\theta)\sqrt{\cos^2\theta + k_c^2 \sin^2\theta}}
+            \, \mathrm{d}\theta.
+
+    All three complete integrals :math:`K`, :math:`E` and :math:`\Pi` are special cases,
+    so this single arithmetic-geometric-mean iteration serves all of them. It converges
+    quadratically, needing only three to five iterations of a handful of flops each --
+    substantially cheaper, and more accurate for :math:`\Pi`, than assembling the same
+    integrals from the Carlson forms.
+
+    For :math:`p < 0` the (divergent) integral is returned as its Cauchy principal value.
+
+    Args:
+        kc: The complementary modulus, :math:`k_c = \sqrt{1-k^2}`; must be nonzero.
+        p: The characteristic parameter; must be nonzero.
+        a: Coefficient of :math:`\cos^2\theta` in the numerator.
+        b: Coefficient of :math:`\sin^2\theta` in the numerator.
+        ca: Convergence parameter; the achieved accuracy is roughly its square
+            (defaults to 1e-9, i.e. full double precision).
+
+    Returns:
+        The complete elliptic integral :math:`\mathrm{cel}(k_c, p, a, b)`.
+    """
+    if kc == 0.0:
+        raise ValueError("cel is singular for kc = 0.")
+    if p == 0.0:
+        raise ValueError("cel is singular for p = 0.")
+
+    kc = abs(kc)
+    e = kc
+    m = 1.0
+
+    if p > 0.0:
+        p = sqrt(p)
+        b = b / p
+    else:
+        # Cauchy principal value branch (Bulirsch 1969)
+        f = kc * kc
+        q = 1.0 - f
+        g = 1.0 - p
+        f = f - p
+        q = q * (b - a * p)
+        p = sqrt(f / g)
+        a = (a - b) / g
+        b = -q / (g * g * p) + a * p
+
+    while True:
+        f = a
+        a = a + b / p
+        g = e / p
+        b = b + f * g
+        b = b + b
+        p = g + p
+        g = m
+        m = kc + m
+        if abs(g - kc) > g * ca:
+            kc = sqrt(e)
+            kc = kc + kc
+            e = kc * m
+        else:
+            break
+
+    return (pi / 2) * (b + a * m) / (m * (m + p))
+
+
+@jit
 def EllipK(k: float, tol: float = 5e-4, max_iter: int = 100) -> float:
     r"""
     Computes the complete elliptic integral of the first kind, :math:`K(k)`.
 
-    Switches to a polynomial approximation from Abramowitz & Stegun
-    for :math:`k > 1 - 10^{-10}`.
-
     Args:
         k: The elliptic modulus, where `k \in [0, 1]`.
-        tol: Numerical tolerance parameter (defaults to 5e-4)
-        max_iter: Maximum number of iterations (defaults to 100)
+        tol: Unused; retained for backwards compatibility. The underlying
+            :func:`cel` iteration always converges to full double precision.
+        max_iter: Unused; retained for backwards compatibility.
 
     Returns:
         The complete elliptic integral :math:`K(k)`.
     """
     if k < 0 or k > 1:
         raise ValueError("Elliptic integral K(k) valid only for k in [0, 1].")
-    elif k > 1 - 1e-10:
-        y = 1 - k * k
-        return (
-            1.38629436112
-            + y * (0.09666344259 + y * 0.03590092383)
-            - log(y) * (0.5 + y * (0.12498593597 + y * 0.06880248576))
-        )
-    else:
-        return RF(0, 1 - k * k, 1, tol=tol)
+    kc2 = 1 - k * k
+    if kc2 <= 0.0:
+        return np.inf
+    return cel(sqrt(kc2), 1.0, 1.0, 1.0)
 
 
 @jit
@@ -330,29 +398,21 @@ def EllipE(k: float, tol: float = 5e-4, max_iter: int = 100) -> float:
     r"""
     Computes the complete elliptic integral of the second kind, :math:`E(k)`.
 
-    Switches to a polynomial approximation from Abramowitz & Stegun
-    for :math:`k > 1 - 10^{-10}`.
-
     Args:
         k: The elliptic modulus, where `k \in [0, 1]`.
-        tol: Numerical tolerance parameter (defaults to 5e-4)
-        max_iter: Maximum number of iterations (defaults to 100)
+        tol: Unused; retained for backwards compatibility. The underlying
+            :func:`cel` iteration always converges to full double precision.
+        max_iter: Unused; retained for backwards compatibility.
 
     Returns:
         The complete elliptic integral :math:`E(k)`.
     """
     if k < 0 or k > 1:
         raise ValueError("Elliptic integral E(k) valid only for k in [0, 1].")
-    elif k > 1 - 1e-10:
-        y = 1 - k * k
-        return (
-            1
-            + y * (0.44325141463 + y * (0.06260601220 + y * 0.04757383546))
-            - y * log(y) * (0.24998368310 + y * (0.09200180037 + y * 0.04069697526))
-        )
-    else:
-        y = 1 - k * k
-        return RF(0, y, 1, tol=tol) - 1 / 3 * k**2 * RD(0, y, 1, tol=tol)
+    kc2 = 1 - k * k
+    if kc2 <= 0.0:
+        return 1.0
+    return cel(sqrt(kc2), 1.0, 1.0, kc2)
 
 
 @jit
@@ -361,18 +421,23 @@ def EllipPi(n: float, k: float, tol: float = 5e-4, max_iter: int = 100) -> float
     Computes the complete elliptic integral of the third kind, :math:`\Pi(n, k)`.
 
     Args:
-        n: The characteristic.
+        n: The characteristic. Values :math:`n > 1` give the Cauchy principal value.
         k: The elliptic modulus, where `k \in [0, 1]`.
-        tol: Numerical tolerance parameter (defaults to 5e-4)
-        max_iter: Maximum number of iterations (defaults to 100)
+        tol: Unused; retained for backwards compatibility. The underlying
+            :func:`cel` iteration always converges to full double precision.
+        max_iter: Unused; retained for backwards compatibility.
 
     Returns:
         The complete elliptic integral :math:`\Pi(n, k)`.
     """
     if k < 0 or k > 1:
         raise ValueError("Elliptic integral Pi(n, k) valid only for k in [0, 1].")
-    y = 1 - k * k
-    return RF(0.0, y, 1.0, tol=tol) + 1 / 3 * n * RJ(0, y, 1, 1 - n, tol=tol)
+    kc2 = 1 - k * k
+    if kc2 <= 0.0:
+        return np.inf
+    if n == 1.0:
+        return np.inf
+    return cel(sqrt(kc2), 1 - n, 1.0, 1.0)
 
 
 @jit

@@ -16,6 +16,7 @@ from ...utils.mappings.kerrecceq import (
     apex_of_UWYZ,
     apex_of_uwyz,
 )
+from ...utils.multispline_wrappers import pack_bicubic_spline, pack_tricubic_spline
 from ...utils.numba import jit
 from ..geodesic import get_separatrix
 
@@ -98,10 +99,50 @@ class InterpolantWithOptionalFallback(ABC):
                 "This model does not have a fall-back method for out-of-bounds parameters."
             )
 
+    def get_kernel_data(self, convention: str = "pe") -> Optional[tuple]:
+        """
+        Return the interpolation data required to evaluate this interpolant from JIT-compiled
+        code. The result is cached per convention on first use: call
+        `clear_kernel_data_cache` to release it.
+
+        Arguments:
+            convention: The output convention the data will be used for, matching the
+                `convention` argument of `interpolate`.
+
+        Returns:
+            A tuple of packed spline data, or None if jitted evaluation is unsupported.
+        """
+        cache = self.__dict__.setdefault("_kernel_data_cache", {})
+        if convention not in cache:
+            cache[convention] = self._build_kernel_data(convention)
+        return cache[convention]
+
+    def _build_kernel_data(self, convention: str) -> Optional[tuple]:
+        """
+        Build the packed spline data returned by `get_kernel_data`.
+
+        Subclasses that support jitted evaluation should implement this method, returning the
+        spline data packed with the helpers in `few.utils.multispline_wrappers`. Returning None (the
+        default) indicates that this interpolant can only be evaluated from Python.
+
+        Arguments:
+            convention: The output convention the data will be used for.
+
+        Returns:
+            A tuple of packed spline data, or None if jitted evaluation is unsupported.
+        """
+        return None
+
+    def clear_kernel_data_cache(self) -> None:
+        """Release the packed spline data cached by `get_kernel_data`."""
+        self.__dict__.pop("_kernel_data_cache", None)
+
     def __getstate__(self):
         # TODO this is quite hacky but more elegant than what we had before. Will break
         # if the user adds their own unpickleable things to the class.
         state = self.__dict__.copy()
+        # the packed kernel data is large and can be rebuilt from the splines on demand
+        state.pop("_kernel_data_cache", None)
         for key in list(state.keys()):
             if isinstance(state[key], (CubicSpline, BicubicSpline, TricubicSpline)):
                 state.pop(key)
@@ -183,6 +224,17 @@ class SchwarzEccFluxInterpolant(InterpolantWithOptionalFallback):
             raise ValueError(
                 f"Unsupported convention {convention} for flux output. Supported conventions are 'EL' and 'pe'."
             )
+
+    def _build_kernel_data(self, convention: str) -> tuple:
+        if convention not in ("pe", "EL"):
+            raise ValueError(
+                f"Unsupported convention {convention} for flux output. Supported conventions are 'EL' and 'pe'."
+            )
+        # both conventions interpolate the same fluxes; the conversion happens afterwards
+        return (
+            pack_bicubic_spline(self.Edot_interp),
+            pack_bicubic_spline(self.Ldot_interp),
+        )
 
     def in_interpolant_bounds(self, p: float, e: float):
         if e < 0.0:
@@ -356,6 +408,17 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
         else:
             self.pdot_splB = TricubicSpline(u, w, z, pdot / pdot_pn)
             self.edot_splB = TricubicSpline(u, w, z, edot / edot_pn)
+
+    def _build_kernel_data(self, convention: str) -> tuple:
+        if convention == "pe":
+            splines = (self.pdot_splA, self.edot_splA, self.pdot_splB, self.edot_splB)
+        elif convention == "EL":
+            splines = (self.Edot_splA, self.Ldot_splA, self.Edot_splB, self.Ldot_splB)
+        else:
+            raise ValueError(
+                f"Unsupported convention {convention} for flux output. Supported conventions are 'EL' and 'pe'."
+            )
+        return tuple(pack_tricubic_spline(spline) for spline in splines)
 
     def in_interpolant_bounds(self, u: float, w: float, z: float):
         edge_buffer = -1e-8

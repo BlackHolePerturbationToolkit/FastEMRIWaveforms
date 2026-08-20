@@ -3,11 +3,16 @@ from typing import Optional
 import numpy as np
 from scipy.integrate._ivp import dop853_coefficients
 
+from ..utils.numba import jit, jit_no_cache
+from .base import RHS_KERNEL_FAILURE, RHS_KERNEL_SUCCESS
+
 # Multiply steps computed from asymptotic behaviour of errors by this.
 SAFETY = 0.9
 
 MIN_FACTOR = 0.2  # Minimum allowed decrease in a step size.
 MAX_FACTOR = 10  # Maximum allowed increase in a step size.
+# Floor on the remembered error, to bound the predictive step-size factor.
+MIN_ERROR_ACCEPTED = 1e-2
 
 # Some additional constants for the controller
 beta = 0.0
@@ -381,7 +386,7 @@ class DOPR853:
     This class is designed to be used with a callable ODE object that takes the form `f(t, y, dydt)` where `dydt` is an output array
     that the ODE call fills with the derivatives.
 
-    For use with `few.trajectory.integrate.Integrate` --- as an end user, you should not need to interact with this class directly.
+    For use with `few.odeint.integrate.Integrate` --- as an end user, you should not need to interact with this class directly.
     """
 
     def __init__(self, ode, state_vector_length=None):
@@ -403,6 +408,9 @@ class DOPR853:
         self.INTERPOLATOR_POWER = dop853_coefficients.INTERPOLATOR_POWER
         self.fix_step = False
         self.previous_step_rejected = False
+        # predictive step-size control state; h_accepted == 0 disables it for the first step
+        self.h_accepted = 0.0
+        self.error_norm_accepted = 1.0
 
         self.E53arr = np.array([self.E5, self.E3]).T
 
@@ -428,6 +436,9 @@ class DOPR853:
         self.rel_tol = rel_tol
         self.fix_step = fix_step_size
         self.previous_step_rejected = False
+        # predictive step-size control state; h_accepted == 0 disables it for the first step
+        self.h_accepted = 0.0
+        self.error_norm_accepted = 1.0
 
         assert state_vector_length is not None
         self.state_vector_length = state_vector_length
@@ -526,11 +537,22 @@ class DOPR853:
                     factor = max(factor, MIN_FACTOR)
                 elif error_norm == 0:
                     factor = MAX_FACTOR
+                elif self.h_accepted > 0.0:
+                    # Gustafsson controller
+                    factor_predicted = (
+                        SAFETY
+                        * (hOldTemp.item() / self.h_accepted)
+                        * (self.error_norm_accepted / (error_norm * error_norm))
+                        ** (-self.error_exponent)
+                    )
+                    factor = min(factor, max(factor_predicted, MIN_FACTOR))
 
                 hTemp *= factor
                 if step_accepted:
                     solOldTemp[:] = solNewTemp[:]
                     xTemp += hOldTemp
+                    self.h_accepted = hOldTemp.item()
+                    self.error_norm_accepted = max(error_norm, MIN_ERROR_ACCEPTED)
 
             self.previous_step_rejected = not step_accepted
 
@@ -838,4 +860,394 @@ class DOPR853Batched:
         assert not self.fix_step
         return evaluate_dense_output_given_coefficients(
             t_new, t_old, spline_coeffs, order=order
+        )
+
+
+@jit
+def _dopr853_error_norm(sol_old, sol_new, h, K, E53arr, abs_tol, rel_tol):
+    """JIT equivalent of `DOPR853.error`.
+
+    `E53arr` holds E5 in its first column and E3 in its second, as in `DOPR853`.
+
+    This contraction is kept as a `np.dot` because it is dominated by cancellation -- around
+    fourteen digits cancel for the phase variables -- so the summation order determines the
+    result. Going through the same BLAS call as `DOPR853.error` reproduces its error estimate
+    bit-for-bit, which keeps the two integrators taking the same steps whenever their stage
+    derivatives agree. The copy made by `ascontiguousarray` is what makes the BLAS call match,
+    and also avoids a numba performance warning; it costs one 13-by-n copy per step.
+    """
+    num_elements = sol_old.shape[0]
+    err53 = np.dot(np.ascontiguousarray(K.T), E53arr)
+
+    norm5 = 0.0
+    norm3 = 0.0
+    for i in range(num_elements):
+        scale = abs_tol[i] + max(abs(sol_old[i]), abs(sol_new[i])) * rel_tol[i]
+        norm5 += (err53[i, 0] / scale) ** 2
+        norm3 += (err53[i, 1] / scale) ** 2
+
+    denominator = norm5 + 0.01 * norm3
+    if denominator == 0.0:
+        return 0.0
+
+    return abs(h) * norm5 / np.sqrt(denominator * num_elements)
+
+
+def _build_steppers(rhs):
+    """Compile stepping functions specialised to the RHS kernel `rhs`.
+
+    Arguments:
+        rhs: The jitted RHS kernel, following the contract documented on
+            `few.odeint.base.ODEBase.get_rhs_kernel`.
+
+    Returns:
+        ``(take_step, prep_evaluate)``, the JIT-compiled equivalents of
+        `DOPR853.take_step_single` and `DOPR853.prep_evaluate_single`.
+    """
+
+    @jit_no_cache
+    def stages(rhs_args, direction, x, sol, h, K, A, B, C):
+        """JIT equivalent of `DOPR853.dormandPrinceSteps`.
+
+        Advances `sol` in-place to the end of the step and fills `K` with the stage
+        derivatives. Returns `RHS_KERNEL_FAILURE` if any stage evaluation failed, else
+        `RHS_KERNEL_SUCCESS`.
+
+        The stage combinations are accumulated explicitly rather than through `np.dot`. BLAS
+        does not reproduce its own result bit-for-bit across the array layouts available here,
+        so there is nothing to gain in fidelity, and the explicit form is substantially cheaper
+        on state vectors this small.
+        """
+        num_elements = sol.shape[0]
+        n_stages = A.shape[0]
+        arg = np.empty(num_elements)
+        status = RHS_KERNEL_SUCCESS
+
+        if rhs(x, sol, K[0], rhs_args) != RHS_KERNEL_SUCCESS:
+            status = RHS_KERNEL_FAILURE
+        for i in range(num_elements):
+            K[0, i] *= direction
+
+        for stage in range(1, n_stages):
+            for i in range(num_elements):
+                accumulator = 0.0
+                for q in range(stage):
+                    accumulator += K[q, i] * A[stage, q]
+                arg[i] = sol[i] + accumulator * h
+            if rhs(x + C[stage] * h, arg, K[stage], rhs_args) != RHS_KERNEL_SUCCESS:
+                status = RHS_KERNEL_FAILURE
+            for i in range(num_elements):
+                K[stage, i] *= direction
+
+        for i in range(num_elements):
+            accumulator = 0.0
+            for q in range(n_stages):
+                accumulator += K[q, i] * B[q]
+            arg[i] = sol[i] + h * accumulator
+        if rhs(x + h, arg, K[n_stages], rhs_args) != RHS_KERNEL_SUCCESS:
+            status = RHS_KERNEL_FAILURE
+        for i in range(num_elements):
+            K[n_stages, i] *= direction
+
+        for i in range(num_elements):
+            sol[i] = arg[i]
+
+        return status
+
+    @jit_no_cache
+    def take_step(
+        rhs_args,
+        direction,
+        x,
+        h,
+        sol_old,
+        sol_new,
+        K,
+        A,
+        B,
+        C,
+        E53arr,
+        abs_tol,
+        rel_tol,
+        fix_step,
+        previous_step_rejected,
+        error_exponent,
+        h_accepted,
+        error_norm_accepted,
+    ):
+        """JIT equivalent of `DOPR853.take_step_single`.
+
+        On an accepted step `sol_old` is updated in-place. Returns
+        ``(step_accepted, new_x, new_h, previous_step_rejected, h_accepted,
+        error_norm_accepted)``.
+        """
+        num_elements = sol_old.shape[0]
+        h_old = h
+        for i in range(num_elements):
+            sol_new[i] = sol_old[i]
+
+        stages(rhs_args, direction, x, sol_new, h, K, A, B, C)
+
+        if not fix_step:
+            error_norm = _dopr853_error_norm(
+                sol_old, sol_new, h, K, E53arr, abs_tol, rel_tol
+            )
+
+            solution_is_nan = False
+            for i in range(num_elements):
+                if np.isnan(sol_new[i]):
+                    solution_is_nan = True
+
+            if np.isnan(error_norm) or solution_is_nan:
+                step_accepted = False
+                h = h_old / 2.0
+            else:
+                factor = SAFETY * error_norm**error_exponent
+                factor = min(factor, MAX_FACTOR)
+
+                if previous_step_rejected:
+                    factor = min(factor, 1.0)
+
+                step_accepted = error_norm < 1
+                if not step_accepted:
+                    factor = max(factor, MIN_FACTOR)
+                elif error_norm == 0:
+                    factor = MAX_FACTOR
+                elif h_accepted > 0.0:
+                    # Gustafsson controller
+                    factor_predicted = (
+                        SAFETY
+                        * (h_old / h_accepted)
+                        * (error_norm_accepted / (error_norm * error_norm))
+                        ** (-error_exponent)
+                    )
+                    factor = min(factor, max(factor_predicted, MIN_FACTOR))
+
+                h = h * factor
+                if step_accepted:
+                    for i in range(num_elements):
+                        sol_old[i] = sol_new[i]
+                    x = x + h_old
+                    h_accepted = h_old
+                    error_norm_accepted = max(error_norm, MIN_ERROR_ACCEPTED)
+
+            previous_step_rejected = not step_accepted
+
+        else:  # not controlling for error, so always accept and advance
+            step_accepted = True
+            x = x + h_old
+            for i in range(num_elements):
+                sol_old[i] = sol_new[i]
+
+        return (
+            step_accepted,
+            x,
+            h,
+            previous_step_rejected,
+            h_accepted,
+            error_norm_accepted,
+        )
+
+    @jit_no_cache
+    def prep_evaluate(
+        rhs_args,
+        direction,
+        x0,
+        y0,
+        h,
+        y1,
+        K_extended,
+        F,
+        A_EXTRA,
+        C_EXTRA,
+        D_T,
+        n_stages,
+    ):
+        """JIT equivalent of `DOPR853.prep_evaluate_single`.
+
+        Fills `F` in-place with the dense output coefficients for the step, using the stage
+        derivatives left in `K_extended` by `stages` plus the extra interpolation stages.
+        `D_T` is the transpose of `DOPR853.D`.
+        """
+        num_elements = y0.shape[0]
+        arg = np.empty(num_elements)
+
+        for row in range(A_EXTRA.shape[0]):
+            stage = n_stages + 1 + row
+            for i in range(num_elements):
+                accumulator = 0.0
+                for q in range(stage):
+                    accumulator += K_extended[q, i] * A_EXTRA[row, q]
+                arg[i] = y0[i] + accumulator * h
+            rhs(x0 + C_EXTRA[row] * h, arg, K_extended[stage], rhs_args)
+            for i in range(num_elements):
+                K_extended[stage, i] *= direction
+
+        for i in range(num_elements):
+            f = K_extended[n_stages, i]
+            f_old = K_extended[0, i]
+            delta_y = y1[i] - y0[i]
+            F[0, i] = delta_y
+            F[1, i] = h * f_old - delta_y
+            F[2, i] = 2 * delta_y - h * (f + f_old)
+
+        tail = np.dot(np.ascontiguousarray(K_extended.T), D_T)
+        for row in range(D_T.shape[1]):
+            for i in range(num_elements):
+                F[3 + row, i] = h * tail[i, row]
+
+        return F
+
+    return take_step, prep_evaluate
+
+
+_STEPPER_CACHE = {}
+"""Compiled stepping functions, keyed by RHS kernel, so each kernel is compiled only once."""
+
+
+def get_steppers(rhs):
+    """Return the stepping functions specialised to `rhs`, compiling them if necessary.
+
+    Arguments:
+        rhs: The jitted RHS kernel to specialise against.
+
+    Returns:
+        ``(take_step, prep_evaluate)`` as built by `_build_steppers`.
+    """
+    if rhs not in _STEPPER_CACHE:
+        _STEPPER_CACHE[rhs] = _build_steppers(rhs)
+    return _STEPPER_CACHE[rhs]
+
+
+class DOPR853Jitted(DOPR853):
+    """
+    A variant of :class:`DOPR853` whose stepping and dense-output construction are performed
+    entirely inside JIT-compiled code.
+
+    Instead of a Python callable, this class takes the numba-jitted right-hand side kernel
+    supplied by an ODE model through
+    :meth:`few.odeint.base.ODEBase.get_rhs_kernel`, together with the corresponding
+    argument tuple from :meth:`few.odeint.base.ODEBase.get_rhs_kernel_args`. The
+    stepping functions are compiled against that kernel on first use, so a full step -- all
+    sixteen right-hand side evaluations, the error estimate and the dense output coefficients --
+    runs without returning to the interpreter.
+
+    The public interface matches :class:`DOPR853`, so
+    :class:`few.odeint.integrate.Integrate` can use either interchangeably.
+
+    Args:
+        rhs_kernel: The jitted RHS kernel to integrate.
+        rhs_args: The argument tuple consumed by `rhs_kernel`. Must be refreshed whenever the
+            model parameters change; :class:`few.odeint.integrate.Integrate` does this
+            when parameters are set and after any event action.
+        state_vector_length: Length of the state vector, if known ahead of time.
+        direction: ``+1.0`` to integrate forwards, ``-1.0`` to integrate backwards. This
+            applies the sign flip that `ODEBase.__call__` applies on the Python path, since the
+            kernels always evaluate the forwards right-hand side.
+    """
+
+    def __init__(
+        self,
+        rhs_kernel,
+        rhs_args: tuple = (),
+        state_vector_length: Optional[int] = None,
+        direction: float = 1.0,
+    ):
+        # the inherited Python `ode` callable is unused; stepping goes through `rhs_kernel`
+        super().__init__(None, state_vector_length=state_vector_length)
+        self.rhs_kernel = rhs_kernel
+        self.rhs_args = rhs_args
+        self.direction = direction
+        self._take_step, self._prep_evaluate = get_steppers(rhs_kernel)
+        self._sol_new = None
+        self._D_T = np.ascontiguousarray(self.D.T)
+
+    def initialise_integrator(
+        self,
+        abs_tol=1e-11,
+        rel_tol=0.0,
+        fix_step_size=False,
+        state_vector_length=None,
+    ):
+        super().initialise_integrator(
+            abs_tol=abs_tol,
+            rel_tol=rel_tol,
+            fix_step_size=fix_step_size,
+            state_vector_length=state_vector_length,
+        )
+        # the kernels index tolerances per state element, so broadcast scalars up front
+        self.abs_tol_array = np.broadcast_to(
+            np.asarray(abs_tol, dtype=np.float64), (state_vector_length,)
+        ).copy()
+        self.rel_tol_array = np.broadcast_to(
+            np.asarray(rel_tol, dtype=np.float64), (state_vector_length,)
+        ).copy()
+
+    def _ensure_buffers(self, state_vector_length: int) -> None:
+        """(Re)allocate the stage and dense-output buffers for this state vector length."""
+        if (
+            self._sol_new is not None
+            and self.K_extended.shape[1] == state_vector_length
+        ):
+            return
+        self.K_extended = np.empty(
+            (dop853_coefficients.N_STAGES_EXTENDED, state_vector_length)
+        )
+        self.K = self.K_extended[: self.n_stages + 1]
+        self.F = np.empty((dop853_coefficients.INTERPOLATOR_POWER, state_vector_length))
+        self._sol_new = np.empty(state_vector_length)
+        self.state_vector_length = state_vector_length
+
+    def take_step_single(self, xTemp, hTemp, solOldTemp):
+        self._ensure_buffers(solOldTemp.shape[0])
+
+        (
+            step_accepted,
+            x_new,
+            h_new,
+            previous_step_rejected,
+            self.h_accepted,
+            self.error_norm_accepted,
+        ) = self._take_step(
+            self.rhs_args,
+            self.direction,
+            float(xTemp),
+            float(hTemp),
+            solOldTemp,
+            self._sol_new,
+            self.K,
+            self.A,
+            self.B,
+            self.C,
+            self.E53arr,
+            self.abs_tol_array,
+            self.rel_tol_array,
+            self.fix_step,
+            self.previous_step_rejected,
+            self.error_exponent,
+            self.h_accepted,
+            self.error_norm_accepted,
+        )
+        self.previous_step_rejected = previous_step_rejected
+
+        # return 0-d arrays to match the types produced by `DOPR853.take_step_single`
+        return step_accepted, np.array(x_new), np.array(h_new)
+
+    def prep_evaluate_single(self, x0, y0, h0, x1, y1):
+        assert not self.fix_step
+        self._ensure_buffers(y0.shape[0])
+
+        return self._prep_evaluate(
+            self.rhs_args,
+            self.direction,
+            float(x0),
+            y0,
+            float(h0),
+            y1,
+            self.K_extended,
+            self.F,
+            self.A_EXTRA,
+            self.C_EXTRA,
+            self._D_T,
+            self.n_stages,
         )

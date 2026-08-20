@@ -3,14 +3,18 @@ Contains the ODEBase baseclass that handles evaluating the ODE
 """
 
 from abc import ABC, abstractmethod
-from typing import Optional, overload, Tuple
+from typing import Callable, Optional, Tuple, overload
 
 import numpy as np
 
-from ..trajectory.geodesic import get_separatrix
-from ..utils.definitions import COMMON_DEFINITIONS
-from ..utils.inputs import populate_dict_with_mass_parameters
 from ..utils.citations import Citable
+from ..utils.definitions import COMMON_DEFINITIONS
+
+RHS_KERNEL_SUCCESS = 1
+"""Status code returned by a jitted RHS kernel for a successful step."""
+
+RHS_KERNEL_FAILURE = 0
+"""Status code returned by a jitted RHS kernel for a failed step."""
 
 
 class ODEBase(ABC):
@@ -283,6 +287,60 @@ class ODEBase(ABC):
         """
         return self.state_vector_labels.index(label)
 
+    def get_rhs_kernel(self) -> Optional[Callable]:
+        """
+        Return a numba-jitted kernel evaluating the right-hand side of this ODE, if one is
+        available. This allows the integrator to evaluate the ODE without returning to the
+        Python interpreter at each stage of each step.
+
+        The returned callable must be a numba-jitted function with the signature::
+
+            kernel(t, y, ydot, args) -> int
+
+        where
+
+        - `t` is the integration time,
+        - `y` is the state vector, ordered according to `state_vector_labels`,
+        - `ydot` is the output array, written to in-place,
+        - `args` is the tuple returned by `get_rhs_kernel_args`,
+
+        and the return value is `RHS_KERNEL_SUCCESS` (one) for a successful step or
+        `RHS_KERNEL_FAILURE` (zero) for a failed step.
+        On a failed step, the kernel must fill `ydot` with NaN, so that a caller which does
+        not inspect the status still rejects the step.
+
+        The kernel must evaluate the *forwards* right-hand side; as in `evaluate_rhs`, the sign
+        flip for backwards integration is applied by the caller.
+
+        By default this returns None, indicating that no jitted implementation exists and that
+        the pure-Python `evaluate_rhs` path must be used instead. Subclass users can implement
+        this method (together with `get_rhs_kernel_args`) to enable jitted integration.
+
+        Returns:
+            The jitted kernel, or None if this model has no jitted implementation.
+        """
+        return None
+
+    def get_rhs_kernel_args(self) -> tuple:
+        """
+        Return the static data consumed by the kernel returned by `get_rhs_kernel`.
+
+        This must be a tuple containing only values that numba can type (floats, integers,
+        booleans, arrays, and nested tuples of these). Model parameters are baked into this
+        tuple, so it must be rebuilt whenever `set_parameters` is called.
+
+        Returns:
+            The argument tuple to pass as the final argument of the kernel.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not provide a jitted RHS kernel."
+        )
+
+    @property
+    def has_rhs_kernel(self) -> bool:
+        """Whether this model provides a numba-jitted RHS kernel."""
+        return self.get_rhs_kernel() is not None
+
     def cache(self, state_vector: np.ndarray[tuple[int], np.dtype[np.float64]]):
         """
         Subclass users can override this function to implement caching of
@@ -399,7 +457,8 @@ class ODEBase(ABC):
             return {label: rhs[i] for i, label in enumerate(self.state_vector_labels)}
         else:
             return rhs
-        
+
+
 class EventGroupBase(Citable):
     """
     A group of events that can be triggered during integration.

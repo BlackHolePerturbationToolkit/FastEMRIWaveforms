@@ -22,6 +22,13 @@ from ...utils.numba import jit_no_cache
 from ...utils.utility import _brentq_jit
 from .base import InspiralBase
 from .interpolant import KerrEccEqFluxInterpolant, SchwarzEccFluxInterpolant
+from .kernels import (
+    SEPARATRIX_TOL,
+    kerr_ecc_eq_flux_elq_rhs,
+    kerr_ecc_eq_flux_pex_rhs,
+    schwarz_ecc_flux_elq_rhs,
+    schwarz_ecc_flux_pex_rhs,
+)
 
 PMAX = PMAX_REGIONB
 PISCO_MIN = get_separatrix(AMAX, 0, 1)
@@ -29,6 +36,23 @@ PISCO_MIN = get_separatrix(AMAX, 0, 1)
 PISCO_MIN_SCHW = get_separatrix(0, 0, 1) + 1e-5
 PMAX_SCHW = 47.6
 EMAX_SCHW = 0.755
+
+
+def _flux_kernel_supported(model) -> bool:
+    """Whether the flux model `model` can be evaluated by a JIT-compiled kernel.
+
+    The kernels evaluate the interpolants alone: they implement neither the optional
+    out-of-bounds fallback nor the optional per-evaluation error-bound checks, so either of
+    those disables the jitted path.
+    """
+    if model.flux_interpolant.fallback is not None:
+        return False
+    return not model.check_error_bounds
+
+
+def _flux_kernel_convention(model) -> str:
+    """The flux output convention used by `model`, matching `get_forcing_functions`."""
+    return "EL" if "E" in model.state_vector_labels else "pe"
 
 
 class _SchwarzEccFluxBase(InspiralBase):
@@ -95,6 +119,20 @@ class _SchwarzEccFluxBase(InspiralBase):
             )
 
         return y1dot * self.parameters["nu"], y2dot * self.parameters["nu"]
+
+    def get_rhs_kernel(self):
+        if not _flux_kernel_supported(self):
+            return None
+        if _flux_kernel_convention(self) == "EL":
+            return schwarz_ecc_flux_elq_rhs
+        return schwarz_ecc_flux_pex_rhs
+
+    def get_rhs_kernel_args(self) -> tuple:
+        splines = self.flux_interpolant.get_kernel_data(_flux_kernel_convention(self))
+        return (
+            float(self.parameters["nu"]),
+            *splines,
+        )
 
     def evaluate_rhs(
         self,
@@ -278,6 +316,25 @@ class _KerrEccEqFluxBase(InspiralBase):
             )
 
         return y1dot * self.parameters["nu"], y2dot * self.parameters["nu"]
+
+    def get_rhs_kernel(self):
+        if not _flux_kernel_supported(self):
+            return None
+        if _flux_kernel_convention(self) == "EL":
+            return kerr_ecc_eq_flux_elq_rhs
+        return kerr_ecc_eq_flux_pex_rhs
+
+    def get_rhs_kernel_args(self) -> tuple:
+        splines = self.flux_interpolant.get_kernel_data(_flux_kernel_convention(self))
+        a = float(self.parameters["a"])
+        # risco depends only on the spin, so precompute it here for fast path
+        risco = _get_separatrix_kernel_inner(a, 0.0, 1.0, SEPARATRIX_TOL)
+        return (
+            a,
+            float(self.parameters["nu"]),
+            risco,
+            *splines,
+        )
 
     def evaluate_rhs(
         self,

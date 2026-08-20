@@ -5,25 +5,36 @@ from typing import TYPE_CHECKING, Literal, Optional, Tuple, Type
 import numpy as np
 from scipy.optimize import brentq
 
+# Python imports
+from ..utils.globals import get_logger
+from .base import ODEBase
 from .dopr853 import (
     DOPR853,
     DOPR853Batched,
+    DOPR853Jitted,
     evaluate_single_dense_output_given_coefficients,
     extend_spline_coefficients_to_final_interval,
     rescale_spline_coefficients_to_new_interval,
 )
 
-# Python imports
-from ..utils.globals import get_logger
-from .base import ODEBase
-
 INNER_THRESHOLD = 1e-10
 PERCENT_STEP = 0.25
 MAX_ITER = 1000
 
+DEFAULT_MAX_ITER = 10000
+"""Default cap on accepted integrator steps.
+
+Kept separate from `buffer_length`, which only sizes the initial allocation and grows on
+demand: how much memory to reserve up front and how many steps to allow before declaring
+non-convergence are unrelated questions, and tying them together means a smaller buffer
+silently rejects long trajectories.
+"""
+
 
 if TYPE_CHECKING:
     from .base import EventGroupBase
+
+
 class Integrate:
     """
     Interface to DOPR853 integrator for ODEs.
@@ -38,11 +49,18 @@ class Integrate:
             passed uninstantiated, but must be instantiated if they have
             constructor arguments. See the
             tutorials for details on how to implement events.
-        buffer_length: Initial buffer length for integration. Will adjust
-            itself in increments of `buffer_length` if needed.
-        max_iter: Maximum number of iterations for the integrator.
+        buffer_length: Initial buffer length for integration. Grows on demand, so this only
+            sets how much is allocated up front; it does not limit trajectory length.
+        max_iter: Maximum number of accepted steps before the integrator reports that it did
+            not converge. Default is ``DEFAULT_MAX_ITER``.
         batched: Whether to use the batched version of the integrator.
         The batched version is not currently supported.
+        use_rhs_kernel: If ``True``, take steps with :class:`few.odeint.dopr853.DOPR853Jitted`,
+            which evaluates the JIT-compiled right-hand side supplied by the model's
+            :meth:`few.odeint.base.ODEBase.get_rhs_kernel` rather than calling into
+            Python at every stage of every step. Raises a ``ValueError`` if ``model`` does not
+            provide a kernel.
+            Default is ``False``.
         **kwargs: Keyword arguments for the ODE model class, ``model``.
     """
 
@@ -50,9 +68,10 @@ class Integrate:
         self,
         model: Type[ODEBase],
         events: Optional[list["EventGroupBase" | Type["EventGroupBase"]]] = None,
-        buffer_length: int = 10000,
+        buffer_length: int = 200,
         max_iter: Optional[int] = None,
         batched: bool = False,
+        use_rhs_kernel: bool = False,
         **kwargs,
     ):
         get_logger().debug(
@@ -68,7 +87,26 @@ class Integrate:
         self.model = model(**kwargs)
 
         self.batched = batched
-        if not batched:
+        self.use_rhs_kernel = use_rhs_kernel
+
+        if use_rhs_kernel:
+            if batched:
+                raise ValueError(
+                    "The batched integrator does not support jitted RHS kernels."
+                )
+            rhs_kernel = self.model.get_rhs_kernel()
+            if rhs_kernel is None:
+                raise ValueError(
+                    f"use_rhs_kernel=True was requested, but the ODE model "
+                    f"{type(self.model).__name__} does not provide a jitted RHS kernel "
+                    f"(get_rhs_kernel() returned None). Either implement get_rhs_kernel and "
+                    f"get_rhs_kernel_args on the model, or set use_rhs_kernel=False to use the "
+                    f"Python evaluation path."
+                )
+            self.dopr = DOPR853Jitted(
+                rhs_kernel, state_vector_length=self.model.num_state_elements
+            )
+        elif not batched:
             self.dopr = DOPR853(
                 self._dopr_ode_wrap, state_vector_length=self.model.num_state_elements
             )
@@ -78,7 +116,7 @@ class Integrate:
             )
 
         if max_iter is None:
-            self.max_iter = buffer_length
+            self.max_iter = DEFAULT_MAX_ITER
         else:
             self.max_iter = max_iter
 
@@ -93,6 +131,16 @@ class Integrate:
                 if isinstance(events[event_num], Type):
                     events[event_num] = events[event_num]()  # type: ignore
         return events
+
+    def refresh_rhs_kernel_args(self) -> None:
+        """Rebuild the argument tuple passed to the jitted RHS kernel.
+
+        The kernel arguments bake in the current model parameters, so they must be rebuilt
+        whenever those parameters change: when they are first set, and after any event action
+        that may have adjusted them. Does nothing when not using a jitted kernel.
+        """
+        if self.use_rhs_kernel:
+            self.dopr.rhs_args = self.model.get_rhs_kernel_args()
 
     def _dopr_ode_wrap(self, t, y, ydot):
         if self.batched:
@@ -331,17 +379,26 @@ class Integrate:
         Returns:
             (new time, new state, new spline coefficients, stop flag)
         """
-        if self.events is None:
+        if not self.events:
             return t, y, spline_info, 0
 
-        t_prev = self.t[-1]
-        y_prev = self.y[:, -1]
+        # index the caches directly rather than through the `t` and `y` properties, which build
+        # a fresh slice of the whole trajectory to hand back a single point
+        last = self.integrator_step - 1
+        t_prev = self.t_cache[last]
+        y_prev = self.spline_cache[last, :, 0]
         dT = t - t_prev
 
-        # go one event group at a time, checking for crossings
-        crossed = np.zeros(len(self.events), dtype=bool)
-        cross_inds = np.zeros(len(self.events), dtype=int)
-        cross_times = np.full(len(self.events), np.inf, dtype=float)
+        # go one event group at a time, checking for crossings, tracking the earliest crossing
+        # seen so far. Scalars rather than per-group arrays: this runs at every step, and no
+        # crossing is found at almost all of them.
+        earliest_time = np.inf
+        earliest_event_idx = -1
+        earliest_group_idx = 0
+
+        # ensure we are not at the previous time, to stop repeated event evaluation
+        # TODO: Needs some twiddling... better way to do this?
+        earliest_permitted_time = t_prev + 1e-9 * dT
 
         for event_idx, event_group in enumerate(self.events):
             if self.recompute_event_distances:
@@ -355,52 +412,43 @@ class Integrate:
                 t, y, (s, dT, y_prev, spline_info), self, update_previous=True
             )
             crossings_this_group = event_group.get_sign_changes()
-            ncross = len(crossings_this_group)
-            if ncross > 0:
-                # for now: loop over all crossings to get the earliest one for this group
-                for ii in crossings_this_group:
-                    # root-find to get crossing time
-                    t_cross = brentq(
-                        self._event_distance_wrap,  # the event distance function
-                        t_prev,
-                        t,
-                        args=(event_group, dT, t_prev, y_prev, spline_info, ii),
-                        maxiter=MAX_ITER,
-                        xtol=INNER_THRESHOLD,
-                        rtol=1e-15,
-                        disp=True,
-                    )
-                    if (
-                        t_cross
-                        > t_prev
-                        + 1e-9
-                        * dT  # TODO: Needs some twiddling... better way to do this?
-                    ):  # ensure we are not at the previous time, to stop repeated event evaluation
-                        crossed[event_idx] = True
-                        if ii == crossings_this_group[0]:
-                            cross_times[event_idx] = t_cross
-                            cross_inds[event_idx] = ii
-                        else:
-                            if t_cross < cross_times[event_idx]:
-                                cross_times[event_idx] = t_cross
-                                cross_inds[event_idx] = ii
+            # loop over all crossings to get the earliest one for this group
+            for ii in crossings_this_group:
+                # root-find to get crossing time
+                t_cross = brentq(
+                    self._event_distance_wrap,  # the event distance function
+                    t_prev,
+                    t,
+                    args=(event_group, dT, t_prev, y_prev, spline_info, ii),
+                    maxiter=MAX_ITER,
+                    xtol=INNER_THRESHOLD,
+                    rtol=1e-15,
+                    disp=True,
+                )
+                if t_cross > earliest_permitted_time and t_cross < earliest_time:
+                    earliest_time = t_cross
+                    earliest_event_idx = event_idx
+                    earliest_group_idx = ii
 
-        if not np.any(crossed):
+        if earliest_event_idx < 0:
             self.recompute_event_distances = False
             return t, y, spline_info, 0
 
-        event_idx = np.argmin(cross_times)
-        group_idx = cross_inds[event_idx]
-        event_to_call = self.events[event_idx]  # the soonest event should be applied
+        group_idx = earliest_group_idx
+        event_to_call = self.events[
+            earliest_event_idx
+        ]  # the soonest event should be applied
 
         get_logger().debug(
             "Event %s triggered at t = %.2g, y = %s",
             event_to_call.name,
-            cross_times[event_idx],
+            earliest_time,
             y,
         )
 
-        t_surf = cross_times[event_idx]
+        # brentq returns a Python float; the event machinery (and `apply_action` in particular)
+        # expects the array scalar that the previous cross-time array produced
+        t_surf = np.float64(earliest_time)
         s_surf = (t_surf - t_prev) / dT  # rescale factor for spline coefficients
 
         y_surf = evaluate_single_dense_output_given_coefficients(
@@ -427,6 +475,9 @@ class Integrate:
         y_act = event_to_call.apply_action(
             t_surf, y_surf, (s_new, dT_new, y_prev, spline_info), self, group_idx
         )
+
+        # the action may have adjusted the model parameters, which the kernel args bake in
+        self.refresh_rhs_kernel_args()
 
         # now update the distances to all events (on the next iteration, in case derivative info is needed)
         self.recompute_event_distances = True
@@ -473,6 +524,9 @@ class Integrate:
 
         self.integrate_backwards = integrate_backwards
         self.model.integrate_backwards = integrate_backwards
+        if self.use_rhs_kernel:
+            # the kernels evaluate the forwards RHS, so the stepper applies the sign flip
+            self.dopr.direction = -1.0 if integrate_backwards else 1.0
 
         if max_step_size is None:
             self.max_step_size = np.inf
@@ -570,8 +624,9 @@ class Integrate:
 
         self.integrator_step += 1
         if self.integrator_step >= self.buffer_length:
-            # increase by 100
-            buffer_increment = 100
+            # Grow geometrically. Each growth copies the whole cache, so a fixed increment makes
+            # a trajectory that overshoots the buffer by a large factor pay quadratically for it.
+            buffer_increment = max(100, self.buffer_length)
             get_logger().debug(
                 "trajectory buffer full [size: %d], increasing by %d",
                 self.buffer_length,
@@ -645,6 +700,7 @@ class Integrate:
 
         # Update model const_args
         self.model.set_parameters(const_args)
+        self.refresh_rhs_kernel_args()
 
         # update settings, reset counters and tune initial step size
         self.initialize_integrator(t0, y0, **kwargs)

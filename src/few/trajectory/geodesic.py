@@ -201,10 +201,6 @@ def _KerrGeoMinoFrequencies_kernel(a, p, e, x):
     z2 = sqrt(a2 * (1 - En2) + L**2 / (1 - z1**2))
 
     kr = sqrt((r1 - r2) / (r1 - r3) * (r3 - r4) / (r2 - r4))
-    kz = sqrt(a2 * (1 - En2) * z1**2 / z2**2)
-
-    K_kr = EllipK(kr)
-    K_kz = EllipK(kz)
 
     rp = 1 + sqrt(1 - a2)
     rm = 1 - sqrt(1 - a2)
@@ -213,19 +209,21 @@ def _KerrGeoMinoFrequencies_kernel(a, p, e, x):
     hp = hr * (r3 - rp) / (r2 - rp)
     hm = hr * (r3 - rm) / (r2 - rm)
 
-    Upsilon_r = PI / (2 * K_kr) * sqrt((1 - En2) * (r1 - r3) * (r2 - r4))
-    Upsilon_z = PI * z2 / (2 * K_kz)
-
+    K_kr = EllipK(kr)
+    E_kr = EllipE(kr)
+    Pi_hr_kr = EllipPi(hr, kr)
     Pi_hp_kr = EllipPi(hp, kr)
     Pi_hm_kr = EllipPi(hm, kr)
+
+    Upsilon_r = PI / (2 * K_kr) * sqrt((1 - En2) * (r1 - r3) * (r2 - r4))
 
     Upsilon_tr = (4 + a2) * En + En * (
         0.5
         * (
             (4 + r1 + r2 + r3) * r3
             - r1 * r2
-            + (r1 - r3) * (r2 - r4) * EllipE(kr) / K_kr
-            + (4 + r1 + r2 + r3 + r4) * (r2 - r3) * EllipPi(hr, kr) / K_kr
+            + (r1 - r3) * (r2 - r4) * E_kr / K_kr
+            + (4 + r1 + r2 + r3 + r4) * (r2 - r3) * Pi_hr_kr / K_kr
         )
         + 2
         / (rp - rm)
@@ -238,12 +236,6 @@ def _KerrGeoMinoFrequencies_kernel(a, p, e, x):
             * (1 - (r2 - r3) / (r2 - rm) * Pi_hm_kr / K_kr)
         )
     )
-    if abs(x) == 1:
-        Upsilon_tz = -a2 * En
-    else:
-        Upsilon_tz = -a2 * En + (En * Q / (1 - En2) / z1**2) * (1 - EllipE(kz) / K_kz)
-
-    Upsilon_t = Upsilon_tr + Upsilon_tz
 
     Upsilon_phir = (
         a
@@ -257,7 +249,23 @@ def _KerrGeoMinoFrequencies_kernel(a, p, e, x):
             * (1 - (r2 - r3) / (r2 - rm) * Pi_hm_kr / K_kr)
         )
     )
-    Upsilon_phiz = L / K_kz * EllipPi(z1**2, kz)
+
+    if z1 == 0.0:
+        # Equatorial: kz vanishes, so the polar integrals collapse to K(0) = Pi(0, 0) = pi/2
+        # and the three polar frequencies are available in closed form. Evaluating them
+        # directly skips three complete elliptic integrals.
+        Upsilon_z = z2
+        Upsilon_tz = -a2 * En
+        Upsilon_phiz = L
+    else:
+        kz = sqrt(a2 * (1 - En2) * z1**2 / z2**2)
+        K_kz = EllipK(kz)
+
+        Upsilon_z = PI * z2 / (2 * K_kz)
+        Upsilon_tz = -a2 * En + (En * Q / (1 - En2) / z1**2) * (1 - EllipE(kz) / K_kz)
+        Upsilon_phiz = L / K_kz * EllipPi(z1**2, kz)
+
+    Upsilon_t = Upsilon_tr + Upsilon_tz
     Upsilon_phi = Upsilon_phir + Upsilon_phiz
 
     return Upsilon_t, Upsilon_phi, Upsilon_z, Upsilon_r
