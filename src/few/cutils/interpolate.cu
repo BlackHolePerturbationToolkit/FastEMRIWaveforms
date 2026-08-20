@@ -5,20 +5,33 @@
 
 
 // adjust imports based on CUDA or not
+#include <vector>
+
 #ifdef __CUDACC__
 #include "cusparse.h"
 #else
 #include <cmath>
-#include <vector>
 #endif
 
 #ifdef __CUDACC__
-#define MAX_MODES_BLOCK 450
+#define MAX_MODES_BLOCK 420
 #else
 #define MAX_MODES_BLOCK 5000
 #endif
 
 #define NUM_TERMS 4
+
+// Computes sin and cos of the same angle together (more efficient than gcmplx::exp)
+CUDA_CALLABLE_MEMBER
+inline void few_sincos(double x, double *s, double *c)
+{
+#ifdef __CUDACC__
+  sincos(x, s, c);
+#else
+  *s = std::sin(x);
+  *c = std::cos(x);
+#endif
+}
 
 // fills the coefficients of the cubic spline
 // according to scipy Cubic Spline
@@ -513,10 +526,21 @@ __device__ void atomicAddComplex(cmplx *a, cmplx b)
 CUDA_KERNEL
 void make_waveform(cmplx *waveform,
                   double *interp_array, double *phase_interp_array, cmplx *Ylms_in, int *mode_inds,
-                  double *t_knots, int *dense_knot_boundary_inds, int start_knot_idx, int n_knots, int num_teuk_modes, int n_out_array,
+                  double *t_knots, int *dense_knot_boundary_inds, int start_knot_idx_in, int n_knots, int num_teuk_modes, int n_out_array,
                   double t0, double delta_t, bool use_custom_t_grid, double *custom_t_grid, bool group_modes, int num_groups, int *group_inds
                   )
 {
+  // On GPU, a single kernel launch covers every knot interval at once: the knot
+  // this block is responsible for comes from blockIdx.y rather than a per-launch
+  // host argument (see get_waveform), so the shared-memory prologue below is paid
+  // once per block across the whole grid instead of once per (formerly separate)
+  // kernel launch.
+#ifdef __CUDACC__
+  int start_knot_idx = blockIdx.y;
+#else
+  int start_knot_idx = start_knot_idx_in;
+#endif
+
 
   cmplx trans(0.0, 0.0);
 
@@ -529,7 +553,6 @@ void make_waveform(cmplx *waveform,
   double Phi_phi_i, Phi_theta_i, Phi_r_i, t, x, x2, x3, s, s1;
   int num_teuk_here;
   int group_idx;
-  double re_y, re_c1, re_c2, re_c3, im_y, im_c1, im_c2, im_c3;
   CUDA_SHARED double pp_y, pp_c1, pp_c2, pp_c3, pp_c4, pp_c5, pp_c6, pp_c7;
   CUDA_SHARED double pt_y, pt_c1, pt_c2, pt_c3, pt_c4, pt_c5, pt_c6, pt_c7;
   CUDA_SHARED double pr_y, pr_c1, pr_c2, pr_c3, pr_c4, pr_c5, pr_c6, pr_c7;
@@ -616,7 +639,7 @@ void make_waveform(cmplx *waveform,
   int m, k, n, actual_mode_index;
   cmplx Ylm_plus_m, Ylm_minus_m;
 
-  int num_breaks = (num_teuk_modes / MAX_MODES_BLOCK) + 1;
+  int num_breaks = (num_teuk_modes + MAX_MODES_BLOCK - 1) / MAX_MODES_BLOCK;
 
   // this does a special loop to fill mode information into shared memory in chunks
   for (int block_y = 0; block_y < num_breaks; block_y += 1)
@@ -669,7 +692,7 @@ void make_waveform(cmplx *waveform,
       k_arr[i] = k;
       n_arr[i] = en;
       Ylms[2 * i] = Ylms_in[(init_ind + i)];
-      Ylms[2 * i + 1] = Ylms_in[num_teuk_modes + (init_ind + i)] * pow(-1.0, el + k); // handle conjugate mode symmetry factor
+      Ylms[2 * i + 1] = Ylms_in[num_teuk_modes + (init_ind + i)] * (((el + k) & 1) ? -1.0 : 1.0); // handle conjugate mode symmetry factor
 
     }
 
@@ -733,7 +756,12 @@ void make_waveform(cmplx *waveform,
           }
         }
 
-        partial_mode = gcmplx::exp(minus_I * (m * Phi_phi_i + k * Phi_theta_i + n * Phi_r_i)) * (mode_re_y[j] + mode_re_c1[j] * x + mode_re_c2[j] * x2 + mode_re_c3[j] * x3 + complexI * (mode_im_y[j] + mode_im_c1[j] * x + mode_im_c2[j] * x2 + mode_im_c3[j] * x3));
+        double sin_phase, cos_phase;
+        few_sincos(m * Phi_phi_i + k * Phi_theta_i + n * Phi_r_i, &sin_phase, &cos_phase);
+        // exp(-i*phase) = cos(phase) - i*sin(phase)
+        double amp_re = mode_re_y[j] + x * (mode_re_c1[j] + x * (mode_re_c2[j] + x * mode_re_c3[j]));
+        double amp_im = mode_im_y[j] + x * (mode_im_c1[j] + x * (mode_im_c2[j] + x * mode_im_c3[j]));
+        partial_mode = cmplx(cos_phase, -sin_phase) * cmplx(amp_re, amp_im);
         trans_plus_m = partial_mode * Ylm_plus_m;
 
         // minus m if m > 0
@@ -749,17 +777,10 @@ void make_waveform(cmplx *waveform,
           trans_minus_m = 0.0 + 0.0 * complexI;
 
         if (group_modes) {
-#ifdef __CUDACC__
-          atomicAddComplex(&waveform[group_idx * n_out_array + j], trans_plus_m);
-          if (m != 0) {
-          atomicAddComplex(&waveform[(group_idx + num_groups) * n_out_array + j], trans_minus_m);
-        }
-#else
           waveform[group_idx * n_out_array + i] += trans_plus_m;
           if (m != 0) {
           waveform[(group_idx + num_groups) * n_out_array + i] += trans_minus_m;
         }
-#endif
         }
         else {
         trans = trans + trans_minus_m + trans_plus_m;
@@ -768,11 +789,7 @@ void make_waveform(cmplx *waveform,
 
 // fill waveform
       if (!group_modes) {
-#ifdef __CUDACC__
-      atomicAddComplex(&waveform[i], trans);
-#else
       waveform[i] += trans;
-#endif
       }
     }
     CUDA_SYNC_THREADS;
@@ -788,36 +805,40 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
 
 #ifdef __CUDACC__
 
-  // prepare streams for CUDA
+  cudaSetDevice(dev);
+
+  // dense_knot_bounds lives on the device; we only need it on the host here to
+  // size the grid (how many blocks are needed to cover the busiest knot
+  // interval), so copy it down once rather than dereferencing the device
+  // pointer from host code.
   int NUM_THREADS = 256;
-  cudaStream_t streams[n_knots - 1];
+  std::vector<int> host_dense_knot_bounds(n_knots);
+  gpuErrchk(cudaMemcpy(host_dense_knot_bounds.data(), dense_knot_bounds, n_knots * sizeof(int), cudaMemcpyDeviceToHost));
 
-#endif
-
+  int max_blocks_x = 1;
   for (int i = 0; i < n_knots - 1; i++)
   {
-#ifdef __CUDACC__
-    cudaSetDevice(dev);
-    // create and execute with streams
-    cudaStreamCreate(&streams[i]);
-    int num_blocks = std::ceil(((dense_knot_bounds[i + 1] - dense_knot_bounds[i]) + NUM_THREADS - 1) / NUM_THREADS);
+    int npts = host_dense_knot_bounds[i + 1] - host_dense_knot_bounds[i];
+    int nb = (npts + NUM_THREADS - 1) / NUM_THREADS;
+    if (nb > max_blocks_x) max_blocks_x = nb;
+  }
 
-    // sometimes a spline interval will have zero points
-    if (num_blocks <= 0) {
-      continue;
-    }
-
-    dim3 gridDim(num_blocks, 1);
-    // launch one worker kernel per stream
-    make_waveform<<<gridDim, NUM_THREADS, 0, streams[i]>>>(d_waveform,
-                                                            interp_array, phase_interp_array, d_Ylms, mode_inds, t_knots,
-                                                            dense_knot_bounds, i, n_knots, num_teuk_modes, n_out_array,
-                                                            t0, delta_t, use_custom_t_grid, custom_t_grid, group_modes, num_groups, group_inds);
-    cudaDeviceSynchronize();
-    gpuErrchk(cudaGetLastError());
+  // Single fused launch over every knot interval: blockIdx.y selects the knot
+  // (see make_waveform), so the per-block shared-memory prologue that loads
+  // mode/phase coefficients is amortized across one grid instead of being
+  // repeated (and re-synchronized) on a separate launch per knot.
+  dim3 gridDim(max_blocks_x, n_knots - 1);
+  make_waveform<<<gridDim, NUM_THREADS>>>(d_waveform,
+                                          interp_array, phase_interp_array, d_Ylms, mode_inds, t_knots,
+                                          dense_knot_bounds, 0, n_knots, num_teuk_modes, n_out_array,
+                                          t0, delta_t, use_custom_t_grid, custom_t_grid, group_modes, num_groups, group_inds);
+  cudaDeviceSynchronize();
+  gpuErrchk(cudaGetLastError());
 
 #else
 
+  for (int i = 0; i < n_knots - 1; i++)
+  {
     // Skip empty spline intervals
     if (dense_knot_bounds[i + 1] - dense_knot_bounds[i] == 0) {
       continue;
@@ -828,19 +849,6 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
                   interp_array, phase_interp_array, d_Ylms, mode_inds, t_knots,
                   dense_knot_bounds, i, n_knots, num_teuk_modes, n_out_array,
                   t0, delta_t, use_custom_t_grid, custom_t_grid, group_modes, num_groups, group_inds);
-#endif
-  }
-
-// synchronize after all streams finish
-#ifdef __CUDACC__
-  cudaDeviceSynchronize();
-  gpuErrchk(cudaGetLastError());
-
-
-  for (int i = 0; i < n_knots - 1; i++)
-  {
-    // destroy the streams
-    cudaStreamDestroy(streams[i]);
   }
 #endif
 
