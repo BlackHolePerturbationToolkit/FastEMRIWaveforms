@@ -2,7 +2,7 @@ from abc import abstractmethod
 from typing import TYPE_CHECKING, Any, Tuple, Type, overload
 
 from ..amplitude.generator import ModeGenerator
-from ..amplitude.ylm import SphericalHarmonicGenerator, GetYlms
+from ..amplitude.ylm import ModeHarmonicGenerator, SpinWeightedSphericalHarmonics
 from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.lmkn import LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
@@ -47,7 +47,7 @@ class WaveformModelBase(ParallelModuleBase):
         By default, the `few.amplitude.modeselector.ModeGenerator` class is used, which is designed to work with the in-built
         amplitude models.
     - `ylm_generator`: The class used to generate the spin-weighted spherical harmonics given mode indices. By default, this is the
-        `few.amplitude.ylm.GetYlms` class, which uses the `spherical` package to construct spin-weighted spherical harmonics.
+        `few.amplitude.ylm.SpinWeightedSphericalHarmonics` class, which uses the `spherical` package to construct spin-weighted spherical harmonics.
     - `trajectory_interface`: The class interfacing the trajectory model with the FEW integrator. By default, this is the
         `few.trajectory.EvolveTrajectory` class, which is designed to work with in-built trajectory models.
     """
@@ -58,7 +58,7 @@ class WaveformModelBase(ParallelModuleBase):
     amplitude_generator: "AmplitudeBase | None"
     """Instance of the amplitude module"""
 
-    ylm_gen: SphericalHarmonicGenerator | None
+    ylm_gen: ModeHarmonicGenerator | None
     """Instance of the Ylm module"""
 
     mode_generator: "ModeGenerator | None"
@@ -90,12 +90,12 @@ class WaveformModelBase(ParallelModuleBase):
     @property
     def ylm_generator(self):
         """
-        The class used to generate the spin-weighted spherical harmonics given mode indices. By default, this is the `few.amplitude.ylm.GetYlms`
+        The class used to generate the spin-weighted spherical harmonics given mode indices. By default, this is the `few.amplitude.ylm.SpinWeightedSphericalHarmonics`
         class, which uses the `spherical` package to construct spin-weighted spherical harmonics. This should be overridden if the mode basis of
         the `amplitude_model` is not the standard spin-weighted spherical harmonics, or if a different method for computing the
         harmonics is desired.
         """
-        return SphericalHarmonicGenerator
+        return ModeHarmonicGenerator
 
     @property
     @abstractmethod

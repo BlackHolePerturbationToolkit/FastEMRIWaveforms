@@ -269,7 +269,7 @@ class ModeSelector(ParallelModuleBase):
             backend = self.backend,
             estimated_mode_snr = estimated_mode_snr_out,
             sort_by_snr_indices = inv_inds,
-            mode_frequencies = amplitude_result.mode_frequencies[:, keep_modes]
+            mode_frequencies = amplitude_result.mode_frequencies[:, keep_modes],
             selection_weights = selection_weights_out,
         )
 
