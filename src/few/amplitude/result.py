@@ -137,12 +137,12 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         """
         if not hasattr(self, "_mode_index_map_cache"):
             index_map = {
-                tuple(int(x) for x in mode): (i, False)
-                for i, mode in enumerate(self.modes_arr)
+                tuple(mode): (i, False)
+                for i, mode in enumerate(self.modes_arr.tolist())
             }
             if self.minus_frequency_modes_arr is not None:
-                for i, mode in enumerate(self.minus_frequency_modes_arr):
-                    index_map.setdefault(tuple(int(x) for x in mode), (i, True))
+                for i, mode in enumerate(self.minus_frequency_modes_arr.tolist()):
+                    index_map.setdefault(tuple(mode), (i, True))
             self._mode_index_map_cache = index_map
         return self._mode_index_map_cache
 
@@ -167,14 +167,22 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         modes_2d = modes[None, :] if was_1d else modes
 
         index_map = self._mode_index_map
-        resolved = [index_map.get(tuple(int(x) for x in mode)) for mode in modes_2d]
+        indices = []
+        is_minus_frequency = []
+        missing = []
+        for mode, key in zip(modes_2d, modes_2d.tolist()):
+            entry = index_map.get(tuple(key))
+            if entry is None:
+                missing.append(mode)
+            else:
+                indices.append(entry[0])
+                is_minus_frequency.append(entry[1])
 
-        missing = [mode for mode, entry in zip(modes_2d, resolved) if entry is None]
         if missing:
             raise ValueError(f"Mode {self.mode_labels} = {self.xp.asarray(missing)} not found.")
 
-        indices = self.xp.asarray([entry[0] for entry in resolved])
-        is_minus_frequency = self.xp.asarray([entry[1] for entry in resolved])
+        indices = self.xp.asarray(indices)
+        is_minus_frequency = self.xp.asarray(is_minus_frequency)
         return indices, is_minus_frequency, was_1d
 
     def get_amplitudes(self,
