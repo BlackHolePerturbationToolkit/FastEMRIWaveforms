@@ -159,7 +159,13 @@ class ModeHarmonicGenerator(ParallelModuleBase):
         # the number of modes is not huge, so should be fine for now. Can optimize later if needed.
         if specific_modes is not None:
             specific_negative_m_modes = self.xp.asarray(specific_modes.copy())
-            specific_negative_m_modes[:, 1] *= -1
+
+            # remove m == 0 modes
+            m0_mode_mask = specific_negative_m_modes[:, 1] == 0
+            specific_negative_m_modes = specific_negative_m_modes[~m0_mode_mask]
+
+            # flip the sign of the m, k, n values for the negative m modes (note k and n are not used in the ylm generation, but we flip them for consistency)
+            specific_negative_m_modes[:, 1:] *= -1
             specific_modes_full = self.xp.concatenate([specific_modes, specific_negative_m_modes], axis=0)
             specific_mode_indices = self.mode_library.get_mode_indices(specific_modes_full, shift_negative_m=True)
             ylms = ylms[specific_mode_indices]
