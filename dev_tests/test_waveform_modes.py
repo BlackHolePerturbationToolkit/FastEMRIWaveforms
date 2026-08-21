@@ -15,7 +15,8 @@ INPUTS = {
     'm2': 1e1,
     'a': 0.7,
     'p': 12.0,
-    'x': 0.7,
+    'e': 0.2,
+    'x': 1.0,
     'theta': 1.1,
     'phi': 0.4,
 }
@@ -27,9 +28,9 @@ GROUPINGS = ["mode", "l", "m", "multipole"]
 
 def build_generator():
     """Build a waveform generator for the test system."""
-    from few.waveform.models import GSFSphericalWaveform
+    from few.waveform.models import GSFEccentricWaveform
 
-    model = GSFSphericalWaveform(force_backend="cpu")
+    model = GSFEccentricWaveform(force_backend="cpu")
     return model(
         dict(INPUTS),
         output_domain="td",
