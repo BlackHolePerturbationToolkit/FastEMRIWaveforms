@@ -113,7 +113,7 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
             self.t_knots,
             self.spline.interp_array,
             self.xp.asarray(self.phase_interp_array),
-            self.xp.asarray(self.mode_result.ylms),
+            self.xp.asarray(self.summation_weights),
             self.xp.asarray(self.mode_result.modes_arr.T).flatten().astype(np.int32),
             dense_knot_boundary_inds,
             len(self.trajectory_result),
@@ -198,13 +198,13 @@ class LMKNDirectTDModeSum(SummationBase):
         )
 
         amplitudes = self.xp.asarray(self.mode_result.amplitudes)
-        ylms = self.xp.asarray(self.mode_result.ylms)
+        weights = self.xp.asarray(self.summation_weights)
 
         (l_arr, m_arr, k_arr, n_arr) = self.xp.asarray(self.mode_result.modes_arr.T)
 
         # waveform with m >= 0
         w1 = self.xp.sum(
-            ylms[self.xp.newaxis, : amplitudes.shape[1]]
+            weights[self.xp.newaxis, : amplitudes.shape[1]]
             * amplitudes
             * self.xp.exp(
                 -1j
@@ -222,8 +222,8 @@ class LMKNDirectTDModeSum(SummationBase):
         # waveform sum where m < 0
         w2 = self.xp.sum(
             (m_arr[self.xp.newaxis, inds] > 0)
-            * (-1) ** l_arr[self.xp.newaxis, inds]
-            * ylms[self.xp.newaxis, amplitudes.shape[1] :][:, inds]
+            * (-1) ** (l_arr + k_arr)[self.xp.newaxis, inds]
+            * weights[self.xp.newaxis, amplitudes.shape[1] :][:, inds]
             * self.xp.conj(amplitudes[:, inds])
             * self.xp.exp(
                 -1j

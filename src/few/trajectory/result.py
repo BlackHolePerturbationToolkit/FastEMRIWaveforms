@@ -118,7 +118,10 @@ class TrajectoryResult[Citable]:
         return self.state_vector_labels.index(label)
 
     def __getitem__(self, label: str) -> np.ndarray | float:
-        return self.get(label)
+        try:
+            return self.get(label)
+        except ValueError as exc:
+            raise KeyError(str(exc)) from exc
 
     def __getattr__(self, label: str) -> np.ndarray | float:
         try:

@@ -54,6 +54,10 @@ class SummationBase(ParallelModuleBase):
         self.mode_groups: xp_ndarray | None = None
         """Array of group indices for each mode, if mode grouping is enabled."""
 
+        self.apply_harmonics: bool = True
+        """Whether mode amplitudes are weighted by the spin-weighted spherical harmonics
+        at the source-frame viewing angles. Set per call by `__call__`."""
+
     @property
     def output_frame(self) -> str:
         """Output frame; either 'detector' (for kludge waveform models) or 'source' (for self-force waveform models)."""
@@ -129,7 +133,7 @@ class SummationBase(ParallelModuleBase):
         if floored_duration < t_nodes[-1].item():
             self.num_pts = int(floored_duration / dt) + 1
         elif pad_output:
-            self.num_pts_pad = floored_duration + 1 - self.num_pts
+            self.num_pts_pad = int(floored_duration / dt) + 1 - self.num_pts
 
     def _allocate_output_memory(self, out: xp_ndarray | None = None):
         """
@@ -193,6 +197,30 @@ class SummationBase(ParallelModuleBase):
         return ()
 
     @property
+    def summation_weights(self) -> xp_ndarray:
+        """Per-mode complex weights for the summation kernels, laid out as
+        `[plus-m block | minus-m block]` with length `2 * num_modes`.
+
+        Returns the spherical harmonics when `apply_harmonics` is True, and the mode
+        selection weights alone when False. The conjugate-mode symmetry factor is
+        applied by the kernel.
+        """
+        if self.mode_result is None:
+            raise ValueError(
+                "No mode result available; cannot resolve summation weights."
+            )
+
+        if self.apply_harmonics:
+            return self.mode_result.ylms
+
+        weights = self.mode_result.selection_weights
+        if weights is None:
+            weights = self.xp.ones(
+                2 * self.mode_result.amplitudes.shape[-1], dtype=self.xp.complex128
+            )
+        return weights
+
+    @property
     def mode_grouping_options(self) -> list[str]:
         """
         List of in-built custom mode grouping options for this summation module.
@@ -220,6 +248,7 @@ class SummationBase(ParallelModuleBase):
         f_out: xp_ndarray | None = None,
         modes_to_include: xp_ndarray | None = None,
         group_modes_by: xp_ndarray | str | None = None,
+        apply_harmonics: bool = True,
         **kwargs,
     ) -> xp_ndarray:
         """Construct waveform polarisations / multipoles / modes from mode amplitudes along the input trajectory.
@@ -250,8 +279,14 @@ class SummationBase(ParallelModuleBase):
                     group labels for each mode. Conjugate modes will be given separately. **Warning**: memory issues may arise if the number of groups is large!
                 The output array will have shape (num_output_points, num_groups), where num_groups is the number of unique group labels in the input array.
                 All modes must be constructed with the same output configuration (domain and cadence / grid).
+            apply_harmonics: If True, weight mode amplitudes by the spin-weighted spherical
+                harmonics at the source-frame viewing angles, giving waveform polarisations.
+                If False, apply mode selection only, giving bare mode amplitudes that carry no
+                dependence on the viewing angles. Default is True.
             **kwargs: Additional keyword arguments to pass to the `sum` method.
         """
+        self.apply_harmonics = apply_harmonics
+
         self._set_number_of_input_points(
             t0=t0,
             t_nodes=self.trajectory_result.t,
