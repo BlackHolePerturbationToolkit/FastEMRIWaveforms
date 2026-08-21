@@ -4,6 +4,9 @@ on:
 jobs:
   select:
     runs-on: ubuntu-latest
+    # Skip all CI in repositories that opt out (e.g. private mirrors with
+    # no available runners): set repository variable FEW_CI_DISABLED=true.
+    if: vars.FEW_CI_DISABLED != 'true'
     outputs:
       build: ${{ steps.select.outputs.build }}
       publish: ${{ steps.select.outputs.publish }}

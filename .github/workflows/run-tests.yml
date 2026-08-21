@@ -5,6 +5,9 @@ jobs:
   cache_files:
     name: Cache files
     runs-on: ubuntu-24.04
+    # Skip all CI in repositories that opt out (e.g. private mirrors with
+    # no available runners): set repository variable FEW_CI_DISABLED=true.
+    if: vars.FEW_CI_DISABLED != 'true'
     steps:
       - uses: actions/checkout@v4
       - name: Check if cache already exists
@@ -36,6 +39,9 @@ jobs:
           key: ${{ hashFiles('src/few/files/registry.yml') }}
   select_matrix:
     runs-on: ubuntu-latest
+    # Skip all CI in repositories that opt out (e.g. private mirrors with
+    # no available runners): set repository variable FEW_CI_DISABLED=true.
+    if: vars.FEW_CI_DISABLED != 'true'
     outputs:
       matrix: ${{ steps.read-matrix.outputs.matrix }}
     steps:
