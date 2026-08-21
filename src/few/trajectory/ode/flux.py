@@ -141,22 +141,21 @@ class _SchwarzEccFluxBase(InspiralBase):
         ydot[2] = Omega_phi
         ydot[3] = Omega_r
 
+from ...utils.mappings.kerrecceq import u_of_p_flux as u_of_p_flux_ecceq
+from ...utils.mappings.kerrecceq import w_of_euz_flux as w_of_euz_flux_ecceq
 
 @jit_no_cache
 def _emax_w(e, args):
     """
     Function for root-finding the maximum e-value on the domain for a given a, p, x = 1.
     """
-    from ...utils.mappings.kerrecceq import (
-        u_of_p_flux,
-        w_of_euz_flux,
-    )
+
     a = args[0]
     p = args[1]
     z = args[2]
     psep = _get_separatrix_kernel_inner(a, e, 1, 1e-13)
-    u = u_of_p_flux(p, psep)
-    w = w_of_euz_flux(e, u, z)
+    u = u_of_p_flux_ecceq(p, psep)
+    w = w_of_euz_flux_ecceq(e, u, z)
     return w - 1
 
 

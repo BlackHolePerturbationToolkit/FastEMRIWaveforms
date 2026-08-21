@@ -1,5 +1,5 @@
 from abc import abstractmethod
-from typing import TYPE_CHECKING, Any, Tuple, Type, overload
+from typing import TYPE_CHECKING, Any, Literal, Tuple, Type, overload
 
 from ..amplitude.generator import ModeGenerator
 from ..amplitude.ylm import ModeHarmonicGenerator, SpinWeightedSphericalHarmonics
@@ -305,16 +305,16 @@ class WaveformGenerator(ParallelModuleBase):
     @overload
     def get_modes(
         self, *args, group_modes_by: "str | xp_ndarray",
-        output_frame: str = "source", return_dict: bool = False,
+        output_frame: str = "source", return_dict: Literal[False] = False,
         apply_harmonics: bool = False, **kwargs
     ) -> "xp_ndarray": ...
 
     @overload
     def get_modes(
         self, *args, group_modes_by: "str | xp_ndarray",
-        output_frame: str = "source", return_dict: bool = True,
+        output_frame: str = "source", return_dict: Literal[True] = True,
         apply_harmonics: bool = False, **kwargs
-    ) -> "dict[str, xp_ndarray]": ...
+    ) -> "dict[int | tuple[int, ...], xp_ndarray]": ...
 
     def get_modes(
         self,
@@ -324,7 +324,7 @@ class WaveformGenerator(ParallelModuleBase):
         return_dict: bool = False,
         apply_harmonics: bool = False,
         **kwargs,
-    ) -> "xp_ndarray | dict[str, xp_ndarray]":
+    ) -> "xp_ndarray | dict[int | tuple[int, ...], xp_ndarray]":
         """
         Returns waveform modes as functions of time or frequency, in either the source or detector frame.
 
@@ -336,8 +336,8 @@ class WaveformGenerator(ParallelModuleBase):
             group_modes_by: Grouping of modes in the summation. See `few.summation.base.SummationBase`
                 for the supported options.
             output_frame: The frame in which to return the waveform modes. Can be either "source" or "detector".
-            return_dict: Whether to return the modes in a dictionary mapping mode names to their corresponding arrays,
-                or as a single array containing all modes.
+            return_dict: Whether to return the modes in a dictionary keyed by mode indices, or as a single
+                array containing all modes. Requires `group_modes_by` to name a grouping option.
             apply_harmonics: If True, weight the modes by the spin-weighted spherical harmonics at the
                 source-frame viewing angles. Default is False.
             kwargs: Keyword arguments to be passed to the underlying summation module.
@@ -345,6 +345,11 @@ class WaveformGenerator(ParallelModuleBase):
         if self.instantiated_summation_module is None:
             raise ValueError(
                 "No summation module instantiated; cannot generate modes. Please ensure the waveform model is instantiated with a valid output_domain corresponding to a supported summation method."
+            )
+        if return_dict and not isinstance(group_modes_by, str):
+            raise ValueError(
+                "return_dict=True requires group_modes_by to name a grouping option; "
+                f"got {group_modes_by!r}."
             )
         out = self.instantiated_summation_module(
             *args,
@@ -358,7 +363,7 @@ class WaveformGenerator(ParallelModuleBase):
             )
         # out = self._to_frame(output_frame, out)
         if return_dict:
-            raise NotImplementedError("Returning modes in a dictionary to be added.")
+            return self.instantiated_summation_module.get_mode_group_dict(out)
         else:
             return out
 
@@ -367,7 +372,7 @@ class WaveformGenerator(ParallelModuleBase):
         self,
         *args,
         output_frame: str = "source",
-        return_dict: bool = False,
+        return_dict: Literal[False] = False,
         apply_harmonics: bool = False,
         **kwargs,
     ) -> "xp_ndarray": ...
@@ -377,10 +382,10 @@ class WaveformGenerator(ParallelModuleBase):
         self,
         *args,
         output_frame: str = "source",
-        return_dict: bool = True,
+        return_dict: Literal[True] = True,
         apply_harmonics: bool = False,
         **kwargs,
-    ) -> "dict[str, xp_ndarray]": ...
+    ) -> "dict[tuple[int, int], xp_ndarray]": ...
 
     def get_multipoles(
         self,
@@ -389,7 +394,7 @@ class WaveformGenerator(ParallelModuleBase):
         return_dict: bool = False,
         apply_harmonics: bool = False,
         **kwargs,
-    ) -> "xp_ndarray | dict[str, xp_ndarray]":
+    ) -> "xp_ndarray | dict[tuple[int, int], xp_ndarray]":
         """
         Returns the waveform multipoles as functions of time or frequency, in either the source or detector frame.
 
@@ -399,7 +404,7 @@ class WaveformGenerator(ParallelModuleBase):
         Parameters:
             *args: Positional arguments to be passed to the underlying summation module.
             output_frame: The frame in which to return the waveform multipoles. Can be either "source" or "detector".
-            return_dict: Whether to return the multipoles in a dictionary mapping multipole names to their corresponding arrays, or as a single array containing all multipoles.
+            return_dict: Whether to return the multipoles in a dictionary keyed by `(l, m)`, or as a single array containing all multipoles.
             apply_harmonics: If True, weight the multipoles by the spin-weighted spherical harmonics at the
                 source-frame viewing angles. Default is False.
             kwargs: Keyword arguments to be passed to the underlying summation module.
@@ -420,9 +425,7 @@ class WaveformGenerator(ParallelModuleBase):
             )
         # out = self._to_frame(output_frame, out)
         if return_dict:
-            raise NotImplementedError(
-                "Returning multipoles in a dictionary to be added."
-            )
+            return self.instantiated_summation_module.get_mode_group_dict(out)
         else:
             return out
 
