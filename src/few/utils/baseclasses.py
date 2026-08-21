@@ -8,8 +8,8 @@ a common interface and pass information related to each model.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import types
+from dataclasses import dataclass
 from typing import Optional, Sequence, TypeVar, Union
 
 import numpy as np
@@ -26,10 +26,12 @@ xp_ndarray = TypeVar("xp_ndarray")
 BackendLike = Union[str, Backend, None]
 """Type hint to declare a backend in constructor."""
 
+
 @dataclass
 class ParallelResultBase:
     backend: Backend
     """Base class for results produced by parallel modules."""
+
 
 class ParallelModuleBase(Citable):
     """
@@ -72,17 +74,17 @@ class ParallelModuleBase(Citable):
     @staticmethod
     def GPU_RECOMMENDED() -> list[str]:
         """List of supported backends for GPU-recommended class with CPU support"""
-        return ["cuda12x", "cuda11x", "cpu"]
+        return ["cuda13x", "cuda12x", "cpu"]
 
     @staticmethod
     def CPU_RECOMMENDED_WITH_GPU_SUPPORT() -> list[str]:
         """List of supported backends for CPU-recommended class with GPU support"""
-        return ["cpu", "cuda12x", "cuda11x"]
+        return ["cpu", "cuda13x", "cuda12x"]
 
     @staticmethod
     def GPU_ONLY() -> list[str]:
         """List of supported backends for GPU-only class"""
-        return ["cuda12x", "cuda11x"]
+        return ["cuda13x", "cuda12x"]
 
     @property
     def xp(self) -> types.ModuleType:
@@ -122,7 +124,8 @@ class ParallelModuleBase(Citable):
             kwargs = {}
         kwargs["force_backend"] = self.backend_name
         return kwargs
-    
+
+
 class ParametrizationAPEXBase(ParallelModuleBase):
     """
     Base class for APEX parametrization modules.
@@ -133,19 +136,15 @@ class ParametrizationAPEXBase(ParallelModuleBase):
     this model. This method can be overwritten if necessary.
     """
 
-    def __init__(
-        self, 
-        force_backend: Optional[BackendLike] = None, 
-        *args, 
-        **kwargs
-    ):
+    def __init__(self, force_backend: Optional[BackendLike] = None, *args, **kwargs):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-    def sanity_check_parameters(self, 
-        a: Union[float, xp_ndarray], 
-        p: Union[np.ndarray, xp_ndarray], 
-        e: Union[np.ndarray, xp_ndarray], 
-        xI: Union[np.ndarray, xp_ndarray]
+    def sanity_check_parameters(
+        self,
+        a: Union[float, xp_ndarray],
+        p: Union[np.ndarray, xp_ndarray],
+        e: Union[np.ndarray, xp_ndarray],
+        xI: Union[np.ndarray, xp_ndarray],
     ):
         """Sanity check on parameters output from the trajectory module.
 
@@ -191,14 +190,12 @@ class SphericalHarmonic(ParallelModuleBase):
     we use -2 spin-weighted spherical harmonics (:math:`(s=-2)Y_{l,m}`) in place
     of the more generic angular function from Eq. :eq:`emri_wave_eq`.
     """
-    def __init__(
-        self, force_backend: BackendLike = None, *args, **kwargs
-    ):
+
+    def __init__(self, force_backend: BackendLike = None, *args, **kwargs):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-    def sanity_check_viewing_angles(self, 
-        theta: Union[float, xp_ndarray],
-        phi: Union[float, xp_ndarray]
+    def sanity_check_viewing_angles(
+        self, theta: Union[float, xp_ndarray], phi: Union[float, xp_ndarray]
     ):
         """Sanity check on viewing angles.
 
@@ -213,7 +210,7 @@ class SphericalHarmonic(ParallelModuleBase):
 
         """
         if np.any(theta < 0.0) or np.any(theta > np.pi):
-           raise ValueError("theta must be between 0 and pi.")
+            raise ValueError("theta must be between 0 and pi.")
 
     def wrap_viewing_angles(self, theta: float, phi: float):
         """Wrap viewing angles to allowable ranges.
@@ -256,15 +253,13 @@ class SchwarzschildEccentric(SphericalHarmonic):
         self,
         force_backend: BackendLike = None,
     ):
-        SphericalHarmonic.__init__(
-            self, force_backend=force_backend
-        )
+        SphericalHarmonic.__init__(self, force_backend=force_backend)
 
     @classmethod
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
 
-    # This should inherit from the amplitude or trajectory module instead, no? 
+    # This should inherit from the amplitude or trajectory module instead, no?
     def sanity_check_init(
         self, m1: float, m2: float, a: float, p0: float, e0: float, xI: float
     ) -> tuple[float, float]:
@@ -356,9 +351,7 @@ class KerrEccentricEquatorial(SphericalHarmonic):
         self,
         force_backend: BackendLike = None,
     ):
-        SphericalHarmonic.__init__(
-            self, force_backend=force_backend
-        )
+        SphericalHarmonic.__init__(self, force_backend=force_backend)
 
     @classmethod
     def supported_backends(cls):
@@ -438,6 +431,7 @@ class KerrEccentricEquatorial(SphericalHarmonic):
 
         return a, xI
 
+
 class KerrGeneric(SphericalHarmonic):
     """
     Kerr generic base class example.
@@ -459,9 +453,7 @@ class KerrGeneric(SphericalHarmonic):
         self,
         force_backend: BackendLike = None,
     ):
-        SphericalHarmonic.__init__(
-            self, force_backend=force_backend
-        )
+        SphericalHarmonic.__init__(self, force_backend=force_backend)
 
     @classmethod
     def supported_backends(cls):
@@ -514,9 +506,7 @@ class KerrGeneric(SphericalHarmonic):
             xI = -xI
 
         if a != 0.7:
-            raise ValueError(
-                "Model currently only supports spin 0.7"
-            )
+            raise ValueError("Model currently only supports spin 0.7")
 
         if abs(xI) > 1.0:
             raise ValueError("xI must be between 1 or -1.")

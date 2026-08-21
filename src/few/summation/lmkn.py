@@ -109,9 +109,7 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
             )  # dummy group_inds since not grouping modes
 
         self.get_waveform(
-            self.out.reshape(
-                -1, copy=False
-            ),  # ensure output is C-contiguous when flattened
+            self.out.reshape(-1),  # self.out is already C-contiguous (see _allocate_output_memory)
             self.t_knots,
             self.spline.interp_array,
             self.xp.asarray(self.phase_interp_array),
