@@ -11,164 +11,6 @@ from ..utils.utility import _brentq_jit, _solveCubic
 
 
 @jit
-def _ELQ_to_pex_kernel_inner(a, E, Lz, Q):
-    # implements the mapping from orbit integrals
-    # (E, Lz, Q) to orbit geometry (p, e, x).  Also provides the
-    # roots r3 and r4 of the Kerr radial geodesic function.
-
-    # Scott A. Hughes (sahughes@mit.edu) code extracted from Gremlin
-    # and converted to standalone form 13 Jan 2024.
-
-    if Q < 1.0e-14:  #  equatorial
-        E2m1 = E * E - 1.0
-        A2 = 2.0 / E2m1
-        A1 = a * a - Lz * Lz / E2m1
-        A0 = 2.0 * (a * E - Lz) * (a * E - Lz) / E2m1
-
-        rp, ra, r3 = _solveCubic(A2, A1, A0)
-
-        p = 2.0 * ra * rp / (ra + rp)
-        e = (ra - rp) / (ra + rp)
-
-        if Lz > 0.0:
-            x = 1.0
-        else:
-            x = -1.0
-
-    else:  # non-equatorial
-        a2 = a * a
-        E2m1 = (E - 1) * (E + 1.0)
-        aEmLz = a * E - Lz
-        #
-        # The quartic: r^4 + A3 r^3 + A2 r^2 + A1 r + A0 == 0.
-        # Kerr radial function divided by E^2 - 1.
-        #
-        A0 = -a2 * Q / E2m1
-        A1 = 2.0 * (Q + aEmLz * aEmLz) / E2m1
-        A2 = (a2 * E2m1 - Lz * Lz - Q) / E2m1
-        A3 = 2.0 / E2m1
-        #
-        # Definitions following Wolters (https:#quarticequations.com)
-        #
-        B0 = A0 + A3 * (-0.25 * A1 + A3 * (0.0625 * A2 - 0.01171875 * A3 * A3))
-        B1 = A1 + A3 * (-0.5 * A2 + 0.125 * A3 * A3)
-        B2 = A2 - 0.375 * A3 * A3
-        #
-        # Definitions needed for the resolvent cubic: z^3 + C2 z^2 + C1 z + C0 == 0
-        #
-        C0 = -0.015625 * B1 * B1
-        C1 = 0.0625 * B2 * B2 - 0.25 * B0
-        C2 = 0.5 * B2
-        #
-        rtQnr = sqrt(C2 * C2 / 9.0 - C1 / 3.0)
-        Rnr = C2 * (C2 * C2 / 27.0 - C1 / 6.0) + C0 / 2.0
-
-        qty = Rnr / (rtQnr * rtQnr * rtQnr)
-        if qty + 1 < 1e-13:  # occurs for near-spherical orbits, works down to e ~ 1e-6
-            theta = PI
-        else:
-            theta = acos(Rnr / (rtQnr * rtQnr * rtQnr))
-        #
-        # zN = cubic zero N
-        #
-        rtz1 = sqrt(-2.0 * rtQnr * cos((theta + 2.0 * PI) / 3.0) - C2 / 3.0)
-        z2 = -2.0 * rtQnr * cos((theta - 2.0 * PI) / 3.0) - C2 / 3.0
-        z3 = -2.0 * rtQnr * cos(theta / 3.0) - C2 / 3.0
-        rtz2z3 = sqrt(z2 * z3)
-        #
-        # Now assemble the roots of the quartic.  Note that M/(2(1 - E^2)) = -0.25*A3.
-        #
-        if B1 > 0:
-            sgnB1 = 1.0
-        else:
-            sgnB1 = -1.0
-
-        rttermmin = sqrt(z2 + z3 - 2.0 * sgnB1 * rtz2z3)
-        rttermplus = sqrt(z2 + z3 + 2.0 * sgnB1 * rtz2z3)
-        r1 = -0.25 * A3 + rtz1 + rttermmin
-        r2 = -0.25 * A3 + rtz1 - rttermmin
-        # r3 = -0.25 * A3 - rtz1 + rttermplus
-        r4 = -0.25 * A3 - rtz1 - rttermplus
-
-        # check for hyperbolic orbits switching the order of the roots
-        if r2 > r1:
-            ra = r4
-            rp = r1
-        else:
-            ra = r1
-            rp = r2
-
-        p = 2.0 * ra * rp / (ra + rp)
-        e = (ra - rp) / (ra + rp)
-        #
-        # Note that omE2 = 1 - E^2 = -E2m1 = -(E^2 - 1)
-        #
-        QpLz2ma2omE2 = Q + Lz * Lz + a2 * E2m1
-        denomsqr = QpLz2ma2omE2 + sqrt(
-            QpLz2ma2omE2 * QpLz2ma2omE2 - 4.0 * Lz * Lz * a2 * E2m1
-        )
-        x = sqrt(2.0) * Lz / sqrt(denomsqr)
-
-    return p, e, x
-
-
-@jit
-def _ELQ_to_pex_kernel(p, e, x, a, E, Lz, Q):
-    for i in range(len(p)):
-        p[i], e[i], x[i] = _ELQ_to_pex_kernel_inner(a[i], E[i], Lz[i], Q[i])
-
-
-def ELQ_to_pex(
-    a: Union[float, np.ndarray],
-    E: Union[float, np.ndarray],
-    Lz: Union[float, np.ndarray],
-    Q: Union[float, np.ndarray],
-) -> tuple[Union[float, np.ndarray]]:
-    """Convert from Kerr constants of motion to orbital elements.
-
-    arguments:
-        a: Dimensionless spin of massive
-            black hole. If other parameters are arrays and the spin is scalar,
-            it will be cast to a 1D array.
-        E: Values of energy,
-            :math:`E`.
-        Lz: Values of angular momentum,
-            :math:`L_z`.
-        Q: Values of the Carter constant,
-            :math:`Q`.
-
-    returns:
-        Tuple of (OmegaPhi, OmegaTheta, OmegaR). These are 1D arrays or scalar values depending on inputs.
-    """
-    # check if inputs are scalar or array
-    if not hasattr(E, "__len__"):
-        # get frequencies
-        p, e, x = _ELQ_to_pex_kernel_inner(a, E, Lz, Q)
-
-    else:
-        E_in = np.atleast_1d(E)
-        Lz_in = np.atleast_1d(Lz)
-        Q_in = np.atleast_1d(Q)
-
-        # cast the spin to the same size array as p
-        if not hasattr(a, "__len__"):
-            a_in = np.full_like(E_in, a)
-        else:
-            a_in = np.atleast_1d(a)
-
-        assert len(a_in) == len(E_in)
-
-        p = np.empty_like(E_in)
-        e = np.empty_like(E_in)
-        x = np.empty_like(E_in)
-
-        # get frequencies
-        _ELQ_to_pex_kernel(p, e, x, a_in, E_in, Lz_in, Q_in)
-
-    return (p, e, x)
-
-
-@jit
 def _KerrGeoRadialRoots(a, p, e, En, Q):
     r1 = p / (1 - e)
     r2 = p / (1 + e)
@@ -183,6 +25,11 @@ def _KerrGeoRadialRoots(a, p, e, En, Q):
 @jit
 def _KerrGeoPolarRoots(a, x, En, Lz):
     return ((1 - x**2) ** 0.5, (a**2 * (1 - En**2) + Lz**2 / x**2) ** 0.5)
+
+
+#############################
+# ------ FREQUENCIES ------ #
+#############################
 
 
 @jit
@@ -757,14 +604,14 @@ def _KerrEqSpinFrequenciesCorrections_kernel_inner(a, p, e, x):
     deltaOmegaR = -PI / (It * It) * deltaIt
     deltaOmegaPhi = deltaIPhi / It - IPhi / (It * It) * deltaIt
 
-    return deltaOmegaPhi, deltaOmegaR
+    return deltaOmegaPhi, 0.0, deltaOmegaR
 
 
 @jit
 def _KerrEqSpinFrequenciesCorrections_kernel(OmegaPhi, OmegaTheta, OmegaR, a, p, e, x):
     for i in range(len(OmegaPhi)):
-        OmegaPhi[i], OmegaR[i] = _KerrEqSpinFrequenciesCorrections_kernel_inner(
-            a[i], p[i], e[i], x[i]
+        OmegaPhi[i], OmegaTheta[i], OmegaR[i] = (
+            _KerrEqSpinFrequenciesCorrections_kernel_inner(a[i], p[i], e[i], x[i])
         )
 
 
@@ -799,6 +646,8 @@ def get_fundamental_frequencies_spin_corrections(
 
     # check if inputs are scalar or array
     if not hasattr(p, "__len__"):
+        # the kernel returns only the phi and r corrections; the polar correction
+        # vanishes identically for the equatorial orbits supported here
         OmegaPhi, OmegaTheta, OmegaR = _KerrEqSpinFrequenciesCorrections_kernel_inner(
             a, p, e, x
         )
@@ -824,6 +673,11 @@ def get_fundamental_frequencies_spin_corrections(
         )
 
     return (OmegaPhi, OmegaTheta, OmegaR)
+
+
+#####################################
+# ------ CONSTANTS OF MOTION ------ #
+#####################################
 
 
 @jit
@@ -1047,6 +901,169 @@ def get_kerr_geo_constants_of_motion(
         _KerrGeoConstantsOfMotion_kernel(E, L, Q, a_in, p_in, e_in, x_in)
 
     return (E, L, Q)
+
+
+@jit
+def _ELQ_to_pex_kernel_inner(a, E, Lz, Q):
+    # implements the mapping from orbit integrals
+    # (E, Lz, Q) to orbit geometry (p, e, x).  Also provides the
+    # roots r3 and r4 of the Kerr radial geodesic function.
+
+    # Scott A. Hughes (sahughes@mit.edu) code extracted from Gremlin
+    # and converted to standalone form 13 Jan 2024.
+
+    if Q < 1.0e-14:  #  equatorial
+        E2m1 = E * E - 1.0
+        A2 = 2.0 / E2m1
+        A1 = a * a - Lz * Lz / E2m1
+        A0 = 2.0 * (a * E - Lz) * (a * E - Lz) / E2m1
+
+        rp, ra, r3 = _solveCubic(A2, A1, A0)
+
+        p = 2.0 * ra * rp / (ra + rp)
+        e = (ra - rp) / (ra + rp)
+
+        if Lz > 0.0:
+            x = 1.0
+        else:
+            x = -1.0
+
+    else:  # non-equatorial
+        a2 = a * a
+        E2m1 = (E - 1) * (E + 1.0)
+        aEmLz = a * E - Lz
+        #
+        # The quartic: r^4 + A3 r^3 + A2 r^2 + A1 r + A0 == 0.
+        # Kerr radial function divided by E^2 - 1.
+        #
+        A0 = -a2 * Q / E2m1
+        A1 = 2.0 * (Q + aEmLz * aEmLz) / E2m1
+        A2 = (a2 * E2m1 - Lz * Lz - Q) / E2m1
+        A3 = 2.0 / E2m1
+        #
+        # Definitions following Wolters (https:#quarticequations.com)
+        #
+        B0 = A0 + A3 * (-0.25 * A1 + A3 * (0.0625 * A2 - 0.01171875 * A3 * A3))
+        B1 = A1 + A3 * (-0.5 * A2 + 0.125 * A3 * A3)
+        B2 = A2 - 0.375 * A3 * A3
+        #
+        # Definitions needed for the resolvent cubic: z^3 + C2 z^2 + C1 z + C0 == 0
+        #
+        C0 = -0.015625 * B1 * B1
+        C1 = 0.0625 * B2 * B2 - 0.25 * B0
+        C2 = 0.5 * B2
+        #
+        rtQnr = sqrt(C2 * C2 / 9.0 - C1 / 3.0)
+        Rnr = C2 * (C2 * C2 / 27.0 - C1 / 6.0) + C0 / 2.0
+
+        qty = Rnr / (rtQnr * rtQnr * rtQnr)
+        if qty + 1 < 1e-13:  # occurs for near-spherical orbits, works down to e ~ 1e-6
+            theta = PI
+        else:
+            theta = acos(Rnr / (rtQnr * rtQnr * rtQnr))
+        #
+        # zN = cubic zero N
+        #
+        rtz1 = sqrt(-2.0 * rtQnr * cos((theta + 2.0 * PI) / 3.0) - C2 / 3.0)
+        z2 = -2.0 * rtQnr * cos((theta - 2.0 * PI) / 3.0) - C2 / 3.0
+        z3 = -2.0 * rtQnr * cos(theta / 3.0) - C2 / 3.0
+        rtz2z3 = sqrt(z2 * z3)
+        #
+        # Now assemble the roots of the quartic.  Note that M/(2(1 - E^2)) = -0.25*A3.
+        #
+        if B1 > 0:
+            sgnB1 = 1.0
+        else:
+            sgnB1 = -1.0
+
+        rttermmin = sqrt(z2 + z3 - 2.0 * sgnB1 * rtz2z3)
+        rttermplus = sqrt(z2 + z3 + 2.0 * sgnB1 * rtz2z3)
+        r1 = -0.25 * A3 + rtz1 + rttermmin
+        r2 = -0.25 * A3 + rtz1 - rttermmin
+        # r3 = -0.25 * A3 - rtz1 + rttermplus
+        r4 = -0.25 * A3 - rtz1 - rttermplus
+
+        # check for hyperbolic orbits switching the order of the roots
+        if r2 > r1:
+            ra = r4
+            rp = r1
+        else:
+            ra = r1
+            rp = r2
+
+        p = 2.0 * ra * rp / (ra + rp)
+        e = (ra - rp) / (ra + rp)
+        #
+        # Note that omE2 = 1 - E^2 = -E2m1 = -(E^2 - 1)
+        #
+        QpLz2ma2omE2 = Q + Lz * Lz + a2 * E2m1
+        denomsqr = QpLz2ma2omE2 + sqrt(
+            QpLz2ma2omE2 * QpLz2ma2omE2 - 4.0 * Lz * Lz * a2 * E2m1
+        )
+        x = sqrt(2.0) * Lz / sqrt(denomsqr)
+
+    return p, e, x
+
+
+@jit
+def _ELQ_to_pex_kernel(p, e, x, a, E, Lz, Q):
+    for i in range(len(p)):
+        p[i], e[i], x[i] = _ELQ_to_pex_kernel_inner(a[i], E[i], Lz[i], Q[i])
+
+
+def ELQ_to_pex(
+    a: Union[float, np.ndarray],
+    E: Union[float, np.ndarray],
+    Lz: Union[float, np.ndarray],
+    Q: Union[float, np.ndarray],
+) -> tuple[Union[float, np.ndarray]]:
+    """Convert from Kerr constants of motion to orbital elements.
+
+    arguments:
+        a: Dimensionless spin of massive
+            black hole. If other parameters are arrays and the spin is scalar,
+            it will be cast to a 1D array.
+        E: Values of energy,
+            :math:`E`.
+        Lz: Values of angular momentum,
+            :math:`L_z`.
+        Q: Values of the Carter constant,
+            :math:`Q`.
+
+    returns:
+        Tuple of (OmegaPhi, OmegaTheta, OmegaR). These are 1D arrays or scalar values depending on inputs.
+    """
+    # check if inputs are scalar or array
+    if not hasattr(E, "__len__"):
+        # get frequencies
+        p, e, x = _ELQ_to_pex_kernel_inner(a, E, Lz, Q)
+
+    else:
+        E_in = np.atleast_1d(E)
+        Lz_in = np.atleast_1d(Lz)
+        Q_in = np.atleast_1d(Q)
+
+        # cast the spin to the same size array as p
+        if not hasattr(a, "__len__"):
+            a_in = np.full_like(E_in, a)
+        else:
+            a_in = np.atleast_1d(a)
+
+        assert len(a_in) == len(E_in)
+
+        p = np.empty_like(E_in)
+        e = np.empty_like(E_in)
+        x = np.empty_like(E_in)
+
+        # get frequencies
+        _ELQ_to_pex_kernel(p, e, x, a_in, E_in, Lz_in, Q_in)
+
+    return (p, e, x)
+
+
+############################
+# ------ SEPARATRIX ------ #
+############################
 
 
 @jit(signature_or_function="(float64, UniTuple(float64, 3))")
@@ -1356,6 +1373,11 @@ def get_separatrix(
     return separatrix
 
 
+####################################
+# ------ DARWIN FREQUENCIES ------ #
+####################################
+
+
 @jit
 def RadialDarwinFrequency(a, p, e, x, En, L, Q, psi, chi):
     _, _, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, Q)
@@ -1414,3 +1436,301 @@ def AzimuthalDarwinFrequency(a, p, e, x, En, L, psi, chi):
     dphidlambda = F * a / Delta + L / (1 - z * z) - a * En
 
     return dphidlambda / dtdlambda
+
+
+##########################################
+# ------ Y_TO_X MAPPING FUNCTIONS ------ #
+##########################################
+
+
+@jit
+def _d1(q, p, e, Y):
+    p2 = p * p
+    q2 = q * q
+    inv_ep4 = 1.0 / ((1.0 + e) ** 4)
+
+    if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
+        raise ValueError("Parameter errors: _d1")
+    elif e == 0.0:
+        return (p2 + q2 - 2.0 * p) * p2
+    else:
+        return (
+            p2 * ((q2 * e * e) + (2.0 * q2 - 2.0 * p) * e + p2 + q2 - 2.0 * p) * inv_ep4
+        )
+
+
+@jit
+def _f1(q, p, e, Y):
+    p2 = p * p
+    q2 = q * q
+    inv_ep4 = 1.0 / ((1.0 + e) ** 4)
+
+    if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
+        raise ValueError("Parameter errors: _f1")
+    elif e == 0.0:
+        return p2 * p2 + p2 * q2 + 2.0 * p * q2
+    else:
+        return (
+            2.0
+            * p
+            * ((1.0 + e) ** 2 * (e + p / 2.0 + 1.0) * q2 + (p2 * p) / 2.0)
+            * inv_ep4
+        )
+
+
+@jit
+def _g1(q, p, e, Y):
+    if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
+        raise ValueError("Parameter errors: _g1")
+    elif e == 0.0:
+        return 2.0 * q * p
+    else:
+        return 2.0 * q * p / (1.0 + e)
+
+
+@jit
+def _h1(q, p, e, Y):
+    q2 = q * q
+    p2 = p * p
+    Y2 = Y * Y
+    y2 = 1.0 - Y2
+    inv_ep2 = 1.0 / ((1.0 + e) ** 2)
+
+    if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
+        raise ValueError("Parameter errors: _h1")
+    elif e == 0.0 and Y == 1.0:
+        return 2.0 * q * p
+    elif e == 0.0:
+        return (p2 - 2.0 * p + y2 * q2) / Y2
+    elif Y == 1.0:
+        return (-2.0 * p * e + p2 - 2.0 * p) * inv_ep2
+    else:
+        return (
+            (y2 * q2 * e * e + (2.0 * y2 * q2 - 2.0 * p) * e + y2 * q2 + p2 - 2.0 * p)
+            * inv_ep2
+            / Y2
+        )
+
+
+@jit
+def _d2(q, p, e, Y):
+    q2 = q * q
+    p2 = p * p
+    inv_em4 = 1.0 / ((-1.0 + e) ** 4)
+
+    if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
+        raise ValueError("Parameter errors: _d2")
+    elif e == 0.0:
+        return 4.0 * p2 * p + 2.0 * p * q2 - 6.0 * p2
+    else:
+        return (
+            p2
+            * ((q2 * e * e) + (-2.0 * q2 + 2.0 * p) * e + p2 + q2 - 2.0 * p)
+            * inv_em4
+        )
+
+
+@jit
+def _f2(q, p, e, Y):
+    q2 = q * q
+    p2 = p * p
+    inv_em4 = 1.0 / ((-1.0 + e) ** 4)
+
+    if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
+        raise ValueError("Parameter errors: _f2")
+    elif e == 0.0:
+        return (2.0 * p + 2.0) * q2 + 4.0 * p2 * p
+    else:
+        return (
+            -2.0
+            * ((e - p / 2.0 - 1.0) * (-1.0 + e) ** 2 * q2 - (p2 * p) / 2.0)
+            * p
+            * inv_em4
+        )
+
+
+@jit
+def _g2(q, p, e, Y):
+    if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
+        raise ValueError("Parameter errors: _g2")
+    elif e == 0.0:
+        return 2.0 * q
+    else:
+        return -2.0 * q * p / (-1.0 + e)
+
+
+@jit
+def _h2(q, p, e, Y):
+    q2 = q * q
+    p2 = p * p
+    Y2 = Y * Y
+    y2 = 1.0 - Y2
+    inv_em2 = 1.0 / ((-1.0 + e) ** 2)
+
+    if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
+        raise ValueError("Parameter errors: _h2")
+    elif e == 0.0 and Y == 1.0:
+        return 2.0 * p - 2.0
+    elif e == 0.0:
+        return (2.0 * p - 2.0) / Y2
+    elif Y == 1.0:
+        return (2.0 * p * e + p2 - 2.0 * p) * inv_em2
+    else:
+        return (
+            (y2 * q2 * e * e + (-2.0 * y2 * q2 + 2.0 * p) * e + y2 * q2 + p2 - 2.0 * p)
+            * inv_em2
+            / Y2
+        )
+
+
+@jit
+def _PN_E(q, p, e, Y):
+    d1, f1, g1, h1 = _d1(q, p, e, Y), _f1(q, p, e, Y), _g1(q, p, e, Y), _h1(q, p, e, Y)
+    d2, f2, g2, h2 = _d2(q, p, e, Y), _f2(q, p, e, Y), _g2(q, p, e, Y), _h2(q, p, e, Y)
+
+    kappa = d1 * h2 - d2 * h1
+    epsilon = d1 * g2 - d2 * g1
+    rho = f1 * h2 - f2 * h1
+    eta = f1 * g2 - f2 * g1
+    sigma = g1 * h2 - g2 * h1
+
+    rhs_sqrt = sigma * (
+        sigma * epsilon * epsilon + rho * epsilon * kappa - eta * kappa * kappa
+    )
+    rhs_numer = kappa * rho + 2.0 * epsilon * sigma
+    rhs_denom = rho * rho + 4.0 * eta * sigma
+
+    E_square = (rhs_numer - 2.0 * sqrt(rhs_sqrt)) / rhs_denom
+    return sqrt(E_square)
+
+
+@jit
+def _PN_L(q, p, e, Y):
+    E = _PN_E(q, p, e, Y)
+    h2 = _h2(q, p, e, Y)
+    rhs_first_term = -_g2(q, p, e, Y) * E / h2
+    rhs_sqrt = rhs_first_term**2 + (_f2(q, p, e, Y) * E * E - _d2(q, p, e, Y)) / h2
+
+    sgnY = 1 if Y > 0 else -1
+    return rhs_first_term + sgnY * sqrt(rhs_sqrt)
+
+
+@jit
+def _PN_C(q, p, e, Y):
+    L = _PN_L(q, p, e, Y)
+    if Y == 1.0:
+        return 0.0
+    else:
+        return L * L * ((1.0 / (Y * Y)) - 1.0)
+
+
+@jit
+def _Y_to_x_kernel_inner(a, p, e, Y):
+    if abs(Y) == 1 or Y == 0.0:
+        return Y
+
+    E = _PN_E(a, p, e, Y)
+    Lz = _PN_L(a, p, e, Y)
+    Q = _PN_C(a, p, e, Y)
+
+    a2 = a * a
+    Lz2 = Lz * Lz
+    E2m1 = (E - 1) * (E + 1.0)
+    QpLz2ma2omE2 = Q + Lz2 + a2 * E2m1
+    denomsqr = QpLz2ma2omE2 + sqrt(QpLz2ma2omE2 * QpLz2ma2omE2 - 4.0 * Lz2 * a2 * E2m1)
+    x = sqrt(2.0) * Lz / sqrt(denomsqr)
+    return x
+
+
+@jit
+def _Y_to_x_kernel(x, a, p, e, Y):
+    for i in range(len(x)):
+        Y_h = Y[i]
+        if Y_h != 0.0:
+            x[i] = _Y_to_x_kernel_inner(a[i], p[i], e[i], Y_h)
+        else:
+            x[i] = 0.0
+
+
+def Y_to_x(
+    a: Union[float, np.ndarray],
+    p: Union[float, np.ndarray],
+    e: Union[float, np.ndarray],
+    Y: Union[float, np.ndarray],
+) -> Union[float, np.ndarray]:
+    r"""Convert from :math:`Y=\cos{\iota}` to :math:`x_I=\cos{I}`.
+
+    Converts between the two different inclination parameters. :math:`\cos{I}\equiv x_I`,
+    where :math:`I` describes the orbit's inclination from the equatorial plane.
+    :math:`\cos{\iota}\equiv Y`, where :math:`\cos{\iota}=L/\sqrt{L^2 + Q}`.
+
+    arguments:
+        a: Dimensionless spin of massive
+            black hole. If other parameters are arrays and the spin is scalar,
+            it will be cast to a 1D array.
+        p: Values of separation,
+            :math:`p`.
+        e: Values of eccentricity,
+            :math:`e`.
+        Y: Values of PN cosine of inclination :math:`Y`.
+
+    returns:
+    :math:`x=\cos{I}` values with shape based on input shapes.
+
+    """
+
+    # determines shape of input
+    if not hasattr(p, "__len__"):
+        x = _Y_to_x_kernel_inner(a, p, e, Y)
+    else:
+        p_in = np.atleast_1d(p)
+        e_in = np.atleast_1d(e)
+        Y_in = np.atleast_1d(Y)
+
+        # cast spin values if necessary
+        if not hasattr(a, "__len__"):
+            a_in = np.full_like(e_in, a)
+        else:
+            a_in = np.atleast_1d(a)
+
+        assert len(a_in) == len(e_in)
+
+        x = np.empty_like(e_in)
+        _Y_to_x_kernel(x, a_in, p_in, e_in, Y_in)
+
+    return x
+
+
+def x_to_Y(
+    a: Union[float, np.ndarray],
+    p: Union[float, np.ndarray],
+    e: Union[float, np.ndarray],
+    x: Union[float, np.ndarray],
+) -> Union[float, np.ndarray]:
+    r"""Convert from :math:`x_I=\cos{I}` to :math:`Y=\cos{\iota}`.
+
+    Converts between the two different inclination parameters. :math:`\cos{I}\equiv x_I`,
+    where :math:`I` describes the orbit's inclination from the equatorial plane.
+    :math:`\cos{\iota}\equiv Y`, where :math:`\cos{\iota}=L/\sqrt{L^2 + Q}`.
+
+    arguments:
+        a: Dimensionless spin of massive
+            black hole. If other parameters are arrays and the spin is scalar,
+            it will be cast to a 1D array.
+        p: Values of separation,
+            :math:`p`.
+        e: Values of eccentricity,
+            :math:`e`.
+        x: Values of cosine of the
+            inclination, :math:`x=\cos{I}`.
+
+    returns:
+        :math:`Y` values with shape based on input shapes.
+
+    """
+
+    # get constants of motion
+    E, L, Q = get_kerr_geo_constants_of_motion(a, p, e, x)
+
+    Y = L / np.sqrt(L**2 + Q)
+    return Y

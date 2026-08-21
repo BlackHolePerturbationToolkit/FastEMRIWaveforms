@@ -19,13 +19,13 @@ import numpy as np
 from ...odeint.base import RHS_KERNEL_FAILURE, RHS_KERNEL_SUCCESS
 from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
 from ...utils.mappings.kerrecceq import _kerrecceq_flux_forward_map
-from ...utils.mappings.pn import _Y_to_x_kernel_inner
 from ...utils.multispline_wrappers import bicubic_eval, tricubic_eval
 from ...utils.numba import jit, jit_no_cache
 from ..geodesic import (
     _ELQ_to_pex_kernel_inner,
     _get_separatrix_kernel_inner,
     _KerrGeoCoordinateFrequencies_kernel_inner,
+    _Y_to_x_kernel_inner,
 )
 from .interpolant import EMAX_SCHW, PMAX_SCHW, _edot_PN, _ELdot_PN, _pdot_PN, _PN_alt
 from .pn5 import (

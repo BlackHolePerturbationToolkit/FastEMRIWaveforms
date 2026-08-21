@@ -45,11 +45,3 @@ Elliptic integrals (Legendre and Carlson symmetric forms)
     :members:
     :show-inheritance:
     :inherited-members:
-
-PN Parameter Mapping Utilities
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. automodule:: few.utils.mappings.pn
-    :members:
-    :show-inheritance:
-    :inherited-members:

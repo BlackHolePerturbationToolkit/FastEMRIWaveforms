@@ -7,12 +7,7 @@ from typing import TYPE_CHECKING, Optional, Type
 import numpy as np
 
 from ..utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
-from ..utils.mappings.pn import Y_to_x
-from .geodesic import (
-    ELQ_to_pex,
-    get_fundamental_frequencies,
-    get_separatrix,
-)
+from .geodesic import ELQ_to_pex, Y_to_x, get_fundamental_frequencies, get_separatrix
 from .ode.base import InspiralBase
 from .ode.flux import (
     EMAX_SCHW,

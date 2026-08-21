@@ -19,6 +19,7 @@
    :caption: Tutorial:
 
    tutorial/trajectory/basic-operation
+   tutorial/trajectory/geodesic
    tutorial/trajectory/event-handling
    tutorial/trajectory/custom-models
    tutorial/Amplitude_tutorial
@@ -27,7 +28,6 @@
    tutorial/modesummation
    tutorial/cubicspline
    tutorial/swsh
-   tutorial/utility
 
 .. toctree::
    :maxdepth: 4
