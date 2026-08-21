@@ -17,7 +17,6 @@ from .result import SphericalHarmonicResult
 from ..utils.globals import get_logger
 
 I = 1j
-
 class SpinWeightedSphericalHarmonics(ParallelModuleBase):
     r"""Spin-weighted Spherical Harmonics
 
@@ -39,9 +38,10 @@ class SpinWeightedSphericalHarmonics(ParallelModuleBase):
         spin_weight: int = -2, 
         include_minus_m: bool = False, 
         lmax: int = 10, 
+        force_backend: Optional[str] = None,
         **kwargs: Optional[dict]
     ):
-        ParallelModuleBase.__init__(self, **kwargs)
+        ParallelModuleBase.__init__(self, force_backend=force_backend, **kwargs)
         self.spin_weight = spin_weight
         self.include_minus_m = include_minus_m
         self.lmax = lmax
@@ -116,7 +116,6 @@ class SpinWeightedSphericalHarmonics(ParallelModuleBase):
         return self.xp.asarray(
             self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, l, m, theta, phi)
         )
-    
 class ModeHarmonicGenerator(ParallelModuleBase):
     r"""Class for generating spherical harmonics for the waveform modes.
 
@@ -125,6 +124,7 @@ class ModeHarmonicGenerator(ParallelModuleBase):
     def __init__(self,
             mode_library: ModeLibrary,
             s: int = -2,
+            generator: Optional[SpinWeightedSphericalHarmonics] = None,
             force_backend: Optional[str] = None,
             **kwargs):
     
@@ -132,11 +132,14 @@ class ModeHarmonicGenerator(ParallelModuleBase):
         
         self.mode_library = mode_library
         """ModeLibrary object containing the mode indices."""
-        
-        self.generator = self.build_with_same_backend(
-            SpinWeightedSphericalHarmonics,
-            kwargs=dict(spin_weight=s, lmax=self.mode_library.lmax, **kwargs),
-        )
+
+        if generator is not None:
+            self.generator = generator
+        else:
+            self.generator = self.build_with_same_backend(
+                SpinWeightedSphericalHarmonics,
+                kwargs=dict(spin_weight=s, lmax=self.mode_library.lmax, **kwargs),
+            )
         """SpinWeightedSphericalHarmonics object for generating the spherical harmonics based on the l and m values of the modes in the mode library."""
 
     @classmethod
@@ -191,13 +194,42 @@ class ModeHarmonicGenerator(ParallelModuleBase):
             specific_modes_full = self.xp.concatenate([specific_modes, specific_negative_m_modes], axis=0)
             specific_mode_indices = self.mode_library.get_mode_indices(specific_modes_full, shift_negative_m=True)
             ylms = ylms[specific_mode_indices]
+            l_arr = self.mode_library.l_arr[specific_mode_indices]
+            m_arr = self.mode_library.m_arr[specific_mode_indices]
+        else:
+            l_arr = self.mode_library.l_arr
+            m_arr = self.mode_library.m_arr
         
         ylm_result = SphericalHarmonicResult(
-            ylms = ylms,
-            l_arr = self.mode_library.l_arr,
-            m_arr = self.mode_library.m_arr,
+            harmonics = ylms,
+            l_arr = l_arr,
+            m_arr = m_arr,
             theta = theta,
             phi = phi,
         )
         
         return ylm_result
+class _UniformModes(ParallelModuleBase):
+    """
+    Dummy class to produce ones for all requested modes.
+    """
+    def __init__(self, **kwargs):
+        ParallelModuleBase.__init__(self, **kwargs)
+
+    def __call__(self, l_arr, m_arr, *args):
+        assert l_arr.shape == m_arr.shape, "l_arr and m_arr must have the same shape."
+        return self.xp.ones((l_arr.shape[0],), dtype=self.xp.complex128)    
+class UniformModeHarmonicGenerator(ModeHarmonicGenerator):
+    r"""Uniform mode harmonic generator. Returns ones for all requested modes.
+
+    It is useful for generating waveforms for multiple multipoles with the same parameters, as it avoids recalculating
+    the harmonics for each multipole.
+    """
+    def __init__(self, mode_library: ModeLibrary, force_backend: Optional[str] = None, **kwargs):
+        super().__init__(mode_library=mode_library, generator = _UniformModes(force_backend=force_backend, **kwargs), force_backend=force_backend, **kwargs)
+
+    def __getattr__(self, name):
+        # Only called when normal attribute lookup fails
+        if hasattr(self.mode_library, name):
+            return getattr(self.mode_library, name)
+        raise AttributeError(f"'UniformModeHarmonicGenerator' has no attribute '{name}'")

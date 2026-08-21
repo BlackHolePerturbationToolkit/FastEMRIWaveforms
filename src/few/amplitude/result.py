@@ -110,11 +110,13 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
     def all_modes(self) -> xp_ndarray:
         return self.get_all_modes()
     
-    def get(self, name: str) -> xp_ndarray | float:
+    def get(self, name: str, default: xp_ndarray | float | None = None) -> xp_ndarray | float:
         """
         Get a specific parameter.
         """
-        if name in self.modes:
+        if name == "t":
+            return self.t if self.t is not None else default
+        elif name in self.modes:
             return self.modes[name]
         elif name == "amplitudes":
             return self.amplitudes
@@ -124,6 +126,8 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
             return self.modes_arr
         elif name == "all modes":
             return self.get_all_modes()
+        elif default is not None:
+            return default
         else:
             raise ValueError(f"Parameter {name} not found.")
     
@@ -294,7 +298,7 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
     
 @dataclass
 class SphericalHarmonicResult:
-    ylms: xp_ndarray
+    harmonics: xp_ndarray
     l_arr: xp_ndarray
     m_arr: xp_ndarray
     theta: Union[xp_ndarray, float]
@@ -312,7 +316,7 @@ class SphericalHarmonicResult:
             self.m_negative_mask = self.m_arr < 0
 
     def get_harmonics(self) -> xp_ndarray:
-        return self.ylms
+        return self.harmonics
     
     def get_angles(self) -> tuple:
         return self.theta_arr, self.phi_arr

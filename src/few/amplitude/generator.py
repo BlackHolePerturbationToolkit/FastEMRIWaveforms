@@ -13,7 +13,7 @@ from ..utils.baseclasses import BackendLike, xp_ndarray
 from ..utils.globals import get_logger
 from ..utils.utility import unique_rows
 from ..utils.constants import MRSUN_SI, GPC_SI
-from .ylm import ModeHarmonicGenerator
+from .ylm import ModeHarmonicGenerator, UniformModeHarmonicGenerator
 from .selector import ModeSelector
 from .result import AmplitudeResult, SphericalHarmonicResult, ModeResult
 
@@ -81,12 +81,13 @@ class ModeGenerator(ParallelModuleBase):
     def __init__(
         self,
         amplitude_generator: AmplitudeBase,
-        ylm_generator: Optional[ModeHarmonicGenerator] = None,
+        harmonic_generator: Optional[ModeHarmonicGenerator] = None,
+        mode_selector: Optional[ModeSelector] = None,
         specific_modes: Optional[xp_ndarray] = None,
-        include_minus_modes: Optional[bool] = True,
-        mode_selection_threshold: float = 1e-5,
         sensitivity_fn: Optional[object] = None,
         apply_mass_distance_amplitude_scaling: Optional[bool] = False,
+        harmonic_generator_kwargs: Optional[dict] = None,
+        mode_selection_kwargs: Optional[dict] = None,
         force_backend: BackendLike = None,
         **kwargs,
     ):
@@ -95,12 +96,15 @@ class ModeGenerator(ParallelModuleBase):
         self.amplitude_generator = amplitude_generator
         self.mode_library = amplitude_generator.mode_library
 
-        if ylm_generator is None:
-            self.ylm_generator = ModeHarmonicGenerator(mode_library = self.mode_library, force_backend = force_backend, **kwargs)
+        if harmonic_generator is None:
+            self.harmonic_generator = ModeHarmonicGenerator(mode_library = self.mode_library, force_backend = force_backend, **(harmonic_generator_kwargs or {}))
         else:
-            self.ylm_generator = ylm_generator
+            self.harmonic_generator = harmonic_generator
 
-        self.mode_selector = ModeSelector(self.mode_library, sensitivity_fn = sensitivity_fn, force_backend = force_backend, **kwargs)
+        if mode_selector is None:
+            self.mode_selector = ModeSelector(self.mode_library, sensitivity_fn = sensitivity_fn, force_backend = force_backend, **(mode_selection_kwargs or {}))
+        else:
+            self.mode_selector = mode_selector
 
         self.mode_arr = self.mode_library.mode_arr_no_mask
         self.m_arr = self.mode_library.m_arr_no_mask
@@ -111,41 +115,11 @@ class ModeGenerator(ParallelModuleBase):
 
         assert self.xp.all(self.m_arr >= 0), "ModeGenerator only supports m >= 0."
 
-        self.include_minus_modes = include_minus_modes
-        """bool: Whether to include modes with m < 0 in the output."""
-        """Note that the module always outputs m>=0 Teukolsky amplitudes, but +m and -m Ylms.
-        Instead m<0 Teukolsky amplitudes are included in the mode sum via mode symmetry.
-        Therefore, to include m<0 Teukolsky amplitudes in the waveform
-        but NOT m>0, we set the m>0 Ylm to zero."""
-
         self.specific_modes = specific_modes
         """bool: Specifies whether there are negative m-modes in specific_modes."""
 
         if self.specific_modes is not None:
-            # Do not allow empty lists
-            if len(self.specific_modes) == 0:
-                raise ValueError("If specific_modes is a list, cannot be empty.")
-
-            mode_select_arr = self.xp.asarray(self.specific_modes)
-
-            # Do not allow duplicate modes
-            if unique_rows(self.xp, mode_select_arr)[0].shape[0] != len(
-                mode_select_arr
-            ):
-                raise ValueError("Mode selection has duplicate modes.")
-
-            # Check if m < 0 modes are included. Warn user of potential errors this might cause if true.
-            if self.xp.any(mode_select_arr[:, 1] < 0):
-                get_logger().warning(
-                    "(ModeGenerator) Warning: Only supports specific_modes with m < 0 if include_minus_modes = False. May lead to error during evaluation."
-                )
-            if self.xp.any(self.xp.abs(mode_select_arr[:, 1]) > mode_select_arr[:, 0]):
-                raise ValueError("Mode selection has unphysical |m| > l mode(s).")
-            if self.xp.any(mode_select_arr[:, 0] < 2):
-                raise ValueError("Mode selection has unphysical l < 2 mode(s).")
-
-        self.mode_selection_threshold = mode_selection_threshold
-        """float: Target mismatch threshold for mode selection. Modes will be selected such that the mismatch is approximately equal to this value."""
+            self._check_specific_modes(self.specific_modes)
 
         self.apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling
         """bool: Whether to apply mass and distance scaling to the amplitudes. If True, the amplitudes will be scaled by (m1 * m2) / (m1 + m2) / distance."""
@@ -154,21 +128,29 @@ class ModeGenerator(ParallelModuleBase):
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
 
-    def _set_defaults_include_minus_modes(
-        self,
-        include_minus_modes
-    ):
-        if include_minus_modes is None:
-            include_minus_modes = self.include_minus_modes
-        return include_minus_modes
+    def _check_specific_modes(self, specific_modes: xp_ndarray):
+        if len(specific_modes) == 0:
+            raise ValueError("If specific_modes is a list, cannot be empty.")
 
-    def _set_defaults_mode_selection_threshold(
-        self,
-        mode_selection_threshold
-    ):
-        if mode_selection_threshold is None:
-            mode_selection_threshold = self.mode_selection_threshold
-        return mode_selection_threshold
+        # Do not allow duplicate modes
+        if self.xp.any(
+            self.xp.unique(
+                self.xp.asarray(specific_modes), return_counts=True, axis=0
+            )[1]
+            > 1
+        ):
+            raise ValueError("Mode selection has duplicate modes.")
+
+        # Check if m < 0 modes are included. Warn user of potential errors this might cause if true.
+        mode_select_arr = self.xp.asarray(specific_modes)
+        if self.xp.any(mode_select_arr[:, 1] < 0):
+            get_logger().warning(
+                "(ModeGenerator) Warning: Only supports specific_modes with m < 0 if include_minus_modes = False. May lead to error during evaluation."
+            )
+        if self.xp.any(self.xp.abs(mode_select_arr[:, 1]) > mode_select_arr[:, 0]):
+            raise ValueError("Mode selection has unphysical |m| > l mode(s).")
+        if self.xp.any(mode_select_arr[:, 0] < 2):
+            raise ValueError("Mode selection has unphysical l < 2 mode(s).")
 
     def _set_defaults_apply_mass_distance_amplitude_scaling(
         self,
@@ -186,22 +168,9 @@ class ModeGenerator(ParallelModuleBase):
         if specific_modes is None:
             specific_modes = self.specific_modes
         else:
-            if len(specific_modes) == 0:
-                raise ValueError("If specific_modes is a list, cannot be empty.")
+            self._check_specific_modes(specific_modes)
 
-    def _set_defaults_and_check_inputs(
-        self,
-        specific_modes,
-        mode_selection_threshold,
-        include_minus_modes,
-        apply_mass_distance_amplitude_scaling
-    ):
-        include_minus_modes = self._set_defaults_include_minus_modes(include_minus_modes)
-        mode_selection_threshold = self._set_defaults_mode_selection_threshold(mode_selection_threshold)
-        specific_modes = self._set_defaults_and_check_specific_modes(specific_modes)
-        apply_mass_distance_amplitude_scaling = self._set_defaults_apply_mass_distance_amplitude_scaling(apply_mass_distance_amplitude_scaling)
-
-        return specific_modes, mode_selection_threshold, include_minus_modes, apply_mass_distance_amplitude_scaling
+        return specific_modes
 
     def _mass_distance_scaling(
             self, 
@@ -275,7 +244,9 @@ class ModeGenerator(ParallelModuleBase):
                 If None, uses -pi/2. Defaults to None.
         """
         specific_modes = self._set_defaults_and_check_specific_modes(specific_modes)
-        param_theta = parameters.get("theta", None)
+        # theta/phi are viewing angles, not trajectory state, so TrajectoryResult never has them;
+        # only look them up when parameters is a plain dict that might include them directly.
+        param_theta = parameters.get("theta", None) if isinstance(parameters, dict) else None
         if theta is None:
             theta = param_theta
         elif param_theta is not None and theta != param_theta:
@@ -283,49 +254,29 @@ class ModeGenerator(ParallelModuleBase):
                 "(ModeGenerator) Warning: Theta angle provided as argument does not match theta in parameters. Using theta provided as argument."
             )
 
-        param_phi = parameters.get("phi", None)
+        param_phi = parameters.get("phi", None) if isinstance(parameters, dict) else None
         if param_phi is not None:
             get_logger().warning(
                 "(ModeGenerator) Warning: Phi angle provided in parameters. This will be ignored and the default source frame convention phi value of -pi/2 will be used unless override_source_frame_convention_phi_value is provided."
             )
 
-        return self.ylm_generator(theta, specific_modes = specific_modes, override_source_frame_convention_phi_value = override_source_frame_convention_phi_value)
+        return self.harmonic_generator(theta, specific_modes = specific_modes, override_source_frame_convention_phi_value = override_source_frame_convention_phi_value)
 
     def get_mode_result(
         self,
         amplitude_result: AmplitudeResult,
         harmonic_result: SphericalHarmonicResult,
-        t: Optional[np.ndarray] = None,
-        include_minus_modes: Optional[bool] = None,
-        mode_selection_threshold: Optional[float] = None,
+        mode_selector_kwargs: Optional[dict] = None,
     ):
         """
         Get the ModeResult for the given amplitude and harmonic results.
         """
-        include_minus_modes = self._set_defaults_include_minus_modes(include_minus_modes)
-        mode_selection_threshold = self._set_defaults_mode_selection_threshold(mode_selection_threshold)
-
-        if mode_selection_threshold is None:
-            mode_data = ModeResult(
-                amplitudes = amplitude_result.amplitudes,
-                harmonics = harmonic_result.harmonics,
-                modes = amplitude_result.modes,
-                backend = self.backend,
-            )
-        else:
-            if t is None:
-                if amplitude_result.t is not None:
-                    t = amplitude_result.t
-                else:
-                    raise ValueError("If amplitude result must include time samples.")
                 
-            mode_data = self.mode_selector(
-                amplitude_result, 
-                harmonic_result, 
-                t = t,
-                include_minus_modes = include_minus_modes, 
-                mode_selection_threshold = mode_selection_threshold
-            )
+        mode_data = self.mode_selector(
+            amplitude_result,
+            harmonic_result,
+            **(mode_selector_kwargs or {})
+        )
         
         return mode_data
         
@@ -336,10 +287,9 @@ class ModeGenerator(ParallelModuleBase):
         theta: Optional[float] = None,
         distance: Optional[float] = None,
         specific_modes: Optional[Union[str, list, np.ndarray]] = None,
-        include_minus_modes: Optional[bool] = None,
-        mode_selection_threshold: float = None,
         apply_mass_distance_amplitude_scaling: Optional[bool] = None,
         override_source_frame_convention_phi_value: Optional[float] = None,
+        mode_selector_kwargs: Optional[dict] = None,
     ) -> ModeResult:
         r"""Call to sort and filer teukolsky modes.
 
@@ -381,11 +331,7 @@ class ModeGenerator(ParallelModuleBase):
         amplitude_result = self.get_amplitude_result(parameters, specific_modes = specific_modes, distance = distance, apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling)
         harmonic_result = self.get_harmonic_result(parameters, theta=theta, specific_modes = specific_modes, override_source_frame_convention_phi_value = override_source_frame_convention_phi_value)
 
-        t = amplitude_result.get("t", None)
-        if t is None:
-            t = parameters.get("t", None)
-
-        return self.get_mode_result(amplitude_result, harmonic_result, t, include_minus_modes, mode_selection_threshold)
+        return self.get_mode_result(amplitude_result, harmonic_result, **(mode_selector_kwargs or {}))
 
 class CachedModeGenerator(ModeGenerator):
     r"""Cached version of the ModeGenerator class.
@@ -401,10 +347,10 @@ class CachedModeGenerator(ModeGenerator):
             and returns the teukolsky amplitudes for the modes.
             It should also have mode-related attributes obtained from subclassing
             `few.utils.baseclasses.SphericalHarmonic`.
-        ylm_generator: Object that generates the Ylm values for the modes.
+        harmonic_generator: Object that generates the harmonic values for the modes.
             This should be an instance of a class that has a
             :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
-            and returns the Ylm values for the modes.
+            and returns the harmonic values for the modes.
             Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates Ylm values
             for the modes based on the l and m indices.
         specific_modes: Determines the type of mode
@@ -474,6 +420,31 @@ class CachedModeGenerator(ModeGenerator):
             t,
             **kwargs
         )
+    
+class MultipoleModeGenerator(ModeGenerator):
+    r"""Multipole mode generator for generating modes for multiple multipoles.
+
+    This class is a wrapper around the :class:`ModeGenerator` class that generates modes for multiple multipoles.
+    It is useful for generating waveforms for multiple multipoles with the same parameters, as it avoids recalculating
+    the modes for each multipole.
+    """
+    def __init__(
+        self,
+        amplitude_generator: AmplitudeBase,
+        specific_modes: Optional[xp_ndarray] = None,
+        apply_mass_distance_amplitude_scaling: Optional[bool] = False,
+        force_backend: BackendLike = None,
+        **kwargs,
+    ):
+        harmonic_generator = UniformModeHarmonicGenerator(mode_library = amplitude_generator.mode_library, force_backend = force_backend, **kwargs)
+        super().__init__(
+            amplitude_generator=amplitude_generator,
+            harmonic_generator=harmonic_generator,
+            specific_modes=specific_modes,
+            apply_mass_distance_amplitude_scaling=apply_mass_distance_amplitude_scaling,
+            force_backend=force_backend,
+            **kwargs
+        )
 
 def get_selected_modes_from_initial_conditions(
     amplitude_module: AmplitudeBase,
@@ -528,7 +499,7 @@ def get_selected_modes_from_initial_conditions(
 
     return_dict = dict(
         modes = mode_result.modes,
-        ylms = mode_result.ylms,
+        ylms = mode_result.harmonics,
         ls = mode_result.ls,
         ms = mode_result.ms,
         ks = mode_result.ks,

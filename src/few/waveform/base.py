@@ -181,7 +181,12 @@ class WaveformModelBase(ParallelModuleBase):
                 "Input parameters must include 'theta' and 'phi' for waveform generation."
             )
         mode_result = (
-            self.mode_generator(trajectory_result, theta, phi, **(amplitude_kwargs or {}))
+            self.mode_generator(
+                trajectory_result,
+                theta=theta,
+                override_source_frame_convention_phi_value=phi,
+                **(amplitude_kwargs or {}),
+            )
             if self.mode_generator is not None
             else None
         )  # TODO: Mode Generator: if mode selection is set to None, then just generate all the modes

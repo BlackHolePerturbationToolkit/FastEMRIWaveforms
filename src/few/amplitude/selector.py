@@ -131,6 +131,13 @@ class ModeSelector(ParallelModuleBase):
                 acceptable loss). Default that gives good mismatch qualities is
                 1e-5.
         """
+        if mode_selection_threshold is None:
+            mode_selection_threshold = 0.0
+        if mode_selection_threshold < 0.0 or mode_selection_threshold > 1.0:
+            raise ValueError(
+                f"Mode selection threshold must be between 0 and 1. Got {mode_selection_threshold}."
+            )
+
         # duration of each trajectory segment, used to estimate the SNR per segment
         if t is None:
             t = amplitude_result.t
@@ -247,12 +254,12 @@ class ModeSelector(ParallelModuleBase):
 
         amplitudes_out = amplitudes[:, keep_modes]
 
-        estimated_mode_snr_out = np.sqrt(mode_snr2_ests[keep_modes])
+        estimated_mode_snr_out = self.xp.sqrt(mode_snr2_ests[keep_modes])
 
         # setup up teuk mode and ylm returns
         mode_data = ModeResult(
             amplitudes = amplitudes_out,
-            ylms = ylms_out,
+            harmonics = ylms_out,
             modes = modes_out,
             backend = self.backend,
             estimated_mode_snr = estimated_mode_snr_out,
