@@ -319,3 +319,28 @@ class SphericalHarmonicResult:
     
     def get_modes(self) -> tuple:
         return self.l_arr, self.m_arr
+
+@dataclass
+class ModeResultBase:
+    harmonics: xp_ndarray
+
+@dataclass
+class ModeResultOptional:
+    estimated_mode_snr: Optional[xp_ndarray] = None
+    sort_by_snr_indices: Optional[xp_ndarray] = None
+    selection_weights: Optional[xp_ndarray] = None
+
+@dataclass
+class ModeResult(ModeResultOptional, AmplitudeResult, ParallelResultBase, ModeResultBase, AmplitudeResultBase):
+    """
+    Results from the ModeGenerator class. Contains the amplitudes, spherical harmonics, mode indices, and optionally
+    the estimated SNR of each mode and the indices to sort modes by SNR.
+
+    Two per-mode complex weight arrays are carried, both laid out as
+    ``[plus-m block | minus-m block]``: `harmonics` (harmonics combined with mode
+    selection, for polarisations) and `selection_weights` (selection alone, for bare
+    amplitudes; None means all-ones). Selection is encoded by zeroing entries, so
+    neither array can be recovered from the other.
+    """
+    # no need to define extended functionality here, as the ModeResultOptional dataclass is inherited and provides the optional fields. We just need to inherit from it.
+    pass

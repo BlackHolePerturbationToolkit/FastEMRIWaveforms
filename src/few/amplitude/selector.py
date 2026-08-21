@@ -13,6 +13,7 @@ from ..utils.baseclasses import ParallelModuleBase, ParallelResultBase
 from ..utils.baseclasses import BackendLike, xp_ndarray
 from ..utils.globals import get_logger
 from .ylm import SpinWeightedSphericalHarmonics
+from .result import ModeResult
 
 
 def get_mode_frequencies(f_phi, f_theta, f_r, m, k, n):
@@ -21,32 +22,6 @@ def get_mode_frequencies(f_phi, f_theta, f_r, m, k, n):
         + f_theta[:, None] * k[None, :]
         + f_r[:, None] * n[None, :]
     )
-
-@dataclass
-class ModeResultBase:
-    ylms: xp_ndarray
-
-@dataclass
-class ModeResultOptional:
-    estimated_mode_snr: Optional[xp_ndarray] = None
-    sort_by_snr_indices: Optional[xp_ndarray] = None
-    selection_weights: Optional[xp_ndarray] = None
-
-@dataclass
-class ModeResult(ModeResultOptional, AmplitudeResult, ParallelResultBase, ModeResultBase, AmplitudeResultBase):
-    """
-    Results from the ModeGenerator class. Contains the teukolsky amplitudes, ylms, mode indices, and optionally
-    the estimated SNR of each mode and the indices to sort modes by SNR.
-
-    Two per-mode complex weight arrays are carried, both laid out as
-    ``[plus-m block | minus-m block]``: `ylms` (harmonics combined with mode
-    selection, for polarisations) and `selection_weights` (selection alone, for bare
-    amplitudes; None means all-ones). Selection is encoded by zeroing entries, so
-    neither array can be recovered from the other.
-    """
-    # no need to define extended functionality here, as the ModeResultOptional dataclass is inherited and provides the optional fields. We just need to inherit from it.
-    pass
-
 
 class ModeSelector(ParallelModuleBase):
     r"""Filter waveform modes based on power contribution.
@@ -69,11 +44,11 @@ class ModeSelector(ParallelModuleBase):
             and returns the amplitudes for the modes.
             It should also have mode-related attributes obtained from subclassing
             `few.utils.baseclasses.SphericalHarmonic`.
-        ylm_result: Object that generates the Ylm values for the modes.
+        harmonic_result: Object that generates the spherical harmonic values for the modes.
             This should be an instance of a class that has a
             :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
-            and returns the Ylm values for the modes.
-            Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates Ylm values
+            and returns the spherical harmonic values for the modes.
+            Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates spherical harmonic values
             for the modes based on the l and m indices.
         include_minus_modes: If True, then include :math:`(-m, -k, -n)` mode when
             computing a :math:`(m, k, n)` mode. This only affects modes if :code:`mode_selection`
@@ -103,12 +78,16 @@ class ModeSelector(ParallelModuleBase):
         self,
         mode_library: ModeLibrary,
         sensitivity_fn: Optional[object] = None,
+        sky_average: Optional[bool] = False,
         force_backend: BackendLike = None,
         **kwargs,
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend, **kwargs)
 
         self.mode_library = mode_library
+
+        self.sky_average = sky_average
+        """bool: If True, then the modes are sky-averaged during mode selection. Default is False."""
 
         self.sensitivity_fn = sensitivity_fn
         """function: Sensitivity curve function that takes a frequency (Hz) array as input and returns the Power Spectral Density (PSD) of the sensitivity curve."""
@@ -126,15 +105,16 @@ class ModeSelector(ParallelModuleBase):
     def __call__(
         self,
         amplitude_result: AmplitudeResult,
-        ylm_result: Optional[SphericalHarmonicResult] = None,
+        harmonic_result: Optional[SphericalHarmonicResult] = None,
         t: Optional[xp_ndarray] = None,
         include_minus_modes: Optional[bool] = True,
         mode_selection_threshold: Optional[float] = 1e-5,
+        sky_average: Optional[bool] = False,
     ) -> ModeResult:
         r"""Call to sort and filer waveform modes.
 
         This is the call function that takes an inspiral trajectory and
-        returns the waveform modes and ylms required to produce a waveform
+        returns the waveform modes and spherical harmonics required to produce a waveform
         of either a given mismatch or the requested mode content.
 
         args:
@@ -161,16 +141,23 @@ class ModeSelector(ParallelModuleBase):
         # get amplitudes
         amplitudes = amplitude_result.amplitudes
 
-        # get ylms
-        ylms = ylm_result.ylms
-
         num_amplitudes = amplitudes.shape[1]
         num_m_zero_amplitudes = amplitude_result.m_zero_mask.sum()
         total_num_amplitudes = 2 * num_amplitudes - num_m_zero_amplitudes  # consider +m and -m, then remove m=0 modes that have no negative counterparts
 
+        # get ylms
+        if sky_average is None:
+            sky_average = self.sky_average
+
+        # if sky_average is True, then we don't need to compute the ylms, as they will be averaged over the sky. So we just set them to 1.0 for all modes.
+        if sky_average:
+            ylms = self.xp.ones(total_num_amplitudes, dtype=amplitudes.dtype)
+        else:
+            ylms = harmonic_result.harmonics
+
         num_ylms = ylms.shape[0]
         if total_num_amplitudes != num_ylms:
-            raise ValueError("Inconsistent number of modes in amplitude result and ylm result. ")
+            raise ValueError("Inconsistent number of modes in amplitude result and harmonic result. ")
 
         # create a mask for m = 0 modes that have no negative counterparts
         amp_m_zero_filter_mask = (~amplitude_result.m_zero_mask)

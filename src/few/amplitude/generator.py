@@ -12,8 +12,10 @@ from ..utils.baseclasses import ParallelModuleBase
 from ..utils.baseclasses import BackendLike, xp_ndarray
 from ..utils.globals import get_logger
 from ..utils.utility import unique_rows
+from ..utils.constants import MRSUN_SI, GPC_SI
 from .ylm import ModeHarmonicGenerator
-from .selector import ModeSelector, ModeResult
+from .selector import ModeSelector
+from .result import AmplitudeResult, SphericalHarmonicResult, ModeResult
 
 class ModeGenerator(ParallelModuleBase):
     r"""Filter teukolsky amplitudes based on power contribution.
@@ -62,6 +64,8 @@ class ModeGenerator(ParallelModuleBase):
             the waveform, albeit at the cost of some accuracy (usually an
             acceptable loss). Default that gives good mismatch qualities is
             1e-5.
+        apply_mass_distance_amplitude_scaling: Whether to apply mass and distance scaling to the amplitudes. 
+        If True, the amplitudes will be scaled by (m1 * m2) / (m1 + m2) / distance. Default is False.
         sensitivity_fn: Sensitivity curve function that takes
             a frequency (Hz) array as input and returns the Power Spectral Density (PSD)
             of the sensitivity curve. Default is None. If this is not none, this
@@ -82,6 +86,7 @@ class ModeGenerator(ParallelModuleBase):
         include_minus_modes: Optional[bool] = True,
         mode_selection_threshold: float = 1e-5,
         sensitivity_fn: Optional[object] = None,
+        apply_mass_distance_amplitude_scaling: Optional[bool] = False,
         force_backend: BackendLike = None,
         **kwargs,
     ):
@@ -142,19 +147,41 @@ class ModeGenerator(ParallelModuleBase):
         self.mode_selection_threshold = mode_selection_threshold
         """float: Target mismatch threshold for mode selection. Modes will be selected such that the mismatch is approximately equal to this value."""
 
+        self.apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling
+        """bool: Whether to apply mass and distance scaling to the amplitudes. If True, the amplitudes will be scaled by (m1 * m2) / (m1 + m2) / distance."""
+
     @classmethod
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
 
-    def _set_defaults_and_check_inputs(
+    def _set_defaults_include_minus_modes(
         self,
-        specific_modes,
-        mode_selection_threshold,
-        include_minus_modes,
+        include_minus_modes
     ):
         if include_minus_modes is None:
             include_minus_modes = self.include_minus_modes
+        return include_minus_modes
 
+    def _set_defaults_mode_selection_threshold(
+        self,
+        mode_selection_threshold
+    ):
+        if mode_selection_threshold is None:
+            mode_selection_threshold = self.mode_selection_threshold
+        return mode_selection_threshold
+
+    def _set_defaults_apply_mass_distance_amplitude_scaling(
+        self,
+        apply_mass_distance_amplitude_scaling
+    ):
+        if apply_mass_distance_amplitude_scaling is None:
+            apply_mass_distance_amplitude_scaling = self.apply_mass_distance_amplitude_scaling
+        return apply_mass_distance_amplitude_scaling
+
+    def _set_defaults_and_check_specific_modes(
+        self,
+        specific_modes
+    ):
         # If specific_modes is None, default to values specified at instantiation
         if specific_modes is None:
             specific_modes = self.specific_modes
@@ -162,19 +189,157 @@ class ModeGenerator(ParallelModuleBase):
             if len(specific_modes) == 0:
                 raise ValueError("If specific_modes is a list, cannot be empty.")
 
-        if mode_selection_threshold is None:
-            mode_selection_threshold = self.mode_selection_threshold
+    def _set_defaults_and_check_inputs(
+        self,
+        specific_modes,
+        mode_selection_threshold,
+        include_minus_modes,
+        apply_mass_distance_amplitude_scaling
+    ):
+        include_minus_modes = self._set_defaults_include_minus_modes(include_minus_modes)
+        mode_selection_threshold = self._set_defaults_mode_selection_threshold(mode_selection_threshold)
+        specific_modes = self._set_defaults_and_check_specific_modes(specific_modes)
+        apply_mass_distance_amplitude_scaling = self._set_defaults_apply_mass_distance_amplitude_scaling(apply_mass_distance_amplitude_scaling)
 
-        return specific_modes, mode_selection_threshold, include_minus_modes
+        return specific_modes, mode_selection_threshold, include_minus_modes, apply_mass_distance_amplitude_scaling
+
+    def _mass_distance_scaling(
+            self, 
+            parameters: Union[dict, TrajectoryResult],
+            distance: Optional[float] = None
+        ) -> float:
+        """
+        Get the mass and distance scaling factor for the amplitudes.
+
+        Args:
+            parameters (Union[dict, TrajectoryResult]): Dictionary or TrajectoryResult containing the time-evolving trajectory parameters. The dictionary or TrajectoryResult must contain the time-evolving parameters expected from the amplitude generator and the time samples :code:`'t'`.
+            distance (Optional[float]): Distance to the source in Gpc. If None, it will be taken from the parameters dictionary.
+            
+        Returns:
+            float: The scaling factor for the amplitudes based on mass and distance.
+        """
+        m1 = parameters.get("m1", None)
+        m2 = parameters.get("m2", None)
+
+        param_distance = parameters.get("distance", None)
+        if distance is None:
+            distance = param_distance
+        elif param_distance is not None and distance != param_distance:
+            get_logger().warning(
+                "(ModeGenerator) Warning: Distance provided as argument does not match distance in parameters. Using distance provided as argument."
+            )
+
+        if m1 is None or m2 is None:
+            raise ValueError("Parameters must contain 'm1' and 'm2'.")
+        if distance is None:
+            raise ValueError("Parameters must contain 'distance' or it must be provided as an argument.")
+
+        # Calculate the scaling factor based on mass and distance
+        scaling_factor = (m1 * m2) / (m1 + m2) / (distance)
+        scaling_factor *= (MRSUN_SI / GPC_SI)  # Convert to SI units
+
+        return scaling_factor
+
+    def get_amplitude_result(
+        self,
+        parameters: Union[dict, TrajectoryResult],
+        distance: Optional[float] = None,
+        specific_modes: Optional[Union[str, list, np.ndarray]] = None,
+        apply_mass_distance_amplitude_scaling: Optional[bool] = None,
+    ):
+        specific_modes = self._set_defaults_and_check_specific_modes(specific_modes)
+        apply_mass_distance_amplitude_scaling = self._set_defaults_apply_mass_distance_amplitude_scaling(apply_mass_distance_amplitude_scaling)
+
+        scale_factor = None
+        if apply_mass_distance_amplitude_scaling:
+            scale_factor = self._mass_distance_scaling(parameters, distance)
+            
+        return self.amplitude_generator(parameters, specific_modes = specific_modes, scale_factor = scale_factor)
+
+    def get_harmonic_result(
+        self,
+        parameters: Union[dict, TrajectoryResult],
+        theta: Optional[float] = None,
+        specific_modes: Optional[Union[str, list, np.ndarray]] = None,
+        override_source_frame_convention_phi_value: Optional[float] = None,
+    ):
+        """
+        Get the harmonic result for the given theta angle.
+
+        Args:
+            theta (float): Polar source-frame viewing angle. Defaults to None, in which case it will be taken from the parameters dictionary.
+            specific_modes (Optional[Union[str, list, np.ndarray]]): Determines the type of mode filtering to perform. 
+                If None, use default mode filtering provided by :code:`mode_selector`. If 'all', it will run all modes without filtering.
+                If 'threshold' it will override other options to filter by the threshold value set by :code:`mode_selection_threshold`.
+            override_source_frame_convention_phi_value (Optional[float]): Optional float to override the default source frame convention phi value of -pi/2. 
+                If None, uses -pi/2. Defaults to None.
+        """
+        specific_modes = self._set_defaults_and_check_specific_modes(specific_modes)
+        param_theta = parameters.get("theta", None)
+        if theta is None:
+            theta = param_theta
+        elif param_theta is not None and theta != param_theta:
+            get_logger().warning(
+                "(ModeGenerator) Warning: Theta angle provided as argument does not match theta in parameters. Using theta provided as argument."
+            )
+
+        param_phi = parameters.get("phi", None)
+        if param_phi is not None:
+            get_logger().warning(
+                "(ModeGenerator) Warning: Phi angle provided in parameters. This will be ignored and the default source frame convention phi value of -pi/2 will be used unless override_source_frame_convention_phi_value is provided."
+            )
+
+        return self.ylm_generator(theta, specific_modes = specific_modes, override_source_frame_convention_phi_value = override_source_frame_convention_phi_value)
+
+    def get_mode_result(
+        self,
+        amplitude_result: AmplitudeResult,
+        harmonic_result: SphericalHarmonicResult,
+        t: Optional[np.ndarray] = None,
+        include_minus_modes: Optional[bool] = None,
+        mode_selection_threshold: Optional[float] = None,
+    ):
+        """
+        Get the ModeResult for the given amplitude and harmonic results.
+        """
+        include_minus_modes = self._set_defaults_include_minus_modes(include_minus_modes)
+        mode_selection_threshold = self._set_defaults_mode_selection_threshold(mode_selection_threshold)
+
+        if mode_selection_threshold is None:
+            mode_data = ModeResult(
+                amplitudes = amplitude_result.amplitudes,
+                harmonics = harmonic_result.harmonics,
+                modes = amplitude_result.modes,
+                backend = self.backend,
+            )
+        else:
+            if t is None:
+                if amplitude_result.t is not None:
+                    t = amplitude_result.t
+                else:
+                    raise ValueError("If amplitude result must include time samples.")
+                
+            mode_data = self.mode_selector(
+                amplitude_result, 
+                harmonic_result, 
+                t = t,
+                include_minus_modes = include_minus_modes, 
+                mode_selection_threshold = mode_selection_threshold
+            )
+        
+        return mode_data
+        
 
     def __call__(
         self,
         parameters: Union[dict, TrajectoryResult],
-        theta,
-        phi,
+        theta: Optional[float] = None,
+        distance: Optional[float] = None,
         specific_modes: Optional[Union[str, list, np.ndarray]] = None,
         include_minus_modes: Optional[bool] = None,
         mode_selection_threshold: float = None,
+        apply_mass_distance_amplitude_scaling: Optional[bool] = None,
+        override_source_frame_convention_phi_value: Optional[float] = None,
     ) -> ModeResult:
         r"""Call to sort and filer teukolsky modes.
 
@@ -188,7 +353,6 @@ class ModeGenerator(ParallelModuleBase):
                 the time-evolving parameters expected from the amplitude generator and
                 the time samples :code:`'t'`.
             theta: Polar source-frame viewing angle.
-            phi: Azimuthal source-frame viewing angle.
             specific_modes: Determines the type of mode
                 filtering to perform. If None, use default mode filtering provided
                 by :code:`mode_selector`. If 'all', it will run all modes without
@@ -210,43 +374,106 @@ class ModeGenerator(ParallelModuleBase):
                 the waveform, albeit at the cost of some accuracy (usually an
                 acceptable loss). Default that gives good mismatch qualities is
                 1e-5.
+            apply_mass_distance_amplitude_scaling: Whether to apply mass and distance scaling to the amplitudes.
+            override_source_frame_convention_phi_value: Optional float to override the default source frame convention phi value of -pi/2. If None, uses -pi/2. Defaults to None.
         """
 
-        # set defaults, check inputs are consistent, etc.
-        specific_modes, mode_selection_threshold, include_minus_modes = (
-            self._set_defaults_and_check_inputs(
-                specific_modes, mode_selection_threshold, include_minus_modes
-            )
+        amplitude_result = self.get_amplitude_result(parameters, specific_modes = specific_modes, distance = distance, apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling)
+        harmonic_result = self.get_harmonic_result(parameters, theta=theta, specific_modes = specific_modes, override_source_frame_convention_phi_value = override_source_frame_convention_phi_value)
+
+        t = amplitude_result.get("t", None)
+        if t is None:
+            t = parameters.get("t", None)
+
+        return self.get_mode_result(amplitude_result, harmonic_result, t, include_minus_modes, mode_selection_threshold)
+
+class CachedModeGenerator(ModeGenerator):
+    r"""Cached version of the ModeGenerator class.
+
+    This class is a wrapper around the :class:`ModeGenerator` class that caches the results of the mode generation.
+    It is useful for generating waveforms for multiple trajectories with the same parameters, as it avoids recalculating
+    the modes for each trajectory.
+
+    args:
+        amplitude_generator: Object that generates the teukolsky amplitudes
+            for the modes. This should be an instance of a class that has a
+            :code:`__call__` method that takes the parameters :math:`(a, p, e, x)`
+            and returns the teukolsky amplitudes for the modes.
+            It should also have mode-related attributes obtained from subclassing
+            `few.utils.baseclasses.SphericalHarmonic`.
+        ylm_generator: Object that generates the Ylm values for the modes.
+            This should be an instance of a class that has a
+            :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
+            and returns the Ylm values for the modes.
+            Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates Ylm values
+            for the modes based on the l and m indices.
+        specific_modes: Determines the type of mode
+            filtering to perform. If None, use default mode filtering provided
+            by :code:`mode_selector`. If 'all', it will run all modes without
+            filtering. If 'threshold' it will override other options to filter by the
+            threshold value set by :code:`mode_selection_threshold`. If a list of tuples (or lists) of
+            mode indices (e.g. [(:math:`l_1,m_1,k_1,n_1`), (:math:`l_2,m_2,k_2,n_2`)]) is
+            provided, it will return those modes combined into a
+            single waveform. If :code:`include_minus_modes = True`, we require that :math:`m \geq 0` for this list.
+            Default is None.
+        include_minus_modes: If True, then include minus frequency modes with plus frequency
+            modes, e.g., :math:`(-m, -k, -n)` mode when computing a :math:`(m, k, n)` mode. 
+            This only affects modes if :code:`mode_selection`
+            is a list of specific modes. Default is True.
+        mode_selection_threshold: Target waveform mismatch used
+            to determine the contributing modes. Lowering this value will
+            calculate more modes, slowing the waveform generation down, but generally
+            improving accuracy. Increasing this value removes modes from
+            consideration and can have a considerable affect on the speed of  
+            the waveform, albeit at the cost of some accuracy (usually an 
+            acceptable loss). Default that gives good mismatch qualities is
+            1e-5.
+        sensitivity_fn: Sensitivity curve function that takes
+            a frequency (Hz) array as input and returns the Power Spectral Density (PSD)
+            of the sensitivity curve. Default is None. If this is not none, this
+            sennsitivity is used to weight the mode values when determining which
+            modes to keep. **Note**: if the sensitivity function is provided,
+            and GPUs are used, then this function must accept CuPy arrays as input.
+
+        **kwargs: Optional keyword arguments for the base class:
+            :class:`few.utils.baseclasses.ParallelModuleBase`.
+    """
+    _cached_amplitude_result: Optional[AmplitudeResult] = None
+    _cached_harmonic_result: Optional[SphericalHarmonicResult] = None
+
+    def cache_amplitude_result(
+        self, 
+        *args,
+        **kwargs
+    ):
+        self._cached_amplitude_result = self.get_amplitude_result(*args, **kwargs)
+
+    def cache_harmonic_result(
+        self,
+        *args,
+        **kwargs
+    ):
+        self._cached_harmonic_result = self.get_harmonic_result(*args, **kwargs)
+
+    def __call__(
+        self,
+        *kwargs,
+    ):
+        if self._cached_amplitude_result is None:
+            raise ValueError("Cached amplitude result is None. Please call cache_amplitude_result() first.")
+        if self._cached_harmonic_result is None:
+            raise ValueError("Cached harmonic result is None. Please call cache_harmonic_result() first.")
+
+        t = self._cached_amplitude_result.get("t", None)
+        if t is None:
+            raise ValueError("Cached amplitude result does not contain time samples.")
+
+        return self.get_mode_result(
+            self._cached_amplitude_result,
+            self._cached_harmonic_result,
+            t,
+            **kwargs
         )
-
-        amplitude_result = self.amplitude_generator(parameters, specific_modes = specific_modes)
-        ylm_result = self.ylm_generator(theta, phi, specific_modes = specific_modes)
-
-        if mode_selection_threshold is None:
-            mode_data = ModeResult(
-                amplitudes = amplitude_result.amplitudes,
-                ylms = ylm_result.ylms,
-                modes = amplitude_result.modes,
-                backend = self.backend,
-            )
-
-        else:
-            t = None
-            if amplitude_result.t is None:
-                t = parameters.get("t", None)
-                if t is None:
-                    raise ValueError("If amplitude generator does not return time samples, they must be provided in the input parameters.")
-                
-            mode_data = self.mode_selector(
-                amplitude_result, 
-                ylm_result, 
-                t = t,
-                include_minus_modes = include_minus_modes, 
-                mode_selection_threshold = mode_selection_threshold
-            )
-        
-        return mode_data
-
 
 def get_selected_modes_from_initial_conditions(
     amplitude_module: AmplitudeBase,

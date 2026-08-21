@@ -334,8 +334,6 @@ class AmplitudeBase(ABC, ParallelModuleBase):
     @abstractmethod
     def get_amplitudes_from_parameters(self, 
             *args, 
-            parameters: Optional[Union[dict, TrajectoryResult]] = None,
-            specific_modes: Optional[Union[list, xp_ndarray]] = None,
             **kwargs
         ):
         """Amplitude Generator
@@ -352,6 +350,7 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             self,
             parameters: Union[dict, TrajectoryResult],
             specific_modes: Optional[Union[list, xp_ndarray]] = None,
+            scale_factor: Optional[float] = None,
             **kwargs
         ) -> AmplitudeResult:
         """
@@ -362,19 +361,22 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             specific_modes: Modes to be generated. If None, all modes are generated. Can either
                 be a list of mode tuples or a 2D array of mode values, e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2], ...]. 
                 Defualts to None.
+            scale_factor: Scaling factor for the amplitudes. Default is None.
+            **kwargs: Additional keyword arguments to be passed to the amplitude module.
 
         Returns:
             An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
         """
         args = self.get_parameters(parameters)
 
-        return self.get_amplitudes_from_parameters(*args, parameters = parameters, specific_modes = specific_modes, **kwargs)
+        return self.get_amplitudes_from_parameters(*args, parameters = parameters, specific_modes = specific_modes, scale_factor = scale_factor, **kwargs)
 
     
     def __call__(
             self, 
             parameters: Union[dict, TrajectoryResult], 
-            specific_modes: Optional[Union[list, np.ndarray]] = None, 
+            specific_modes: Optional[Union[list, np.ndarray]] = None,
+            scale_factor: Optional[float] = None, 
             **kwargs
         ) -> AmplitudeResult:
         """Common call for complex waveform amplitudes
@@ -388,6 +390,7 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
                 be a list of mode tuples or a 2D array of mode values, e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2], ...]. 
                 Defualts to None.
+            scale_factor: Scaling factor for the amplitudes. Default is None.
             **kwargs (dict, placeholder): Added to create flexibility when calling different
                 amplitude modules.
 
@@ -395,7 +398,7 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
 
         """
-        return self.get_amplitudes(parameters, specific_modes=specific_modes, **kwargs)
+        return self.get_amplitudes(parameters, specific_modes=specific_modes, scale_factor=scale_factor, **kwargs)
 
 class DefaultParameterBase(ParallelModuleBase):
     r"""Base class for sorting and accessing parameters.
@@ -703,6 +706,7 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
             x: Union[float, xp_ndarray],
             parameters: Optional[Union[dict, TrajectoryResult]] = None,
             specific_modes: Optional[Union[list, xp_ndarray]] = None,
+            scale_factor: Optional[float] = None,
         ) -> xp_ndarray:
         """
         Generate complex waveform amplitudes for a given set of parameters (a,p,e,x).
@@ -712,10 +716,10 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
             p: Dimensionless semi-latus rectum.
             e: Eccentricity.
             x: Cosine of orbital inclination.
-            t: Time values associated with the parameters. Default is None.
-            frequency: Frequency values associated with the modes. Default is None.
+            parameters: Dictionary or TrajectoryResult object containing the orbital parameters, time, and frequencies.
             specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
-                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
+                Otherwise must be a 2D array of (l, m, k, n) values. Defaults to None.
+            scale_factor: Scaling factor for the amplitudes. Default is None.
         
         Returns:
             An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
@@ -742,6 +746,8 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
         )
 
         amps = self._evaluate_amplitudes(a, p, e, x, mode_indices=mode_indices)
+        if scale_factor is not None:
+            amps *= scale_factor
         amps *= prefactors[self.xp.newaxis, :]
         amps[:, conjugate_mask] = self.xp.conj(amps[:, conjugate_mask])
         modes_dict = {

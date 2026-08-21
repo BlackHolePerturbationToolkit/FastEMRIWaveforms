@@ -14,6 +14,7 @@ from ..utils.harmonic import Wigner
 from ..utils.baseclasses import ParallelModuleBase, xp_ndarray
 from ..utils.numba import jit
 from .result import SphericalHarmonicResult
+from ..utils.globals import get_logger
 
 I = 1j
 
@@ -150,9 +151,27 @@ class ModeHarmonicGenerator(ParallelModuleBase):
 
     def __call__(self,
             theta: float,
-            phi: float,
             specific_modes: Optional[xp_ndarray] = None,
+            override_source_frame_convention_phi_value: Optional[float] = None,
         ) -> SphericalHarmonicResult:
+        """
+        Call method for generating the spherical harmonics for the waveform modes.
+
+        Args:
+            theta: Polar viewing angle.
+            specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either be a list of mode tuples 
+                or a 2D array of mode values, e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2], ...]. Defaults to None.
+            override_source_frame_convention_phi_value: Optional float to override the default source frame convention phi 
+                value of -pi/2. If None, uses -pi/2. Defaults to None.
+        """
+
+        if override_source_frame_convention_phi_value is None:
+            phi = -np.pi / 2
+        else:
+            phi = override_source_frame_convention_phi_value
+            get_logger().warning(
+                f"(ModeHarmonicGenerator) Warning: Overriding source frame convention phi value with {phi}."
+            )
         
         ylms = self.generator(self.mode_library.unique_l, self.mode_library.unique_m, theta, phi)[
                 self.mode_library.inverse_lm
