@@ -4,6 +4,7 @@ from math import acos, cos, sqrt
 
 import numpy as np
 
+from few.cutils import CUDA_BACKENDS
 from few.utils.globals import get_first_backend, get_logger
 
 from .constants import PI
@@ -268,7 +269,7 @@ def wrapper(*args, **kwargs):
     targs = []
     tkwargs = {}
 
-    best_backend = get_first_backend(["cuda13x", "cuda12x", "cpu"])
+    best_backend = get_first_backend([*CUDA_BACKENDS, "cpu"])
 
     # args first
     for arg in args:
