@@ -381,7 +381,7 @@ class AmpInterpKerrSpherical(AmplitudeLMKNAPEXBase):
         Returns:
             An array of complex mode amplitudes.
         """
-        if e != 0:
+        if self.xp.any(self.xp.asarray(e) != 0):
             raise ValueError(f"The eccentricity passed in (e={e}) is nonzero.")
 
         e_in = np.zeros(len(p))
@@ -389,43 +389,54 @@ class AmpInterpKerrSpherical(AmplitudeLMKNAPEXBase):
         p_sep = get_separatrix(a, e_in, x)
 
         try:
-            u, w, y, z = kerrspherical_forward_map(
+            u, w, y, z, region_mask = kerrspherical_forward_map(
                 a.get(),
                 p.get(),
                 e.get(),
                 x.get(),
                 p_sep,
+                return_mask=True,
+                kind="amplitude"
             )
         except AttributeError:
-            u, w, y, z = kerrspherical_forward_map(
+            u, w, y, z, region_mask = kerrspherical_forward_map(
                 a,
                 p,
                 e,
                 x,
                 p_sep,
+                return_mask=True,
+                kind="amplitude"
             )
-        z_check = z[0].item()
 
         u = self.xp.asarray(u)
         y = self.xp.asarray(y)
         z = self.xp.asarray(z)
+        in_region_A = self.xp.asarray(region_mask)
 
         for elem in [u, y, z]:
             if self.xp.any((elem < 0) | (elem > 1)):
                 raise ValueError("Amplitude interpolant accessed out-of-bounds.")
-            
+
         if mode_indices is not None:
             num_modes_eval = len(mode_indices)
         else:
             num_modes_eval = self.num_modes
-        
+
         amps = self.xp.zeros(
             (y.size, num_modes_eval), dtype=self.xp.complex128
         )
 
-        amps = self.interp_A(
-                u, y, z_check, grid_indices=mode_indices
-            )
+        for interpolant, region_select in (
+            (self.interp_A, in_region_A),
+            (self.interp_B, self.xp.logical_not(in_region_A)),
+        ):
+            if not self.xp.any(region_select):
+                continue
+
+            amps[region_select] = interpolant(
+                y[region_select], u[region_select], z[region_select], grid_indices=mode_indices
+            ) #TODO verify the ordering is as intended
 
         return amps
     
