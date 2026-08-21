@@ -5,23 +5,23 @@ from typing import Optional, Type, Union
 import numpy as np
 from scipy.optimize import brentq
 
+# Python imports
+from ..odeint.base import EventGroupBase, ODEBase
+from ..odeint.integrate import Integrate
 from ..utils.citations import REFERENCE
 from ..utils.constants import MTSUN_SI
 from ..utils.inputs import populate_dict_with_mass_parameters
-
-# Python imports
-from ..odeint.base import ODEBase, EventGroupBase
 from .base import TrajectoryBase
-from .events import SeparatrixGridDefaultStoppingCondition
+from .events import BoundaryStoppingCondition
 from .geodesic import get_fundamental_frequencies
-from ..odeint.integrate import Integrate
+from .models import STOCK_TRAJECTORY_OPTIONS
 from .ode.base import MultiscaleBinaryODEBase
 from .result import (
     TrajectoryResult,
     build_trajectory_result,
     convert_to_forwards_result,
 )
-from .models import STOCK_TRAJECTORY_OPTIONS
+
 
 def digest_model(model: Type[ODEBase] | str) -> Type[ODEBase]:
     if isinstance(model, str):
@@ -30,6 +30,7 @@ def digest_model(model: Type[ODEBase] | str) -> Type[ODEBase]:
         except KeyError:
             raise ValueError(f"The trajectory function {model} could not be found.")
     return model
+
 
 class EvolveTrajectory(TrajectoryBase):
     """Trajectory module.
@@ -53,13 +54,19 @@ class EvolveTrajectory(TrajectoryBase):
             :class:`few.trajectory.events.EventGroupBase`) to use as stopping
             conditions during the integration. Default is ``None``.
         include_default_stopping_condition: If ``True``, include the default
-            stopping condition for inspirals, which stops the integration when
-            the separatrix (plus some buffer distance) is reached on forwards integration,
-            or the grid boundary is reached on backwards integration. Default is ``True``.
-        error_on_grid_boundary: If ``True``, raise an error if the trajectory
-            reaches the data grid boundary during backwards integration (if applicable).
-            The grid boundary is defined by the `distance_to_outer_grid_boundary` method of the
-            ODE class. Default is ``False``.
+            stopping condition for inspirals, which stops the integration when the
+            boundary of the model domain is reached. This is defined by the
+            `distance_to_forward_boundary` method of the ODE class on forwards integration
+            (by default, the separatrix plus some buffer distance), and by its
+            `distance_to_backward_boundary` method on backwards integration (by default, the
+            grid boundary, if any). Default is ``True``.
+        error_on_forward_boundary: If ``True``, raise an error if the trajectory reaches the
+            forward boundary of the model domain, rather than terminating there. As this boundary
+            marks the expected end of a forwards trajectory (e.g. the separatrix for inspirals),
+            this defaults to ``False``.
+        error_on_backward_boundary: If ``True``, raise an error if the trajectory reaches the
+            backward boundary of the model domain (e.g. the edge of a model's data grid, if
+            applicable), rather than terminating there. Default is ``True``.
         *args: Any arguments for parent
             class :class:`few.trajectory.base.TrajectoryBase`
         **kwargs: Any keyword arguments for the integrator and ODE classes in
@@ -73,7 +80,8 @@ class EvolveTrajectory(TrajectoryBase):
         model: Union[str, Type[MultiscaleBinaryODEBase]],
         events: Optional[list[EventGroupBase]] = None,
         include_default_stopping_condition: bool = True,
-        error_on_grid_boundary: bool = False,
+        error_on_forward_boundary: bool = False,
+        error_on_backward_boundary: bool = True,
         **kwargs,
     ):
         TrajectoryBase.__init__(self, *args, **kwargs)
@@ -83,8 +91,9 @@ class EvolveTrajectory(TrajectoryBase):
 
         if include_default_stopping_condition:
             events.append(
-                SeparatrixGridDefaultStoppingCondition(
-                    error_on_grid_boundary=error_on_grid_boundary
+                BoundaryStoppingCondition(
+                    error_on_forward_boundary=error_on_forward_boundary,
+                    error_on_backward_boundary=error_on_backward_boundary,
                 )
             )
 

@@ -7,9 +7,9 @@ from typing import Optional
 
 import numpy as np
 
+from ...odeint.base import ODEBase
 from ...trajectory.geodesic import get_separatrix
 from ...utils.inputs import populate_dict_with_mass_parameters
-from ...odeint.base import ODEBase
 
 
 class MultiscaleBinaryODEBase(ODEBase):
@@ -36,6 +36,33 @@ class MultiscaleBinaryODEBase(ODEBase):
     @property
     def parameter_labels(self) -> list[str]:
         return ["m1", "m2"]
+
+    def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
+        """
+        This function returns the distance to the boundary of the model domain in the direction of
+        forwards-in-time integration. This is used to terminate trajectories integrating forwards in
+        time when they reach the leading edge of the model's domain of validity.
+
+        By default, this is set to return a large number, meaning that no forwards boundary is
+        enforced. The user can overwrite this function to implement a finite forwards boundary
+        according to a specific model. Note that the returned value must be positive within the
+        domain of validity and cross zero at the boundary.
+        """
+        return 1e100
+
+    def distance_to_backward_boundary(self, state_vector: np.ndarray) -> float:
+        """
+        This function returns the distance to the boundary of the model domain in the direction of
+        backwards-in-time integration (i.e. the outer grid boundary for numerical models). This can be
+        used to terminate trajectories integrating backwards in time when they reach the outer boundary
+        of the grid.
+
+        By default, this is set to return a large number, meaning that no outer boundary is enforced.
+        The user can overwrite this function to implement a finite outer boundary according to a
+        specific model. Note that the returned value must be positive within the domain of validity and
+        cross zero at the boundary.
+        """
+        return 1e100
 
 
 class InspiralBase(MultiscaleBinaryODEBase):
@@ -67,7 +94,8 @@ class InspiralBase(MultiscaleBinaryODEBase):
         A float describing the value of a parameter (usually "p") at which the trajectory should
         terminate, relative to the separatrix.
         A value of 0 would mean that the trajectory terminates at the separatrix.
-        Defaults to 0.05.
+        Defaults to 0.05. Note that this only applies to the default implementation of
+        `distance_to_forward_boundary`; it has no effect if that method is overridden.
         """
 
         if separatrix_buffer_dist < self.separatrix_buffer_dist_grid:
@@ -132,12 +160,25 @@ class InspiralBase(MultiscaleBinaryODEBase):
         _, e, x = self.get_pex(state_vector)
         self.p_sep_cache = get_separatrix(self.parameters.get("a", 0.0), e, x)
 
-    def distance_to_outer_grid_boundary(self, state_vector: np.ndarray) -> float:
+    def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
         """
-        This function returns the distance to the outer grid boundary for numerical models. This can be
-        used to terminate trajectories integrating backwards in time when they reach the outer boundary of the grid.
+        The distance to the forwards-in-time boundary of the model domain, which for inspirals is
+        the separatrix by default.
 
-        By default, this is set to return a large number, meaning that no outer grid boundary is enforced.
-        The user can overwrite this function to implement a finite outer grid boundary according to a specific model.
+        This is the distance of "p" from the separatrix plus `separatrix_buffer_dist`, such that the
+        trajectory terminates at `p = p_sep + separatrix_buffer_dist`.
+        If `enforce_schwarz_sep` is True, the Schwarzschild separatrix (6 + 2e) is used instead of the
+        Kerr separatrix.
+
+        The user can overwrite this function to implement a different forwards termination condition
+        according to a specific model. Note that the returned value must be positive within the domain
+        of validity and cross zero at the boundary.
         """
-        return 1e100
+        p, e, xI = self.get_pex(state_vector)
+
+        if self.enforce_schwarz_sep:
+            p_sep = 6 + 2 * e
+        else:
+            p_sep = get_separatrix(self.parameters.get("a", 0.0), e, xI)
+
+        return p - (p_sep + self.separatrix_buffer_dist)

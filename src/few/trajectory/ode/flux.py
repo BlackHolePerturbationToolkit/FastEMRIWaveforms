@@ -78,7 +78,7 @@ class _SchwarzEccFluxBase(InspiralBase):
         }
         return bounds
 
-    def distance_to_outer_grid_boundary(
+    def distance_to_backward_boundary(
         self, state_vector: np.ndarray[tuple[int], np.dtype[np.float64]]
     ) -> float:
         if self.flux_interpolant.fallback is not None:
@@ -265,7 +265,7 @@ class _KerrEccEqFluxBase(InspiralBase):
                 emax = _brentq_jit(_emax_sep, 0, emax, (a, p - sep_buffer, x), tol)
         return emax
 
-    def distance_to_outer_grid_boundary(self, state_vector):
+    def distance_to_backward_boundary(self, state_vector):
         if self.flux_interpolant.fallback is not None:
             p, e, x = self.get_pex(state_vector)
             e_max = self._max_e(p, x, self.parameters["a"])

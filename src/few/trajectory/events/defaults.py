@@ -1,38 +1,60 @@
-from ..geodesic import get_separatrix
 from ...odeint.base import EventGroupBase
 
-class SeparatrixGridDefaultStoppingCondition(EventGroupBase):
+
+class BoundaryStoppingCondition(EventGroupBase):
     """
-    The default stopping condition event group that stops integration when triggered.
-    For forward integration, this occurs when the separatrix, plus some buffer distance, is reached.
-    For backward integration, this occurs when the grid boundary is reached, unless this is
-    explicitly disabled by passing `error_on_grid_boundary=True` to this function (via integrator kwarg).
+    The default stopping condition event group, which terminates integration when the trajectory
+    reaches the boundary of the model's domain of validity.
+
+    The boundary is defined by the ODE model, which provides a distance to it for each direction
+    of integration:
+
+    - For forward integration, `distance_to_forward_boundary` is used. For inspiral models, this
+      triggers by default when the separatrix, plus some buffer distance
+      (`separatrix_buffer_dist`), is reached.
+    - For backward integration, `distance_to_backward_boundary` is used. This imposes no boundary
+      by default; numerical models typically override it to stop at the edge of their data grid.
+
+    Both distances are expected to be positive within the domain of validity and to cross zero at
+    the boundary. A model that defines neither boundary is never stopped by this condition.
+
+    Reaching a boundary can be made an error rather than a termination, separately for each
+    direction, using the arguments below.
+
+    Args:
+        error_on_forward_boundary: If ``True``, raise an error if the trajectory reaches the
+            forward boundary, rather than terminating there. As this boundary marks the expected
+            end of a forwards trajectory (e.g. the separatrix for inspirals), this defaults to
+            ``False``.
+        error_on_backward_boundary: If ``True``, raise an error if the trajectory reaches the
+            backward boundary (e.g. the edge of a model's data grid), rather than terminating
+            there. Defaults to ``True``.
     """
 
-    def __init__(self, error_on_grid_boundary: bool = False):
-        self.error_on_grid_boundary = error_on_grid_boundary
+    def __init__(
+        self,
+        error_on_forward_boundary: bool = False,
+        error_on_backward_boundary: bool = True,
+    ):
+        self.error_on_forward_boundary = error_on_forward_boundary
+        self.error_on_backward_boundary = error_on_backward_boundary
 
     @property
     def is_terminal(self) -> bool:
         return True
 
     def event_distance_functions(self, t, y, spline_info, integrator):
+        # in both cases, we want the returned distance to go to zero at the boundary
         if integrator.integrate_backwards:
-            dist = integrator.model.distance_to_outer_grid_boundary(y)
-            if dist < 0 and self.error_on_grid_boundary:
+            dist = integrator.model.distance_to_backward_boundary(y)
+            if dist < 0 and self.error_on_backward_boundary:
                 raise ValueError(
-                    "Trajectory reached the grid boundary during backwards integration."
+                    "Trajectory reached the boundary of the model domain during backwards integration."
                 )
-            return dist
         else:
-            p, e, xI = integrator.model.get_pex(y)
-
-            # get the separatrix value at this new step
-            if not integrator.model.enforce_schwarz_sep:
-                p_sep = get_separatrix(integrator.model.parameters.get("a", 0.0), e, xI)
-            else:
-                p_sep = 6 + 2 * e
-
-            return p - (
-                p_sep + integrator.model.separatrix_buffer_dist
-            )  # we want this to go to zero
+            dist = integrator.model.distance_to_forward_boundary(y)
+            if dist < 0 and self.error_on_forward_boundary:
+                raise ValueError(
+                    "Trajectory reached the boundary of the model domain during forwards integration."
+                )
+        return dist
