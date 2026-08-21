@@ -30,13 +30,19 @@ class ModeResultBase:
 class ModeResultOptional:
     estimated_mode_snr: Optional[xp_ndarray] = None
     sort_by_snr_indices: Optional[xp_ndarray] = None
+    selection_weights: Optional[xp_ndarray] = None
 
 @dataclass
 class ModeResult(ModeResultOptional, AmplitudeResult, ParallelResultBase, ModeResultBase, AmplitudeResultBase):
     """
-    Results from the ModeGenerator class. Contains the teukolsky amplitudes, ylms, mode indices, and optionally 
+    Results from the ModeGenerator class. Contains the teukolsky amplitudes, ylms, mode indices, and optionally
     the estimated SNR of each mode and the indices to sort modes by SNR.
 
+    Two per-mode complex weight arrays are carried, both laid out as
+    ``[plus-m block | minus-m block]``: `ylms` (harmonics combined with mode
+    selection, for polarisations) and `selection_weights` (selection alone, for bare
+    amplitudes; None means all-ones). Selection is encoded by zeroing entries, so
+    neither array can be recovered from the other.
     """
     # no need to define extended functionality here, as the ModeResultOptional dataclass is inherited and provides the optional fields. We just need to inherit from it.
     pass
@@ -238,12 +244,15 @@ class ModeSelector(ParallelModuleBase):
         ) * (keep_modes >= num_m_zero_amplitudes)
 
         # ylm duplicates the m = 0 unlike teuk_modes
+        num_kept = keep_modes.shape[0]
         ylmkeep = self.xp.concatenate([keep_modes, keep_minus_m_modes])
-        ylms_out = ylms[ylmkeep]
+        ylms_out = self.xp.ascontiguousarray(ylms[ylmkeep], dtype=self.xp.complex128)
+        selection_weights_out = self.xp.ones(2 * num_kept, dtype=self.xp.complex128)
 
         # throw out minus mkn modes if required
         if not include_minus_modes:
-            ylms_out[keep_minus_m_modes] = 0.0 + 0.0j
+            ylms_out[num_kept:] = 0.0 + 0.0j
+            selection_weights_out[num_kept:] = 0.0 + 0.0j
 
         # setup up mode values that have been kept
         modes_out = {key: val[keep_modes] for key, val in amplitude_result.modes.items()}
@@ -260,7 +269,8 @@ class ModeSelector(ParallelModuleBase):
             backend = self.backend,
             estimated_mode_snr = estimated_mode_snr_out,
             sort_by_snr_indices = inv_inds,
-            mode_frequencies = amplitude_result.mode_frequencies[:, keep_modes]
+            mode_frequencies = amplitude_result.mode_frequencies[:, keep_modes],
+            selection_weights = selection_weights_out,
         )
 
         return mode_data

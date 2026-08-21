@@ -1,8 +1,8 @@
 from abc import abstractmethod
-from typing import TYPE_CHECKING, Any, Tuple, Type, overload
+from typing import TYPE_CHECKING, Any, Literal, Tuple, Type, overload
 
 from ..amplitude.generator import ModeGenerator
-from ..amplitude.ylm import SphericalHarmonicGenerator, GetYlms
+from ..amplitude.ylm import ModeHarmonicGenerator, SpinWeightedSphericalHarmonics
 from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.lmkn import LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
@@ -47,7 +47,7 @@ class WaveformModelBase(ParallelModuleBase):
         By default, the `few.amplitude.modeselector.ModeGenerator` class is used, which is designed to work with the in-built
         amplitude models.
     - `ylm_generator`: The class used to generate the spin-weighted spherical harmonics given mode indices. By default, this is the
-        `few.amplitude.ylm.GetYlms` class, which uses the `spherical` package to construct spin-weighted spherical harmonics.
+        `few.amplitude.ylm.SpinWeightedSphericalHarmonics` class, which uses the `spherical` package to construct spin-weighted spherical harmonics.
     - `trajectory_interface`: The class interfacing the trajectory model with the FEW integrator. By default, this is the
         `few.trajectory.EvolveTrajectory` class, which is designed to work with in-built trajectory models.
     """
@@ -58,7 +58,7 @@ class WaveformModelBase(ParallelModuleBase):
     amplitude_generator: "AmplitudeBase | None"
     """Instance of the amplitude module"""
 
-    ylm_gen: SphericalHarmonicGenerator | None
+    ylm_gen: ModeHarmonicGenerator | None
     """Instance of the Ylm module"""
 
     mode_generator: "ModeGenerator | None"
@@ -90,12 +90,12 @@ class WaveformModelBase(ParallelModuleBase):
     @property
     def ylm_generator(self):
         """
-        The class used to generate the spin-weighted spherical harmonics given mode indices. By default, this is the `few.amplitude.ylm.GetYlms`
+        The class used to generate the spin-weighted spherical harmonics given mode indices. By default, this is the `few.amplitude.ylm.SpinWeightedSphericalHarmonics`
         class, which uses the `spherical` package to construct spin-weighted spherical harmonics. This should be overridden if the mode basis of
         the `amplitude_model` is not the standard spin-weighted spherical harmonics, or if a different method for computing the
         harmonics is desired.
         """
-        return SphericalHarmonicGenerator
+        return ModeHarmonicGenerator
 
     @property
     @abstractmethod
@@ -168,7 +168,6 @@ class WaveformModelBase(ParallelModuleBase):
         """
         populate_dict_with_mass_parameters(input_parameters)
         populate_dict_with_angular_parameters(input_parameters)
-        print(input_parameters)
 
         trajectory_result = self.trajectory_generator(
             input_parameters, **(trajectory_kwargs or {})
@@ -305,44 +304,66 @@ class WaveformGenerator(ParallelModuleBase):
 
     @overload
     def get_modes(
-        self, *args, output_frame: str = "detector", return_dict: bool = False, **kwargs
+        self, *args, group_modes_by: "str | xp_ndarray",
+        output_frame: str = "source", return_dict: Literal[False] = False,
+        apply_harmonics: bool = False, **kwargs
     ) -> "xp_ndarray": ...
 
     @overload
     def get_modes(
-        self, *args, output_frame: str = "detector", return_dict: bool = True, **kwargs
-    ) -> "dict[str, xp_ndarray]": ...
+        self, *args, group_modes_by: "str | xp_ndarray",
+        output_frame: str = "source", return_dict: Literal[True] = True,
+        apply_harmonics: bool = False, **kwargs
+    ) -> "dict[int | tuple[int, ...], xp_ndarray]": ...
 
     def get_modes(
         self,
         *args,
         group_modes_by: "str | xp_ndarray",
-        output_frame: str = "detector",
+        output_frame: str = "source",
         return_dict: bool = False,
+        apply_harmonics: bool = False,
         **kwargs,
-    ) -> "xp_ndarray | dict[str, xp_ndarray]":
+    ) -> "xp_ndarray | dict[int | tuple[int, ...], xp_ndarray]":
         """
         Returns waveform modes as functions of time or frequency, in either the source or detector frame.
 
+        By default the modes are not weighted by the spin-weighted spherical harmonics, so they
+        carry no dependence on the viewing angles.
+
         Parameters:
             *args: Positional arguments to be passed to the underlying summation module.
+            group_modes_by: Grouping of modes in the summation. See `few.summation.base.SummationBase`
+                for the supported options.
             output_frame: The frame in which to return the waveform modes. Can be either "source" or "detector".
-            return_dict: Whether to return the modes in a dictionary mapping mode names to their corresponding arrays,
-                or as a single array containing all modes.
+            return_dict: Whether to return the modes in a dictionary keyed by mode indices, or as a single
+                array containing all modes. Requires `group_modes_by` to name a grouping option.
+            apply_harmonics: If True, weight the modes by the spin-weighted spherical harmonics at the
+                source-frame viewing angles. Default is False.
             kwargs: Keyword arguments to be passed to the underlying summation module.
         """
         if self.instantiated_summation_module is None:
             raise ValueError(
                 "No summation module instantiated; cannot generate modes. Please ensure the waveform model is instantiated with a valid output_domain corresponding to a supported summation method."
             )
+        if return_dict and not isinstance(group_modes_by, str):
+            raise ValueError(
+                "return_dict=True requires group_modes_by to name a grouping option; "
+                f"got {group_modes_by!r}."
+            )
         out = self.instantiated_summation_module(
             *args,
             group_modes_by=group_modes_by,
+            apply_harmonics=apply_harmonics,
             **kwargs,
         )
-        out = self._to_frame(output_frame, out)
+        if output_frame != "source":
+            raise ValueError(
+                "We currently do not support mode or multipole output in non-source frames."
+            )
+        # out = self._to_frame(output_frame, out)
         if return_dict:
-            raise NotImplementedError("Returning modes in a dictionary to be added.")
+            return self.instantiated_summation_module.get_mode_group_dict(out)
         else:
             return out
 
@@ -350,8 +371,9 @@ class WaveformGenerator(ParallelModuleBase):
     def get_multipoles(
         self,
         *args,
-        output_frame: str = "detector",
-        return_dict: bool = False,
+        output_frame: str = "source",
+        return_dict: Literal[False] = False,
+        apply_harmonics: bool = False,
         **kwargs,
     ) -> "xp_ndarray": ...
 
@@ -359,25 +381,32 @@ class WaveformGenerator(ParallelModuleBase):
     def get_multipoles(
         self,
         *args,
-        output_frame: str = "detector",
-        return_dict: bool = True,
+        output_frame: str = "source",
+        return_dict: Literal[True] = True,
+        apply_harmonics: bool = False,
         **kwargs,
-    ) -> "dict[str, xp_ndarray]": ...
+    ) -> "dict[tuple[int, int], xp_ndarray]": ...
 
     def get_multipoles(
         self,
         *args,
-        output_frame: str = "detector",
+        output_frame: str = "source",
         return_dict: bool = False,
+        apply_harmonics: bool = False,
         **kwargs,
-    ) -> "xp_ndarray | dict[str, xp_ndarray]":
+    ) -> "xp_ndarray | dict[tuple[int, int], xp_ndarray]":
         """
         Returns the waveform multipoles as functions of time or frequency, in either the source or detector frame.
+
+        By default the multipoles are not weighted by the spin-weighted spherical harmonics, so they
+        carry no dependence on the viewing angles.
 
         Parameters:
             *args: Positional arguments to be passed to the underlying summation module.
             output_frame: The frame in which to return the waveform multipoles. Can be either "source" or "detector".
-            return_dict: Whether to return the multipoles in a dictionary mapping multipole names to their corresponding arrays, or as a single array containing all multipoles.
+            return_dict: Whether to return the multipoles in a dictionary keyed by `(l, m)`, or as a single array containing all multipoles.
+            apply_harmonics: If True, weight the multipoles by the spin-weighted spherical harmonics at the
+                source-frame viewing angles. Default is False.
             kwargs: Keyword arguments to be passed to the underlying summation module.
         """
         if self.instantiated_summation_module is None:
@@ -387,13 +416,16 @@ class WaveformGenerator(ParallelModuleBase):
         out = self.instantiated_summation_module(
             *args,
             group_modes_by="multipole",
+            apply_harmonics=apply_harmonics,
             **kwargs,
         )
-        out = self._to_frame(output_frame, out)
-        if return_dict:
-            raise NotImplementedError(
-                "Returning multipoles in a dictionary to be added."
+        if output_frame != "source":
+            raise ValueError(
+                "We currently do not support mode or multipole output in non-source frames."
             )
+        # out = self._to_frame(output_frame, out)
+        if return_dict:
+            return self.instantiated_summation_module.get_mode_group_dict(out)
         else:
             return out
 
@@ -415,6 +447,7 @@ class WaveformGenerator(ParallelModuleBase):
             )
         out = self.instantiated_summation_module(
             *args,
+            apply_harmonics=True,
             **kwargs,
         )
         out = self._to_frame(output_frame, out)

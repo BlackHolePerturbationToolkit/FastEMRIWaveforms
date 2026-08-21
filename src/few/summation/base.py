@@ -54,6 +54,15 @@ class SummationBase(ParallelModuleBase):
         self.mode_groups: xp_ndarray | None = None
         """Array of group indices for each mode, if mode grouping is enabled."""
 
+        self.mode_group_labels: xp_ndarray | None = None
+        """Mode indices labelling each output row, shape (num_mode_groups, num mode index labels):
+        the plus-m block followed by the conjugate block. None when no grouping is active, or when a
+        custom grouping array was supplied, as such an array carries no mode indices."""
+
+        self.apply_harmonics: bool = True
+        """Whether mode amplitudes are weighted by the spin-weighted spherical harmonics
+        at the source-frame viewing angles. Set per call by `__call__`."""
+
     @property
     def output_frame(self) -> str:
         """Output frame; either 'detector' (for kludge waveform models) or 'source' (for self-force waveform models)."""
@@ -129,7 +138,7 @@ class SummationBase(ParallelModuleBase):
         if floored_duration < t_nodes[-1].item():
             self.num_pts = int(floored_duration / dt) + 1
         elif pad_output:
-            self.num_pts_pad = floored_duration + 1 - self.num_pts
+            self.num_pts_pad = int(floored_duration / dt) + 1 - self.num_pts
 
     def _allocate_output_memory(self, out: xp_ndarray | None = None):
         """
@@ -175,13 +184,13 @@ class SummationBase(ParallelModuleBase):
                 f"Provided output array has invalid shape {self.out.shape}. Expected 1D or 2D array."
             )
 
-        try:
-            self.out = self.xp.array(
-                self.out, dtype=np.complex128, order="C", copy=False
-            )
-        except ValueError:
+        if (
+            self.out.dtype != np.complex128
+            or not self.out.flags.c_contiguous
+            or not self.out.flags.writeable
+        ):
             raise ValueError(
-                "Provided output array is not a C-contiguous array of dtype complex128."
+                "Provided output array is not a writeable C-contiguous array of dtype complex128."
             )
 
     @property
@@ -193,6 +202,30 @@ class SummationBase(ParallelModuleBase):
         return ()
 
     @property
+    def summation_weights(self) -> xp_ndarray:
+        """Per-mode complex weights for the summation kernels, laid out as
+        `[plus-m block | minus-m block]` with length `2 * num_modes`.
+
+        Returns the spherical harmonics when `apply_harmonics` is True, and the mode
+        selection weights alone when False. The conjugate-mode symmetry factor is
+        applied by the kernel.
+        """
+        if self.mode_result is None:
+            raise ValueError(
+                "No mode result available; cannot resolve summation weights."
+            )
+
+        if self.apply_harmonics:
+            return self.mode_result.ylms
+
+        weights = self.mode_result.selection_weights
+        if weights is None:
+            weights = self.xp.ones(
+                2 * self.mode_result.amplitudes.shape[-1], dtype=self.xp.complex128
+            )
+        return weights
+
+    @property
     def mode_grouping_options(self) -> list[str]:
         """
         List of in-built custom mode grouping options for this summation module.
@@ -202,11 +235,49 @@ class SummationBase(ParallelModuleBase):
     def perform_custom_mode_grouping(self, group_modes_by: str):
         """
         Resolve the mode grouping for the summation when a custom grouping option is specified.
-        This method should set the `self.mode_groups` and `self.num_mode_groups` attributes according to the specified grouping,
+        This method should set the `self.mode_groups` and `self.mode_group_labels` attributes according to the specified grouping,
         and should be overridden by summation modules which support custom grouping options.
         The `group_modes_by` argument will be a string corresponding to one of the options in the `mode_grouping_options` attribute.
+
+        `self.mode_group_labels` must carry one row of mode indices per output row, the plus-m group
+        labels followed by their conjugate counterparts. Rows sharing a label are summed by
+        `get_mode_group_dict`.
         """
         pass
+
+    def get_mode_group_dict(self, out: xp_ndarray) -> dict:
+        """Key the rows of a grouped output array by their mode indices.
+
+        Arguments:
+            out: Grouped output array, as returned by `__call__`.
+        Returns:
+            Mapping of mode indices to waveform, in output row order. Every value is a view of a row
+            of `out`; rows sharing a label are accumulated into the first such row, so `out` is
+            consolidated in place and its later duplicate rows are left stale. Modes excluded by
+            `include_minus_modes=False` are present with zero values, as selection zeroes weights.
+        """
+        if self.mode_group_labels is None:
+            raise ValueError(
+                "Dictionary output requires `group_modes_by` to name one of "
+                f"{self.mode_grouping_options}."
+            )
+
+        if len(self.mode_group_labels) != self.num_mode_groups:
+            raise ValueError(
+                f"Have {len(self.mode_group_labels)} mode group labels for "
+                f"{self.num_mode_groups} output rows."
+            )
+
+        to_host = self.xp.asnumpy if hasattr(self.xp, "asnumpy") else np.asarray
+
+        output = {}
+        for row, label in enumerate(to_host(self.mode_group_labels)):
+            key = int(label[0]) if len(label) == 1 else tuple(int(index) for index in label)
+            if key in output:
+                output[key] += out[row]
+            else:
+                output[key] = out[row]
+        return output
 
     def __call__(
         self,
@@ -220,6 +291,7 @@ class SummationBase(ParallelModuleBase):
         f_out: xp_ndarray | None = None,
         modes_to_include: xp_ndarray | None = None,
         group_modes_by: xp_ndarray | str | None = None,
+        apply_harmonics: bool = True,
         **kwargs,
     ) -> xp_ndarray:
         """Construct waveform polarisations / multipoles / modes from mode amplitudes along the input trajectory.
@@ -248,10 +320,17 @@ class SummationBase(ParallelModuleBase):
                     See the `mode_grouping_options` attribute of the specific summation module for supported custom grouping options.
                 - custom grouping array: a custom grouping can be specified by providing an array of shape (num_modes,) containing integer
                     group labels for each mode. Conjugate modes will be given separately. **Warning**: memory issues may arise if the number of groups is large!
-                The output array will have shape (num_output_points, num_groups), where num_groups is the number of unique group labels in the input array.
+                The output array will have shape (2 * num_groups, num_output_points), where num_groups is the number of unique group labels.
+                Rows [0, num_groups) hold the m >= 0 contribution of each group and rows [num_groups, 2 * num_groups) their conjugate counterparts.
                 All modes must be constructed with the same output configuration (domain and cadence / grid).
+            apply_harmonics: If True, weight mode amplitudes by the spin-weighted spherical
+                harmonics at the source-frame viewing angles, giving waveform polarisations.
+                If False, apply mode selection only, giving bare mode amplitudes that carry no
+                dependence on the viewing angles. Default is True.
             **kwargs: Additional keyword arguments to pass to the `sum` method.
         """
+        self.apply_harmonics = apply_harmonics
+
         self._set_number_of_input_points(
             t0=t0,
             t_nodes=self.trajectory_result.t,
@@ -260,6 +339,8 @@ class SummationBase(ParallelModuleBase):
             pad_output=pad_output,
             t_or_f_out=t_out if self.output_domain == "td" else f_out,
         )
+
+        self.mode_group_labels = None
 
         if group_modes_by is None:
             self.num_mode_groups = None

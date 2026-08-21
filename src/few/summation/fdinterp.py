@@ -496,9 +496,9 @@ class FDInterpolatedModeSum(SummationBase, SchwarzschildEccentric):
             self.xp.asarray(phase_interp_coeffs), [2, 1, 0]
         ).flatten()
 
-        # for ylm with negative m, need to multiply by (-1)**l as this is assumed to have happened by the kernel
+        # for ylm with negative m, need to multiply by (-1)**(l+k) as this is assumed to have happened by the kernel
         ylms = ylms.copy()
-        ylms[num_teuk_modes:] *= (-1) ** l_arr
+        ylms[num_teuk_modes:] *= (-1) ** (l_arr + k_arr)
 
         # run GPU kernel
         self.get_waveform_fd(
