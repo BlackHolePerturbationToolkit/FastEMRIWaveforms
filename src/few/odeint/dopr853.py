@@ -182,7 +182,8 @@ def evaluate_dense_output_given_coefficients(
     Evaluate the dense output given the spline coefficients.
     Args:
         t_new (np.ndarray): The new time values to evaluate.
-        t_old (np.ndarray): The old time values used for the spline.
+        t_old (np.ndarray): The old time values used for the spline. May be either increasing
+            (forwards integration) or decreasing (backwards integration).
         spline_coeffs (np.ndarray): The spline coefficients, of shape (nsegments, nparams, 8).
         order (int): The order of the derivative to compute. Defaults to 0.
     Returns:
@@ -197,8 +198,13 @@ def evaluate_dense_output_given_coefficients(
             f"All t_new values must be between t_min ({t_min}) and t_max ({t_max})."
         )
 
-    segments = np.searchsorted(t_old, t_new, side="right") - 1
-    segments[t_new == t_max] = t_old.shape[0] - 2  # there is 1 less spline segment
+    npoints = t_old.shape[0]
+    if t_old[-1] < t_old[0]:  # backwards integration: time decreases along the solution
+        segments = npoints - 1 - np.searchsorted(t_old[::-1], t_new, side="left")
+        np.clip(segments, 0, npoints - 2, out=segments)
+    else:
+        segments = np.searchsorted(t_old, t_new, side="right") - 1
+        segments[t_new == t_max] = npoints - 2  # there is 1 less spline segment
 
     # NOT MEMORY EFFICIENT
     tmp_coeffs = spline_coeffs[segments, :, 1:]
@@ -537,8 +543,9 @@ class DOPR853:
                     factor = max(factor, MIN_FACTOR)
                 elif error_norm == 0:
                     factor = MAX_FACTOR
-                elif self.h_accepted > 0.0:
-                    # Gustafsson controller
+                elif self.h_accepted != 0.0:
+                    # Gustafsson controller (h_accepted == 0 only before the first accepted
+                    # step; the step size is negative when integrating backwards)
                     factor_predicted = (
                         SAFETY
                         * (hOldTemp.item() / self.h_accepted)
@@ -906,7 +913,7 @@ def _build_steppers(rhs):
     """
 
     @jit_no_cache
-    def stages(rhs_args, direction, x, sol, h, K, A, B, C):
+    def stages(rhs_args, x, sol, h, K, A, B, C):
         """JIT equivalent of `DOPR853.dormandPrinceSteps`.
 
         Advances `sol` in-place to the end of the step and fills `K` with the stage
@@ -925,8 +932,6 @@ def _build_steppers(rhs):
 
         if rhs(x, sol, K[0], rhs_args) != RHS_KERNEL_SUCCESS:
             status = RHS_KERNEL_FAILURE
-        for i in range(num_elements):
-            K[0, i] *= direction
 
         for stage in range(1, n_stages):
             for i in range(num_elements):
@@ -936,8 +941,6 @@ def _build_steppers(rhs):
                 arg[i] = sol[i] + accumulator * h
             if rhs(x + C[stage] * h, arg, K[stage], rhs_args) != RHS_KERNEL_SUCCESS:
                 status = RHS_KERNEL_FAILURE
-            for i in range(num_elements):
-                K[stage, i] *= direction
 
         for i in range(num_elements):
             accumulator = 0.0
@@ -946,8 +949,6 @@ def _build_steppers(rhs):
             arg[i] = sol[i] + h * accumulator
         if rhs(x + h, arg, K[n_stages], rhs_args) != RHS_KERNEL_SUCCESS:
             status = RHS_KERNEL_FAILURE
-        for i in range(num_elements):
-            K[n_stages, i] *= direction
 
         for i in range(num_elements):
             sol[i] = arg[i]
@@ -957,7 +958,6 @@ def _build_steppers(rhs):
     @jit_no_cache
     def take_step(
         rhs_args,
-        direction,
         x,
         h,
         sol_old,
@@ -986,7 +986,7 @@ def _build_steppers(rhs):
         for i in range(num_elements):
             sol_new[i] = sol_old[i]
 
-        stages(rhs_args, direction, x, sol_new, h, K, A, B, C)
+        stages(rhs_args, x, sol_new, h, K, A, B, C)
 
         if not fix_step:
             error_norm = _dopr853_error_norm(
@@ -1013,8 +1013,9 @@ def _build_steppers(rhs):
                     factor = max(factor, MIN_FACTOR)
                 elif error_norm == 0:
                     factor = MAX_FACTOR
-                elif h_accepted > 0.0:
-                    # Gustafsson controller
+                elif h_accepted != 0.0:
+                    # Gustafsson controller (h_accepted == 0 only before the first accepted
+                    # step; the step size is negative when integrating backwards)
                     factor_predicted = (
                         SAFETY
                         * (h_old / h_accepted)
@@ -1051,7 +1052,6 @@ def _build_steppers(rhs):
     @jit_no_cache
     def prep_evaluate(
         rhs_args,
-        direction,
         x0,
         y0,
         h,
@@ -1080,8 +1080,6 @@ def _build_steppers(rhs):
                     accumulator += K_extended[q, i] * A_EXTRA[row, q]
                 arg[i] = y0[i] + accumulator * h
             rhs(x0 + C_EXTRA[row] * h, arg, K_extended[stage], rhs_args)
-            for i in range(num_elements):
-                K_extended[stage, i] *= direction
 
         for i in range(num_elements):
             f = K_extended[n_stages, i]
@@ -1141,9 +1139,6 @@ class DOPR853Jitted(DOPR853):
             model parameters change; :class:`few.odeint.integrate.Integrate` does this
             when parameters are set and after any event action.
         state_vector_length: Length of the state vector, if known ahead of time.
-        direction: ``+1.0`` to integrate forwards, ``-1.0`` to integrate backwards. This
-            applies the sign flip that `ODEBase.__call__` applies on the Python path, since the
-            kernels always evaluate the forwards right-hand side.
     """
 
     def __init__(
@@ -1151,13 +1146,11 @@ class DOPR853Jitted(DOPR853):
         rhs_kernel,
         rhs_args: tuple = (),
         state_vector_length: Optional[int] = None,
-        direction: float = 1.0,
     ):
         # the inherited Python `ode` callable is unused; stepping goes through `rhs_kernel`
         super().__init__(None, state_vector_length=state_vector_length)
         self.rhs_kernel = rhs_kernel
         self.rhs_args = rhs_args
-        self.direction = direction
         self._take_step, self._prep_evaluate = get_steppers(rhs_kernel)
         self._sol_new = None
         self._D_T = np.ascontiguousarray(self.D.T)
@@ -1210,7 +1203,6 @@ class DOPR853Jitted(DOPR853):
             self.error_norm_accepted,
         ) = self._take_step(
             self.rhs_args,
-            self.direction,
             float(xTemp),
             float(hTemp),
             solOldTemp,
@@ -1239,7 +1231,6 @@ class DOPR853Jitted(DOPR853):
 
         return self._prep_evaluate(
             self.rhs_args,
-            self.direction,
             float(x0),
             y0,
             float(h0),

@@ -172,7 +172,8 @@ class EvolveTrajectory(TrajectoryBase):
             result = self(inputs, duration=duration_max_root, **kwargs)
             if len(result) == 0:
                 return -duration
-            return result.t[-1] - duration
+            # time runs backwards along a backwards-integrated result, so take the span
+            return abs(result.t[-1] - result.t[0]) - duration
 
         if bounds is None:
             if parameter_to_adjust in self.model.parameter_labels:
@@ -232,7 +233,8 @@ class EvolveTrajectory(TrajectoryBase):
             input_parameters: Dictionary of input parameters for the trajectory.
                 See the documentation of the specific ODE model being used for details.
             duration: Total integration time in seconds. If not supplied, the integrator will run until a stopping condition is triggered.
-            integrate_backwards: Whether to integrate backwards in time.
+            integrate_backwards: Whether to integrate backwards in time. If True, the returned
+                trajectory has decreasing (negative) times, unless `output_forwards_result` is set.
             output_forwards_result: If True, when `integrate_backwards` is True,
             the returned `TrajectoryResult` will be converted to a forward-integration result.
             **kwargs: Any keyword arguments for the integrator class in

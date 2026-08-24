@@ -31,7 +31,6 @@ class ODEBase(ABC):
     def __init__(
         self,
         *args,
-        integrate_backwards=False,
         check_domain_bounds=True,
         check_error_bounds=False,
         **kwargs,
@@ -39,8 +38,6 @@ class ODEBase(ABC):
         """
         Initializes the ODEBase class.
         Arguments:
-            integrate_backwards: If True, the ODE corresponds to integrating backwards in time.
-                Defaults to False.
             check_domain_bounds: If True, the ODE will check if the initial conditions are within the
                 domain of validity of the model. This is done by passing `first_eval=True` to the call method
                 of the ODE class. Defaults to True.
@@ -48,7 +45,6 @@ class ODEBase(ABC):
                     These wider bounds are used to determine whether the system is in a regime where the model should be evaluated.
                     This is done at each evaluation of the ODE class. Defaults to False.
         """
-        self.integrate_backwards = integrate_backwards
         self.check_domain_bounds = check_domain_bounds
         self.check_error_bounds = check_error_bounds
 
@@ -309,9 +305,6 @@ class ODEBase(ABC):
         On a failed step, the kernel must fill `ydot` with NaN, so that a caller which does
         not inspect the status still rejects the step.
 
-        The kernel must evaluate the *forwards* right-hand side; as in `evaluate_rhs`, the sign
-        flip for backwards integration is applied by the caller.
-
         By default this returns None, indicating that no jitted implementation exists and that
         the pure-Python `evaluate_rhs` path must be used instead. Subclass users can implement
         this method (together with `get_rhs_kernel_args`) to enable jitted integration.
@@ -449,9 +442,6 @@ class ODEBase(ABC):
             rhs = np.zeros(self.num_state_elements, dtype=np.float64)
 
         self.evaluate_rhs(rhs, state_vector)
-
-        if self.integrate_backwards:
-            rhs *= -1.0
 
         if output_as_dict:
             return {label: rhs[i] for i, label in enumerate(self.state_vector_labels)}

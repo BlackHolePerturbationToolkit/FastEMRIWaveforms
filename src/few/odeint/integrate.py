@@ -81,6 +81,9 @@ class Integrate:
         )
         self.buffer_length = buffer_length
 
+        self.direction = 1.0
+        """Sign of the integration direction: ``+1.0`` forwards, ``-1.0`` backwards."""
+
         self.base_model = model
 
         # load model
@@ -207,7 +210,8 @@ class Integrate:
             h_max: Largest step size permitted.
 
         Returns:
-            Initial step size.
+            Initial step size, as a magnitude. The caller applies the sign of the integration
+            direction.
 
         """
 
@@ -215,7 +219,7 @@ class Integrate:
         scale = self.dopr.abs_tol
 
         f0 = self.model(y0)
-        interval_length = self.tmax - t0
+        interval_length = abs(self.tmax - t0)
 
         d0 = np.linalg.norm(y0 / scale) / self.nparams**0.5
         d1 = np.linalg.norm(f0 / scale) / self.nparams**0.5
@@ -227,7 +231,7 @@ class Integrate:
 
         h0 = min(h0, interval_length)
 
-        y1 = y0 + h0 * f0
+        y1 = y0 + self.direction * h0 * f0
 
         # It is possible for the trajectory to have already stepped past any boundaries, leading to error
         # In this case it is hard to determine a good step size, so we just return the first estimate for h0
@@ -280,7 +284,7 @@ class Integrate:
             try:
                 # take a step
                 t_old = t
-                h_old = np.minimum(h, self.max_step_size)
+                h_old = self.direction * np.minimum(np.abs(h), self.max_step_size)
                 y_old = y.copy()
                 status, t, h = self.take_step(t_old, h_old, y)
 
@@ -321,7 +325,7 @@ class Integrate:
 
             # for adaptive stepping, the last point in the trajectory will be at t = tmax
             # if a terminate event was triggered, stop integration (the finishing function handles the final save point)
-            if t > self.tmax or stop_check:
+            if self.direction * (t - self.tmax) > 0 or stop_check:
                 break
 
             # We did not stop or cross tmax, so save the point
@@ -392,13 +396,18 @@ class Integrate:
         # go one event group at a time, checking for crossings, tracking the earliest crossing
         # seen so far. Scalars rather than per-group arrays: this runs at every step, and no
         # crossing is found at almost all of them.
-        earliest_time = np.inf
+        # "Earliest" is measured along the integration direction, so for backwards integration
+        # (dT < 0) it is the crossing with the *largest* time.
+        earliest_time = self.direction * np.inf
         earliest_event_idx = -1
         earliest_group_idx = 0
 
         # ensure we are not at the previous time, to stop repeated event evaluation
         # TODO: Needs some twiddling... better way to do this?
         earliest_permitted_time = t_prev + 1e-9 * dT
+
+        # brentq requires an ascending bracket, which the step is not when stepping backwards
+        bracket_low, bracket_high = (t_prev, t) if dT > 0 else (t, t_prev)
 
         for event_idx, event_group in enumerate(self.events):
             if self.recompute_event_distances:
@@ -417,15 +426,18 @@ class Integrate:
                 # root-find to get crossing time
                 t_cross = brentq(
                     self._event_distance_wrap,  # the event distance function
-                    t_prev,
-                    t,
+                    bracket_low,
+                    bracket_high,
                     args=(event_group, dT, t_prev, y_prev, spline_info, ii),
                     maxiter=MAX_ITER,
                     xtol=INNER_THRESHOLD,
                     rtol=1e-15,
                     disp=True,
                 )
-                if t_cross > earliest_permitted_time and t_cross < earliest_time:
+                if (
+                    self.direction * (t_cross - earliest_permitted_time) > 0
+                    and self.direction * (t_cross - earliest_time) < 0
+                ):
                     earliest_time = t_cross
                     earliest_event_idx = event_idx
                     earliest_group_idx = ii
@@ -501,8 +513,11 @@ class Integrate:
             abs_tol: Absolute tolerance of the integrator.
             rel_tol: Relative tolerance of the integrator.
             fix_step_size: If ``True``, use fixed stepping.
-            integrate_backwards: If ``True``, integrate backwards.
-            max_step_size: Maximum step size for the integrator. Default is None (no maximum).
+            integrate_backwards: If ``True``, integrate backwards. Time then *decreases* along
+                the solution: the integrator steps with a negative step size from ``t0`` down to
+                ``-duration``, and the times it reports are negative.
+            max_step_size: Maximum step size for the integrator, as a magnitude.
+                Default is None (no maximum).
             **kwargs: For future interoperability.
 
         """
@@ -523,10 +538,11 @@ class Integrate:
         )
 
         self.integrate_backwards = integrate_backwards
-        self.model.integrate_backwards = integrate_backwards
-        if self.use_rhs_kernel:
-            # the kernels evaluate the forwards RHS, so the stepper applies the sign flip
-            self.dopr.direction = -1.0 if integrate_backwards else 1.0
+        self.direction = -1.0 if integrate_backwards else 1.0
+
+        # the end of the integration interval, as a signed time: backwards integration runs
+        # from t0 down to -duration
+        self.tmax = self.direction * self.duration
 
         if max_step_size is None:
             self.max_step_size = np.inf
@@ -543,11 +559,11 @@ class Integrate:
         if not self.fix_step_size:
             # we do not allow an initial step larger than ~10% of the interval to ensure there are a few steps taken
             # this is necessary for later in waveform generation (computing cubic splines).
-            self.h_init = self.tune_initial_step_size(
-                t0, y0, min(self.max_step_size, self.tmax / 10)
+            self.h_init = self.direction * self.tune_initial_step_size(
+                t0, y0, min(self.max_step_size, abs(self.tmax) / 10)
             )
         elif self.dt is not None:
-            self.h_init = self.dt
+            self.h_init = self.direction * self.dt
         else:
             raise ValueError("If using fixed stepping, dt must be provided.")
 
@@ -664,7 +680,7 @@ class Integrate:
             return
 
         if not stopping_condition_triggered:
-            # t > tmax
+            # the step crossed tmax
             t_prev = self.t[-1]
             s_end = (self.tmax - t_prev) / (t - t_prev)
             y = evaluate_single_dense_output_given_coefficients(
@@ -695,7 +711,7 @@ class Integrate:
         # set number of parameters
         self.nparams = len(y0)
 
-        self.tmax = duration
+        self.duration = duration
         self.dt = dt
 
         # Update model const_args

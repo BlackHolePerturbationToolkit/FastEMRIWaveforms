@@ -73,9 +73,12 @@ class TrajectoryBase(Citable, abc.ABC):
                 the trajectory will be integrated forwards until either the end of the trajectory is reached or time duration is reached,
                 and then (if any duration remains) is integrated backwards until the total duration has elapsed.
             integration_direction: If "forwards", the trajectory will be integrated forwards in time.
-            If "backwards", the trajectory will be integrated backwards in time. If "both", the
+            If "backwards", the trajectory will be integrated backwards in time; time then decreases
+            along the returned trajectory, running from `t0` down to `-duration`, unless
+            `output_forwards_result` is set. If "both", the
             trajectory will be integrated both forwards and backwards in time,
-            and the resulting `TrajectoryResult` will contain the full trajectory. Default is "forwards".
+            and the resulting `TrajectoryResult` will contain the full trajectory, spanning
+            negative to positive times about `t0`. Default is "forwards".
             fix_step_size: If True, the trajectory used in the
                 integrator will be densely stepped at steps of :obj:`dt`. If False,
                 the integrator will determine its stepping. Default is False.
@@ -172,7 +175,6 @@ class TrajectoryBase(Citable, abc.ABC):
                     **common_kwargs,
                     **kwargs,
                 )
-                backwards_dur = backwards_result.t[-1] - backwards_result.t[0]
 
         if integration_direction == "forwards":
             result = forwards_result
@@ -180,9 +182,9 @@ class TrajectoryBase(Citable, abc.ABC):
             result = backwards_result
         elif integration_direction == "both":
             if backwards_result is not None:
-                backwards_result.t -= (
-                    backwards_dur  # shift backwards result to negative times
-                )
+                # the backwards leg was converted to a forwards result above, so it runs from
+                # zero up to its duration; shift it onto negative times to meet the forwards leg
+                backwards_result.t -= backwards_result.t[-1] - backwards_result.t[0]
                 result = backwards_result + forwards_result
             else:
                 result = forwards_result

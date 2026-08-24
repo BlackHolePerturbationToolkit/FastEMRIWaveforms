@@ -6,16 +6,16 @@ from typing import TYPE_CHECKING, Optional
 import numpy as np
 
 from ..interpolate.piecewise import StackedCubicSplineInterpolant
+from ..odeint.dopr853 import (
+    dense_output_at_indices,
+    evaluate_dense_output_given_coefficients,
+    extend_spline_coefficients_to_final_interval,
+)
 from ..utils.citations import REFERENCE
 from .conversions import (
     PolarQuasiKeplerianSol,
     RadialQuasiKeplerianSol,
     boyer_lindquist_phases_to_darwin_phases,
-)
-from ..odeint.dopr853 import (
-    dense_output_at_indices,
-    evaluate_dense_output_given_coefficients,
-    extend_spline_coefficients_to_final_interval,
 )
 
 if TYPE_CHECKING:
@@ -35,10 +35,10 @@ class TrajectoryResult[Citable]:
     """Labels for the state vector components."""
     phase_labels: list[str]
     """Labels for the phase parameters."""
-    integrate_backwards: bool
-    """Whether this trajectory was integrated backwards in time."""
     t: np.ndarray
-    """Time points corresponding to the state vector trajectory."""
+    """Time points corresponding to the state vector trajectory. These increase from the
+    initial time for a forwards integration and decrease from it for a backwards one, so that
+    the initial conditions always sit at ``t[0]``."""
     state_vector: np.ndarray
     """State vector should be in the format (n_state_elements, n_time_points)."""
     t_max: float
@@ -311,7 +311,6 @@ class TrajectoryResult[Citable]:
             initial_conditions=self.initial_conditions.copy(),
             state_vector_labels=self.state_vector_labels.copy(),
             phase_labels=self.phase_labels.copy(),
-            integrate_backwards=self.integrate_backwards,
             t=t_new,
             state_vector=new_traj,
             t_max=self.t_max,
@@ -395,7 +394,6 @@ class TrajectoryResult[Citable]:
             initial_conditions=self.initial_conditions.copy(),
             state_vector_labels=self.state_vector_labels.copy(),
             phase_labels=self.phase_labels.copy(),
-            integrate_backwards=self.integrate_backwards,
             t=new_t,
             t_max=other.t_max,
             state_vector=new_state_vector,
@@ -428,7 +426,6 @@ def build_trajectory_result(
         initial_conditions=initial_conditions.copy(),
         state_vector_labels=model.state_vector_labels.copy(),
         phase_labels=model.phase_labels.copy(),
-        integrate_backwards=model.integrate_backwards,
         t=t,
         t_max=t_max,
         state_vector=state_vector,
@@ -440,8 +437,10 @@ def build_trajectory_result(
 def convert_to_forwards_result(traj_result: TrajectoryResult) -> TrajectoryResult:
     """
     Convert a backwards-integration TrajectoryResult to a forwards-integration result
-    by reversing the time array and applying the appropriate transformations to the state vector and spline coefficients.
-    Assumes the DOPR853 integrator has been used.
+    by reversing the (decreasing) time array and applying the appropriate transformations to the
+    state vector and spline coefficients. The converted result starts at the earliest time of the
+    backwards integration and increases from there, with the original initial conditions at its
+    end. Assumes the DOPR853 integrator has been used.
 
     Parameters:
         traj_result: The TrajectoryResult to convert.
@@ -449,10 +448,13 @@ def convert_to_forwards_result(traj_result: TrajectoryResult) -> TrajectoryResul
         A new TrajectoryResult corresponding to a forward integration
         with the same initial conditions and parameters as the original backwards integration.
     """
-    if not traj_result.integrate_backwards:
+    if len(traj_result) == 1:
         return traj_result
 
-    new_t = (traj_result.t[-1] - traj_result.t[::-1]).copy()
+    if traj_result.t[-1] > traj_result.t[0]:
+        return traj_result
+
+    new_t = (traj_result.t[::-1] - traj_result.t[-1]).copy()
     state_vector = traj_result.state_vector[:, ::-1].copy()
     # for key in traj_result.phase_labels:
     #     idx = traj_result.state_element_index(key)
@@ -491,7 +493,7 @@ def convert_to_forwards_result(traj_result: TrajectoryResult) -> TrajectoryResul
     for group, locations in (traj_result.event_trigger_locations or {}).items():
         new_locations = []
         for loc in locations:
-            new_loc = traj_result.t[-1] - loc
+            new_loc = loc - traj_result.t[-1]
             new_locations.append(new_loc)
         new_event_trigger_locations[group] = sorted(new_locations)
 
@@ -499,7 +501,6 @@ def convert_to_forwards_result(traj_result: TrajectoryResult) -> TrajectoryResul
         initial_conditions=traj_result.initial_conditions.copy(),
         state_vector_labels=traj_result.state_vector_labels.copy(),
         phase_labels=traj_result.phase_labels.copy(),
-        integrate_backwards=False,
         t=new_t,
         t_max=traj_result.t_max,
         state_vector=state_vector,

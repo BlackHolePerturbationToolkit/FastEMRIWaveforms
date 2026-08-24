@@ -67,11 +67,6 @@ class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
                     + self.separatrix_buffer_dist,
                     bounds[1],  # type: ignore
                 )
-                if self.integrate_backwards:
-                    bounds = (
-                        bounds[0] - 1e-5,  # type: ignore
-                        bounds[1],
-                    )
             return bounds
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
@@ -103,6 +98,7 @@ class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
         self, state_vector: np.ndarray, label: str, grid: bool = False
     ) -> Optional[tuple[float, float]]:
         from ..utils.mappings.kerrecceq import PMAX_REGIONB
+
         p, e, x = self.get_pex(state_vector)
         a = self.parameters["a"]
 
@@ -132,8 +128,6 @@ class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
             state_vector = self.state_vector_dict_to_array(state_vector)
         if self.flux_interpolant.fallback is None:
             bounds = self._error_bounds(state_vector, label, grid=False)
-            if label == "p" and self.integrate_backwards and bounds is not None:
-                bounds = (bounds[0] - 1e-5, bounds[1])
             return bounds
 
 
@@ -162,6 +156,7 @@ class KerrSphericalFluxPEX(_KerrSphericalFluxBase):
         self, state_vector: np.ndarray, label: str, grid: bool = False
     ) -> Optional[tuple[float, float]]:
         from ..utils.mappings.kerrspherical import PMAX_REGIONB
+
         p, e, x = self.get_pex(state_vector)
         a = self.parameters["a"]
 
@@ -191,8 +186,6 @@ class KerrSphericalFluxPEX(_KerrSphericalFluxBase):
             state_vector = self.state_vector_dict_to_array(state_vector)
         if self.flux_interpolant.fallback is None:
             bounds = self._error_bounds(state_vector, label, grid=False)
-            if label == "p" and self.integrate_backwards and bounds is not None:
-                bounds = (bounds[0] - 1e-5, bounds[1])
             return bounds
 
 
@@ -239,11 +232,6 @@ class PN5(InspiralBase):
                 bounds[0] + self.separatrix_buffer_dist,
                 1e6,
             )  # large but finite number for initial condition root-finding to converge
-            if self.integrate_backwards:
-                bounds = (
-                    bounds[0] - 1e-5,  # type: ignore
-                    bounds[1],
-                )
         return bounds
 
     def set_parameters(self, parameters: dict):
