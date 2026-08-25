@@ -132,7 +132,10 @@ class ModeHarmonicGenerator(ParallelModuleBase):
         self.mode_library = mode_library
         """ModeLibrary object containing the mode indices."""
         
-        self.generator = SpinWeightedSphericalHarmonics(spin_weight=s, lmax=self.mode_library.lmax, **kwargs)
+        self.generator = self.build_with_same_backend(
+            SpinWeightedSphericalHarmonics,
+            kwargs=dict(spin_weight=s, lmax=self.mode_library.lmax, **kwargs),
+        )
         """SpinWeightedSphericalHarmonics object for generating the spherical harmonics based on the l and m values of the modes in the mode library."""
 
     @classmethod

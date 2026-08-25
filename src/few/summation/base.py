@@ -187,7 +187,7 @@ class SummationBase(ParallelModuleBase):
         if (
             self.out.dtype != np.complex128
             or not self.out.flags.c_contiguous
-            or not self.out.flags.writeable
+            or not getattr(self.out.flags, "writeable", True)
         ):
             raise ValueError(
                 "Provided output array is not a writeable C-contiguous array of dtype complex128."

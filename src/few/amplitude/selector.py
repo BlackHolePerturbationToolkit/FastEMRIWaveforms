@@ -215,9 +215,10 @@ class ModeSelector(ParallelModuleBase):
         inds_keep = self.xp.full(cumsum.shape, True)
 
         # keep modes that add to within the fractional square SNR (1 - kappa)^2
-        inds_keep[1:] = (
-            cumsum[:-1] < cumsum[-1] * (1 - mode_selection_threshold) ** 2
-        )
+        if mode_selection_threshold is not None and mode_selection_threshold > 0.0:
+            inds_keep[1:] = (
+                cumsum[:-1] < cumsum[-1] * (1 - mode_selection_threshold) ** 2
+            )
 
         # finds indices of each mode to be kept
         keep_modes_temp = inds_sort[inds_keep]

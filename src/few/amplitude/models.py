@@ -384,30 +384,23 @@ class AmpInterpKerrSpherical(AmplitudeLMKNAPEXBase):
         if self.xp.any(self.xp.asarray(e) != 0):
             raise ValueError(f"The eccentricity passed in (e={e}) is nonzero.")
 
-        e_in = np.zeros(len(p))
-        
-        p_sep = get_separatrix(a, e_in, x)
+        a_host, p_host, e_host, x_host = (
+            v.get() if hasattr(v, "get") else v for v in (a, p, e, x)
+        )
 
-        try:
-            u, w, y, z, region_mask = kerrspherical_forward_map(
-                a.get(),
-                p.get(),
-                e.get(),
-                x.get(),
-                p_sep,
-                return_mask=True,
-                kind="amplitude"
-            )
-        except AttributeError:
-            u, w, y, z, region_mask = kerrspherical_forward_map(
-                a,
-                p,
-                e,
-                x,
-                p_sep,
-                return_mask=True,
-                kind="amplitude"
-            )
+        e_in = np.zeros(len(p_host))
+
+        p_sep = get_separatrix(a_host, e_in, x_host)
+
+        u, w, y, z, region_mask = kerrspherical_forward_map(
+            a_host,
+            p_host,
+            e_host,
+            x_host,
+            p_sep,
+            return_mask=True,
+            kind="amplitude"
+        )
 
         u = self.xp.asarray(u)
         y = self.xp.asarray(y)

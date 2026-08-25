@@ -682,6 +682,9 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
             f_theta = parameters.get("f_theta", None)
         
         if f_phi is not None and f_theta is not None and f_r is not None:
+            f_phi = self.xp.asarray(f_phi)
+            f_theta = self.xp.asarray(f_theta)
+            f_r = self.xp.asarray(f_r)
             mode_frequencies = (
                 f_phi[:, None] * m_arr[None, :]
                 + f_theta[:, None] * k_arr[None, :]
