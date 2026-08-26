@@ -11,6 +11,7 @@ from ..trajectory.result import TrajectoryResult
 from ..utils.baseclasses import ParallelModuleBase
 from ..utils.baseclasses import BackendLike, xp_ndarray
 from ..utils.globals import get_logger
+from ..utils.utility import unique_rows
 from .ylm import ModeHarmonicGenerator
 from .selector import ModeSelector, ModeResult
 
@@ -120,17 +121,15 @@ class ModeGenerator(ParallelModuleBase):
             if len(self.specific_modes) == 0:
                 raise ValueError("If specific_modes is a list, cannot be empty.")
 
+            mode_select_arr = self.xp.asarray(self.specific_modes)
+
             # Do not allow duplicate modes
-            if self.xp.any(
-                self.xp.unique(
-                    self.xp.asarray(self.specific_modes), return_counts=True, axis=0
-                )[1]
-                > 1
+            if unique_rows(self.xp, mode_select_arr)[0].shape[0] != len(
+                mode_select_arr
             ):
                 raise ValueError("Mode selection has duplicate modes.")
 
             # Check if m < 0 modes are included. Warn user of potential errors this might cause if true.
-            mode_select_arr = self.xp.asarray(self.specific_modes)
             if self.xp.any(mode_select_arr[:, 1] < 0):
                 get_logger().warning(
                     "(ModeGenerator) Warning: Only supports specific_modes with m < 0 if include_minus_modes = False. May lead to error during evaluation."

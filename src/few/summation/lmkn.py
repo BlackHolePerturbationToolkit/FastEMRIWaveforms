@@ -4,6 +4,7 @@ import numpy as np
 
 from .base import InterpolatedTDSummationBase, SummationBase
 from ..interpolate.piecewise import StackedCubicSplineInterpolant
+from ..utils.utility import unique_rows
 
 if TYPE_CHECKING:
     from ..utils.baseclasses import xp_ndarray
@@ -83,9 +84,7 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
             labels = labels[:, None]
             conjugate_labels = -labels
         elif group_modes_by == "multipole":
-            labels, self.mode_groups = self.xp.unique(
-                modes_arr[:, :2], axis=0, return_inverse=True
-            )
+            labels, self.mode_groups = unique_rows(self.xp, modes_arr[:, :2])
             conjugate_labels = labels * self.xp.asarray([1, -1])
 
         self.mode_group_labels = self.xp.concatenate([labels, conjugate_labels])
