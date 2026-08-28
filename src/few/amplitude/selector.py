@@ -1,27 +1,13 @@
 # Online mode selection for FastEMRIWaveforms Packages
 
-from dataclasses import dataclass, KW_ONLY
-from typing import Optional, Union
+from typing import Optional
 
-import numpy as np
-
-from ..amplitude.result import AmplitudeResultBase, AmplitudeResult, SphericalHarmonicResult
-from ..amplitude.base import ModeLibrary
-from ..trajectory.interface import EvolveTrajectory
-from ..trajectory.result import TrajectoryResult
-from ..utils.baseclasses import ParallelModuleBase, ParallelResultBase
+from ..amplitude.result import AmplitudeResult, ModeHarmonicResult
+from ..amplitude.library import ModeLibrary
+from ..utils.baseclasses import ParallelModuleBase
 from ..utils.baseclasses import BackendLike, xp_ndarray
-from ..utils.globals import get_logger
-from .ylm import SpinWeightedSphericalHarmonics
 from .result import ModeResult
 
-
-def get_mode_frequencies(f_phi, f_theta, f_r, m, k, n):
-    return (
-        f_phi[:, None] * m[None, :]
-        + f_theta[:, None] * k[None, :]
-        + f_r[:, None] * n[None, :]
-    )
 
 class ModeSelector(ParallelModuleBase):
     r"""Filter waveform modes based on power contribution.
@@ -105,13 +91,13 @@ class ModeSelector(ParallelModuleBase):
     def __call__(
         self,
         amplitude_result: AmplitudeResult,
-        harmonic_result: Optional[SphericalHarmonicResult] = None,
+        harmonic_result: Optional[ModeHarmonicResult] = None,
         t: Optional[xp_ndarray] = None,
         include_minus_modes: Optional[bool] = True,
         mode_selection_threshold: Optional[float] = 1e-5,
-        sky_average: Optional[bool] = False,
+        sky_average: Optional[bool] = None,
     ) -> ModeResult:
-        r"""Call to sort and filer waveform modes.
+        r"""Call to sort and filter waveform modes.
 
         This is the call function that takes an inspiral trajectory and
         returns the waveform modes and spherical harmonics required to produce a waveform
@@ -256,6 +242,10 @@ class ModeSelector(ParallelModuleBase):
 
         estimated_mode_snr_out = self.xp.sqrt(mode_snr2_ests[keep_modes])
 
+        mode_frequencies_out = amplitude_result.mode_frequencies
+        if mode_frequencies_out is not None:
+            mode_frequencies_out = mode_frequencies_out[:, keep_modes]
+
         # setup up teuk mode and ylm returns
         mode_data = ModeResult(
             amplitudes = amplitudes_out,
@@ -264,8 +254,17 @@ class ModeSelector(ParallelModuleBase):
             backend = self.backend,
             estimated_mode_snr = estimated_mode_snr_out,
             sort_by_snr_indices = inv_inds,
-            mode_frequencies = amplitude_result.mode_frequencies[:, keep_modes],
-            selection_weights = selection_weights_out,
+            mode_frequencies = mode_frequencies_out,
+            applied_mass_distance_amplitude_scaling = getattr(
+                amplitude_result, "applied_mass_distance_amplitude_scaling", None
+            ),
+            mass_distance_amplitude_scale_factor = getattr(
+                amplitude_result, "mass_distance_amplitude_scale_factor", None
+            ),
+            applied_polarization_angle = getattr(
+                harmonic_result, "applied_polarization_angle", None
+            ),
+            polarization = getattr(harmonic_result, "polarization", None),
         )
 
         return mode_data

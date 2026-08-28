@@ -21,6 +21,8 @@ class AmplitudeResultOptional:
     m_zero_mask: Optional[xp_ndarray] = None
     l_arr: Optional[xp_ndarray] = None
     m_arr: Optional[xp_ndarray] = None
+    applied_mass_distance_amplitude_scaling: Optional[bool] = None
+    mass_distance_amplitude_scale_factor: Optional[float] = None
 
 @dataclass
 class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResultBase):
@@ -42,6 +44,10 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         m_zero_mask: Mask for m=0 modes (optional).
         l_arr: Array of l mode indices (optional).
         m_arr: Array of m mode indices (optional).
+        applied_mass_distance_amplitude_scaling: Whether the ``(m1 m2)/(m1+m2)/distance`` scaling was
+            applied to ``amplitudes`` (optional).
+        mass_distance_amplitude_scale_factor: The scale factor, recorded whenever ``m1``, ``m2`` and
+            ``distance`` are available (even if not applied); None if it could not be computed (optional).
     """
 
     def __post_init__(self):
@@ -297,12 +303,14 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         return self.get_amplitudes(modes)
     
 @dataclass
-class SphericalHarmonicResult:
+class ModeHarmonicResult:
     harmonics: xp_ndarray
     l_arr: xp_ndarray
     m_arr: xp_ndarray
     theta: Union[xp_ndarray, float]
     phi: Union[xp_ndarray, float]
+    polarization: Optional[Union[xp_ndarray, float]] = None
+    applied_polarization_angle: Optional[bool] = None
     m_positive_mask: Optional[xp_ndarray] = None
     m_zero_mask: Optional[xp_ndarray] = None
     m_negative_mask: Optional[xp_ndarray] = None
@@ -317,10 +325,10 @@ class SphericalHarmonicResult:
 
     def get_harmonics(self) -> xp_ndarray:
         return self.harmonics
-    
+
     def get_angles(self) -> tuple:
-        return self.theta_arr, self.phi_arr
-    
+        return self.theta, self.phi
+
     def get_modes(self) -> tuple:
         return self.l_arr, self.m_arr
 
@@ -333,12 +341,17 @@ class ModeResultOptional:
     estimated_mode_snr: Optional[xp_ndarray] = None
     sort_by_snr_indices: Optional[xp_ndarray] = None
     selection_weights: Optional[xp_ndarray] = None
+    applied_mass_distance_amplitude_scaling: Optional[bool] = None
+    mass_distance_amplitude_scale_factor: Optional[float] = None
+    applied_polarization_angle: Optional[bool] = None
+    polarization: Optional[Union[xp_ndarray, float]] = None
 
 @dataclass
 class ModeResult(ModeResultOptional, AmplitudeResult, ParallelResultBase, ModeResultBase, AmplitudeResultBase):
     """
     Results from the ModeGenerator class. Contains the amplitudes, spherical harmonics, mode indices, and optionally
-    the estimated SNR of each mode and the indices to sort modes by SNR.
+    the estimated SNR of each mode, the indices to sort modes by SNR, the selection weights for each mode, the mass-distance amplitude scaling factor,
+    and the polarization information.
 
     Two per-mode complex weight arrays are carried, both laid out as
     ``[plus-m block | minus-m block]``: `harmonics` (harmonics combined with mode

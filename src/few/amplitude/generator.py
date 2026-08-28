@@ -1,12 +1,10 @@
 # Online mode selection for FastEMRIWaveforms Packages
 
-from dataclasses import dataclass, KW_ONLY
 from typing import Optional, Union
 
 import numpy as np
 
 from .base import AmplitudeBase
-from ..trajectory.interface import EvolveTrajectory
 from ..trajectory.result import TrajectoryResult
 from ..utils.baseclasses import ParallelModuleBase
 from ..utils.baseclasses import BackendLike, xp_ndarray
@@ -15,7 +13,7 @@ from ..utils.utility import unique_rows
 from ..utils.constants import MRSUN_SI, GPC_SI
 from .ylm import ModeHarmonicGenerator, UniformModeHarmonicGenerator
 from .selector import ModeSelector
-from .result import AmplitudeResult, SphericalHarmonicResult, ModeResult
+from .result import AmplitudeResult, ModeHarmonicResult, ModeResult
 
 class ModeGenerator(ParallelModuleBase):
     r"""Filter teukolsky amplitudes based on power contribution.
@@ -43,19 +41,9 @@ class ModeGenerator(ParallelModuleBase):
             and returns the Ylm values for the modes.
             Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates Ylm values
             for the modes based on the l and m indices.
-        mode_selection: Determines the type of mode
-            filtering to perform. If None, use default mode filtering provided
-            by :code:`mode_selector`. If 'all', it will run all modes without
-            filtering. If 'threshold' it will override other options to filter by the
-            threshold value set by :code:`mode_selection_threshold`. If a list of tuples (or lists) of
-            mode indices (e.g. [(:math:`l_1,m_1,k_1,n_1`), (:math:`l_2,m_2,k_2,n_2`)]) is
-            provided, it will return those modes combined into a
-            single waveform.
-            Default is 'threshold'.
-        include_minus_modes: If True, then include :math:`(-m, -k, -n)` mode when
-            computing a :math:`(m, k, n)` mode. This only affects modes if :code:`mode_selection`
-            is a list of specific modes when the class is called. If True, this list of modes
-            provided at call time must only contain :math:`m\geq 0`. Default is True.
+        specific_modes: If None (default), modes are filtered by power contribution via
+            :code:`mode_selector`. If a 2D array of mode-index tuples
+            (e.g. [[l1, m1, k1, n1], [l2, m2, k2, n2], ...]) is provided, exactly those modes are used.
         mode_selection_threshold: Fractional accuracy of the total power used
             to determine the contributing modes. Lowering this value will
             calculate more modes slower the waveform down, but generally
@@ -85,7 +73,8 @@ class ModeGenerator(ParallelModuleBase):
         mode_selector: Optional[ModeSelector] = None,
         specific_modes: Optional[xp_ndarray] = None,
         sensitivity_fn: Optional[object] = None,
-        apply_mass_distance_amplitude_scaling: Optional[bool] = False,
+        apply_mass_distance_amplitude_scaling: Optional[bool] = None,
+        apply_polarization_angle: Optional[bool] = None,
         harmonic_generator_kwargs: Optional[dict] = None,
         mode_selection_kwargs: Optional[dict] = None,
         force_backend: BackendLike = None,
@@ -116,13 +105,18 @@ class ModeGenerator(ParallelModuleBase):
         assert self.xp.all(self.m_arr >= 0), "ModeGenerator only supports m >= 0."
 
         self.specific_modes = specific_modes
-        """bool: Specifies whether there are negative m-modes in specific_modes."""
+        """Optional[xp_ndarray]: Default 2D array of mode-index tuples to use, or None to filter by power."""
 
         if self.specific_modes is not None:
             self._check_specific_modes(self.specific_modes)
 
         self.apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling
-        """bool: Whether to apply mass and distance scaling to the amplitudes. If True, the amplitudes will be scaled by (m1 * m2) / (m1 + m2) / distance."""
+        """Optional[bool]: Default forwarded to the amplitude generator. If None, the amplitude generator's
+        own default is used. If True, amplitudes are scaled by (m1 * m2) / (m1 + m2) / distance."""
+
+        self.apply_polarization_angle = apply_polarization_angle
+        """Optional[bool]: Default forwarded to the harmonic generator. If None, the harmonic generator's
+        own default is used. If True, harmonics are rotated by exp(-2j * psi) for observer-frame angles."""
 
     @classmethod
     def supported_backends(cls):
@@ -152,14 +146,6 @@ class ModeGenerator(ParallelModuleBase):
         if self.xp.any(mode_select_arr[:, 0] < 2):
             raise ValueError("Mode selection has unphysical l < 2 mode(s).")
 
-    def _set_defaults_apply_mass_distance_amplitude_scaling(
-        self,
-        apply_mass_distance_amplitude_scaling
-    ):
-        if apply_mass_distance_amplitude_scaling is None:
-            apply_mass_distance_amplitude_scaling = self.apply_mass_distance_amplitude_scaling
-        return apply_mass_distance_amplitude_scaling
-
     def _set_defaults_and_check_specific_modes(
         self,
         specific_modes
@@ -172,123 +158,88 @@ class ModeGenerator(ParallelModuleBase):
 
         return specific_modes
 
-    def _mass_distance_scaling(
-            self, 
-            parameters: Union[dict, TrajectoryResult],
-            distance: Optional[float] = None
-        ) -> float:
-        """
-        Get the mass and distance scaling factor for the amplitudes.
-
-        Args:
-            parameters (Union[dict, TrajectoryResult]): Dictionary or TrajectoryResult containing the time-evolving trajectory parameters. The dictionary or TrajectoryResult must contain the time-evolving parameters expected from the amplitude generator and the time samples :code:`'t'`.
-            distance (Optional[float]): Distance to the source in Gpc. If None, it will be taken from the parameters dictionary.
-            
-        Returns:
-            float: The scaling factor for the amplitudes based on mass and distance.
-        """
-        m1 = parameters.get("m1", None)
-        m2 = parameters.get("m2", None)
-
-        param_distance = parameters.get("distance", None)
-        if distance is None:
-            distance = param_distance
-        elif param_distance is not None and distance != param_distance:
-            get_logger().warning(
-                "(ModeGenerator) Warning: Distance provided as argument does not match distance in parameters. Using distance provided as argument."
-            )
-
-        if m1 is None or m2 is None:
-            raise ValueError("Parameters must contain 'm1' and 'm2'.")
-        if distance is None:
-            raise ValueError("Parameters must contain 'distance' or it must be provided as an argument.")
-
-        # Calculate the scaling factor based on mass and distance
-        scaling_factor = (m1 * m2) / (m1 + m2) / (distance)
-        scaling_factor *= (MRSUN_SI / GPC_SI)  # Convert to SI units
-
-        return scaling_factor
-
     def get_amplitude_result(
         self,
         parameters: Union[dict, TrajectoryResult],
-        distance: Optional[float] = None,
-        specific_modes: Optional[Union[str, list, np.ndarray]] = None,
+        specific_modes: Optional[Union[list, np.ndarray]] = None,
         apply_mass_distance_amplitude_scaling: Optional[bool] = None,
     ):
-        specific_modes = self._set_defaults_and_check_specific_modes(specific_modes)
-        apply_mass_distance_amplitude_scaling = self._set_defaults_apply_mass_distance_amplitude_scaling(apply_mass_distance_amplitude_scaling)
+        """
+        Get the amplitude result for the given parameters.
 
-        scale_factor = None
-        if apply_mass_distance_amplitude_scaling:
-            scale_factor = self._mass_distance_scaling(parameters, distance)
-            
-        return self.amplitude_generator(parameters, specific_modes = specific_modes, scale_factor = scale_factor)
+        The mass/distance amplitude scaling is owned by the amplitude generator; this method only
+        forwards the (possibly None) override, falling back to the value set on this instance.
+        """
+        specific_modes = self._set_defaults_and_check_specific_modes(specific_modes)
+        if apply_mass_distance_amplitude_scaling is None:
+            apply_mass_distance_amplitude_scaling = self.apply_mass_distance_amplitude_scaling
+
+        return self.amplitude_generator(
+            parameters,
+            specific_modes = specific_modes,
+            apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling,
+        )
 
     def get_harmonic_result(
         self,
         parameters: Union[dict, TrajectoryResult],
-        theta: Optional[float] = None,
-        specific_modes: Optional[Union[str, list, np.ndarray]] = None,
-        override_source_frame_convention_phi_value: Optional[float] = None,
+        specific_modes: Optional[Union[list, np.ndarray]] = None,
+        override_angle_conventions: Optional[bool] = False,
+        apply_polarization_angle: Optional[bool] = None,
     ):
         """
-        Get the harmonic result for the given theta angle.
+        Get the harmonic result for the given parameters.
+
+        The polarization-angle rotation is owned by the harmonic generator; this method only
+        forwards the (possibly None) override, falling back to the value set on this instance.
 
         Args:
-            theta (float): Polar source-frame viewing angle. Defaults to None, in which case it will be taken from the parameters dictionary.
-            specific_modes (Optional[Union[str, list, np.ndarray]]): Determines the type of mode filtering to perform. 
+            parameters (Union[dict, TrajectoryResult]): The parameters for the inspiral trajectory.
+            specific_modes (Optional[Union[str, list, np.ndarray]]): Determines the type of mode filtering to perform.
                 If None, use default mode filtering provided by :code:`mode_selector`. If 'all', it will run all modes without filtering.
                 If 'threshold' it will override other options to filter by the threshold value set by :code:`mode_selection_threshold`.
-            override_source_frame_convention_phi_value (Optional[float]): Optional float to override the default source frame convention phi value of -pi/2. 
-                If None, uses -pi/2. Defaults to None.
+            override_angle_conventions (Optional[bool]): Optional boolean to override the default angle conventions.
+                If False, uses the default angle conventions. Defaults to False.
+            apply_polarization_angle (Optional[bool]): Optional boolean to rotate the harmonics by the source/observer
+                polarization angle. If None, uses this instance's default.
         """
         specific_modes = self._set_defaults_and_check_specific_modes(specific_modes)
-        # theta/phi are viewing angles, not trajectory state, so TrajectoryResult never has them;
-        # only look them up when parameters is a plain dict that might include them directly.
-        param_theta = parameters.get("theta", None) if isinstance(parameters, dict) else None
-        if theta is None:
-            theta = param_theta
-        elif param_theta is not None and theta != param_theta:
-            get_logger().warning(
-                "(ModeGenerator) Warning: Theta angle provided as argument does not match theta in parameters. Using theta provided as argument."
-            )
+        if apply_polarization_angle is None:
+            apply_polarization_angle = self.apply_polarization_angle
 
-        param_phi = parameters.get("phi", None) if isinstance(parameters, dict) else None
-        if param_phi is not None:
-            get_logger().warning(
-                "(ModeGenerator) Warning: Phi angle provided in parameters. This will be ignored and the default source frame convention phi value of -pi/2 will be used unless override_source_frame_convention_phi_value is provided."
-            )
-
-        return self.harmonic_generator(theta, specific_modes = specific_modes, override_source_frame_convention_phi_value = override_source_frame_convention_phi_value)
+        return self.harmonic_generator(
+            parameters,
+            specific_modes = specific_modes,
+            override_angle_conventions = override_angle_conventions,
+            apply_polarization_angle = apply_polarization_angle,
+        )
 
     def get_mode_result(
         self,
         amplitude_result: AmplitudeResult,
-        harmonic_result: SphericalHarmonicResult,
-        mode_selector_kwargs: Optional[dict] = None,
+        harmonic_result: ModeHarmonicResult,
+        **mode_selector_kwargs,
     ):
         """
         Get the ModeResult for the given amplitude and harmonic results.
         """
-                
+
         mode_data = self.mode_selector(
             amplitude_result,
             harmonic_result,
-            **(mode_selector_kwargs or {})
+            **mode_selector_kwargs
         )
-        
+
         return mode_data
         
 
     def __call__(
         self,
         parameters: Union[dict, TrajectoryResult],
-        theta: Optional[float] = None,
-        distance: Optional[float] = None,
-        specific_modes: Optional[Union[str, list, np.ndarray]] = None,
+        specific_modes: Optional[Union[list, np.ndarray]] = None,
         apply_mass_distance_amplitude_scaling: Optional[bool] = None,
-        override_source_frame_convention_phi_value: Optional[float] = None,
+        apply_polarization_angle: Optional[bool] = None,
+        override_angle_conventions: Optional[bool] = None,
         mode_selector_kwargs: Optional[dict] = None,
     ) -> ModeResult:
         r"""Call to sort and filer teukolsky modes.
@@ -302,34 +253,22 @@ class ModeGenerator(ParallelModuleBase):
                 trajectory parameters. The dictionary or TrajectoryResult must contain
                 the time-evolving parameters expected from the amplitude generator and
                 the time samples :code:`'t'`.
-            theta: Polar source-frame viewing angle.
-            specific_modes: Determines the type of mode
-                filtering to perform. If None, use default mode filtering provided
-                by :code:`mode_selector`. If 'all', it will run all modes without
-                filtering. If 'threshold' it will override other options to filter by the
-                threshold value set by :code:`mode_selection_threshold`. If a list of tuples (or lists) of
-                mode indices (e.g. [(:math:`l_1,m_1,k_1,n_1`), (:math:`l_2,m_2,k_2,n_2`)]) is
-                provided, it will return those modes combined into a
-                single waveform. If :code:`include_minus_modes = True`, we require that :math:`m \geq 0` for this list.
-                Default is None.
-            include_minus_modes: If True, then include minus frequency modes with plus frequency
-                modes, e.g., :math:`(-m, -k, -n)` mode when computing a :math:`(m, k, n)` mode. 
-                This only affects modes if :code:`mode_selection`
-                is a list of specific modes. Default is True.
-            mode_selection_threshold: Target waveform mismatch used
-                to determine the contributing modes. Lowering this value will
-                calculate more modes, slowing the waveform generation down, but generally
-                improving accuracy. Increasing this value removes modes from
-                consideration and can have a considerable affect on the speed of
-                the waveform, albeit at the cost of some accuracy (usually an
-                acceptable loss). Default that gives good mismatch qualities is
-                1e-5.
-            apply_mass_distance_amplitude_scaling: Whether to apply mass and distance scaling to the amplitudes.
-            override_source_frame_convention_phi_value: Optional float to override the default source frame convention phi value of -pi/2. If None, uses -pi/2. Defaults to None.
+            specific_modes: If None (default), modes are filtered by power contribution via
+                :code:`mode_selector`. If a 2D array of mode-index tuples
+                (e.g. [[l1, m1, k1, n1], ...]) is provided, exactly those modes are used;
+                with :code:`include_minus_modes = True` this list must contain only :math:`m \geq 0`.
+            apply_mass_distance_amplitude_scaling: Whether to scale amplitudes by (m1 * m2) / (m1 + m2) / distance.
+                If None, the amplitude generator's own default is used.
+            apply_polarization_angle: Whether to rotate the harmonics by exp(-2j * psi) for observer-frame
+                angles. If None, the harmonic generator's own default is used.
+            override_angle_conventions: Optional boolean to override the default (locked) angle conventions.
+                Defaults to None (treated as False).
+            mode_selector_kwargs: Extra keyword arguments forwarded to the mode selector call
+                (e.g. :code:`include_minus_modes`, :code:`mode_selection_threshold`, :code:`sky_average`).
         """
 
-        amplitude_result = self.get_amplitude_result(parameters, specific_modes = specific_modes, distance = distance, apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling)
-        harmonic_result = self.get_harmonic_result(parameters, theta=theta, specific_modes = specific_modes, override_source_frame_convention_phi_value = override_source_frame_convention_phi_value)
+        amplitude_result = self.get_amplitude_result(parameters, specific_modes = specific_modes, apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling)
+        harmonic_result = self.get_harmonic_result(parameters, specific_modes = specific_modes, apply_polarization_angle = apply_polarization_angle, override_angle_conventions = override_angle_conventions)
 
         return self.get_mode_result(amplitude_result, harmonic_result, **(mode_selector_kwargs or {}))
 
@@ -353,27 +292,9 @@ class CachedModeGenerator(ModeGenerator):
             and returns the harmonic values for the modes.
             Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates Ylm values
             for the modes based on the l and m indices.
-        specific_modes: Determines the type of mode
-            filtering to perform. If None, use default mode filtering provided
-            by :code:`mode_selector`. If 'all', it will run all modes without
-            filtering. If 'threshold' it will override other options to filter by the
-            threshold value set by :code:`mode_selection_threshold`. If a list of tuples (or lists) of
-            mode indices (e.g. [(:math:`l_1,m_1,k_1,n_1`), (:math:`l_2,m_2,k_2,n_2`)]) is
-            provided, it will return those modes combined into a
-            single waveform. If :code:`include_minus_modes = True`, we require that :math:`m \geq 0` for this list.
-            Default is None.
-        include_minus_modes: If True, then include minus frequency modes with plus frequency
-            modes, e.g., :math:`(-m, -k, -n)` mode when computing a :math:`(m, k, n)` mode. 
-            This only affects modes if :code:`mode_selection`
-            is a list of specific modes. Default is True.
-        mode_selection_threshold: Target waveform mismatch used
-            to determine the contributing modes. Lowering this value will
-            calculate more modes, slowing the waveform generation down, but generally
-            improving accuracy. Increasing this value removes modes from
-            consideration and can have a considerable affect on the speed of  
-            the waveform, albeit at the cost of some accuracy (usually an 
-            acceptable loss). Default that gives good mismatch qualities is
-            1e-5.
+        specific_modes: If None (default), modes are filtered by power contribution via
+            :code:`mode_selector`. If a 2D array of mode-index tuples
+            (e.g. [[l1, m1, k1, n1], ...]) is provided, exactly those modes are used.
         sensitivity_fn: Sensitivity curve function that takes
             a frequency (Hz) array as input and returns the Power Spectral Density (PSD)
             of the sensitivity curve. Default is None. If this is not none, this
@@ -385,7 +306,7 @@ class CachedModeGenerator(ModeGenerator):
             :class:`few.utils.baseclasses.ParallelModuleBase`.
     """
     _cached_amplitude_result: Optional[AmplitudeResult] = None
-    _cached_harmonic_result: Optional[SphericalHarmonicResult] = None
+    _cached_harmonic_result: Optional[ModeHarmonicResult] = None
 
     def cache_amplitude_result(
         self, 
@@ -403,7 +324,7 @@ class CachedModeGenerator(ModeGenerator):
 
     def __call__(
         self,
-        *kwargs,
+        **mode_selector_kwargs,
     ):
         if self._cached_amplitude_result is None:
             raise ValueError("Cached amplitude result is None. Please call cache_amplitude_result() first.")
@@ -414,11 +335,12 @@ class CachedModeGenerator(ModeGenerator):
         if t is None:
             raise ValueError("Cached amplitude result does not contain time samples.")
 
+        mode_selector_kwargs.setdefault("t", t)
+
         return self.get_mode_result(
             self._cached_amplitude_result,
             self._cached_harmonic_result,
-            t,
-            **kwargs
+            **mode_selector_kwargs
         )
     
 class MultipoleModeGenerator(ModeGenerator):
@@ -445,67 +367,3 @@ class MultipoleModeGenerator(ModeGenerator):
             force_backend=force_backend,
             **kwargs
         )
-
-def get_selected_modes_from_initial_conditions(
-    amplitude_module: AmplitudeBase,
-    traj_module: EvolveTrajectory,
-    m1: float,
-    m2: float,
-    a: float,
-    p0: float,
-    e0: float,
-    x0: float,
-    theta: float,
-    phi: float,
-    traj_args: Optional[list] = None,
-    traj_kwargs: Optional[dict] = None,
-    mode_selector_kwargs: Optional[dict] = None,
-) -> tuple[np.ndarray]:
-    """
-    Get the selected modes from the initial conditions of an EMRI trajectory.
-    This function uses the provided trajectory module to generate the trajectory
-    and the mode selector module to select the modes based on the trajectory.
-
-    args:
-        amplitude_module: Instance of the AmplitudeBase class.
-        traj_module: Instance of the EvolveTrajectory class.
-        m1: Mass of the primary black hole in solar masses.
-        m2: Mass of the secondary black hole in solar masses.
-        a: Dimensionless spin parameter of the primary black hole.
-        p0: Initial semi-latus rectum of the trajectory.
-        e0: Initial eccentricity of the trajectory.
-        x0: Initial cosine(inclination) for the trajectory.
-        theta: Polar source-frame viewing angle.
-        phi: Azimuthal source-frame viewing angle.
-        traj_args: Additional arguments to pass to the trajectory module.
-        traj_kwargs: Additional keyword arguments to pass to the trajectory module.
-        mode_selector_kwargs: Additional keyword arguments to pass to the mode selector module.
-    returns:
-        dict: A dict containing the selected teuk_modes, ylms, their indices (ls, ms, ks, ns), the trajectory `traj` and the `online_mode_selection_args`.
-    """
-    if traj_args is None:
-        traj_args = []
-    if traj_kwargs is None:
-        traj_kwargs = {}
-    if mode_selector_kwargs is None:
-        mode_selector_kwargs = {}
-
-    y0 = [p0, e0, x0, 0.0, 0.0, 0.0]  # initial conditions for the trajectory
-    const_args = dict(m1=m1, m2=m2)
-    traj_result = traj_module(y0, const_args, **traj_kwargs)
-
-    mode_gen = ModeGenerator(amplitude_generator=amplitude_module, **mode_selector_kwargs)
-    mode_result = mode_gen(traj_result)
-
-    return_dict = dict(
-        modes = mode_result.modes,
-        ylms = mode_result.harmonics,
-        ls = mode_result.ls,
-        ms = mode_result.ms,
-        ks = mode_result.ks,
-        ns = mode_result.ns,
-        trajectory=(traj_result.t, traj_result.y),
-        inds_sort=mode_result.sort_by_snr_indices,
-    )
-
-    return return_dict

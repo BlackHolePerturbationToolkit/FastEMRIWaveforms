@@ -1,0 +1,286 @@
+# Mode-index bookkeeping for FastEMRIWaveforms amplitude models.
+
+from typing import Optional, Union
+
+import numpy as np
+
+from ..utils.baseclasses import ParallelModuleBase, xp_ndarray, BackendLike
+
+
+class ModeLibrary(ParallelModuleBase):
+    r"""Class for sorting (l,m,...) mode indices.
+    """
+    lmax: int
+    """Maximum l value for the model."""
+
+    mmax: int
+    """Maximum m value for the model."""
+
+    num_modes: int
+    """Total number of modes in the model"""
+
+    num_stored_modes: int
+    """Number of stored complex waveform modes in the model."""
+
+    m0sort: xp_ndarray
+    """1D Array of sorted mode indices with m=0 first, then m<0, then m>0."""
+
+    mode_arr_no_mask: xp_ndarray
+    """2D Array of mode indices before masking."""
+
+    l_arr_no_mask: xp_ndarray
+    """1D Array of l values for each mode before masking."""
+    m_arr_no_mask: xp_ndarray
+    """1D Array of m values for each mode before masking."""
+
+    m0mask: xp_ndarray
+    """1D Array Mask for m == 0."""
+
+    num_m_zero_up: int
+    """Number of modes with m >= 0."""
+    num_m0: int
+    """Number of modes with m == 0."""
+    num_m_1_up: int
+    """Number of modes with m > 0."""
+
+    mode_arr: xp_ndarray
+    """2D Array of mode indices including negative m modes."""
+
+    l_arr: xp_ndarray
+    """1D Array of l values for each mode."""
+    m_arr: xp_ndarray
+    """1D Array of m values for each mode."""
+
+    m_zero_up_mask: xp_ndarray
+    """1D Mask for m >= 0."""
+
+    unique_l: xp_ndarray
+    """1D Array of unique l values."""
+    unique_m: xp_ndarray
+    """1D Array of unique m values."""
+    num_unique_lm: int
+    """Number of unique (l,m) values."""
+    
+    def __init__(self,
+        mode_numbers: xp_ndarray,
+        mode_labels: list[str],
+        force_backend: BackendLike = None
+    ):
+        ParallelModuleBase.__init__(self, force_backend=force_backend)
+        assert len(mode_labels) == len(mode_numbers[0]), \
+            "Number of mode labels must match number of mode numbers."
+
+        self.mode_labels = mode_labels
+        self.modemax = self.xp.max(self.xp.abs(mode_numbers), axis=0)
+        self.lmax = self.modemax[0]
+        self.mmax = self.modemax[1]
+        self.num_modes = self.num_stored_modes = len(mode_numbers)
+
+        # 1D mask picking out the m == 0 modes (in the input ordering)
+        self.m0mask = self.xp.array([mode[1] == 0 for mode in mode_numbers])
+
+        md = self._sort_modes_by_m(mode_numbers)
+        self._store_mode_counts()
+        self._expand_negative_m_modes(md)
+        self._find_unique_lm()
+
+        # index of every stored (m >= 0) mode
+        self.mode_indices = self.xp.arange(self.num_stored_modes, dtype=int)
+
+        self._build_special_index_maps(md)
+
+    # -- construction helpers ------------------------------------------------
+
+    def _sort_modes_by_m(self, mode_numbers: xp_ndarray) -> xp_ndarray:
+        """Order modes as (m = 0, then m > 0) and store the un-expanded mode arrays.
+
+        The input is required to already be in this order; the assert guards that.
+
+        Returns:
+            ``md``: the sorted mode numbers transposed to (num_labels, num_modes).
+        """
+        idx = self.xp.arange(self.num_stored_modes)
+        self.m0sort = self.xp.concatenate([idx[self.m0mask], idx[~self.m0mask]])
+
+        md = self.xp.asarray(mode_numbers).T[:, self.m0sort].astype(self.xp.int32)
+        assert self.xp.all(mode_numbers == md.T), \
+            "Mode numbers must be sorted by m=0, m<0, m>0. Currently they are not."
+
+        self.mode_arr_no_mask = md.T
+        self.l_arr_no_mask = self.mode_arr_no_mask[:, 0]
+        self.m_arr_no_mask = self.mode_arr_no_mask[:, 1]
+        return md
+
+    def _store_mode_counts(self):
+        """Count modes with m >= 0, m == 0 and m > 0 (before -m expansion)."""
+        self.num_m_zero_up = len(self.m_arr_no_mask)
+        self.num_m0 = int(self.m0mask.sum())
+        self.num_m_1_up = self.num_m_zero_up - self.num_m0
+
+    def _expand_negative_m_modes(self, md: xp_ndarray):
+        """Append the (l, -m, -k, -n) block for every m > 0 mode -> full ``mode_arr``."""
+        negative_block = md[:, ~self.m0mask].copy()
+        negative_block[1:] *= -1
+        self.mode_arr = self.xp.concatenate([md, negative_block], axis=1).T
+
+        self.l_arr = self.mode_arr[:, 0]
+        self.m_arr = self.mode_arr[:, 1]
+        self.m_zero_up_mask = self.m_arr >= 0
+
+    def _find_unique_lm(self):
+        """Unique (l, m) pairs and the inverse map that rebuilds the full mode list."""
+        lm = self.xp.asarray([self.l_arr, self.m_arr])
+        if self.backend.uses_cupy:
+            lm = lm.get()
+        temp, self.inverse_lm = np.unique(np.asarray(lm).T, axis=0, return_inverse=True)
+
+        self.unique_l, self.unique_m = self.xp.asarray(temp).T
+        self.num_unique_lm = len(self.unique_l)
+
+    def _build_special_index_maps(self, md: xp_ndarray):
+        """Map every (l, m, k, n) tuple (incl. negative m) to the index of its m > 0 conjugate.
+
+        Builds both the dense lookup ``special_index_map_arr`` and the dict ``special_index_map``,
+        and records ``negative_mode_indices`` (where an expanded negative-m mode resolves to).
+        """
+        m_positive_mask = self.m_arr_no_mask > 0
+
+        # dense array sized for numpy's negative-index wraparound on m, k, n (index 1+);
+        # l (index 0) is never negative
+        shape = self.modemax.copy()
+        shape[:1] += 1
+        shape[1:] = shape[1:] * 2 + 1
+        shape = tuple(self.xp.asnumpy(shape) if hasattr(self.xp, "asnumpy") else shape)
+        self.special_index_map_arr = self.xp.zeros(shape, dtype=self.xp.int32) - 1
+
+        # m >= 0 modes map to themselves
+        self.special_index_map_arr[tuple(self.mode_arr_no_mask.T)] = self.mode_indices
+        # their negative-m conjugates map back to the same index
+        negative_mode_arr = md.copy()
+        negative_mode_arr[1:] *= -1
+        self.special_index_map_arr[tuple(negative_mode_arr[:, m_positive_mask])] = \
+            self.mode_indices[m_positive_mask]
+
+        # dict form (public API): mode tuple -> index of its m > 0 conjugate
+        self.special_index_map = {}
+        for i, mode in enumerate(self.mode_arr_no_mask):
+            try:
+                mode = mode.get()  # cupy -> numpy
+            except AttributeError:
+                pass
+            self.special_index_map[tuple(mode)] = i
+            if mode[1] > 0:
+                neg_mode = mode.copy()
+                neg_mode[1:] *= -1
+                self.special_index_map[tuple(neg_mode)] = i
+
+        self.negative_mode_indices = self.mode_indices[m_positive_mask]
+
+    @classmethod
+    def supported_backends(cls):
+        return cls.GPU_RECOMMENDED()
+
+    # -- aliases (kept for backwards compatibility) -------------------------
+
+    @property
+    def m0_mask(self) -> xp_ndarray:
+        """Alias for :attr:`m0mask`."""
+        return self.m0mask
+
+    @property
+    def m_zero_mask(self) -> xp_ndarray:
+        """Alias for :attr:`m0mask`."""
+        return self.m0mask
+
+    @property
+    def m_zero_sort(self) -> xp_ndarray:
+        """Alias for :attr:`m0sort`."""
+        return self.m0sort
+
+    @property
+    def num_m_zero(self) -> int:
+        """Alias for :attr:`num_m0`."""
+        return self.num_m0
+
+    @property
+    def num_mode_labels(self) -> int:
+        """Returns the number of mode labels for the model."""
+        return len(self.mode_labels)
+
+    @property
+    def maximum_mode_numbers(self) -> list[int]:
+        """Returns a list of the maximum mode numbers for each mode label."""
+        return list(self.modemax)
+    
+    @property
+    def modes(self) -> xp_ndarray:
+        """Returns a 2D array of the modes available in the model."""
+        return self.mode_arr
+
+    def get_mode_indices(
+            self,
+            specific_modes: Optional[Union[list, xp_ndarray]] = None,
+            shift_negative_m: bool = False,
+        ) -> xp_ndarray:
+        """Returns the mode indices corresponding to the input specific modes. If specific_modes is None, 
+        returns all mode indices.
+        Args:
+            specific_modes: List or array of mode tuples (l, m, ...) or mode indices to be generated. If None,
+            all modes are generated. Can either be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the
+            index of the first mode (l[i1], m[i1], ...), i2 is the index of the second mode
+            (l[i2], m[i2], ...), etc. Or a 2D array of mode tuples [[l1, m1, ...], [l2, m2, ...], ...].
+            shift_negative_m: If True, m < 0 modes are mapped to the index they occupy if the mode list is
+                expanded to m = 0, m > 0, then m < 0 (i.e. an index into `mode_arr`). If False, m < 0 modes
+                are mapped to the index of their m > 0 conjugate mode instead. Defaults to False.
+
+        Returns:
+            Array of mode indices corresponding to the input specific modes."""
+
+        if specific_modes is None: # if the user has specified modes
+            mode_indices = self.mode_indices.copy()
+        else:
+            specific_modes_arr = self.xp.asarray(specific_modes)
+
+            if specific_modes_arr.ndim == 1:
+                # indices already address mode_arr's m=0, m>0, m<0 ordering directly
+                mode_indices = specific_modes_arr.copy()
+                if not shift_negative_m:
+                    # remap negative-m indices to their m > 0 conjugate index
+                    negative_mode_mask = mode_indices >= self.num_stored_modes
+                    mode_indices[negative_mode_mask] = self.negative_mode_indices[mode_indices[negative_mode_mask] - self.num_stored_modes]
+
+            elif specific_modes_arr.ndim == 2:
+                specific_modes_arr_indices = specific_modes_arr.copy()
+                specific_modes_arr_indices[:, 2:] += self.modemax[2:] # adjust values to account for negative modes
+                if self.xp.any(specific_modes_arr_indices[:, 2:] < 0):
+                    failed_mode = specific_modes_arr[
+                        self.xp.where(specific_modes_arr_indices[:, 2:] < 0)[0][0]
+                    ]
+                    raise ValueError(
+                        f"Could not find mode {failed_mode}."
+                    )
+
+                # locations of the m > 0 conjugate mode in the special index map array
+                mode_indices = self.special_index_map_arr[
+                    tuple(specific_modes_arr.T)
+                ]
+                if self.xp.any(mode_indices == -1):
+                    failed_mode = specific_modes_arr[
+                        self.xp.where(mode_indices == -1)[0][0]
+                    ]
+                    raise ValueError(
+                        f"Could not find mode {failed_mode}."
+                    )
+
+                if shift_negative_m:
+                    # shift negative-m modes to their position in the m=0, m>0, m<0 expansion
+                    negative_mode_mask = specific_modes_arr[:, 1] < 0
+                    mode_indices[negative_mode_mask] = (
+                        self.num_stored_modes
+                        + mode_indices[negative_mode_mask]
+                        - self.num_m0
+                    )
+            else:
+                raise ValueError("specific_modes is greater than 3 dimensions")
+
+        return mode_indices

@@ -1,302 +1,16 @@
-from dataclasses import dataclass
 from typing import Optional, Union
 from abc import ABC, abstractmethod
 
 import numpy as np
-import h5py
 
 from ..utils.baseclasses import ParallelModuleBase, xp_ndarray, BackendLike
+from ..utils.constants import MRSUN_SI, GPC_SI
 from ..utils.definitions import COMMON_DEFINITIONS
-from ..utils.globals import get_logger, get_file_manager
+from ..utils.utility import parameter_getter
+from .library import ModeLibrary
 from .result import AmplitudeResult
 from ..trajectory.result import TrajectoryResult
-from ..interpolate.bsplines import StackedLinearBicubicBSplineEvaluator
-class ModeLibrary(ParallelModuleBase):
-    r"""Class for sorting (l,m,...) mode indices.
-    """
-    lmax: int
-    """Maximum l value for the model."""
 
-    mmax: int
-    """Maximum m value for the model."""
-
-    num_modes: int
-    """Total number of modes in the model"""
-
-    num_stored_modes: int
-    """Number of stored complex waveform modes in the model."""
-
-    m0sort: xp_ndarray
-    """1D Array of sorted mode indices with m=0 first, then m<0, then m>0."""
-
-    mode_arr_no_mask: xp_ndarray
-    """2D Array of mode indices before masking."""
-
-    l_arr_no_mask: xp_ndarray
-    """1D Array of l values for each mode before masking."""
-    m_arr_no_mask: xp_ndarray
-    """1D Array of m values for each mode before masking."""
-
-    m0mask: xp_ndarray
-    """1D Array Mask for m == 0."""
-
-    num_m_zero_up: int
-    """Number of modes with m >= 0."""
-    num_m0: int
-    """Number of modes with m == 0."""
-    num_m_1_up: int
-    """Number of modes with m > 0."""
-
-    mode_arr: xp_ndarray
-    """2D Array of mode indices including negative m modes."""
-
-    l_arr: xp_ndarray
-    """1D Array of l values for each mode."""
-    m_arr: xp_ndarray
-    """1D Array of m values for each mode."""
-
-    m_zero_up_mask: xp_ndarray
-    """1D Mask for m >= 0."""
-
-    unique_l: xp_ndarray
-    """1D Array of unique l values."""
-    unique_m: xp_ndarray
-    """1D Array of unique m values."""
-    num_unique_lm: int
-    """Number of unique (l,m) values."""
-    
-    def __init__(self, 
-        mode_numbers: xp_ndarray, 
-        mode_labels: list[str], 
-        force_backend: BackendLike = None
-    ):
-        ParallelModuleBase.__init__(self, force_backend=force_backend)
-        assert len(mode_labels) == len(mode_numbers[0]), "Number of mode labels must match number of mode numbers."
-
-        self.mode_labels = mode_labels
-
-        self.modemax = self.xp.max(self.xp.abs(mode_numbers), axis=0)
-
-        self.lmax = self.modemax[0]
-        self.mmax = self.modemax[1]
-
-        # total number of modes in the model
-        self.num_modes = len(mode_numbers)
-        self.num_stored_modes = self.num_modes
-
-        # mask for m == 0
-        self.m0mask = m0mask = self.xp.array(
-            [
-                mode[1] == 0
-                for mode in mode_numbers
-            ]
-        )
-        # aliases for m0mask
-        self.m0_mask = self.m0mask
-        self.m_zero_mask = self.m0mask
-
-        # sorts so that order is m=0, m>0
-        self.m0sort = m0sort = self.xp.concatenate(
-            [
-                self.xp.arange(self.num_stored_modes)[m0mask],
-                self.xp.arange(self.num_stored_modes)[~m0mask],
-            ]
-        )
-
-        # alias for m0sort
-        self.m_zero_sort = self.m0sort
-
-        # check that the mode indices are already sorted by m=0, m>0. If not, raise an error.
-        md = self.xp.asarray(mode_numbers).T[:, m0sort].astype(self.xp.int32)
-        assert self.xp.all(mode_numbers == md.T), "Mode numbers must be sorted by m=0, m<0, m>0. Currently they are not."
-
-        self.mode_arr_no_mask = md.T
-
-        # store l m and n values
-        self.l_arr_no_mask = self.mode_arr_no_mask[:, 0]
-        self.m_arr_no_mask = self.mode_arr_no_mask[:, 1]
-
-        # number of m >= 0
-        self.num_m_zero_up = len(self.m_arr_no_mask)
-
-        # number of m == 0
-        self.num_m0 = len(self.xp.arange(self.num_stored_modes)[m0mask])
-
-        # alias for num_m0
-        self.num_m_zero = self.num_m0
-
-        # number of m > 0
-        self.num_m_1_up = self.num_m_zero_up - self.num_m0
-
-        # create final arrays to include -m modes: appended block is (l, m, k, n) -> (l, -m, -k, -n)
-        negative_block = md[:, ~m0mask].copy()
-        negative_block[1:] *= -1
-        self.mode_arr = self.xp.concatenate([md, negative_block], axis=1).T
-        
-        self.l_arr = self.mode_arr[:, 0]
-        self.m_arr = self.mode_arr[:, 1]
-
-        # mask for m >= 0
-        self.m_zero_up_mask = (self.m_arr >= 0)
-
-        # find unique sets of (l,m)
-        # create inverse array to build full (l,m,n) from unique l and m
-        # also adjust for cupy
-        if self.backend.uses_cupy:
-            temp, self.inverse_lm = np.unique(
-                np.asarray([self.l_arr.get(), self.m_arr.get()]).T,
-                axis=0,
-                return_inverse=True,
-            )
-        else:
-            temp, self.inverse_lm = np.unique(
-                np.asarray([self.l_arr, self.m_arr]).T, axis=0, return_inverse=True
-            )
-
-        # unique values of l and m
-        unique_l, unique_m = self.xp.asarray(temp).T
-        self.unique_l = unique_l
-        self.unique_m = unique_m
-
-        # number of unique values
-        self.num_unique_lm = len(self.unique_l)
-
-        # mode indices for all positive m-modes
-        self.mode_indices = self.xp.linspace(
-            0, self.num_stored_modes - 1, self.num_stored_modes, dtype=int
-        )
-
-        # creates special map to the modes: (l, m, k, n) tuple -> index of its m > 0 conjugate.
-        # m == 0 modes map to themselves.
-        self.special_index_map = {}
-
-        # l (index 0) is never negative; m, k, n (index 1+) can be, so their
-        # array dimension must be sized to fit numpy's negative-index wraparound
-        special_index_shape = self.modemax.copy()
-        special_index_shape[:1] += 1
-        special_index_shape[1:] = special_index_shape[1:] * 2 + 1
-        self.special_index_map_arr = (
-            self.xp.zeros(
-                tuple(self.xp.asnumpy(special_index_shape) if hasattr(self.xp, 'asnumpy') else special_index_shape),
-                dtype=self.xp.int32,
-            )
-            - 1
-        )
-
-        # m > 0 mask aligned with mode_arr_no_mask / md
-        m_positive_mask = self.m_arr_no_mask > 0
-
-        # vectorized fill for the m >= 0 modes themselves
-        self.special_index_map_arr[tuple(self.mode_arr_no_mask.T)] = self.mode_indices
-
-        # vectorized fill for the m > 0 modes' negative-m conjugates: (l,m,k,n) -> (l,-m,-k,-n)
-        negative_mode_arr = md.copy()
-        negative_mode_arr[1:] *= -1
-        self.special_index_map_arr[tuple(negative_mode_arr[:, m_positive_mask])] = self.mode_indices[m_positive_mask]
-
-        # dict form (public API): mode tuple -> index of its m > 0 conjugate
-        for i, mode in enumerate(self.mode_arr_no_mask):
-            try:
-                mode = mode.get() # get the mode values if using cupy
-            except AttributeError:
-                pass
-
-            self.special_index_map[tuple(mode)] = i
-            if mode[1] > 0:
-                neg_mode = mode.copy()
-                neg_mode[1:] *= -1
-                self.special_index_map[tuple(neg_mode)] = i
-
-        # for each m > 0 mode (in mode_arr_no_mask order), the index of its own m > 0 entry;
-        # this is what a negative-m mode in the expanded mode_arr should resolve to
-        self.negative_mode_indices = self.mode_indices[m_positive_mask]
-    
-    @classmethod
-    def supported_backends(cls):
-        return cls.GPU_RECOMMENDED()
-
-    @property
-    def num_mode_labels(self) -> int:
-        """Returns the number of mode labels for the model."""
-        return len(self.mode_labels)
-
-    @property
-    def maximum_mode_numbers(self) -> list[int]:
-        """Returns a list of the maximum mode numbers for each mode label."""
-        return list(self.modemax)
-    
-    @property
-    def modes(self) -> xp_ndarray:
-        """Returns a 2D array of the modes available in the model."""
-        return self.mode_arr
-
-    def get_mode_indices(
-            self,
-            specific_modes: Optional[Union[list, xp_ndarray]] = None,
-            shift_negative_m: bool = False,
-        ) -> xp_ndarray:
-        """Returns the mode indices corresponding to the input specific modes. If specific_modes is None, 
-        returns all mode indices.
-        Args:
-            specific_modes: List or array of mode tuples (l, m, ...) or mode indices to be generated. If None,
-            all modes are generated. Can either be a 1D array of mode indices (i1, i2, i3, ...) where i1 is the
-            index of the first mode (l[i1], m[i1], ...), i2 is the index of the second mode
-            (l[i2], m[i2], ...), etc. Or a 2D array of mode tuples [[l1, m1, ...], [l2, m2, ...], ...].
-            shift_negative_m: If True, m < 0 modes are mapped to the index they occupy if the mode list is
-                expanded to m = 0, m > 0, then m < 0 (i.e. an index into `mode_arr`). If False, m < 0 modes
-                are mapped to the index of their m > 0 conjugate mode instead. Defaults to False.
-
-        Returns:
-            Array of mode indices corresponding to the input specific modes."""
-
-        if specific_modes is None: # if the user has specified modes
-            mode_indices = self.mode_indices.copy()
-        else:
-            specific_modes_arr = self.xp.asarray(specific_modes)
-
-            if specific_modes_arr.ndim == 1:
-                # indices already address mode_arr's m=0, m>0, m<0 ordering directly
-                mode_indices = specific_modes_arr.copy()
-                if not shift_negative_m:
-                    # remap negative-m indices to their m > 0 conjugate index
-                    negative_mode_mask = mode_indices >= self.num_stored_modes
-                    mode_indices[negative_mode_mask] = self.negative_mode_indices[mode_indices[negative_mode_mask] - self.num_stored_modes]
-
-            elif specific_modes_arr.ndim == 2:
-                specific_modes_arr_indices = specific_modes_arr.copy()
-                specific_modes_arr_indices[:, 2:] += self.modemax[2:] # adjust values to account for negative modes
-                if self.xp.any(specific_modes_arr_indices[:, 2:] < 0):
-                    failed_mode = specific_modes_arr[
-                        self.xp.where(specific_modes_arr_indices[:, 2:] < 0)[0][0]
-                    ]
-                    raise ValueError(
-                        f"Could not find mode {failed_mode}."
-                    )
-
-                # locations of the m > 0 conjugate mode in the special index map array
-                mode_indices = self.special_index_map_arr[
-                    tuple(specific_modes_arr.T)
-                ]
-                if self.xp.any(mode_indices == -1):
-                    failed_mode = specific_modes_arr[
-                        self.xp.where(mode_indices == -1)[0][0]
-                    ]
-                    raise ValueError(
-                        f"Could not find mode {failed_mode}."
-                    )
-
-                if shift_negative_m:
-                    # shift negative-m modes to their position in the m=0, m>0, m<0 expansion
-                    negative_mode_mask = specific_modes_arr[:, 1] < 0
-                    mode_indices[negative_mode_mask] = (
-                        self.num_stored_modes
-                        + mode_indices[negative_mode_mask]
-                        - self.num_m0
-                    )
-            else:
-                raise ValueError("specific_modes is greater than 3 dimensions")
-
-        return mode_indices
 
 class AmplitudeBase(ABC, ParallelModuleBase):
     r"""Base class used for amplitude modules.
@@ -308,13 +22,52 @@ class AmplitudeBase(ABC, ParallelModuleBase):
     mode_library: ModeLibrary
     """Mode library object containing the mode indices for the model. This is used to determine which modes to generate based on the input parameters and specific modes."""
 
-    def __init__(self, 
+    apply_mass_distance_amplitude_scaling: bool = False
+    """Default for whether to scale amplitudes by ``(m1 * m2) / (m1 + m2) / distance``. Overridable per call."""
+
+    def __init__(self,
         mode_numbers: xp_ndarray,
-        mode_labels: list[str], 
-        force_backend: BackendLike = None
+        mode_labels: list[str],
+        force_backend: BackendLike = None,
+        apply_mass_distance_amplitude_scaling: Optional[bool] = None,
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
         self.mode_library = ModeLibrary(mode_numbers = mode_numbers, mode_labels = mode_labels, force_backend=force_backend)
+        if apply_mass_distance_amplitude_scaling is not None:
+            self.apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling
+
+    def _mass_distance_amplitude_scaling(
+        self,
+        parameters: Union[dict, TrajectoryResult],
+        required: bool = False,
+    ) -> Optional[float]:
+        """Return the mass/distance amplitude scaling factor ``(m1 m2)/(m1+m2)/distance`` in SI units.
+
+        Args:
+            parameters: Dictionary or TrajectoryResult containing ``'m1'``, ``'m2'`` and ``'distance'``.
+            required: If True, raise when any of the three keys is missing; otherwise return None.
+
+        Returns:
+            The scaling factor, or None if it cannot be computed and ``required`` is False.
+        """
+        get = parameter_getter(parameters)
+        m1 = get("m1", None)
+        m2 = get("m2", None)
+        distance = get("distance", None)
+
+        if m1 is None or m2 is None or distance is None:
+            if required:
+                raise ValueError(
+                    "Parameters must contain 'm1', 'm2' and 'distance' to apply mass/distance amplitude scaling."
+                )
+            return None
+
+        return (m1 * m2) / (m1 + m2) / distance * (MRSUN_SI / GPC_SI)  # SI units
+
+    def _set_apply_mass_distance_amplitude_scaling(self, value: Optional[bool]) -> bool:
+        if value is None:
+            return self.apply_mass_distance_amplitude_scaling
+        return value
 
     def __getattr__(self, name):
         # Only called when normal attribute lookup fails
@@ -327,13 +80,13 @@ class AmplitudeBase(ABC, ParallelModuleBase):
         return cls.GPU_RECOMMENDED()
 
     @abstractmethod
-    def get_parameters(self, parameters: dict) -> tuple:
+    def get_model_parameters(self, parameters: dict) -> tuple:
         """Returns the parameters in the order specified by parameter_labels."""
-        return NotImplementedError
+        raise NotImplementedError
 
     @abstractmethod
-    def get_amplitudes_from_parameters(self, 
-            *args, 
+    def get_amplitudes_from_model_parameters(self,
+            *args,
             **kwargs
         ):
         """Amplitude Generator
@@ -350,7 +103,7 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             self,
             parameters: Union[dict, TrajectoryResult],
             specific_modes: Optional[Union[list, xp_ndarray]] = None,
-            scale_factor: Optional[float] = None,
+            apply_mass_distance_amplitude_scaling: Optional[bool] = None,
             **kwargs
         ) -> AmplitudeResult:
         """
@@ -359,24 +112,30 @@ class AmplitudeBase(ABC, ParallelModuleBase):
         Args:
             parameters: Dictionary or TrajectoryResult object containing the orbital parameters 'a', 'p', 'e', and 'x'.
             specific_modes: Modes to be generated. If None, all modes are generated. Can either
-                be a list of mode tuples or a 2D array of mode values, e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2], ...]. 
+                be a list of mode tuples or a 2D array of mode values, e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2], ...].
                 Defualts to None.
-            scale_factor: Scaling factor for the amplitudes. Default is None.
+            apply_mass_distance_amplitude_scaling: Whether to scale the amplitudes by
+                ``(m1 * m2) / (m1 + m2) / distance``. If None, uses the value set on the instance
+                (default False). Requires ``'m1'``, ``'m2'`` and ``'distance'`` in ``parameters``.
             **kwargs: Additional keyword arguments to be passed to the amplitude module.
 
         Returns:
             An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
         """
-        args = self.get_parameters(parameters)
 
-        return self.get_amplitudes_from_parameters(*args, parameters = parameters, specific_modes = specific_modes, scale_factor = scale_factor, **kwargs)
+        return self.get_amplitudes_from_model_parameters(
+            parameters,
+            specific_modes = specific_modes,
+            apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling,
+            **kwargs
+        )
 
-    
+
     def __call__(
-            self, 
-            parameters: Union[dict, TrajectoryResult], 
+            self,
+            parameters: Union[dict, TrajectoryResult],
             specific_modes: Optional[Union[list, np.ndarray]] = None,
-            scale_factor: Optional[float] = None, 
+            apply_mass_distance_amplitude_scaling: Optional[bool] = None,
             **kwargs
         ) -> AmplitudeResult:
         """Common call for complex waveform amplitudes
@@ -388,9 +147,10 @@ class AmplitudeBase(ABC, ParallelModuleBase):
         Args:
             parameters: Dictionary or TrajectoryResult object containing the orbital parameters, e.g., 'a', 'p', 'e', and 'x'.
             specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
-                be a list of mode tuples or a 2D array of mode values, e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2], ...]. 
+                be a list of mode tuples or a 2D array of mode values, e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2], ...].
                 Defualts to None.
-            scale_factor: Scaling factor for the amplitudes. Default is None.
+            apply_mass_distance_amplitude_scaling: Whether to scale the amplitudes by
+                ``(m1 * m2) / (m1 + m2) / distance``. If None, uses the value set on the instance (default False).
             **kwargs (dict, placeholder): Added to create flexibility when calling different
                 amplitude modules.
 
@@ -398,7 +158,12 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
 
         """
-        return self.get_amplitudes(parameters, specific_modes=specific_modes, scale_factor=scale_factor, **kwargs)
+        return self.get_amplitudes(
+            parameters,
+            specific_modes=specific_modes,
+            apply_mass_distance_amplitude_scaling=apply_mass_distance_amplitude_scaling,
+            **kwargs
+        )
 
 class DefaultParameterBase(ParallelModuleBase):
     r"""Base class for sorting and accessing parameters.
@@ -466,7 +231,7 @@ class DefaultParameterBase(ParallelModuleBase):
         self.num_default_parameters = len(self.default_parameters)
         self.num_model_parameters = len(self.model_parameter_labels)
 
-    def get_parameters_from_defaults(self, parameters: dict) -> tuple:
+    def get_model_parameters_from_defaults(self, parameters: dict) -> tuple:
         """Returns the parameters in the order specified by parameter_labels, filling in default values where necessary."""
         params_out = ()
         for label in self.parameter_labels:
@@ -483,13 +248,57 @@ class AmplitudeLMKNBase(AmplitudeBase):
     """
     Base class used for amplitude modules that use (l, m, k, n) modes.
     """
+    phase_labels: list[str] = ["Phi_phi", "Phi_theta", "Phi_r"]
+    frequency_labels: list[str] = ["f_phi", "f_theta", "f_r"]
+    mode_frequency_labels: list[str] = ["m", "k", "n"]
 
     def __init__(
         self, 
         mode_numbers: xp_ndarray,  
         force_backend: BackendLike = None
     ):
-        AmplitudeBase.__init__(self, mode_numbers = mode_numbers, mode_labels = ["l", "m", "k", "n"], force_backend=force_backend)
+        AmplitudeBase.__init__(self, mode_numbers = mode_numbers, mode_labels = ["l", *self.mode_frequency_labels], force_backend=force_backend)
+
+    def _evaluate_mode_frequencies(
+        self,
+        frequencies: list,
+        modes: list,
+    ) -> Optional[xp_ndarray]:
+        """
+        Subfunction for evaluating mode frequencies. This function can be implemented in child classes if the mode frequencies are needed for the amplitude calculation.
+
+        Args:
+            parameters: Dictionary or TrajectoryResult object containing the orbital parameters and frequencies.
+            m_arr: Array of m values for each mode.
+            k_arr: Array of k values for each mode.
+            n_arr: Array of n values for each mode.
+
+        Returns:
+            Array of mode frequencies or None if not implemented.
+        """
+        mode_frequencies = self.xp.zeros((len(frequencies[0]), len(modes[0])), dtype=self.xp.float64)
+        for f_i, mode_i in zip(frequencies, modes):
+            mode_frequencies += f_i[:, None] * mode_i[None, :]
+
+        return mode_frequencies
+
+    def get_mode_frequencies(
+        self,
+        parameters: Union[dict, TrajectoryResult],
+        modes: dict,
+    ):
+        if isinstance(parameters, TrajectoryResult):
+            TWOPI = 2 * self.xp.pi
+            frequencies_out = [parameters.get(lbl, order = 1, default = 0.0, cast_to_npoint_array=True) / TWOPI for lbl in self.phase_labels]
+        else:
+            frequencies_out = [parameters.get(lbl, None) for lbl in self.frequency_labels]
+            if any(freq is None for freq in frequencies_out):
+                return None  # frequencies not supplied; mode frequencies are unavailable
+
+        modes_out = [modes[lbl] for lbl in self.mode_frequency_labels]
+
+        return self._evaluate_mode_frequencies(frequencies_out, modes_out)
+
 
 class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
     """
@@ -608,7 +417,7 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
 
         return a_in, p, e, x_in, prefactors, specific_modes_arr, mode_indices, negative_m_mask
     
-    def _adjust_parameters_and_mode_indices(
+    def _adjust_model_parameters_and_mode_indices(
             self,
             a: Union[float, xp_ndarray],
             p: Union[float, xp_ndarray],
@@ -633,7 +442,7 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
         """
         return self._transform_to_positive_x(a, p, e, x, specific_modes_arr)
         
-    def get_parameters(
+    def get_model_parameters(
         self, 
         parameters: dict
     ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
@@ -645,85 +454,36 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
         Returns:
             Tuple of (a, p, e, x) arrays.
         """
-        return self.get_parameters_from_defaults(parameters)
-    
-    def _evaluate_mode_frequencies(
-        self,
-        parameters: Union[dict, TrajectoryResult],
-        m_arr: xp_ndarray,
-        k_arr: xp_ndarray,
-        n_arr: xp_ndarray
-    ) -> Optional[xp_ndarray]:
-        """
-        Subfunction for evaluating mode frequencies. This function can be implemented in child classes if the mode frequencies are needed for the amplitude calculation.
+        return self.get_model_parameters_from_defaults(parameters)
 
-        Args:
-            parameters: Dictionary or TrajectoryResult object containing the orbital parameters and frequencies.
-            m_arr: Array of m values for each mode.
-            k_arr: Array of k values for each mode.
-            n_arr: Array of n values for each mode.
-
-        Returns:
-            Array of mode frequencies or None if not implemented.
-        """
-        if isinstance(parameters, TrajectoryResult):
-            TWOPI = 2 * self.xp.pi
-            f_phi = parameters.get("Phi_phi", order = 1) / TWOPI
-            
-            if self.xp.any(k_arr != 0):
-                f_theta = parameters.get("Phi_theta", order = 1) / TWOPI
-            else:
-                f_theta = parameters.get("Phi_theta", default = 0.0, cast_to_npoint_array=True)
-
-            if self.xp.any(n_arr != 0):
-                f_r = parameters.get("Phi_r", order = 1) / TWOPI
-            else:
-                f_r = parameters.get("Phi_r", default = 0.0, cast_to_npoint_array=True)
-        else:
-            f_phi = parameters.get("f_phi", None)
-            f_r = parameters.get("f_r", None)
-            f_theta = parameters.get("f_theta", None)
-        
-        if f_phi is not None and f_theta is not None and f_r is not None:
-            f_phi = self.xp.asarray(f_phi)
-            f_theta = self.xp.asarray(f_theta)
-            f_r = self.xp.asarray(f_r)
-            mode_frequencies = (
-                f_phi[:, None] * m_arr[None, :]
-                + f_theta[:, None] * k_arr[None, :]
-                + f_r[:, None] * n_arr[None, :]
-            )
-        else:
-            mode_frequencies = None
-
-        return mode_frequencies
-
-    def get_amplitudes_from_parameters(
+    def get_amplitudes_from_model_parameters(
             self,
-            a: Union[float, xp_ndarray],
-            p: Union[float, xp_ndarray],
-            e: Union[float, xp_ndarray],
-            x: Union[float, xp_ndarray],
-            parameters: Optional[Union[dict, TrajectoryResult]] = None,
+            parameters: dict,
             specific_modes: Optional[Union[list, xp_ndarray]] = None,
-            scale_factor: Optional[float] = None,
+            apply_mass_distance_amplitude_scaling: Optional[bool] = None,
         ) -> xp_ndarray:
         """
         Generate complex waveform amplitudes for a given set of parameters (a,p,e,x).
 
         Args:
-            a: Dimensionless spin parameter of MBH.
-            p: Dimensionless semi-latus rectum.
-            e: Eccentricity.
-            x: Cosine of orbital inclination.
-            parameters: Dictionary or TrajectoryResult object containing the orbital parameters, time, and frequencies.
+            parameters: Dictionary containing the model parameters (a, p, e, x).
+            apply_mass_distance_amplitude_scaling: Whether to apply the mass and distance scaling. Default is None.
             specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
                 Otherwise must be a 2D array of (l, m, k, n) values. Defaults to None.
-            scale_factor: Scaling factor for the amplitudes. Default is None.
         
         Returns:
             An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
         """
+        apply_mass_distance_amplitude_scaling = self._set_apply_mass_distance_amplitude_scaling(
+            apply_mass_distance_amplitude_scaling
+        )
+        # record the factor whenever it can be computed, even if it is not applied
+        mass_distance_amplitude_scale_factor = self._mass_distance_amplitude_scaling(
+            parameters, required=apply_mass_distance_amplitude_scaling
+        )
+
+        a, p, e, x = self.get_model_parameters(parameters)
+
         a = self.xp.atleast_1d(a)
         p = self.xp.atleast_1d(p)
         e = self.xp.atleast_1d(e)
@@ -741,29 +501,27 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
         if isinstance(specific_modes, list):
             specific_modes = self.xp.asarray(specific_modes)
 
-        a, p, e, x, prefactors, modes, mode_indices, conjugate_mask = self._adjust_parameters_and_mode_indices(
+        a, p, e, x, prefactors, modes, mode_indices, conjugate_mask = self._adjust_model_parameters_and_mode_indices(
             a, p, e, x, specific_modes_arr=specific_modes
         )
 
         amps = self._evaluate_amplitudes(a, p, e, x, mode_indices=mode_indices)
-        if scale_factor is not None:
-            amps *= scale_factor
+
+        if apply_mass_distance_amplitude_scaling:
+            amps *= mass_distance_amplitude_scale_factor
+
         amps *= prefactors[self.xp.newaxis, :]
         amps[:, conjugate_mask] = self.xp.conj(amps[:, conjugate_mask])
-        modes_dict = {
+        modes_out = {
             key: modes[:, i] for i, key in enumerate(self.mode_library.mode_labels)
         }
-
-        l_arr = modes[:, 0]
-        m_arr = modes[:, 1]
-        k_arr = modes[:, 2]
-        n_arr = modes[:, 3]
 
         conj_modes_dict = {
             key: (1 if key == "l" else -1) * modes[:, i] for i, key in enumerate(self.mode_library.mode_labels)
         }
         conj_phase = self.xp.ones(mode_indices.shape[0], dtype=self.xp.complex128)
-        conj_mask = (l_arr + k_arr) % 2 == 1 # find modes where the factor of (-1)^(l+k) for (m,k,n) -> (-m,-k,-n) when m<0 is -1 instead of 1
+        # modes where the (-1)^(l+k) factor for (m,k,n) -> (-m,-k,-n) at m<0 is -1
+        conj_mask = (modes_out["l"] + modes_out["k"]) % 2 == 1
         conj_phase[conj_mask] *= -1
 
         if specific_modes is None:
@@ -772,16 +530,18 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
             which_frequency_modes = 'all'
 
         t = parameters.get("t", None)
-        mode_frequencies = self._evaluate_mode_frequencies(parameters, m_arr, k_arr, n_arr)
+        mode_frequencies = self.get_mode_frequencies(parameters, modes_out)
 
         amps_data = AmplitudeResult(
-            modes = modes_dict,
+            modes = modes_out,
             amplitudes = amps,
             t = t,
             mode_frequencies = mode_frequencies,
             which_frequency_modes = which_frequency_modes,
             minus_frequency_modes = conj_modes_dict,
             minus_frequency_mode_prefactors = conj_phase,
+            applied_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling,
+            mass_distance_amplitude_scale_factor = mass_distance_amplitude_scale_factor,
             backend = self.backend
         )
 

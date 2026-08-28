@@ -20,6 +20,7 @@ from ..interpolate.bsplines import (
     StackedLinearBicubicBSplineEvaluator,
 )
 from ..utils.citations import REFERENCE
+
 class ModeBuilder(ParallelModuleBase):
     """Class for building mode indices arrays and providing related utilities."""
     def __init__(self, force_backend = None):
