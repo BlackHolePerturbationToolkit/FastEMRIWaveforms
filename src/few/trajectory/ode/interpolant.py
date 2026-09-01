@@ -10,6 +10,7 @@ from ...utils.exceptions import (
     InterpolantOutofBoundsNoFallbackException,
 )
 from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
+from ...utils.mappings.kerrspherical import U_EDGE_BUFFER
 from ...utils.multispline_wrappers import pack_bicubic_spline, pack_tricubic_spline
 
 from ...utils.numba import jit
@@ -553,11 +554,11 @@ class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
 
         if regionA:
             agrid, pgrid, egrid, xgrid = apex_of_uwyz_spher(
-                ugrid, np.ones_like(zgrid), ygrid, zgrid
+                ugrid, np.zeros_like(zgrid), ygrid, zgrid
             )
         else:
             agrid, pgrid, egrid, xgrid = apex_of_UWYZ_spher(
-                ugrid, np.zeros_like(zgrid), ygrid, zgrid, True
+                ugrid, np.zeros_like(zgrid), ygrid, zgrid
             )
 
         pdot = fluxRegion["pdot"][()]
@@ -588,20 +589,19 @@ class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
             self.xdot_splB = TricubicSpline(u, y, z, xdot_norm)
 
     def in_interpolant_bounds(self, u: float, y: float, z: float):
-        edge_buffer = -1e-8
-        if u < edge_buffer:
+        if u < U_EDGE_BUFFER[0]:
             raise InterpolantOutofBoundsNoFallbackException(
                 "Interpolation: p below lower bound."
             )
-        elif u > 1 - edge_buffer:
+        elif u > 1 - U_EDGE_BUFFER[1]:
             raise InterpolantOutofBoundsException("Interpolation: p above upper bound.")
-        if y < edge_buffer:
+        if y < 0.0:
             raise InterpolantOutofBoundsNoFallbackException(
                 "Interpolation: x below lower bound."
             )
-        elif y > 1 - edge_buffer:
+        elif y > 1.0:
             raise InterpolantOutofBoundsException("Interpolation: x above upper bound.")
-        if not (edge_buffer < z < 1 - edge_buffer):
+        if not (0.0 <= z <= 1.0):
             raise InterpolantOutofBoundsNoFallbackException(
                 "Interpolation: a out of bounds."
             )
@@ -653,7 +653,7 @@ class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
 
         u, _, y, z, in_region_A = _kerrspherical_flux_forward_map(a, p, 0.0, x, p_sep)  #  type: ignore
 
-        # self.in_interpolant_bounds(u, w, z)
+        self.in_interpolant_bounds(u, y, z)
 
         # if convention == "ELQ":
         #     if in_region_A:
