@@ -88,6 +88,7 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
         """Return citations related to this module"""
         return [REFERENCE.KERR_ECC_EQ] + super().module_references()
 
+    @property
     def output_frame(self) -> str:
         """Output frame of the waveform; currently, either 'source' or 'detector'."""
         return "source"

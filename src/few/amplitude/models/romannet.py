@@ -124,6 +124,7 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
             np.unique(y_in), np.unique(e_in), norm.reshape(num_e, num_y).T
         )
 
+    @property
     def output_frame(self) -> str:
         """Output frame of the waveform; currently, either 'source' or 'detector'."""
         return "source"

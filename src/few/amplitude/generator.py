@@ -354,5 +354,4 @@ class MultipoleModeGenerator(ModeGenerator):
             specific_modes=specific_modes,
             require_mass_distance_amplitude_scaling=require_mass_distance_amplitude_scaling,
             force_backend=force_backend,
-            **kwargs
         )

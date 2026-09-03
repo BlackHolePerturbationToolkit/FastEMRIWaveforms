@@ -73,10 +73,11 @@ class ModeSelector(ParallelModuleBase):
         """bool: If True, then include minus frequency modes with plus frequency
                 modes, e.g., :math:`(-m, -k, -n)` mode when computing a :math:`(m, k, n)` mode. """
 
-        self.mode_selection_threshold = mode_selection_threshold
-        if self.mode_selection_threshold is None:
-            mode_selection_threshold = 0.0
-        """float: Target waveform mismatch used to determine the contributing modes."""
+        self.mode_selection_threshold = (
+            mode_selection_threshold if mode_selection_threshold is not None else 0.0
+        )
+        """float: Target waveform mismatch used to determine the contributing modes.
+        0.0 (or a None passed at construction) keeps all modes."""
 
     @classmethod
     def supported_backends(cls):

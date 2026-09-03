@@ -490,7 +490,7 @@ def _source_frame_to_observer_frame_strain_kernel(h: xp_ndarray, alpha: float, d
     Returns:
         Strain in the observer frame.
     """
-    psi = _polarization_angle_between_source_and_observer_frames_kernel(alpha, delta, thetazS, phizS)[0]
+    psi = _polarization_angle_between_source_and_observer_frames_kernel(alpha, delta, thetazS, phizS)
     h_observer = h * exp(-2 * I * psi)
     return h_observer
 

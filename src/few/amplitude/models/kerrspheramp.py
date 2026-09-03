@@ -113,6 +113,7 @@ class AmpInterpKerrSpherical(AmplitudeLMKNAPEXBase):
         """Return citations related to this module"""
         return [REFERENCE.KERR_SPHERICAL] + super().module_references()
 
+    @property
     def output_frame(self) -> str:
         """Output frame of the waveform; currently, either 'source' or 'detector'."""
         return "source"
