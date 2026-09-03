@@ -251,8 +251,9 @@ class ModeSelector(ParallelModuleBase):
         frame = amplitude_result.frame
         polarization_angle = harmonic_result.polarization_angle
         if frame == 'detector' and polarization_angle is not None:
-            # if the mode result is in the detector frame, then flip the sign of the polarization angle to convert to the source frame.
-            polarization_angle *= -1.0
+            # polarization_angle rotates source -> detector. When the amplitudes are already in
+            # the detector frame, negate it so it rotates detector -> source instead.
+            polarization_angle = -polarization_angle
 
         # setup up teuk mode and ylm returns
         mode_data = ModeResult(
@@ -261,7 +262,7 @@ class ModeSelector(ParallelModuleBase):
             frame = amplitude_result.frame,
             mass_distance_amplitude_scale_factor = amplitude_result.mass_distance_amplitude_scale_factor,
             harmonics = ylms_out,
-            polarization_angle = harmonic_result.polarization_angle,
+            polarization_angle = polarization_angle,
             backend = self.backend,
             estimated_mode_snr = estimated_mode_snr_out,
             sort_by_snr_indices = inv_inds,

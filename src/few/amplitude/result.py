@@ -349,7 +349,7 @@ class ModeHarmonicResultBaseExtended:
 @dataclass
 class ModeHarmonicResultOptional:
     polarization_angle: Optional[float] = None
-    """Polarization angle. Shape (number of angles,) or a single float."""
+    """Polarization angle for a single viewing direction. Scalar float (or None)."""
 
     m_positive_mask: Optional[xp_ndarray] = None
     m_zero_mask: Optional[xp_ndarray] = None
@@ -359,7 +359,9 @@ class ModeHarmonicResultOptional:
 class ModeHarmonicResultReduced(ModeHarmonicResultOptional, ModeHarmonicResultBase):
     def get_angular_harmonics(self, apply_polarization_angle: bool = False) -> xp_ndarray:
         if apply_polarization_angle and self.polarization_angle is not None:
-            return self.harmonics * exp(-2j * self.polarization_angle)
+            # polarization_angle is a scalar (single viewing direction); float() keeps the
+            # rotation host-side and rejects a multi-element array with a clear error
+            return self.harmonics * exp(-2j * float(self.polarization_angle))
         return self.harmonics
 
 @dataclass

@@ -34,7 +34,7 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
         ).flatten()
         # ------
 
-        amp_modes = self.mode_result.get_amplitudes(apply_mass_distance_scaling = self.apply_mass_distance_amplitude_scaling)
+        amp_modes = self.mode_result.get_amplitudes(apply_mass_distance_amplitude_scaling = self.apply_mass_distance_amplitude_scaling)
         y_all = self.xp.concatenate((amp_modes.T.real, amp_modes.T.imag), axis=0)
 
         self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
@@ -218,7 +218,11 @@ class LMKNDirectTDModeSum(SummationBase):
             self.trajectory_result.get("Phi_r", default=0.0, cast_to_npoint_array=True)
         )
 
-        amplitudes = self.xp.asarray(self.mode_result.amplitudes)
+        amplitudes = self.xp.asarray(
+            self.mode_result.get_amplitudes(
+                apply_mass_distance_amplitude_scaling=self.apply_mass_distance_amplitude_scaling
+            )
+        )
         weights = self.xp.asarray(self.summation_weights)
 
         (l_arr, m_arr, k_arr, n_arr) = self.xp.asarray(self.mode_result.modes_arr.T)

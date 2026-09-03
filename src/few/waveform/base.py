@@ -264,7 +264,7 @@ class WaveformGenerator(ParallelModuleBase):
         else:
             self.instantiated_summation_module = None
 
-        self.polarization_angle = self.mode_result.polarization if self.mode_result is not None else 0.0
+        self.polarization_angle = self.mode_result.polarization_angle if self.mode_result is not None else 0.0
         self.rescaling_factor = self.mode_result.mass_distance_amplitude_scale_factor if self.mode_result is not None else 1.0
 
     def _to_frame(self, frame: str, complex_strain: "xp_ndarray") -> "xp_ndarray":
