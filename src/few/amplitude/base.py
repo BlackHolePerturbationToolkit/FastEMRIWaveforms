@@ -22,19 +22,15 @@ class AmplitudeBase(ABC, ParallelModuleBase):
     mode_library: ModeLibrary
     """Mode library object containing the mode indices for the model. This is used to determine which modes to generate based on the input parameters and specific modes."""
 
-    apply_mass_distance_amplitude_scaling: bool = False
-    """Default for whether to scale amplitudes by ``(m1 * m2) / (m1 + m2) / distance``. Overridable per call."""
-
     def __init__(self,
         mode_numbers: xp_ndarray,
         mode_labels: list[str],
         force_backend: BackendLike = None,
-        apply_mass_distance_amplitude_scaling: Optional[bool] = None,
+        require_mass_distance_amplitude_scaling: Optional[bool] = None,
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
         self.mode_library = ModeLibrary(mode_numbers = mode_numbers, mode_labels = mode_labels, force_backend=force_backend)
-        if apply_mass_distance_amplitude_scaling is not None:
-            self.apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling
+        self.require_mass_distance_amplitude_scaling = require_mass_distance_amplitude_scaling if require_mass_distance_amplitude_scaling is not None else True
 
     def _mass_distance_amplitude_scaling(
         self,
@@ -64,10 +60,9 @@ class AmplitudeBase(ABC, ParallelModuleBase):
 
         return (m1 * m2) / (m1 + m2) / distance * (MRSUN_SI / GPC_SI)  # SI units
 
-    def _set_apply_mass_distance_amplitude_scaling(self, value: Optional[bool]) -> bool:
-        if value is None:
-            return self.apply_mass_distance_amplitude_scaling
-        return value
+
+    def _set_require_mass_distance_amplitude_scaling(self, value: Optional[bool]) -> bool:
+        return self.require_mass_distance_amplitude_scaling if value is None else value
 
     def __getattr__(self, name):
         # Only called when normal attribute lookup fails
@@ -82,6 +77,12 @@ class AmplitudeBase(ABC, ParallelModuleBase):
     @abstractmethod
     def get_model_parameters(self, parameters: dict) -> tuple:
         """Returns the parameters in the order specified by parameter_labels."""
+        raise NotImplementedError
+
+    @property
+    @abstractmethod
+    def output_frame(self) -> str:
+        """Output frame of the waveform; currently, either 'source' or 'detector'."""
         raise NotImplementedError
 
     @abstractmethod
@@ -103,7 +104,7 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             self,
             parameters: Union[dict, TrajectoryResult],
             specific_modes: Optional[Union[list, xp_ndarray]] = None,
-            apply_mass_distance_amplitude_scaling: Optional[bool] = None,
+            require_mass_distance_amplitude_scaling: Optional[bool] = None,
             **kwargs
         ) -> AmplitudeResult:
         """
@@ -114,19 +115,18 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             specific_modes: Modes to be generated. If None, all modes are generated. Can either
                 be a list of mode tuples or a 2D array of mode values, e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2], ...].
                 Defualts to None.
-            apply_mass_distance_amplitude_scaling: Whether to scale the amplitudes by
-                ``(m1 * m2) / (m1 + m2) / distance``. If None, uses the value set on the instance
-                (default False). Requires ``'m1'``, ``'m2'`` and ``'distance'`` in ``parameters``.
+            require_mass_distance_amplitude_scaling: Whether to compute the mass/distance amplitude scaling factor.
+                If None, uses the value set on the instance (default True). Requires ``'m1'``, ``'m2'`` and ``'distance'`` in ``parameters``.
             **kwargs: Additional keyword arguments to be passed to the amplitude module.
 
         Returns:
             An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
         """
-
+        require_mass_distance_amplitude_scaling = self._set_require_mass_distance_amplitude_scaling(require_mass_distance_amplitude_scaling)
         return self.get_amplitudes_from_model_parameters(
             parameters,
             specific_modes = specific_modes,
-            apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling,
+            require_mass_distance_amplitude_scaling = require_mass_distance_amplitude_scaling,
             **kwargs
         )
 
@@ -135,7 +135,7 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             self,
             parameters: Union[dict, TrajectoryResult],
             specific_modes: Optional[Union[list, np.ndarray]] = None,
-            apply_mass_distance_amplitude_scaling: Optional[bool] = None,
+            require_mass_distance_amplitude_scaling: Optional[bool] = None,
             **kwargs
         ) -> AmplitudeResult:
         """Common call for complex waveform amplitudes
@@ -149,8 +149,8 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
                 be a list of mode tuples or a 2D array of mode values, e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2], ...].
                 Defualts to None.
-            apply_mass_distance_amplitude_scaling: Whether to scale the amplitudes by
-                ``(m1 * m2) / (m1 + m2) / distance``. If None, uses the value set on the instance (default False).
+            require_mass_distance_amplitude_scaling: Whether to compute the mass/distance amplitude scaling factor.
+                If None, uses the value set on the instance (default True). Requires ``'m1'``, ``'m2'`` and ``'distance'`` in ``parameters``.   
             **kwargs (dict, placeholder): Added to create flexibility when calling different
                 amplitude modules.
 
@@ -161,7 +161,7 @@ class AmplitudeBase(ABC, ParallelModuleBase):
         return self.get_amplitudes(
             parameters,
             specific_modes=specific_modes,
-            apply_mass_distance_amplitude_scaling=apply_mass_distance_amplitude_scaling,
+            require_mass_distance_amplitude_scaling=require_mass_distance_amplitude_scaling,
             **kwargs
         )
 
@@ -255,9 +255,10 @@ class AmplitudeLMKNBase(AmplitudeBase):
     def __init__(
         self, 
         mode_numbers: xp_ndarray,  
-        force_backend: BackendLike = None
+        force_backend: BackendLike = None,
+        **kwargs
     ):
-        AmplitudeBase.__init__(self, mode_numbers = mode_numbers, mode_labels = ["l", *self.mode_frequency_labels], force_backend=force_backend)
+        AmplitudeBase.__init__(self, mode_numbers = mode_numbers, mode_labels = ["l", *self.mode_frequency_labels], force_backend=force_backend, **kwargs)
 
     def _evaluate_mode_frequencies(
         self,
@@ -321,9 +322,10 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
         self, 
         mode_numbers: xp_ndarray,
         default_values: Optional[Union[float, int]] = None,
-        force_backend: BackendLike = None
+        force_backend: BackendLike = None,
+        **kwargs
     ):
-        AmplitudeLMKNBase.__init__(self, mode_numbers = mode_numbers, force_backend = force_backend)
+        AmplitudeLMKNBase.__init__(self, mode_numbers = mode_numbers, force_backend = force_backend, **kwargs)
         DefaultParameterBase.__init__(self, parameter_labels = ["a", "p", "e", "x"], default_values=default_values, force_backend=force_backend)
 
     def _evaluate_amplitudes(
@@ -460,26 +462,26 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
             self,
             parameters: dict,
             specific_modes: Optional[Union[list, xp_ndarray]] = None,
-            apply_mass_distance_amplitude_scaling: Optional[bool] = None,
+            require_mass_distance_amplitude_scaling: Optional[bool] = None,
         ) -> xp_ndarray:
         """
         Generate complex waveform amplitudes for a given set of parameters (a,p,e,x).
 
         Args:
             parameters: Dictionary containing the model parameters (a, p, e, x).
-            apply_mass_distance_amplitude_scaling: Whether to apply the mass and distance scaling. Default is None.
+            require_mass_distance_amplitude_scaling: Whether to compute the mass/distance amplitude scaling factor. Default is None.
             specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
                 Otherwise must be a 2D array of (l, m, k, n) values. Defaults to None.
         
         Returns:
             An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
         """
-        apply_mass_distance_amplitude_scaling = self._set_apply_mass_distance_amplitude_scaling(
-            apply_mass_distance_amplitude_scaling
+        require_mass_distance_amplitude_scaling = self._set_require_mass_distance_amplitude_scaling(
+            require_mass_distance_amplitude_scaling
         )
         # record the factor whenever it can be computed, even if it is not applied
         mass_distance_amplitude_scale_factor = self._mass_distance_amplitude_scaling(
-            parameters, required=apply_mass_distance_amplitude_scaling
+            parameters, required=require_mass_distance_amplitude_scaling
         )
 
         a, p, e, x = self.get_model_parameters(parameters)
@@ -507,9 +509,6 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
 
         amps = self._evaluate_amplitudes(a, p, e, x, mode_indices=mode_indices)
 
-        if apply_mass_distance_amplitude_scaling:
-            amps *= mass_distance_amplitude_scale_factor
-
         amps *= prefactors[self.xp.newaxis, :]
         amps[:, conjugate_mask] = self.xp.conj(amps[:, conjugate_mask])
         modes_out = {
@@ -535,12 +534,12 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
         amps_data = AmplitudeResult(
             modes = modes_out,
             amplitudes = amps,
+            frame = self.output_frame,
             t = t,
             mode_frequencies = mode_frequencies,
             which_frequency_modes = which_frequency_modes,
             minus_frequency_modes = conj_modes_dict,
             minus_frequency_mode_prefactors = conj_phase,
-            applied_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling,
             mass_distance_amplitude_scale_factor = mass_distance_amplitude_scale_factor,
             backend = self.backend
         )

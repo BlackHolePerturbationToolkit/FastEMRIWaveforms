@@ -25,6 +25,7 @@ class SummationBase(ParallelModuleBase):
         self,
         trajectory_result: "TrajectoryResult",
         mode_result: "ModeResult | None" = None,
+        output_frame: str = "detector",
         /,
         force_backend: BackendLike = None,
     ):
@@ -35,12 +36,18 @@ class SummationBase(ParallelModuleBase):
             trajectory_result: A `TrajectoryResult` object containing the trajectory data.
             mode_result: A `ModeResult` object containing the mode amplitudes along the trajectory. Can be set to None if the summation module
             does not require mode amplitudes (e.g. for kludge waveform models), but is required for self-force waveform models.
+            output_frame: The frame in which the waveform is to be output. Must be "source" or "detector". Defaults to "detector".
             force_backend: Optional argument to specify the backend for parallelisation. Default is None, which uses the default backend.
         """
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
         self.trajectory_result = trajectory_result
         self.mode_result = mode_result
+        self.output_frame = output_frame
+
+        # define transformation flags based on output frame and mode result frame
+        self.apply_polarization_angle = False if self.output_frame == self.mode_result.frame else True
+        self.apply_mass_distance_amplitude_scaling = False if self.output_frame == 'source' else True
 
         self.num_pts: int = 0
         """Number of points in the output waveform."""
@@ -62,11 +69,6 @@ class SummationBase(ParallelModuleBase):
         self.apply_harmonics: bool = True
         """Whether mode amplitudes are weighted by the spin-weighted spherical harmonics
         at the source-frame viewing angles. Set per call by `__call__`."""
-
-    @property
-    def output_frame(self) -> str:
-        """Output frame; either 'detector' (for kludge waveform models) or 'source' (for self-force waveform models)."""
-        return "source"
 
     @property
     @abstractmethod
@@ -216,7 +218,7 @@ class SummationBase(ParallelModuleBase):
             )
 
         if self.apply_harmonics:
-            return self.mode_result.ylms
+            return self.mode_result.get_angular_harmonics(apply_polarization_angle=self.apply_polarization_angle)
 
         weights = self.mode_result.selection_weights
         if weights is None:

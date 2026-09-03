@@ -264,7 +264,6 @@ class ModeHarmonicGenerator(ParallelModuleBase):
             parameters: Union[dict, dataclass],
             specific_modes: Optional[xp_ndarray] = None,
             override_angle_conventions: Optional[bool] = False,
-            apply_polarization_angle: Optional[bool] = None,
         ) -> ModeHarmonicResult:
         """
         Call method for generating the spherical harmonics for the waveform modes.
@@ -274,13 +273,8 @@ class ModeHarmonicGenerator(ParallelModuleBase):
             specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either be a list of mode tuples
                 or a 2D array of mode values, e.g., [[l1, m1, k1, n1], [l2, m2, k2, n2], ...]. Defaults to None.
             override_angle_conventions: Optional bool to override the default source frame angle conventions. Defaults to False.
-            apply_polarization_angle: Optional bool to rotate the harmonics by ``exp(-2j * psi)`` where ``psi`` is the
-                polarization angle between the observer and source frames. If None, uses the instance default (False).
                 Has no effect when source-frame angles are supplied (``psi = 0``).
         """
-        if apply_polarization_angle is None:
-            apply_polarization_angle = self.apply_polarization_angle
-
         theta, phi, polarization_angle = self._extract_source_angles(parameters, override_angle_conventions=override_angle_conventions)
         ylms = self.generator(self.mode_library.unique_l, self.mode_library.unique_m, theta, phi)[
                 self.mode_library.inverse_lm
@@ -306,21 +300,17 @@ class ModeHarmonicGenerator(ParallelModuleBase):
             l_arr = self.mode_library.l_arr
             m_arr = self.mode_library.m_arr
 
-        applied_polarization_angle = bool(apply_polarization_angle) and polarization_angle is not None
-        if applied_polarization_angle:
-            ylms = ylms * self.xp.exp(-2j * polarization_angle)
-
         ylm_result = ModeHarmonicResult(
             harmonics = ylms,
             l_arr = l_arr,
             m_arr = m_arr,
             theta = theta,
             phi = phi,
-            polarization = polarization_angle,
-            applied_polarization_angle = applied_polarization_angle,
+            polarization_angle = polarization_angle,
         )
 
         return ylm_result
+    
 class _UniformModes(ParallelModuleBase):
     """
     Dummy class to produce ones for all requested modes.
@@ -335,6 +325,7 @@ class _UniformModes(ParallelModuleBase):
     def __call__(self, l_arr, m_arr, *args):
         assert l_arr.shape == m_arr.shape, "l_arr and m_arr must have the same shape."
         return self.xp.ones((l_arr.shape[0],), dtype=self.xp.complex128)
+    
 class UniformModeHarmonicGenerator(ModeHarmonicGenerator):
     r"""Uniform mode harmonic generator. Returns ones for all requested modes.
 

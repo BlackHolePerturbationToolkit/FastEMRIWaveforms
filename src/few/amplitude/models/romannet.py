@@ -124,6 +124,10 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
             np.unique(y_in), np.unique(e_in), norm.reshape(num_e, num_y).T
         )
 
+    def output_frame(self) -> str:
+        """Output frame of the waveform; currently, either 'source' or 'detector'."""
+        return "source"
+
     @property
     def neural_layer(self):
         return self.backend.neural_layer_wrap

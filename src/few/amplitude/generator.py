@@ -35,11 +35,11 @@ class ModeGenerator(ParallelModuleBase):
             and returns the teukolsky amplitudes for the modes.
             It should also have mode-related attributes obtained from subclassing
             `few.utils.baseclasses.SphericalHarmonic`.
-        ylm_generator: Object that generates the Ylm values for the modes.
+        harmonic_generator: Object that generates the spherical harmonics values for the modes.
             This should be an instance of a class that has a
             :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
-            and returns the Ylm values for the modes.
-            Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates Ylm values
+            and returns the spherical harmonics values for the modes.
+            Default is :class:`few.utils.ylm.ModeHarmonicGenerator`, which generates Ylm values
             for the modes based on the l and m indices.
         specific_modes: If None (default), modes are filtered by power contribution via
             :code:`mode_selector`. If a 2D array of mode-index tuples
@@ -52,14 +52,11 @@ class ModeGenerator(ParallelModuleBase):
             the waveform, albeit at the cost of some accuracy (usually an
             acceptable loss). Default that gives good mismatch qualities is
             1e-5.
-        apply_mass_distance_amplitude_scaling: Whether to apply mass and distance scaling to the amplitudes. 
+        require_mass_distance_amplitude_scaling: Whether to compute mass and distance scaling for the amplitudes. 
         If True, the amplitudes will be scaled by (m1 * m2) / (m1 + m2) / distance. Default is False.
-        sensitivity_fn: Sensitivity curve function that takes
-            a frequency (Hz) array as input and returns the Power Spectral Density (PSD)
-            of the sensitivity curve. Default is None. If this is not none, this
-            sennsitivity is used to weight the mode values when determining which
-            modes to keep. **Note**: if the sensitivity function is provided,
-            and GPUs are used, then this function must accept CuPy arrays as input.
+        harmonic_generator_kwargs: Optional dictionary of keyword arguments to pass to the harmonic generator.
+        mode_selection_kwargs: Optional dictionary of keyword arguments to pass to the mode selector.
+        force_backend: Optional argument to force the backend to be used.
 
         **kwargs: Optional keyword arguments for the base class:
             :class:`few.utils.baseclasses.ParallelModuleBase`.
@@ -72,15 +69,12 @@ class ModeGenerator(ParallelModuleBase):
         harmonic_generator: Optional[ModeHarmonicGenerator] = None,
         mode_selector: Optional[ModeSelector] = None,
         specific_modes: Optional[xp_ndarray] = None,
-        sensitivity_fn: Optional[object] = None,
-        apply_mass_distance_amplitude_scaling: Optional[bool] = None,
-        apply_polarization_angle: Optional[bool] = None,
+        require_mass_distance_amplitude_scaling: Optional[bool] = None,
         harmonic_generator_kwargs: Optional[dict] = None,
         mode_selection_kwargs: Optional[dict] = None,
         force_backend: BackendLike = None,
-        **kwargs,
     ):
-        ParallelModuleBase.__init__(self, force_backend=force_backend, **kwargs)
+        ParallelModuleBase.__init__(self, force_backend=force_backend)
 
         self.amplitude_generator = amplitude_generator
         self.mode_library = amplitude_generator.mode_library
@@ -88,11 +82,15 @@ class ModeGenerator(ParallelModuleBase):
         if harmonic_generator is None:
             self.harmonic_generator = ModeHarmonicGenerator(mode_library = self.mode_library, force_backend = force_backend, **(harmonic_generator_kwargs or {}))
         else:
+            if harmonic_generator_kwargs is not None:
+                get_logger().warning("ModeGenerator: harmonic_generator_kwargs will be ignored in favor of the user-supplied harmonic_generator.")
             self.harmonic_generator = harmonic_generator
 
         if mode_selector is None:
-            self.mode_selector = ModeSelector(self.mode_library, sensitivity_fn = sensitivity_fn, force_backend = force_backend, **(mode_selection_kwargs or {}))
+            self.mode_selector = ModeSelector(self.mode_library, force_backend = force_backend, **(mode_selection_kwargs or {}))
         else:
+            if mode_selection_kwargs is not None:
+                get_logger().warning("ModeGenerator: mode_selection_kwargs will be ignored in favor of the user-supplied mode_selector.")
             self.mode_selector = mode_selector
 
         self.mode_arr = self.mode_library.mode_arr_no_mask
@@ -110,13 +108,13 @@ class ModeGenerator(ParallelModuleBase):
         if self.specific_modes is not None:
             self._check_specific_modes(self.specific_modes)
 
-        self.apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling
-        """Optional[bool]: Default forwarded to the amplitude generator. If None, the amplitude generator's
-        own default is used. If True, amplitudes are scaled by (m1 * m2) / (m1 + m2) / distance."""
-
-        self.apply_polarization_angle = apply_polarization_angle
-        """Optional[bool]: Default forwarded to the harmonic generator. If None, the harmonic generator's
-        own default is used. If True, harmonics are rotated by exp(-2j * psi) for observer-frame angles."""
+        self.require_mass_distance_amplitude_scaling = (
+            require_mass_distance_amplitude_scaling
+            if require_mass_distance_amplitude_scaling is not None
+            else True
+        )
+        """Optional[bool]: Default forwarded to the amplitude generator. If None, set to True. 
+            If True, amplitudes are scaled by (m1 * m2) / (m1 + m2) / distance."""
 
     @classmethod
     def supported_backends(cls):
@@ -162,7 +160,7 @@ class ModeGenerator(ParallelModuleBase):
         self,
         parameters: Union[dict, TrajectoryResult],
         specific_modes: Optional[Union[list, np.ndarray]] = None,
-        apply_mass_distance_amplitude_scaling: Optional[bool] = None,
+        require_mass_distance_amplitude_scaling: Optional[bool] = None,
     ):
         """
         Get the amplitude result for the given parameters.
@@ -171,13 +169,13 @@ class ModeGenerator(ParallelModuleBase):
         forwards the (possibly None) override, falling back to the value set on this instance.
         """
         specific_modes = self._set_defaults_and_check_specific_modes(specific_modes)
-        if apply_mass_distance_amplitude_scaling is None:
-            apply_mass_distance_amplitude_scaling = self.apply_mass_distance_amplitude_scaling
+        if require_mass_distance_amplitude_scaling is None:
+            require_mass_distance_amplitude_scaling = self.require_mass_distance_amplitude_scaling
 
         return self.amplitude_generator(
             parameters,
             specific_modes = specific_modes,
-            apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling,
+            require_mass_distance_amplitude_scaling = require_mass_distance_amplitude_scaling,
         )
 
     def get_harmonic_result(
@@ -185,7 +183,6 @@ class ModeGenerator(ParallelModuleBase):
         parameters: Union[dict, TrajectoryResult],
         specific_modes: Optional[Union[list, np.ndarray]] = None,
         override_angle_conventions: Optional[bool] = False,
-        apply_polarization_angle: Optional[bool] = None,
     ):
         """
         Get the harmonic result for the given parameters.
@@ -200,18 +197,13 @@ class ModeGenerator(ParallelModuleBase):
                 If 'threshold' it will override other options to filter by the threshold value set by :code:`mode_selection_threshold`.
             override_angle_conventions (Optional[bool]): Optional boolean to override the default angle conventions.
                 If False, uses the default angle conventions. Defaults to False.
-            apply_polarization_angle (Optional[bool]): Optional boolean to rotate the harmonics by the source/observer
-                polarization angle. If None, uses this instance's default.
         """
         specific_modes = self._set_defaults_and_check_specific_modes(specific_modes)
-        if apply_polarization_angle is None:
-            apply_polarization_angle = self.apply_polarization_angle
 
         return self.harmonic_generator(
             parameters,
             specific_modes = specific_modes,
             override_angle_conventions = override_angle_conventions,
-            apply_polarization_angle = apply_polarization_angle,
         )
 
     def get_mode_result(
@@ -237,8 +229,7 @@ class ModeGenerator(ParallelModuleBase):
         self,
         parameters: Union[dict, TrajectoryResult],
         specific_modes: Optional[Union[list, np.ndarray]] = None,
-        apply_mass_distance_amplitude_scaling: Optional[bool] = None,
-        apply_polarization_angle: Optional[bool] = None,
+        require_mass_distance_amplitude_scaling: Optional[bool] = None,
         override_angle_conventions: Optional[bool] = None,
         mode_selector_kwargs: Optional[dict] = None,
     ) -> ModeResult:
@@ -257,18 +248,16 @@ class ModeGenerator(ParallelModuleBase):
                 :code:`mode_selector`. If a 2D array of mode-index tuples
                 (e.g. [[l1, m1, k1, n1], ...]) is provided, exactly those modes are used;
                 with :code:`include_minus_modes = True` this list must contain only :math:`m \geq 0`.
-            apply_mass_distance_amplitude_scaling: Whether to scale amplitudes by (m1 * m2) / (m1 + m2) / distance.
+            require_mass_distance_amplitude_scaling: Whether to compute the mass and distance scaling of the amplitudes by (m1 * m2) / (m1 + m2) / distance.
                 If None, the amplitude generator's own default is used.
-            apply_polarization_angle: Whether to rotate the harmonics by exp(-2j * psi) for observer-frame
-                angles. If None, the harmonic generator's own default is used.
             override_angle_conventions: Optional boolean to override the default (locked) angle conventions.
                 Defaults to None (treated as False).
             mode_selector_kwargs: Extra keyword arguments forwarded to the mode selector call
                 (e.g. :code:`include_minus_modes`, :code:`mode_selection_threshold`, :code:`sky_average`).
         """
 
-        amplitude_result = self.get_amplitude_result(parameters, specific_modes = specific_modes, apply_mass_distance_amplitude_scaling = apply_mass_distance_amplitude_scaling)
-        harmonic_result = self.get_harmonic_result(parameters, specific_modes = specific_modes, apply_polarization_angle = apply_polarization_angle, override_angle_conventions = override_angle_conventions)
+        amplitude_result = self.get_amplitude_result(parameters, specific_modes = specific_modes, require_mass_distance_amplitude_scaling = require_mass_distance_amplitude_scaling)
+        harmonic_result = self.get_harmonic_result(parameters, specific_modes = specific_modes, override_angle_conventions = override_angle_conventions)
 
         return self.get_mode_result(amplitude_result, harmonic_result, **(mode_selector_kwargs or {}))
 
@@ -298,7 +287,7 @@ class CachedModeGenerator(ModeGenerator):
         sensitivity_fn: Sensitivity curve function that takes
             a frequency (Hz) array as input and returns the Power Spectral Density (PSD)
             of the sensitivity curve. Default is None. If this is not none, this
-            sennsitivity is used to weight the mode values when determining which
+            sensitivity is used to weight the mode values when determining which
             modes to keep. **Note**: if the sensitivity function is provided,
             and GPUs are used, then this function must accept CuPy arrays as input.
 
@@ -354,8 +343,8 @@ class MultipoleModeGenerator(ModeGenerator):
         self,
         amplitude_generator: AmplitudeBase,
         specific_modes: Optional[xp_ndarray] = None,
-        apply_mass_distance_amplitude_scaling: Optional[bool] = False,
-        force_backend: BackendLike = None,
+        require_mass_distance_amplitude_scaling: Optional[bool] = None,
+        force_backend: Optional[BackendLike] = None,
         **kwargs,
     ):
         harmonic_generator = UniformModeHarmonicGenerator(mode_library = amplitude_generator.mode_library, force_backend = force_backend, **kwargs)
@@ -363,7 +352,7 @@ class MultipoleModeGenerator(ModeGenerator):
             amplitude_generator=amplitude_generator,
             harmonic_generator=harmonic_generator,
             specific_modes=specific_modes,
-            apply_mass_distance_amplitude_scaling=apply_mass_distance_amplitude_scaling,
+            require_mass_distance_amplitude_scaling=require_mass_distance_amplitude_scaling,
             force_backend=force_backend,
             **kwargs
         )

@@ -57,11 +57,32 @@ def shape_input_output(*arrays: np.ndarray, func: callable) -> tuple[np.ndarray,
 
 @jit
 def _observer_angles_to_source_angles_kernel(alpha: float, delta: float, thetazS: float, phizS: float) -> tuple[float, float]:
-    theta = np.arccos(
-        cos(delta) * cos(thetazS) * cos(alpha - phizS) + sin(delta) * sin(thetazS)
-    )
-    phi = - np.pi / 2
-    return theta, phi
+    # sky location vector
+    sdelta = np.sin(delta)
+    cdelta = np.cos(delta)
+
+    calpha = np.cos(alpha)
+    salpha = np.sin(alpha)
+
+    # spin vector
+    cthzS = np.cos(thetazS)
+    sthzS = np.sin(thetazS)
+
+    cphizS = np.cos(phizS)
+    sphizS = np.sin(phizS)
+
+    # sky location vector
+    R = np.array([cdelta * calpha, cdelta * salpha, sdelta])
+
+    # spin vector
+    S = np.array([sthzS * cphizS, sthzS * sphizS, cthzS])
+
+    # get viewing angles
+    phi = -np.pi / 2.0  # by definition of source frame
+
+    theta = np.arccos(-np.dot(R, S))  # normalized vector
+
+    return (theta, phi)
 
 @jit
 def _observer_angles_to_source_angles(

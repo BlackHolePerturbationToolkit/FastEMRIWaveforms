@@ -51,7 +51,8 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
         AmplitudeLMKNAPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
             default_values = [0.0, None, None, 1.0],
-            force_backend=force_backend
+            force_backend=force_backend,
+            **kwargs
         )
         if filename is None:
             self.filename = "Teuk_amps_a0.0_lmax_10_nmax_30_new.h5"
@@ -137,6 +138,10 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
     def interp2D(self) -> callable:
         """GPU or CPU interp2D"""
         return self.backend.interp2D
+
+    def output_frame(self) -> str:
+        """Output frame of the waveform; currently, either 'source' or 'detector'."""
+        return "source"
     
     def _evaluate_amplitudes(
             self,

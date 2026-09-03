@@ -34,8 +34,8 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
         ).flatten()
         # ------
 
-        teuk_modes = self.mode_result.amplitudes
-        y_all = self.xp.concatenate((teuk_modes.T.real, teuk_modes.T.imag), axis=0)
+        amp_modes = self.mode_result.get_amplitudes(apply_mass_distance_scaling = self.apply_mass_distance_amplitude_scaling)
+        y_all = self.xp.concatenate((amp_modes.T.real, amp_modes.T.imag), axis=0)
 
         self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
         self.spline = self.build_with_same_backend(

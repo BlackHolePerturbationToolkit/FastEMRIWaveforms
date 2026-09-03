@@ -52,7 +52,8 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
         AmplitudeLMKNAPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
             default_values = [None, None, None, 1.0],
-            force_backend=force_backend
+            force_backend=force_backend,
+            **kwargs
         )
 
         self.filename = (
@@ -86,6 +87,10 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
     def module_references(cls) -> list[REFERENCE]:
         """Return citations related to this module"""
         return [REFERENCE.KERR_ECC_EQ] + super().module_references()
+
+    def output_frame(self) -> str:
+        """Output frame of the waveform; currently, either 'source' or 'detector'."""
+        return "source"
 
     def __reduce__(self):
         return (self.__class__, (self.filename, self.downsample_Z))

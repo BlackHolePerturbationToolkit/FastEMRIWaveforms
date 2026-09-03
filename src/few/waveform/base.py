@@ -143,13 +143,14 @@ class WaveformModelBase(ParallelModuleBase):
             else None
         )
 
-        self.ylm_gen = self.mode_generator.ylm_generator if self.mode_generator is not None else None
+        self.ylm_gen = self.mode_generator.harmonic_generator if self.mode_generator is not None else None
 
     def __call__(
         self,
         /,
         input_parameters: dict[str, float],
         output_domain: str = "td",
+        output_frame: str = "detector",
         trajectory_kwargs: dict[str, Any] | None = None,
         amplitude_kwargs: dict[str, Any] | None = None,
         **kwargs,
@@ -162,6 +163,7 @@ class WaveformModelBase(ParallelModuleBase):
             trajectory and amplitude models. Users should refer to the documentation for this waveform model for details on the required parameters.
             output_domain: The output domain for the waveform generator. This selects the mode summation method to be used in the `WaveformGenerator` object. If
                 set to None, no summation method will be selected (i.e., only the trajectory and amplitudes are generated).
+            output_frame: The frame in which the waveform is to be output. Must be "source" or "detector". Defaults to "detector".
             trajectory_kwargs: A dictionary of keyword arguments to be passed to the trajectory generator.
             amplitude_kwargs: A dictionary of keyword arguments to be passed to the amplitude generator.
             **kwargs: Additional keyword arguments to be passed to the `WaveformGenerator` constructor.
@@ -173,18 +175,9 @@ class WaveformModelBase(ParallelModuleBase):
             input_parameters, **(trajectory_kwargs or {})
         )
 
-        theta = input_parameters.get("theta", None)
-        phi = input_parameters.get("phi", None)
-
-        if theta is None or phi is None:
-            raise ValueError(
-                "Input parameters must include 'theta' and 'phi' for waveform generation."
-            )
         mode_result = (
             self.mode_generator(
                 trajectory_result,
-                theta=theta,
-                override_source_frame_convention_phi_value=phi,
                 **(amplitude_kwargs or {}),
             )
             if self.mode_generator is not None
@@ -204,6 +197,7 @@ class WaveformModelBase(ParallelModuleBase):
             trajectory_result=trajectory_result,
             mode_result=mode_result,
             summation_class=summation_class,
+            output_frame=output_frame,
             force_backend=self.backend,
             **kwargs,
         )
@@ -231,6 +225,7 @@ class WaveformGenerator(ParallelModuleBase):
         trajectory_result: "TrajectoryResult",
         summation_class: "Type[SummationBase] | None",
         mode_result: "ModeResult | None" = None,
+        output_frame: str = "detector",
         **kwargs,
     ):
         """
@@ -246,6 +241,7 @@ class WaveformGenerator(ParallelModuleBase):
                 If None, no summation method will be selected (i.e., only the trajectory and amplitudes are generated).
             mode_result: The result of the mode generation step, containing mode amplitudes and indices.
                 This should be set to `None` for waveform models that proceed directly to the summation step.
+            output_frame: The frame in which the waveform is to be output. Must be "source" or "detector". Defaults to "detector".
         """
         force_backend = kwargs.get("force_backend", None)
         super().__init__(force_backend=force_backend)
@@ -254,19 +250,22 @@ class WaveformGenerator(ParallelModuleBase):
         self.trajectory_result = trajectory_result
         self.mode_result = mode_result
         self.summation_class = summation_class
+        self.output_frame = output_frame
         if self.summation_class is not None:
             self.instantiated_summation_module = self.build_with_same_backend(
                 self.summation_class,
                 args=[
                     self.trajectory_result,
                     self.mode_result,
+                    self.output_frame
                 ],
                 kwargs=kwargs,
             )
         else:
             self.instantiated_summation_module = None
 
-        self.rescaling_factor = input_parameters["mu"] * MRSUN_SI
+        self.polarization_angle = self.mode_result.polarization if self.mode_result is not None else 0.0
+        self.rescaling_factor = self.mode_result.mass_distance_amplitude_scale_factor if self.mode_result is not None else 1.0
 
     def _to_frame(self, frame: str, complex_strain: "xp_ndarray") -> "xp_ndarray":
         if self.instantiated_summation_module is None:
