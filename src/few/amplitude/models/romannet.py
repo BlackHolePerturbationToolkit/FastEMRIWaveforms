@@ -4,7 +4,8 @@ from scipy.interpolate import RectBivariateSpline
 import numpy as np
 
 from ..base import AmplitudeLMKNAPEXBase
-from ...utils.mappings.schwarzecc import schwarzecc_p_to_y
+from ...parameters.mappings.schwarzecc import schwarzecc_p_to_y
+from ...parameters.specifications import SchwarzEccSpecification
 from ...utils.baseclasses import (
     BackendLike,
     xp_ndarray,
@@ -90,7 +91,7 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
         mode_numbers = mode_builder(lmax=10, nmax=30)
         AmplitudeLMKNAPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
-            default_values = [0.0, None, None, 1.0],
+            specification=SchwarzEccSpecification(kind="amplitude"),
             force_backend=force_backend
         )
         # check if user has the necessary data

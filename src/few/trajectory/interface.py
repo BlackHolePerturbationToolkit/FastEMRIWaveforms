@@ -176,10 +176,13 @@ class EvolveTrajectory(TrajectoryBase):
             return abs(result.t[-1] - result.t[0]) - duration
 
         if bounds is None:
+            specification = self.model.specification
             if parameter_to_adjust in self.model.parameter_labels:
-                model_bounds = self.model.get_parameter_bounds(input_parameters)
+                model_bounds = specification.bounds(
+                    parameter_to_adjust, input_parameters
+                )
                 if model_bounds is not None:
-                    bounds = model_bounds[parameter_to_adjust]
+                    bounds = model_bounds
             elif parameter_to_adjust in self.model.state_vector_labels:
                 # assign numeric value to state vector component in case no default is set.
                 # the value set should not matter, as the bounds on an input should not depend
@@ -187,7 +190,7 @@ class EvolveTrajectory(TrajectoryBase):
                 input_parameters[parameter_to_adjust] = 0.0
 
                 state_vector = self.model.state_vector_dict_to_array(input_parameters)
-                model_bounds = self.model.get_state_element_domain_of_validity_bounds(
+                model_bounds = self.model.get_state_element_bounds(
                     state_vector, parameter_to_adjust
                 )
                 if model_bounds is not None:

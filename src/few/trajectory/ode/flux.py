@@ -2,24 +2,28 @@ from typing import Optional
 
 import numpy as np
 
+from ...parameters.mappings.kerrecceq import DELTAPMIN as DELTAPMIN_KERRECCEQ
+from ...parameters.mappings.kerrspherical import (
+    A_MIN_NONZERO as A_MIN_NONZERO_KERRSPHERICAL,
+)
+from ...parameters.mappings.kerrspherical import DELTAPMIN as DELTAPMIN_KERRSPHERICAL
+from ...parameters.specifications import (  # noqa: F401
+    EMAX_SCHW,
+    PMAX_SCHW,
+    KerrEccEqSpecification,
+    KerrSphericalSpecification,
+    SchwarzEccSpecification,
+)
 from ...trajectory.geodesic import (
     _get_separatrix_kernel_inner,
     get_fundamental_frequencies,
     get_separatrix,
 )
-
-from ...utils.mappings.kerrecceq import DELTAPMIN as DELTAPMIN_KERRECCEQ
-from ...utils.mappings.kerrspherical import DELTAPMIN as DELTAPMIN_KERRSPHERICAL
-from ...utils.mappings.kerrspherical import XMIN as XMIN_KERRSPHERICAL
-from ...utils.mappings.kerrspherical import A_MIN_NONZERO as A_MIN_NONZERO_KERRSPHERICAL
-
-from ...utils.numba import jit_no_cache
-from ...utils.utility import _brentq_jit
 from .base import InspiralBase
 from .interpolant import (
-    KerrEccEqFluxInterpolant, 
+    KerrEccEqFluxInterpolant,
+    KerrSphericalFluxInterpolant,
     SchwarzEccFluxInterpolant,
-    KerrSphericalFluxInterpolant
 )
 from .kernels import (
     SEPARATRIX_TOL,
@@ -30,8 +34,6 @@ from .kernels import (
 )
 
 PISCO_MIN_SCHW = get_separatrix(0, 0, 1) + 1e-5
-PMAX_SCHW = 47.6
-EMAX_SCHW = 0.755
 
 
 def _flux_kernel_supported(model) -> bool:
@@ -56,23 +58,39 @@ class _SchwarzEccFluxBase(InspiralBase):
     Schwarzschild eccentric flux ODE base class.
     """
 
+    specification_class = SchwarzEccSpecification
+    """The specification class describing this family of models."""
+
+    coordinates: str = "pex"
+    """The coordinates in which this model's state vector is evolved."""
+
     def __init__(self, *args, separatrix_buffer_dist=0.1, **kwargs):
         super().__init__(*args, separatrix_buffer_dist=separatrix_buffer_dist, **kwargs)
         # construct the BicubicSpline object from the expected file
         self.flux_interpolant = SchwarzEccFluxInterpolant(
             separatrix_buffer_dist=self.separatrix_buffer_dist, **kwargs
         )
+        self.specification = self.build_specification()
+
+    def build_specification(self):
+        """
+        Construct the parameter specification for this model.
+
+        The specification is built once the flux interpolant exists, as the bounds it
+        declares depend on how close to the separatrix the grid can be evaluated, and on
+        whether an out-of-bounds fallback is in place (in which case no bounds apply).
+        """
+        return self.specification_class(
+            kind="trajectory",
+            coordinates=self.coordinates,
+            separatrix_buffer_dist=self.separatrix_buffer_dist,
+            separatrix_buffer_dist_grid=self.flux_interpolant.separatrix_buffer_dist_grid,
+            bounded=self.flux_interpolant.fallback is None,
+        )
 
     @property
     def phase_labels(self) -> list[str]:
         return ["Phi_phi", "Phi_r"]
-
-    def get_parameter_bounds(self, parameters: dict) -> dict:
-        bounds = {
-            "m1": (0.0, np.inf),
-            "m2": (0.0, np.inf),
-        }
-        return bounds
 
     def distance_to_backward_boundary(
         self, state_vector: np.ndarray[tuple[int], np.dtype[np.float64]]
@@ -143,35 +161,6 @@ class _SchwarzEccFluxBase(InspiralBase):
         ydot[2] = Omega_phi
         ydot[3] = Omega_r
 
-from ...utils.mappings.kerrecceq import u_of_p_flux as u_of_p_flux_ecceq
-from ...utils.mappings.kerrecceq import w_of_euz_flux as w_of_euz_flux_ecceq
-
-@jit_no_cache
-def _emax_w(e, args):
-    """
-    Function for root-finding the maximum e-value on the domain for a given a, p, x = 1.
-    """
-
-    a = args[0]
-    p = args[1]
-    z = args[2]
-    psep = _get_separatrix_kernel_inner(a, e, 1, 1e-13)
-    u = u_of_p_flux_ecceq(p, psep)
-    w = w_of_euz_flux_ecceq(e, u, z)
-    return w - 1
-
-
-@jit_no_cache
-def _emax_sep(e, args):
-    """
-    Function for foot-finding the e-value on the separatrix for a given a, p, x.
-    """
-    a = args[0]
-    p = args[1]
-    x = args[2]
-    psep = _get_separatrix_kernel_inner(a, e, x, 1e-13)
-    return p - psep
-
 
 class _KerrEccEqFluxBase(InspiralBase):
     """
@@ -185,8 +174,18 @@ class _KerrEccEqFluxBase(InspiralBase):
 
     """
 
+    specification_class = KerrEccEqSpecification
+    """The specification class describing this family of models."""
+
+    coordinates: str = "pex"
+    """The coordinates in which this model's state vector is evolved."""
+
     def __init__(
-        self, *args, downsample=None, separatrix_buffer_dist=2 * DELTAPMIN_KERRECCEQ, **kwargs
+        self,
+        *args,
+        downsample=None,
+        separatrix_buffer_dist=2 * DELTAPMIN_KERRECCEQ,
+        **kwargs,
     ):
         super().__init__(*args, separatrix_buffer_dist=separatrix_buffer_dist, **kwargs)
         self.flux_interpolant = KerrEccEqFluxInterpolant(
@@ -194,89 +193,20 @@ class _KerrEccEqFluxBase(InspiralBase):
             separatrix_buffer_dist=self.separatrix_buffer_dist,
             **kwargs,
         )
+        self.specification = self.build_specification()
 
-    @property
-    def parameter_labels(self) -> list[str]:
-        return super().parameter_labels + [
-            "a",
-        ]
+    build_specification = _SchwarzEccFluxBase.build_specification
 
     @property
     def phase_labels(self) -> list[str]:
         return ["Phi_phi", "Phi_r"]
 
-    def get_parameter_bounds(
-        self, parameters: dict[str, float]
-    ) -> dict[str, tuple[float, float]]:
-        from ...utils.mappings.kerrecceq import AMAX
-        bounds = {
-            "m1": (0.0, np.inf),
-            "m2": (0.0, np.inf),
-            "a": (-AMAX, AMAX),
-        }
-        return bounds
-
-    def _min_p(
-        self,
-        e: float,
-        x: float,
-        a: float,
-        p_sep: Optional[float] = None,
-        grid_bound: bool = False,
-    ) -> float:
-        from ...utils.mappings.kerrecceq import (
-            p_of_u_flux,
-            u_where_w_is_unity,
-            w_of_euz_flux,
-            z_of_a,
-        )
-        if grid_bound:
-            sep_buffer = self.flux_interpolant.separatrix_buffer_dist_grid
-        else:
-            sep_buffer = self.separatrix_buffer_dist
-
-        z = z_of_a(a * x)
-        if p_sep is None:
-            p_sep = get_separatrix(a, e, x)
-
-        if w_of_euz_flux(e, 0.0, z) > 1:
-            u_min = u_where_w_is_unity(e, z, kind="flux")
-        else:
-            u_min = 0.0
-
-        return max(p_of_u_flux(u_min, p_sep), p_sep + sep_buffer)
-
-    def _max_e(self, p: float, x: float, a: float, grid_bound: bool = False) -> float:
-        from ...utils.mappings.kerrecceq import EMAX, z_of_a
-        if grid_bound:
-            sep_buffer = self.flux_interpolant.separatrix_buffer_dist_grid
-        else:
-            sep_buffer = self.separatrix_buffer_dist
-
-        p_sep_min_buffer = get_separatrix(a, 0, x) + sep_buffer
-        if p < p_sep_min_buffer:
-            raise ValueError(
-                f"Interpolation: p out of bounds. Must be greater than innermost stable circular orbit + buffer = {p_sep_min_buffer}."
-            )
-
-        p_min = self._min_p(EMAX, x, a)
-        if p > p_min:
-            emax = EMAX
-        else:
-            tol = 1e-13
-            z = z_of_a(a)
-            emax = _brentq_jit(_emax_w, 0, EMAX, (a, p, z), tol)
-
-            # if you lie below the separatrix, then you are limited by the max e-value on the separatrix
-            if get_separatrix(a, emax, x) > p:
-                emax = _brentq_jit(_emax_sep, 0, emax, (a, p - sep_buffer, x), tol)
-        return emax
-
     def distance_to_backward_boundary(self, state_vector):
-        from ...utils.mappings.kerrecceq import PMAX_REGIONB as PMAX
+        from ...parameters.mappings.kerrecceq import PMAX_REGIONB as PMAX
+
         if self.flux_interpolant.fallback is not None:
             p, e, x = self.get_pex(state_vector)
-            e_max = self._max_e(p, x, self.parameters["a"])
+            e_max = self.specification.max_e(p, x, self.parameters["a"])
 
             # Subtract a small value to avoid numerical issues at the boundary
             dist_p = (PMAX - 1e-9) - p
@@ -372,12 +302,18 @@ class _KerrSphericalFluxBase(InspiralBase):
 
     """
 
+    specification_class = KerrSphericalSpecification
+    """The specification class describing this family of models."""
+
+    coordinates: str = "pex"
+    """The coordinates in which this model's state vector is evolved."""
+
     def __init__(
         self,
         *args,
         downsample=None,
         separatrix_buffer_dist=2 * DELTAPMIN_KERRSPHERICAL,
-        **kwargs
+        **kwargs,
     ):
         super().__init__(*args, separatrix_buffer_dist=separatrix_buffer_dist, **kwargs)
         self.flux_interpolant = KerrSphericalFluxInterpolant(
@@ -385,27 +321,13 @@ class _KerrSphericalFluxBase(InspiralBase):
             separatrix_buffer_dist=self.separatrix_buffer_dist,
             **kwargs,
         )
+        self.specification = self.build_specification()
 
-    @property
-    def parameter_labels(self) -> list[str]:
-        return super().parameter_labels + [
-            "a",
-        ]
+    build_specification = _SchwarzEccFluxBase.build_specification
 
     @property
     def phase_labels(self) -> list[str]:
         return ["Phi_phi", "Phi_theta"]
-
-    def get_parameter_bounds(
-        self, parameters: dict[str, float]
-    ) -> dict[str, tuple[float, float]]:
-        from ...utils.mappings.kerrspherical import AMAX, AMIN
-        bounds = {
-            "m1": (0.0, np.inf),
-            "m2": (0.0, np.inf),
-            "a": (AMIN, AMAX),
-        }
-        return bounds
 
     def check_parameter_bounds(self, parameters: dict):
         super().check_parameter_bounds(parameters)
@@ -418,39 +340,9 @@ class _KerrSphericalFluxBase(InspiralBase):
                 f"a >= {A_MIN_NONZERO_KERRSPHERICAL} for a small nonzero spin."
             )
 
-    def cache(self, state_vector: np.ndarray):
-        _, _, x = self.get_pex(state_vector)
-        if not (XMIN_KERRSPHERICAL <= x <= 1.0):
-            raise ValueError(
-                f"The KerrSpherical model requires x in "
-                f"[{XMIN_KERRSPHERICAL}, 1]; got x = {x}."
-            )
-        super().cache(state_vector)
-
-    def _min_p(
-            self,
-            e: float,
-            x: float,
-            a: float,
-            p_sep: Optional[float] = None,
-            grid_bound: bool = False,
-        ) -> float:
-
-            if grid_bound:
-                sep_buffer = self.flux_interpolant.separatrix_buffer_dist_grid
-            else:
-                sep_buffer = self.separatrix_buffer_dist
-
-            p_sep = get_separatrix(a, e, x)
-    
-            return p_sep + sep_buffer
-
-    def _max_e(self, p: float, x: float, a: float, grid_bound: bool = False) -> float:
-
-        return 0.0
-
     def distance_to_outer_grid_boundary(self, state_vector):
-        from ...utils.mappings.kerrspherical import PMAX_REGIONB as PMAX
+        from ...parameters.mappings.kerrspherical import PMAX_REGIONB as PMAX
+
         if self.flux_interpolant.fallback is not None:
             p, e, x = self.get_pex(state_vector)
 
@@ -466,7 +358,7 @@ class _KerrSphericalFluxBase(InspiralBase):
             return dist
         else:
             return 1e100
-        
+
     def get_forcing_functions(
         self,
         a: float,
@@ -485,11 +377,8 @@ class _KerrSphericalFluxBase(InspiralBase):
             fallback_args=(a, p, e, x),
             fallback_kwargs={"convention": "pex", "p_sep": p_sep},
         )
-        return (
-            y1dot * self.parameters["nu"], 
-            y2dot * self.parameters["nu"]
-            )
-            
+        return (y1dot * self.parameters["nu"], y2dot * self.parameters["nu"])
+
     def evaluate_rhs(
         self,
         ydot: np.ndarray[tuple[int], np.dtype[np.float64]],

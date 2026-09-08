@@ -5,7 +5,8 @@ import numpy as np
 
 from ..utils.baseclasses import ParallelModuleBase, xp_ndarray, BackendLike
 from ..utils.constants import MRSUN_SI, GPC_SI
-from ..utils.definitions import COMMON_DEFINITIONS
+from ..parameters.base import ParameterSpecification
+from ..parameters.definitions import COMMON_DEFINITIONS
 from ..utils.utility import parameter_getter
 from .library import ModeLibrary
 from .result import AmplitudeResult
@@ -22,15 +23,42 @@ class AmplitudeBase(ABC, ParallelModuleBase):
     mode_library: ModeLibrary
     """Mode library object containing the mode indices for the model. This is used to determine which modes to generate based on the input parameters and specific modes."""
 
+    specification: ParameterSpecification
+    """The parameter specification for this model: the single source of truth for which
+    parameters the model declares, their ordering, defaults, implicit assumptions and bounds.
+    """
+
     def __init__(self,
         mode_numbers: xp_ndarray,
         mode_labels: list[str],
+        specification: ParameterSpecification,
         force_backend: BackendLike = None,
         require_mass_distance_amplitude_scaling: Optional[bool] = None,
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
         self.mode_library = ModeLibrary(mode_numbers = mode_numbers, mode_labels = mode_labels, force_backend=force_backend)
+        self.specification = specification
         self.require_mass_distance_amplitude_scaling = require_mass_distance_amplitude_scaling if require_mass_distance_amplitude_scaling is not None else True
+
+    @property
+    def parameter_labels(self) -> list[str]:
+        """The labels of the parameters declared by this model, in model order."""
+        return self.specification.names
+
+    @property
+    def num_parameters(self) -> int:
+        """The number of parameters declared by this model."""
+        return len(self.specification)
+
+    @property
+    def default_parameters(self) -> dict[str, float]:
+        """The declared parameters which have a default value, and those values."""
+        return self.specification.defaults
+
+    @property
+    def model_parameter_labels(self) -> list[str]:
+        """The labels of the parameters which must be supplied by the user."""
+        return self.specification.required_names
 
     def _mass_distance_amplitude_scaling(
         self,
@@ -165,85 +193,6 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             **kwargs
         )
 
-class DefaultParameterBase(ParallelModuleBase):
-    r"""Base class for sorting and accessing parameters.
-    """
-
-    parameter_labels: list[str]
-    """List of parameter labels for the model."""
-
-    default_values: list[Optional[Union[float, int]]]
-    """List of default values for the parameters. Must be the same length as parameter_labels. If a parameter does not have a default value, set to None."""
-
-    parameter_labels_and_defaults: dict[str, Optional[Union[float, int]]]
-    """Dictionary mapping parameter labels to their default values."""
-
-    default_parameters: dict[str, Union[float, int]]
-    """Dictionary of parameters that have default values."""
-
-    default_parameter_labels: list[str]
-    """List of parameter labels that have default values."""
-
-    model_parameter_labels: list[str]
-    """List of parameter labels that do not have default values and must be provided by the user."""
-
-    num_default_parameters: int
-    """Number of parameters that have default values."""
-
-    num_model_parameters: int
-    """Number of parameters that do not have default values and must be provided by the user."""
-
-    num_parameters: int
-    """Total number of parameters."""
-
-    def __init__(self, 
-        parameter_labels: list[str], 
-        default_values: Optional[Union[float, int]] = None, 
-        force_backend: BackendLike = None
-    ):
-        ParallelModuleBase.__init__(self, force_backend=force_backend)
-
-        if default_values is not None:
-            if len(parameter_labels) != len(default_values):
-                raise ValueError("Length of parameter_labels must match length of default_values.")
-        else:
-            default_values = [None for _ in parameter_labels]
-
-        self.parameter_labels = parameter_labels
-        self.default_values = default_values
-        self.parameter_labels_and_defaults = dict(zip(parameter_labels, default_values))
-
-        self.default_parameters = {
-            label: default
-            for label, default in self.parameter_labels_and_defaults.items()
-            if default is not None
-        }
-
-        self.default_parameter_labels = self.default_parameters.keys()
-
-        self.model_parameter_labels = [
-            label
-            for label, default in self.parameter_labels_and_defaults.items()
-            if default is None
-        ]
-
-        self.num_parameters = len(self.parameter_labels)
-        self.num_default_parameters = len(self.default_parameters)
-        self.num_model_parameters = len(self.model_parameter_labels)
-
-    def get_model_parameters_from_defaults(self, parameters: dict) -> tuple:
-        """Returns the parameters in the order specified by parameter_labels, filling in default values where necessary."""
-        params_out = ()
-        for label in self.parameter_labels:
-            try:
-                params_out += (parameters[label],)
-            except KeyError:
-                if label not in self.default_parameters:
-                    raise ValueError(f"Parameter {label} is required but not provided and does not have a default value.")
-                params_out += (self.default_parameters[label],)
-            
-        return params_out
-    
 class AmplitudeLMKNBase(AmplitudeBase):
     """
     Base class used for amplitude modules that use (l, m, k, n) modes.
@@ -255,10 +204,11 @@ class AmplitudeLMKNBase(AmplitudeBase):
     def __init__(
         self, 
         mode_numbers: xp_ndarray,  
+        specification: ParameterSpecification,
         force_backend: BackendLike = None,
         **kwargs
     ):
-        AmplitudeBase.__init__(self, mode_numbers = mode_numbers, mode_labels = ["l", *self.mode_frequency_labels], force_backend=force_backend, **kwargs)
+        AmplitudeBase.__init__(self, mode_numbers = mode_numbers, mode_labels = ["l", *self.mode_frequency_labels], specification = specification, force_backend=force_backend, **kwargs)
 
     def _evaluate_mode_frequencies(
         self,
@@ -301,7 +251,7 @@ class AmplitudeLMKNBase(AmplitudeBase):
         return self._evaluate_mode_frequencies(frequencies_out, modes_out)
 
 
-class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
+class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
     """
     Base class used for amplitude modules that use (a, p, e, x) parameters and (l, m, k, n) modes.
 
@@ -318,15 +268,19 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
     equivalent prograde configuration using the symmetry relations.
     """
 
+    evaluation_labels: list[str] = ["a", "p", "e", "x"]
+    """The parameters this class evaluates on, in the order `_evaluate_amplitudes` expects
+    them. Parameters the model does not declare are supplied from the implicit values held by
+    its `specification`."""
+
     def __init__(
         self, 
         mode_numbers: xp_ndarray,
-        default_values: Optional[Union[float, int]] = None,
+        specification: ParameterSpecification,
         force_backend: BackendLike = None,
         **kwargs
     ):
-        AmplitudeLMKNBase.__init__(self, mode_numbers = mode_numbers, force_backend = force_backend, **kwargs)
-        DefaultParameterBase.__init__(self, parameter_labels = ["a", "p", "e", "x"], default_values=default_values, force_backend=force_backend)
+        AmplitudeLMKNBase.__init__(self, mode_numbers = mode_numbers, specification = specification, force_backend = force_backend, **kwargs)
 
     def _evaluate_amplitudes(
             self,
@@ -451,12 +405,22 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
         """
         Extracts the (a, p, e, x) parameters from the input dictionary. May be useful to override in child classes.
 
+        Defaults are filled in for absent parameters, parameters this model does not declare
+        resolve to the value it implicitly assumes for them (raising if the user supplied a
+        different value), and the resulting values are bounds-checked.
+
         Args:
             parameters: Dictionary or related object containing the orbital parameters.
         Returns:
             Tuple of (a, p, e, x) arrays.
         """
-        return self.get_model_parameters_from_defaults(parameters)
+        values = self.specification.values_in_order(
+            parameters, names=self.evaluation_labels
+        )
+        self.specification.check_bounds(
+            dict(zip(self.evaluation_labels, values)), xp=self.xp
+        )
+        return values
 
     def get_amplitudes_from_model_parameters(
             self,

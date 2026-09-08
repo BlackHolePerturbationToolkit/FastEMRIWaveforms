@@ -33,10 +33,6 @@ class MultiscaleBinaryODEBase(ODEBase):
         super().set_parameters(parameters)
         self.parameters = populate_dict_with_mass_parameters(self.parameters)
 
-    @property
-    def parameter_labels(self) -> list[str]:
-        return ["m1", "m2"]
-
     def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
         """
         This function returns the distance to the boundary of the model domain in the direction of
@@ -117,20 +113,8 @@ class InspiralBase(MultiscaleBinaryODEBase):
         return 0.0
 
     @property
-    def default_values(self) -> dict[str, float]:
-        return {
-            "Phi_phi": 0.0,
-            "Phi_theta": 0.0,
-            "Phi_r": 0.0,
-        }
-
-    @property
     def phase_labels(self) -> list[str]:
         return ["Phi_phi", "Phi_theta", "Phi_r"]
-
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["p", "e", "xI", "Phi_phi", "Phi_theta", "Phi_r"]
 
     @abstractmethod
     def get_pex(self, state_vector: np.ndarray) -> tuple[float, float, float]:
@@ -144,9 +128,6 @@ class InspiralBase(MultiscaleBinaryODEBase):
         Returns:
             p, e, x: The p, e, and x values from the state vector or parameters.
         """
-
-    def get_parameter_bounds(self, parameters: dict) -> dict:
-        return dict(m1=(0.0, np.inf), m2=(0.0, np.inf), a=(-1, 1))
 
     def cache(self, state_vector: np.ndarray):
         """

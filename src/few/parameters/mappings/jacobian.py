@@ -4,7 +4,7 @@ from ...trajectory.geodesic import (
     _KerrGeoAngularMomentum,
     _KerrGeoEnergy,
 )
-from ..numba import jit
+from ...utils.numba import jit
 
 
 @jit

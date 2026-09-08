@@ -17,8 +17,8 @@ built by :mod:`few.utils.multispline_wrappers`, and are evaluated with that modu
 import numpy as np
 
 from ...odeint.base import RHS_KERNEL_FAILURE, RHS_KERNEL_SUCCESS
-from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
-from ...utils.mappings.kerrecceq import _kerrecceq_flux_forward_map
+from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian
+from ...parameters.mappings.kerrecceq import _kerrecceq_flux_forward_map
 from ...utils.multispline_wrappers import bicubic_eval, tricubic_eval
 from ...utils.numba import jit, jit_no_cache
 from ..geodesic import (

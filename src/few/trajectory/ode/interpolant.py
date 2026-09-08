@@ -5,16 +5,15 @@ import h5py
 import numpy as np
 from multispline.spline import BicubicSpline, CubicSpline, TricubicSpline
 
+from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian
+from ...parameters.mappings.kerrspherical import U_EDGE_BUFFER
 from ...utils.exceptions import (
     InterpolantOutofBoundsException,
     InterpolantOutofBoundsNoFallbackException,
 )
-from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
-from ...utils.mappings.kerrspherical import U_EDGE_BUFFER
 from ...utils.multispline_wrappers import pack_bicubic_spline, pack_tricubic_spline
-
 from ...utils.numba import jit
-from ..geodesic import get_separatrix, get_kerr_geo_constants_of_motion
+from ..geodesic import get_separatrix
 
 PMAX_SCHW = 47.6
 EMAX_SCHW = 0.755
@@ -283,8 +282,8 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
     ):
         super().__init__(**kwargs)  # call parent constructor to set up fallback
 
+        from ...parameters.mappings.kerrecceq import DELTAPMIN
         from ...utils.globals import get_file_manager
-        from ...utils.mappings.kerrecceq import DELTAPMIN
 
         fp = "KerrEccEqFluxData.h5"
 
@@ -315,11 +314,11 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
         downsample: list[tuple[int, int, int]],
         regionA: bool = True,
     ):
-        from ...utils.mappings.kerrecceq import (
+        from ...parameters.mappings.kerrecceq import (
             apex_of_UWYZ,
             apex_of_uwyz,
         )
-                
+
         u = np.linspace(0, 1, fluxRegion.attrs["NU"])[:: downsample[0]]
         w = np.linspace(0, 1, fluxRegion.attrs["NW"])[:: downsample[1]]
         z = np.linspace(0, 1, fluxRegion.attrs["NZ"])[:: downsample[2]]
@@ -450,7 +449,7 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
         p_sep: Optional[float] = None,
         convention: str = "pe",
     ) -> tuple[float, float]:
-        from ...utils.mappings.kerrecceq import _kerrecceq_flux_forward_map
+        from ...parameters.mappings.kerrecceq import _kerrecceq_flux_forward_map
 
         if p_sep is None:
             p_sep = get_separatrix(a, e, x)
@@ -484,17 +483,21 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
 
         return y1dot, y2dot
 
+
 @jit
 def _rdot_PN_scaling(p):
     return p ** (-3)
+
 
 @jit
 def _xdot_PN_scaling(p):
     return p ** (-5.5)
 
+
 @jit
 def _Edot_PN_scaling(p):
     return p ** (-5)
+
 
 @jit
 def _Ldot_PN_scaling(p):
@@ -509,8 +512,8 @@ class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
     ):
         super().__init__(**kwargs)  # call parent constructor to set up fallback
 
+        from ...parameters.mappings.kerrspherical import DELTAPMIN
         from ...utils.globals import get_file_manager
-        from ...utils.mappings.kerrspherical import DELTAPMIN
 
         fp = "KerrSphericalFluxData_v2.h5"
 
@@ -541,8 +544,12 @@ class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
         downsample: list[tuple[int, int, int]],
         regionA: bool = True,
     ):
-        from ...utils.mappings.kerrspherical import apex_of_uwyz as apex_of_uwyz_spher
-        from ...utils.mappings.kerrspherical import apex_of_UWYZ as apex_of_UWYZ_spher
+        from ...parameters.mappings.kerrspherical import (
+            apex_of_UWYZ as apex_of_UWYZ_spher,
+        )
+        from ...parameters.mappings.kerrspherical import (
+            apex_of_uwyz as apex_of_uwyz_spher,
+        )
 
         u = np.linspace(0, 1, fluxRegion.attrs["NU"])[:: downsample[0]]
         y = np.linspace(0, 1, fluxRegion.attrs["NY"])[:: downsample[1]]
@@ -610,31 +617,58 @@ class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
         # Common sub-expressions to simplify the calculation
         term_a_en_lz = -a * En + Lz
         term_a_lz_en = -a * Lz + En * (a**2 + p**2)
-        term_circ = -a**2 + 2*p - p**2
+        term_circ = -(a**2) + 2 * p - p**2
         term_q_comp = -(term_a_en_lz**2) - p**2 - Qc
-        
+
         # The repeating large polynomial term
-        poly_const = (-2*a**2 + 2*a**2 * En**2 - 2*Lz**2 + 12*p - 12*p**2 + 12*En**2 * p**2 - 2*Qc)
-        
+        poly_const = (
+            -2 * a**2
+            + 2 * a**2 * En**2
+            - 2 * Lz**2
+            + 12 * p
+            - 12 * p**2
+            + 12 * En**2 * p**2
+            - 2 * Qc
+        )
+
         # Common Denominator
         # Mathematica: -((2-2p)*(2p*term_circ + 4*En*p*term_a_lz_en - 2*term_q_comp + 2*p*term_q_comp)) + term_circ*poly_const
-        denom = (-( (2 - 2*p) * (2*p*term_circ + 4*En*p*term_a_lz_en - 2*term_q_comp + 2*p*term_q_comp) ) 
-                + term_circ * poly_const)
+        denom = (
+            -(
+                (2 - 2 * p)
+                * (
+                    2 * p * term_circ
+                    + 4 * En * p * term_a_lz_en
+                    - 2 * term_q_comp
+                    + 2 * p * term_q_comp
+                )
+            )
+            + term_circ * poly_const
+        )
 
         # Numerator for Ldot term
-        num_ldot = (
-            (2 * term_a_en_lz * (2 - 2*p) - 4*a*En*p) * (-2*p*term_circ - 4*En*p*term_a_lz_en + 2*term_q_comp - 2*p*term_q_comp) +
-            (2 * term_a_en_lz * term_circ - 2*a*term_a_lz_en) * poly_const
-        )
+        num_ldot = (2 * term_a_en_lz * (2 - 2 * p) - 4 * a * En * p) * (
+            -2 * p * term_circ
+            - 4 * En * p * term_a_lz_en
+            + 2 * term_q_comp
+            - 2 * p * term_q_comp
+        ) + (2 * term_a_en_lz * term_circ - 2 * a * term_a_lz_en) * poly_const
 
         # Numerator for Edot term
         num_edot = (
-            (-2*a*term_a_en_lz * (2 - 2*p) + 4*En*p*(a**2 + p**2) + 4*p*term_a_lz_en) *
-            (-2*p*term_circ - 4*En*p*term_a_lz_en + 2*term_q_comp - 2*p*term_q_comp) +
-            (-2*a*term_a_en_lz * term_circ + 2*(a**2 + p**2)*term_a_lz_en) * poly_const
-        )
+            -2 * a * term_a_en_lz * (2 - 2 * p)
+            + 4 * En * p * (a**2 + p**2)
+            + 4 * p * term_a_lz_en
+        ) * (
+            -2 * p * term_circ
+            - 4 * En * p * term_a_lz_en
+            + 2 * term_q_comp
+            - 2 * p * term_q_comp
+        ) + (
+            -2 * a * term_a_en_lz * term_circ + 2 * (a**2 + p**2) * term_a_lz_en
+        ) * poly_const
 
-        return - (Ldot * num_ldot / denom) - (Edot * num_edot / denom)
+        return -(Ldot * num_ldot / denom) - (Edot * num_edot / denom)
 
     def interpolate(
         self,
@@ -645,8 +679,7 @@ class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
         p_sep: Optional[float] = None,
         convention: str = "pex",
     ) -> tuple[float, float]:
-        
-        from ...utils.mappings.kerrspherical import _kerrspherical_flux_forward_map
+        from ...parameters.mappings.kerrspherical import _kerrspherical_flux_forward_map
 
         if p_sep is None:
             p_sep = get_separatrix(a, e, x)
@@ -665,17 +698,17 @@ class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
 
         #     if a < 0:
         #         Ldot *= -1
-            
+
         #     E, L, Q = get_kerr_geo_constants_of_motion(a, p, e, x)
 
         #     y1dot, y2dot, y3dot = Edot, Ldot, self._Qdot_from_ELdot(a, E, L, Q, p, Edot, Ldot)
         # elif convention == "pex":
-            
+
         if in_region_A:
-            pdot = -self.pdot_splA(u, y, z) / ( p - p_sep ) * _rdot_PN_scaling(p)
+            pdot = -self.pdot_splA(u, y, z) / (p - p_sep) * _rdot_PN_scaling(p)
             xdot = -self.xdot_splA(u, y, z) * (1.0 - x * x) * _xdot_PN_scaling(p)
         else:
-            pdot = -self.pdot_splB(u, y, z) / ( p - p_sep ) * _rdot_PN_scaling(p)
+            pdot = -self.pdot_splB(u, y, z) / (p - p_sep) * _rdot_PN_scaling(p)
             xdot = -self.xdot_splB(u, y, z) * (1.0 - x * x) * _xdot_PN_scaling(p)
 
         y1dot, y2dot = pdot, xdot

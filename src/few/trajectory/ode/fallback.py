@@ -2,7 +2,7 @@ from typing import Optional
 
 import numpy as np
 
-from ...utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
+from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian
 from ..geodesic import get_separatrix
 from .pn5 import (
     dCdt8H_5PNe10,

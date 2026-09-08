@@ -4,7 +4,7 @@ from typing import Optional, Union
 import numpy as np
 
 from ...trajectory.geodesic import get_separatrix
-from ..numba import jit
+from ...utils.numba import jit
 
 XMIN = 0.05
 AMAX = 0.999
@@ -535,3 +535,14 @@ def apex_of_UWYZ(
     else:
         p = p_of_U_amplitude(u, pLSO)
     return a, p, e, x
+
+
+forward_map = kerrecceq_forward_map
+"""
+Uniform name for this family's forward map, so that a
+:class:`~few.parameters.base.ParameterSpecification` can reach it without knowing which
+family it belongs to. See :func:`kerrecceq_forward_map`.
+"""
+
+backward_map = kerrecceq_backward_map
+"""Uniform name for this family's backward map. See :func:`kerrecceq_backward_map`."""

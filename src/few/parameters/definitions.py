@@ -3,6 +3,7 @@ Definitions for stock-model parameters and state vector components.
 """
 
 COMMON_DEFINITIONS = {
+    "a": "Dimensionless spin parameter of primary object",
     "p": "Orbital semi-latus rectum (dimensionless)",
     "e": "Orbital eccentricity",
     "x": "Cosine of orbital inclination",
@@ -13,6 +14,7 @@ COMMON_DEFINITIONS = {
     "Phi_phi": "Azimuthal orbital phase (Boyer-Lindquist action angle)",
     "Phi_theta": "Polar orbital phase (Boyer-Lindquist action angle)",
     "Phi_r": "Radial orbital phase (Boyer-Lindquist action angle)",
+    "nu": "Symmetric mass ratio",
     "m1": "Mass of primary object (solar masses)",
     "m2": "Mass of secondary object (solar masses)",
     "chi1": "Spin parameter of primary object (dimensionless)",

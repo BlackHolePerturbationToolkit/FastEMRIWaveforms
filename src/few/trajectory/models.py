@@ -2,16 +2,15 @@
 In-built trajectory models.
 """
 
-from typing import TYPE_CHECKING, Optional, Type
+from typing import TYPE_CHECKING, Type
 
 import numpy as np
 
-from ..utils.mappings.jacobian import ELdot_to_PEdot_Jacobian
-from .geodesic import ELQ_to_pex, Y_to_x, get_fundamental_frequencies, get_separatrix
+from ..parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian
+from ..parameters.specifications import PN5Specification
+from .geodesic import ELQ_to_pex, Y_to_x, get_fundamental_frequencies
 from .ode.base import InspiralBase
 from .ode.flux import (
-    EMAX_SCHW,
-    PMAX_SCHW,
     _KerrEccEqFluxBase,
     _KerrSphericalFluxBase,
     _SchwarzEccFluxBase,
@@ -30,44 +29,7 @@ if TYPE_CHECKING:
 
 
 class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["p", "e", "Phi_phi", "Phi_r"]
-
-    def get_state_element_error_bounds(
-        self, state_vector: np.ndarray | dict[str, float], label: str
-    ) -> Optional[tuple[float, float]]:
-        if isinstance(state_vector, dict):
-            state_vector = self.state_vector_dict_to_array(state_vector)
-
-        if self.flux_interpolant.fallback is None:
-            if label == "p":
-                e = state_vector[self.state_element_index("e")]
-                return (
-                    6 + 2 * e + self.flux_interpolant.separatrix_buffer_dist_grid,
-                    PMAX_SCHW + 2.0 * e,
-                )
-            elif label == "e":
-                return (0.0, EMAX_SCHW)
-            else:
-                return None
-
-    def get_state_element_domain_of_validity_bounds(
-        self, state_vector: np.ndarray | dict[str, float], label: str
-    ) -> Optional[tuple[float, float]]:
-        if isinstance(state_vector, dict):
-            state_vector = self.state_vector_dict_to_array(state_vector)
-
-        if self.flux_interpolant.fallback is None:
-            bounds = self.get_state_element_error_bounds(state_vector, label)
-            if label == "p":
-                bounds = (
-                    bounds[0]  #  type: ignore
-                    - self.flux_interpolant.separatrix_buffer_dist_grid
-                    + self.separatrix_buffer_dist,
-                    bounds[1],  # type: ignore
-                )
-            return bounds
+    coordinates = "pex"
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return y[0], y[1], 1.0
@@ -78,57 +40,17 @@ class SchwarzEccFluxELQ(_SchwarzEccFluxBase):
     N.B. Bounds checking is not performed for ELQ coordinates.
     """
 
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["E", "L", "Phi_phi", "Phi_r"]
+    coordinates = "elq"
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return ELQ_to_pex(0.0, y[0], y[1], 0.0)  # type: ignore
 
 
 class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["p", "e", "Phi_phi", "Phi_r"]
+    coordinates = "pex"
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return y[0], y[1], 1.0
-
-    def _error_bounds(
-        self, state_vector: np.ndarray, label: str, grid: bool = False
-    ) -> Optional[tuple[float, float]]:
-        from ..utils.mappings.kerrecceq import PMAX_REGIONB
-
-        p, e, x = self.get_pex(state_vector)
-        a = self.parameters["a"]
-
-        if label == "p":
-            min_p = self._min_p(e, x, a, grid_bound=grid)
-            return (min_p + 1e-8, PMAX_REGIONB)
-
-        elif label == "e":
-            emax = self._max_e(p, x, a, grid_bound=grid)
-            return (0.0, emax)
-        else:
-            return None
-
-    def get_state_element_error_bounds(
-        self, state_vector: np.ndarray | dict[str, float], label: str
-    ) -> Optional[tuple[float, float]]:
-        if isinstance(state_vector, dict):
-            state_vector = self.state_vector_dict_to_array(state_vector)
-
-        if self.flux_interpolant.fallback is None:
-            return self._error_bounds(state_vector, label, grid=True)
-
-    def get_state_element_domain_of_validity_bounds(
-        self, state_vector: np.ndarray | dict[str, float], label: str
-    ) -> Optional[tuple[float, float]]:
-        if isinstance(state_vector, dict):
-            state_vector = self.state_vector_dict_to_array(state_vector)
-        if self.flux_interpolant.fallback is None:
-            bounds = self._error_bounds(state_vector, label, grid=False)
-            return bounds
 
 
 class KerrEccEqFluxELQ(_KerrEccEqFluxBase):
@@ -136,60 +58,17 @@ class KerrEccEqFluxELQ(_KerrEccEqFluxBase):
     N.B. Bounds checking is not performed for ELQ coordinates.
     """
 
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["E", "L", "Phi_phi", "Phi_r"]
+    coordinates = "elq"
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return ELQ_to_pex(self.parameters["a"], y[0], y[1], 0.0)
 
 
 class KerrSphericalFluxPEX(_KerrSphericalFluxBase):
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["p", "x", "Phi_phi", "Phi_theta"]
+    coordinates = "pex"
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return y[0], 0, y[1]
-
-    def _error_bounds(
-        self, state_vector: np.ndarray, label: str, grid: bool = False
-    ) -> Optional[tuple[float, float]]:
-        from ..utils.mappings.kerrspherical import PMAX_REGIONB, XMIN
-
-        p, e, x = self.get_pex(state_vector)
-        a = self.parameters["a"]
-
-        if label == "p":
-            min_p = self._min_p(e, x, a, grid_bound=grid)
-            return (min_p + 1e-8, PMAX_REGIONB)
-
-        elif label == "x":
-            return (XMIN, 1.0)
-
-        elif label == "e":
-            emax = self._max_e(p, x, a, grid_bound=grid)
-            return (0.0, emax)
-        else:
-            return None
-
-    def get_state_element_error_bounds(
-        self, state_vector: np.ndarray | dict[str, float], label: str
-    ) -> Optional[tuple[float, float]]:
-        if isinstance(state_vector, dict):
-            state_vector = self.state_vector_dict_to_array(state_vector)
-
-        if self.flux_interpolant.fallback is None:
-            return self._error_bounds(state_vector, label, grid=True)
-
-    def get_state_element_domain_of_validity_bounds(
-        self, state_vector: np.ndarray | dict[str, float], label: str
-    ) -> Optional[tuple[float, float]]:
-        if isinstance(state_vector, dict):
-            state_vector = self.state_vector_dict_to_array(state_vector)
-        if self.flux_interpolant.fallback is None:
-            bounds = self._error_bounds(state_vector, label, grid=False)
-            return bounds
 
 
 # class KerrSphericalFluxELQ(_KerrSphericalFluxBase):
@@ -197,69 +76,33 @@ class KerrSphericalFluxPEX(_KerrSphericalFluxBase):
 #     N.B. Bounds checking is not performed for ELQ coordinates.
 #     """
 
-#     @property
-#     def state_vector_labels(self) -> list[str]:
-#         return ["E", "L", "Phi_phi", "Phi_r"]
+#     coordinates = "elq"
 
 #     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
 #         return ELQ_to_pex(self.parameters["a"], y[0], y[1], y[2])
 
 
 class PN5(InspiralBase):
-    def get_state_element_error_bounds(self, state_vector, label):
-        if isinstance(state_vector, dict):
-            state_vector = self.state_vector_dict_to_array(state_vector)
-
-        if label == "p":
-            e = state_vector[self.state_element_index("e")]
-            a = self.parameters["a"]
-            p = state_vector[self.state_element_index("p")]
-            x = Y_to_x(a, p, e, state_vector[self.state_element_index("Y")])
-            return (
-                get_separatrix(a, e, x),
-                np.inf,
-            )
-        elif label == "e":
-            return (0.0, 1.0)
-        elif label == "Y":
-            return (-1.0, 1.0)
-        elif "Phi" in label:
-            return (-np.inf, np.inf)
-        else:
-            return None
-
-    def get_state_element_domain_of_validity_bounds(self, state_vector, label):
-        bounds = self.get_state_element_error_bounds(state_vector, label)
-        if label == "p":
-            bounds = (
-                bounds[0] + self.separatrix_buffer_dist,
-                1e6,
-            )  # large but finite number for initial condition root-finding to converge
-        return bounds
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.specification = PN5Specification(
+            separatrix_buffer_dist=self.separatrix_buffer_dist
+        )
 
     def set_parameters(self, parameters: dict):
-        if self.check_domain_bounds or self.check_error_bounds:
-            self.check_parameter_bounds(parameters)
-        if parameters["a"] < 1e-6:
+        parameters = dict(parameters)
+        if parameters.get("a", 0.0) < 1e-6:
             from few import get_logger
 
             get_logger().warning(
                 "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
             )
             parameters["a"] = 1e-6
-        self.parameters.update(parameters)
-
-    @property
-    def parameter_labels(self) -> list[str]:
-        return ["m1", "m2", "a"]
+        super().set_parameters(parameters)
 
     @property
     def phase_labels(self) -> list[str]:
         return ["Phi_phi", "Phi_theta", "Phi_r"]
-
-    @property
-    def state_vector_labels(self) -> list[str]:
-        return ["p", "e", "Y", "Phi_phi", "Phi_theta", "Phi_r"]
 
     def get_rhs_kernel(self):
         if self.check_error_bounds:

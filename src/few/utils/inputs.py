@@ -2,8 +2,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ..parameters.mappings.common import m1m2_to_muM, muM_to_m1m2
 from .globals import get_logger
-from .mappings.common import m1m2_to_muM, muM_to_m1m2
 
 if TYPE_CHECKING:
     from ..utils.baseclasses import xp_ndarray

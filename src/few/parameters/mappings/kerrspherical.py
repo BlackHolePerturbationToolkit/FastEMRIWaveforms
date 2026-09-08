@@ -2,8 +2,8 @@ from math import log
 from typing import Optional, Union
 
 import numpy as np
-from numpy import cos, acos, pi
 from numba import njit
+from numpy import acos, cos, pi
 
 from ...trajectory.geodesic import get_separatrix
 
@@ -504,3 +504,12 @@ def apex_of_UWYZ(
     pLSO = get_separatrix(a, e, x_in)
     p = p_of_U_flux(u, pLSO)
     return a, p, e, x
+
+forward_map = kerrspherical_forward_map
+"""
+Uniform name for this family's forward map, so that a
+:class:`~few.parameters.base.ParameterSpecification` can reach it without knowing which
+family it belongs to. See :func:`kerrspherical_forward_map`.
+"""
+backward_map = kerrspherical_backward_map
+"""Uniform name for this family's backward map. See :func:`kerrspherical_backward_map`."""
