@@ -7,7 +7,7 @@ from ...utils.baseclasses import (
 )
 from ...utils.globals import get_file_manager
 from ...parameters.mappings.kerrspherical import U_EDGE_BUFFER, kerrspherical_forward_map
-from ...parameters.specifications import KerrSphericalSpecification
+from ...parameters.models import KerrSphericalModelParameters
 from ..base import AmplitudeLMKNAPEXBase
 from ...interpolate.bsplines import StackedLinearBicubicBSplineEvaluator
 from ...utils.citations import REFERENCE
@@ -69,7 +69,7 @@ class AmpInterpKerrSpherical(AmplitudeLMKNAPEXBase):
 
         AmplitudeLMKNAPEXBase.__init__(self,
             mode_numbers=mode_numbers,
-            specification=KerrSphericalSpecification(kind="amplitude"),
+            model_parameters=KerrSphericalModelParameters(kind="amplitude"),
             force_backend = force_backend,
             **kwargs
         )

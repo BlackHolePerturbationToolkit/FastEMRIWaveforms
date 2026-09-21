@@ -1,10 +1,13 @@
+"""Shared trajectory-model helpers: the Post-Newtonian out-of-grid fallback."""
+
 from typing import Optional
 
 import numpy as np
 
-from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian
+from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian_inner
 from ..geodesic import get_separatrix
-from .pn5 import (
+from ...utils.numba import jit
+from ._pn5_e10_series import (
     dCdt8H_5PNe10,
     dEdt8H_5PNe10,
     dedt8H_5PNe10,
@@ -12,6 +15,45 @@ from .pn5 import (
     dpdt8H_5PNe10,
     dYdt8H_5PNe10,
 )
+
+@jit
+def _ELdot_PN(e, yPN):
+    Edot_PN = (
+        (96 + 292 * pow(e, 2) + 37 * pow(e, 4))
+        / (15.0 * pow(1 - pow(e, 2), 3.5))
+        * pow(yPN, 5)
+    )
+    Ldot_PN = (
+        (4 * (8 + 7 * pow(e, 2))) / (5.0 * pow(-1 + pow(e, 2), 2)) * pow(yPN, 7.0 / 2.0)
+    )
+    return Edot_PN, Ldot_PN
+
+@jit
+def _PN_alt(p, e):
+    """
+    https://arxiv.org/pdf/2201.07044.pdf
+    eq 91
+    """
+    oneme2 = (1 - e**2) ** 1.5
+    Edot = 32.0 / 5.0 * p ** (-5) * oneme2 * (1 + 73 / 24 * e**2 + 37 / 96 * e**4)
+    Ldot = 32.0 / 5.0 * p ** (-7 / 2) * oneme2 * (1 + 7.0 / 8.0 * e**2)
+    return Edot, Ldot
+
+
+@jit
+def _pdot_PN(p, e, risco, p_sep):
+    return (8.0 * (1.0 - (e * e)) ** 1.5 * (8.0 + 7.0 * (e * e))) / (
+        5.0 * p * (((p - risco) * (p - risco)) - ((-risco + p_sep) * (-risco + p_sep)))
+    )
+
+
+@jit
+def _edot_PN(p, e, risco, p_sep):
+    return (((1.0 - (e * e)) ** 1.5) * (304.0 + 121.0 * (e * e))) / (
+        15.0
+        * (p * p)
+        * (((p - risco) * (p - risco)) - ((-risco + p_sep) * (-risco + p_sep)))
+    )
 
 
 class PN5Fallback:
@@ -42,7 +84,7 @@ class PN5Fallback:
             Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
 
             if convention == "peY":
-                y1dot, y2dot = ELdot_to_PEdot_Jacobian(
+                y1dot, y2dot = ELdot_to_PEdot_Jacobian_inner(
                     abs(a), p, e, np.sign(a), Edot, Lzdot
                 )
             elif convention == "ELQ":

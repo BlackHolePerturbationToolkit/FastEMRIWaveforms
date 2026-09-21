@@ -7,7 +7,7 @@ from typing import Callable, Optional, Tuple, overload
 
 import numpy as np
 
-from ..parameters.base import ParameterRole, ParameterSpecification
+from ..parameters.base import ParameterRole, ModelParameters
 from ..parameters.definitions import COMMON_DEFINITIONS
 from ..utils.citations import Citable
 
@@ -23,13 +23,13 @@ class ODEBase(ABC):
     A baseclass for handling the evaluation of ODE derivatives by the integrator.
     """
 
-    specification: ParameterSpecification
-    """Parameter specification for this model: defines the parameters of the model,
+    model_parameters: ModelParameters
+    """Model parameters for this model: defines the parameters of the model,
     their ordering, default values and domain bounds.
     Subclasses must set this attribute during construction.
     """
 
-    parameters: dict
+    static_parameters: dict
     """A dictionary of static parameters for this model. These parameters do not enter the RHS of the ODE as dynamic variables,
     for example the component masses (at adiabatic order). They can however be adjusted during integrator event handling.
     These parameters are set using the `set_parameters` method.
@@ -61,18 +61,18 @@ class ODEBase(ABC):
         A list of strings labelling the state vector components for the model.
         Used to map dictionaries to arrays for use by the ODE solver.
 
-        Taken from the state parameters declared by `specification`, in declaration order.
+        Taken from the state parameters declared by `model_parameters`, in declaration order.
         """
-        return self.specification.state_names
+        return self.model_parameters.state_names
 
     @property
-    def parameter_labels(self) -> list[str]:
+    def static_parameter_labels(self) -> list[str]:
         """
         A list of strings describing the parameters of the model, which remain constant during ODE integration.
 
-        Taken from the static parameters declared by `specification`, in declaration order.
+        Taken from the static parameters declared by `model_parameters`, in declaration order.
         """
-        return self.specification.parameter_names
+        return self.model_parameters.static_names
 
     @property
     def num_state_elements(self) -> int:
@@ -86,7 +86,7 @@ class ODEBase(ABC):
         """
         An integer describing the number of parameters for this model.
         """
-        return len(self.parameter_labels)
+        return len(self.static_parameter_labels)
 
     @abstractmethod
     def evaluate_rhs(self, ydot: np.ndarray, y: np.ndarray):
@@ -104,21 +104,21 @@ class ODEBase(ABC):
         A dictionary of default values for both the parameters and initial conditions of this model.
         This is used to populate missing values when the ODE is called.
 
-        Taken from the defaults declared by `specification`.
+        Taken from the defaults declared by `model_parameters`.
         """
-        return self.specification.defaults
+        return self.model_parameters.defaults
 
-    def check_parameter_bounds(self, parameters: dict):
+    def check_static_parameter_bounds(self, parameters: dict):
         """
         This function checks that the static parameters are within the bounds declared by
-        `specification`. This is called whenever parameters are set, if the
+        `model_parameters`. This is called whenever parameters are set, if the
         `check_domain_bounds` attribute is set to True.
 
         Arguments:
             parameters: A dictionary of parameters.
         """
-        self.specification.check_bounds(
-            parameters, names=self.specification.parameter_names
+        self.model_parameters.check_bounds(
+            parameters, names=self.model_parameters.static_names
         )
 
     def bounds_context(
@@ -147,7 +147,7 @@ class ODEBase(ABC):
         error_bounds: bool = False,
     ) -> tuple[float, float] | None:
         """
-        The bounds on a single state vector component, as declared by `specification` and
+        The bounds on a single state vector component, as declared by `model_parameters` and
         evaluated at the current state.
 
         Domain-of-validity bounds determine whether the *initial conditions* of an
@@ -162,7 +162,7 @@ class ODEBase(ABC):
         Returns:
             A tuple of (min, max) bounds, or None if no bounds are defined.
         """
-        return self.specification.bounds(
+        return self.model_parameters.bounds(
             label, self.bounds_context(state_vector), error_bounds=error_bounds
         )
 
@@ -170,7 +170,7 @@ class ODEBase(ABC):
         self, state_vector: np.ndarray | dict[str, float], error_bounds: bool = False
     ):
         """
-        Check every state vector component against the bounds declared by `specification`,
+        Check every state vector component against the bounds declared by `model_parameters`,
         raising a :class:`ValueError` if any lies outside them.
 
         Arguments:
@@ -185,10 +185,10 @@ class ODEBase(ABC):
         # the per-parameter dynamic bounds already express this model's domain exactly, and
         # report it as an interval, which is what the solver and the root-finders want; the
         # vectorised domain map is left to array-valued callers
-        self.specification.check_bounds(
+        self.model_parameters.check_bounds(
             context,
             names=self.state_vector_labels,
-            context=context,
+            parameter_values=context,
             error_bounds=error_bounds,
             domain=False,
         )
@@ -219,15 +219,15 @@ class ODEBase(ABC):
         Arguments:
             parameters: A dictionary of parameters.
         """
-        spec = self.specification
+        spec = self.model_parameters
         spec.check_implicit_parameters(parameters)
         parameters = spec.defaults | parameters
         # resolve aliases (e.g. chi1 -> a) and fill defaults for the static parameters
         parameters.update(
-            spec.resolve(parameters, check_implicit=False, role=ParameterRole.PARAMETER)
+            spec.resolve(parameters, check_implicit=False, role=ParameterRole.STATIC)
         )
         if self.check_domain_bounds:
-            self.check_parameter_bounds(parameters)
+            self.check_static_parameter_bounds(parameters)
         self.parameters = parameters
 
     def state_vector_dict_to_array(self, parameters: dict) -> np.ndarray:
@@ -343,7 +343,7 @@ class ODEBase(ABC):
             + "".join(
                 [
                     f"<li><code>{label}</code> : {COMMON_DEFINITIONS.get(label, 'Not defined')}"
-                    for label in self.parameter_labels
+                    for label in self.static_parameter_labels
                 ]
             )
             + """

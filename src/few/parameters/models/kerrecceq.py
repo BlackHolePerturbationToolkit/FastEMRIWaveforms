@@ -1,0 +1,155 @@
+"""
+Kerr eccentric equatorial model parameters, built on a :class:`~few.parameters.domains.Domain`.
+
+The family is one ``Domain`` (the physics/grid) plus a thin ``ModelParameters`` that declares
+its parameters and composes that domain. No per-parameter bounds lambdas, no separate
+``DomainMap``, no ``kind``-threaded base: the trajectory and amplitude variants differ only in
+the grid tuning of the shared domain and in which parameters they declare.
+"""
+
+from typing import Optional
+
+from ...trajectory.geodesic import _get_separatrix_kernel_inner
+from ...utils.numba import jit_no_cache
+from ..base import ParameterRole, VacuumGRModelParameters
+from ..coordinates import ELQ, PEX
+from ..domains import GridDomain
+from ..mappings import kerrecceq as kerrecceq_map
+from ..mappings.kerrecceq import u_of_p as _u_of_p_ecceq
+from ..mappings.kerrecceq import w_of_euz as _w_of_euz_ecceq
+
+STATE = ParameterRole.STATE
+TOLERANCE = 1e-13
+
+
+@jit_no_cache
+def _emax_w(e, args):
+    """Root-finding target for the maximum e on the domain, for a given (a, p), x = 1."""
+    a, p, z, alpha, beta = args
+    psep = _get_separatrix_kernel_inner(a, e, 1, TOLERANCE)
+    u = _u_of_p_ecceq(p, psep, alpha)
+    w = _w_of_euz_ecceq(e, u, z, beta)
+    return w - 1
+
+
+@jit_no_cache
+def _emax_sep(e, args):
+    """Root-finding target for the e-value on the separatrix, for a given (a, p, x)."""
+    a, p, x = args
+    psep = _get_separatrix_kernel_inner(a, e, x, TOLERANCE)
+    return p - psep
+
+
+class KerrEccEqDomain(GridDomain):
+    """The Kerr eccentric-equatorial domain of validity, backed by the KerrEccEq grid map.
+
+    ``contains`` is the exact unit-cube forward-map test (inherited from ``GridDomain``);
+    ``min_p`` / ``max_e`` are the scalar edges obtained by inverting the same map. The grid
+    edge is ``p_of_u`` (already a small distance above the separatrix); the domain-of-validity
+    edge floors that by ``validity_buffer``.
+    """
+
+    mapping = kerrecceq_map
+    coordinate_constraints = {"u": "p", "w": "e", "z": "chi1"}
+    p_max = kerrecceq_map.PMAX_REGIONB
+
+    def min_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+        from ...trajectory.geodesic import get_separatrix
+
+        buffer = 0.0 if error_bounds else self.validity_buffer
+        if p_sep is None:
+            p_sep = get_separatrix(chi1, e, x)
+
+        z = self.mapping.z_of_a(chi1 * x)
+        if self.mapping.w_of_euz(e, 0.0, z, self.beta) > 1:
+            u_min = self.mapping.u_where_w_is_unity(e, z, kind=self.tuning)
+        else:
+            u_min = 0.0
+
+        edge = self.mapping.p_of_u(u_min, p_sep, self.alpha)
+        return edge + buffer
+
+    def max_e(self, p, x, chi1, p_sep=None, *, error_bounds=False):
+        from ...trajectory.geodesic import get_separatrix
+        from ...utils.utility import _brentq_jit
+
+        sep_buffer = self.mapping.DELTAPMIN
+        if error_bounds:
+            sep_buffer += self.validity_buffer
+
+        p_sep_min_buffer = get_separatrix(chi1, 0, x) + sep_buffer
+        if p < p_sep_min_buffer:
+            raise ValueError(
+                "Interpolation: p out of bounds. Must be greater than innermost stable "
+                f"circular orbit + buffer = {p_sep_min_buffer}."
+            )
+
+        emax = self.mapping.EMAX
+        if p > self.min_p(emax, x, chi1):
+            return emax
+
+        z = self.mapping.z_of_a(chi1)
+        emax = _brentq_jit(_emax_w, 0, emax, (chi1, p, z, self.alpha, self.beta), TOLERANCE)
+        # below the separatrix, the max e is limited by the separatrix itself
+        if get_separatrix(chi1, emax, x) > p:
+            emax = _brentq_jit(_emax_sep, 0, emax, (chi1, p - sep_buffer, x), TOLERANCE)
+        return emax
+
+
+class KerrEccEqModelParameters(VacuumGRModelParameters):
+    """Kerr eccentric equatorial model parameters (trajectory or amplitude).
+
+    Declares its parameters and composes a :class:`KerrEccEqDomain`. Constructed uniformly as
+    ``(kind, state_vector_coordinates, bounded)`` by both the trajectory ODE model and the
+    amplitude model.
+    """
+
+    def __init__(
+        self,
+        kind: str = "trajectory",
+        state_vector_coordinates: str = "pex",
+        bounded: bool = True,
+        domain_buffer: Optional[float] = None,
+    ):
+        if domain_buffer is None:
+            domain_buffer = kerrecceq_map.DELTAPMIN
+
+        tuning = "amplitude" if kind == "amplitude" else "flux"
+        self.state = PEX if state_vector_coordinates == "pex" else ELQ
+        # bounded=False (out-of-grid fallback in place) -> no domain, no state bounds enforced
+        self.domain = (
+            KerrEccEqDomain(tuning=tuning, validity_buffer=domain_buffer) if bounded else None
+        )
+
+        super().__init__(self._declare(kind, state_vector_coordinates))
+
+    def _declare(self, kind, coordinates):
+        amax = kerrecceq_map.AMAX
+        spin = self.from_template("chi1", bounds=(-amax, amax))
+
+        if coordinates == "pex":
+            # p, e are constrained by the domain, so carry no per-parameter interval
+            orbital = [
+                self.from_template("p", role=STATE),
+                self.from_template("e", role=STATE),
+            ]
+            if kind == "amplitude":
+                orbital.append(
+                    self.from_template("x", role=STATE, default=1.0, bounds=(-1.0, 1.0))
+                )
+        else:  # elq
+            orbital = [
+                self.from_template("E", role=STATE),
+                self.from_template("L", role=STATE),
+            ]
+
+        if kind == "amplitude":
+            return [spin, *orbital]
+        return [
+            self.from_template("m1"),
+            self.from_template("m2"),
+            spin,
+            *orbital,
+            self.from_template("Phi_phi"),
+            self.from_template("Phi_r"),
+        ]

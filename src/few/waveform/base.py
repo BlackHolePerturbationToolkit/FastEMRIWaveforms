@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from ..amplitude.generator import ModeResult
     from ..summation.base import SummationBase
     from ..trajectory.base import TrajectoryBase
-    from ..trajectory.ode.base import MultiscaleBinaryODEBase
+    from ..trajectory.models.base import MultiscaleBinaryODEBase
     from ..trajectory.result import TrajectoryResult
     from ..utils.baseclasses import xp_ndarray
 

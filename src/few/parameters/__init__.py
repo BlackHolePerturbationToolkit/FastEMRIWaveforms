@@ -1,9 +1,9 @@
 """
 The `few.parameters` module provides a standardised interface for parameter bounds-checking
-and default specification for different trajectory / amplitude (and hence waveform) models.
+and default model parameters for different trajectory / amplitude (and hence waveform) models.
 
-A model exposes its :class:`~few.parameters.base.ParameterSpecification` as its
-``specification`` attribute. The specification is the single source of truth for which
+A model exposes its :class:`~few.parameters.base.ModelParameters` as its
+``model_parameters`` attribute. The model parameters are the single source of truth for which
 parameters the model declares, in what order, their default values, the values it implicitly
 assumes for the parameters it does not model, and the bounds each parameter must satisfy.
 """
@@ -11,31 +11,31 @@ assumes for the parameters it does not model, and the bounds each parameter must
 from .base import (
     Parameter,
     ParameterRole,
-    ParameterSpecification,
-    VanillaGRParameterSpecification,
+    ModelParameters,
+    VacuumGRModelParameters,
     check_array_in_bounds,
     check_value_in_bounds,
 )
 from .definitions import COMMON_DEFINITIONS
-from .specifications import (
-    STOCK_SPECIFICATIONS,
-    KerrEccEqSpecification,
-    KerrSphericalSpecification,
-    PN5Specification,
-    SchwarzEccSpecification,
+from .models import (
+    STOCK_MODEL_PARAMETERS,
+    KerrEccEqModelParameters,
+    KerrSphericalModelParameters,
+    PN5ModelParameters,
+    SchwarzEccModelParameters,
 )
 
 __all__ = [
     "COMMON_DEFINITIONS",
-    "STOCK_SPECIFICATIONS",
-    "KerrEccEqSpecification",
-    "KerrSphericalSpecification",
-    "PN5Specification",
+    "STOCK_MODEL_PARAMETERS",
+    "KerrEccEqModelParameters",
+    "KerrSphericalModelParameters",
+    "PN5ModelParameters",
     "Parameter",
     "ParameterRole",
-    "ParameterSpecification",
-    "SchwarzEccSpecification",
-    "VanillaGRParameterSpecification",
+    "ModelParameters",
+    "SchwarzEccModelParameters",
+    "VacuumGRModelParameters",
     "check_array_in_bounds",
     "check_value_in_bounds",
 ]

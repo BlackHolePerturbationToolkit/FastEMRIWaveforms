@@ -5,7 +5,7 @@ import numpy as np
 
 from ..base import AmplitudeLMKNAPEXBase
 from ...parameters.mappings.schwarzecc import schwarzecc_p_to_y
-from ...parameters.specifications import SchwarzEccSpecification
+from ...parameters.models import SchwarzEccModelParameters
 from ...utils.baseclasses import (
     BackendLike,
     xp_ndarray,
@@ -91,7 +91,7 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
         mode_numbers = mode_builder(lmax=10, nmax=30)
         AmplitudeLMKNAPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
-            specification=SchwarzEccSpecification(kind="amplitude"),
+            model_parameters=SchwarzEccModelParameters(kind="amplitude"),
             force_backend=force_backend
         )
         # check if user has the necessary data

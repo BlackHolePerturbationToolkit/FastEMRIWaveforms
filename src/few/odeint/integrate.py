@@ -41,7 +41,7 @@ class Integrate:
 
     This class provides an interface to a (soon-to-be) vectorised
     DOPR853 integrator for ODEs. It is designed to integrate ODEs
-    defined according to the `few.trajectory.ode` class structure.
+    defined according to the `few.trajectory.models` class structure.
 
     Args:
         model: ODE base class defining right-hande side to integrate.

@@ -5,6 +5,7 @@ from ...trajectory.geodesic import (
     _KerrGeoEnergy,
 )
 from ...utils.numba import jit
+import numpy as np
 
 
 @jit
@@ -39,7 +40,7 @@ def _schwarz_jac_kernel(p, e, Edot, Ldot):
 
 
 @jit
-def ELdot_to_PEdot_Jacobian(
+def ELdot_to_PEdot_Jacobian_inner(
     a: float, p: float, ecc: float, x: float, Edot: float, Lzdot: float
 ):
     """
@@ -126,5 +127,33 @@ def ELdot_to_PEdot_Jacobian(
         )
         if abs(eccdot) < 3.0e-14:
             eccdot = 0.0
+
+    return pdot, eccdot
+
+@jit
+def ELdot_to_PEdot_Jacobian(
+    a: np.ndarray, p: np.ndarray, ecc: np.ndarray, x: np.ndarray, Edot: np.ndarray, Lzdot: np.ndarray
+):
+    """
+    Jacobian transformation of fluxes from (E, Lz) to (p, ecc) coordinates.
+    As this function is a numba kernel, equal-shaped inputs are required.
+    Arguments:
+        a (np.ndarray): Spin parameter of the massive black hole.
+        p (np.ndarray): Semi-latus rectum of inspiral.
+        ecc (np.ndarray): Eccentricity of inspiral.
+        x (np.ndarray): Cosine of inclination of inspiral. Must have a magnitude of 1.
+        Edot (np.ndarray): Time derivative of orbital energy.
+        Lzdot (np.ndarray): Time derivative of orbital angular momentum.
+    Returns:
+        pdot (np.ndarray): Time derivative of semi-latus rectum.
+        eccdot (np.ndarray): Time derivative of eccentricity.
+    """
+    pdot = np.empty_like(p)
+    eccdot = np.empty_like(ecc)
+
+    for i in range(len(p)):
+        pdot[i], eccdot[i] = ELdot_to_PEdot_Jacobian_inner(
+            a[i], p[i], ecc[i], x[i], Edot[i], Lzdot[i]
+        )
 
     return pdot, eccdot

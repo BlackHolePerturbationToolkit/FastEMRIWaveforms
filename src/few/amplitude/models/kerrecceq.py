@@ -2,7 +2,7 @@ from typing import Optional, Union
 
 from ..base import AmplitudeLMKNAPEXBase
 from ...parameters.mappings.kerrecceq import kerrecceq_forward_map
-from ...parameters.specifications import KerrEccEqSpecification
+from ...parameters.models import KerrEccEqModelParameters
 from ...interpolate.bsplines import (
     StackedLinearBicubicBSplineEvaluator,
 )
@@ -52,7 +52,7 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
 
         AmplitudeLMKNAPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
-            specification=KerrEccEqSpecification(kind="amplitude"),
+            model_parameters=KerrEccEqModelParameters(kind="amplitude"),
             force_backend=force_backend,
             **kwargs
         )

@@ -5,7 +5,7 @@ import numpy as np
 
 from ..utils.baseclasses import ParallelModuleBase, xp_ndarray, BackendLike
 from ..utils.constants import MRSUN_SI, GPC_SI
-from ..parameters.base import ParameterSpecification
+from ..parameters.base import ModelParameters
 from ..parameters.definitions import COMMON_DEFINITIONS
 from ..utils.utility import parameter_getter
 from .library import ModeLibrary
@@ -23,42 +23,42 @@ class AmplitudeBase(ABC, ParallelModuleBase):
     mode_library: ModeLibrary
     """Mode library object containing the mode indices for the model. This is used to determine which modes to generate based on the input parameters and specific modes."""
 
-    specification: ParameterSpecification
-    """The parameter specification for this model: the single source of truth for which
+    model_parameters: ModelParameters
+    """The model parameters for this model: the single source of truth for which
     parameters the model declares, their ordering, defaults, implicit assumptions and bounds.
     """
 
     def __init__(self,
         mode_numbers: xp_ndarray,
         mode_labels: list[str],
-        specification: ParameterSpecification,
+        model_parameters: ModelParameters,
         force_backend: BackendLike = None,
         require_mass_distance_amplitude_scaling: Optional[bool] = None,
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
         self.mode_library = ModeLibrary(mode_numbers = mode_numbers, mode_labels = mode_labels, force_backend=force_backend)
-        self.specification = specification
+        self.model_parameters = model_parameters
         self.require_mass_distance_amplitude_scaling = require_mass_distance_amplitude_scaling if require_mass_distance_amplitude_scaling is not None else True
 
     @property
     def parameter_labels(self) -> list[str]:
         """The labels of the parameters declared by this model, in model order."""
-        return self.specification.names
+        return self.model_parameters.names
 
     @property
     def num_parameters(self) -> int:
         """The number of parameters declared by this model."""
-        return len(self.specification)
+        return len(self.parameter_labels)
 
     @property
     def default_parameters(self) -> dict[str, float]:
         """The declared parameters which have a default value, and those values."""
-        return self.specification.defaults
+        return self.model_parameters.defaults
 
     @property
     def model_parameter_labels(self) -> list[str]:
         """The labels of the parameters which must be supplied by the user."""
-        return self.specification.required_names
+        return self.model_parameters.required_names
 
     def _mass_distance_amplitude_scaling(
         self,
@@ -204,11 +204,11 @@ class AmplitudeLMKNBase(AmplitudeBase):
     def __init__(
         self, 
         mode_numbers: xp_ndarray,  
-        specification: ParameterSpecification,
+        model_parameters: ModelParameters,
         force_backend: BackendLike = None,
         **kwargs
     ):
-        AmplitudeBase.__init__(self, mode_numbers = mode_numbers, mode_labels = ["l", *self.mode_frequency_labels], specification = specification, force_backend=force_backend, **kwargs)
+        AmplitudeBase.__init__(self, mode_numbers = mode_numbers, mode_labels = ["l", *self.mode_frequency_labels], model_parameters = model_parameters, force_backend=force_backend, **kwargs)
 
     def _evaluate_mode_frequencies(
         self,
@@ -271,16 +271,16 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
     evaluation_labels: list[str] = ["a", "p", "e", "x"]
     """The parameters this class evaluates on, in the order `_evaluate_amplitudes` expects
     them. Parameters the model does not declare are supplied from the implicit values held by
-    its `specification`."""
+    its `model_parameters`."""
 
     def __init__(
         self, 
         mode_numbers: xp_ndarray,
-        specification: ParameterSpecification,
+        model_parameters: ModelParameters,
         force_backend: BackendLike = None,
         **kwargs
     ):
-        AmplitudeLMKNBase.__init__(self, mode_numbers = mode_numbers, specification = specification, force_backend = force_backend, **kwargs)
+        AmplitudeLMKNBase.__init__(self, mode_numbers = mode_numbers, model_parameters = model_parameters, force_backend = force_backend, **kwargs)
 
     def _evaluate_amplitudes(
             self,
@@ -414,10 +414,10 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
         Returns:
             Tuple of (a, p, e, x) arrays.
         """
-        values = self.specification.values_in_order(
+        values = self.model_parameters.values_in_order(
             parameters, names=self.evaluation_labels
         )
-        self.specification.check_bounds(
+        self.model_parameters.check_bounds(
             dict(zip(self.evaluation_labels, values)), xp=self.xp
         )
         return values

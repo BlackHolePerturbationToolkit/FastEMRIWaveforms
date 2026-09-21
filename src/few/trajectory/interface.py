@@ -15,7 +15,7 @@ from .base import TrajectoryBase
 from .events import BoundaryStoppingCondition
 from .geodesic import get_fundamental_frequencies
 from .models import STOCK_TRAJECTORY_OPTIONS
-from .ode.base import MultiscaleBinaryODEBase
+from .models.base import MultiscaleBinaryODEBase
 from .result import (
     TrajectoryResult,
     build_trajectory_result,
@@ -42,8 +42,8 @@ class EvolveTrajectory(TrajectoryBase):
     at any point in time.
 
     The trajectory operates on generic ODE functions provided in :mod:`few.trajectory.models`, built
-    on methods defined in :mod:`few.trajectory.ode`.
-    Users can subclass the base class structures defined in :mod:`few.trajectory.ode.base` to define their own ODE functions.
+    on methods defined in :mod:`few.trajectory.models`.
+    Users can subclass the base class structures defined in :mod:`few.trajectory.models.base` to define their own ODE functions.
     See the documentation for examples on how to do this.
 
     args:
@@ -71,7 +71,7 @@ class EvolveTrajectory(TrajectoryBase):
             class :class:`few.trajectory.base.TrajectoryBase`
         **kwargs: Any keyword arguments for the integrator and ODE classes in
             :class:`few.trajectory.integrate` and
-            :class:`few.trajectory.ode`.
+            :mod:`few.trajectory.models`.
     """
 
     def __init__(
@@ -176,9 +176,9 @@ class EvolveTrajectory(TrajectoryBase):
             return abs(result.t[-1] - result.t[0]) - duration
 
         if bounds is None:
-            specification = self.model.specification
+            model_parameters = self.model.model_parameters
             if parameter_to_adjust in self.model.parameter_labels:
-                model_bounds = specification.bounds(
+                model_bounds = model_parameters.bounds(
                     parameter_to_adjust, input_parameters
                 )
                 if model_bounds is not None:

@@ -540,7 +540,7 @@ def apex_of_UWYZ(
 forward_map = kerrecceq_forward_map
 """
 Uniform name for this family's forward map, so that a
-:class:`~few.parameters.base.ParameterSpecification` can reach it without knowing which
+:class:`~few.parameters.base.ModelParameters` can reach it without knowing which
 family it belongs to. See :func:`kerrecceq_forward_map`.
 """
 

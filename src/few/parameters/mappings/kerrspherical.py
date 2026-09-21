@@ -508,7 +508,7 @@ def apex_of_UWYZ(
 forward_map = kerrspherical_forward_map
 """
 Uniform name for this family's forward map, so that a
-:class:`~few.parameters.base.ParameterSpecification` can reach it without knowing which
+:class:`~few.parameters.base.ModelParameters` can reach it without knowing which
 family it belongs to. See :func:`kerrspherical_forward_map`.
 """
 backward_map = kerrspherical_backward_map
