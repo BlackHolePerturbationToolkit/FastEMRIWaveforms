@@ -6,7 +6,7 @@ from ...utils.baseclasses import (
     xp_ndarray,
 )
 from ...utils.globals import get_file_manager
-from ...parameters.mappings.kerrspherical import U_EDGE_BUFFER, kerrspherical_forward_map
+from ...parameters.mappings.kerrspherical import U_EDGE_BUFFER
 from ...parameters.models import KerrSphericalModelParameters
 from ..base import AmplitudeLMKNAPEXBase
 from ...interpolate.bsplines import StackedLinearBicubicBSplineEvaluator
@@ -181,13 +181,12 @@ class AmpInterpKerrSpherical(AmplitudeLMKNAPEXBase):
             v.get() if hasattr(v, "get") else v for v in (a, p, e, x)
         )
 
-        u, w, y, z, region_mask = kerrspherical_forward_map(
+        u, w, y, z, region_mask = self.model_parameters.domain.forward_map(
             a_host,
             p_host,
             e_host,
             x_host,
             return_mask=True,
-            kind="amplitude"
         )
 
         u = self.xp.asarray(u)

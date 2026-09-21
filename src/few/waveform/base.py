@@ -8,8 +8,8 @@ from ..summation.lmkn import LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
 from ..utils.baseclasses import ParallelModuleBase
 from ..utils.constants import MRSUN_SI
+from ..parameters.angles import populate_dict_with_angular_parameters
 from ..utils.inputs import (
-    populate_dict_with_angular_parameters,
     populate_dict_with_mass_parameters,
     to_SSB_frame,
 )

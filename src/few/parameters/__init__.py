@@ -8,6 +8,7 @@ parameters the model declares, in what order, their default values, the values i
 assumes for the parameters it does not model, and the bounds each parameter must satisfy.
 """
 
+from .angles import Frame, AngleParameters, STOCK_ANGLE_PARAMETERS
 from .base import (
     Parameter,
     ParameterRole,
@@ -26,7 +27,10 @@ from .models import (
 )
 
 __all__ = [
+    "AngleParameters",
     "COMMON_DEFINITIONS",
+    "Frame",
+    "STOCK_ANGLE_PARAMETERS",
     "STOCK_MODEL_PARAMETERS",
     "KerrEccEqModelParameters",
     "KerrSphericalModelParameters",

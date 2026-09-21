@@ -1,7 +1,6 @@
 from typing import Optional, Union
 
 from ..base import AmplitudeLMKNAPEXBase
-from ...parameters.mappings.kerrecceq import kerrecceq_forward_map
 from ...parameters.models import KerrEccEqModelParameters
 from ...interpolate.bsplines import (
     StackedLinearBicubicBSplineEvaluator,
@@ -122,23 +121,21 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
         assert self.xp.all(x == 1.0)  # all equatorial orbits with x = 1
 
         try:
-            u, w, y, z, region_mask = kerrecceq_forward_map(
+            u, w, y, z, region_mask = self.model_parameters.domain.forward_map(
                 a.get(),
                 p.get(),
                 e.get(),
                 x.get(),
                 return_mask=True,
-                kind="amplitude",
             )
 
         except AttributeError:
-            u, w, y, z, region_mask = kerrecceq_forward_map(
+            u, w, y, z, region_mask = self.model_parameters.domain.forward_map(
                 a,
                 p,
                 e,
                 x,
                 return_mask=True,
-                kind="amplitude",
             )
         z_check = z[0].item()
 
