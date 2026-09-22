@@ -273,23 +273,15 @@ class WaveformGenerator(ParallelModuleBase):
                 "No summation module instantiated; cannot convert to source or detector frame."
             )
 
-        if (
-            frame == "source"
-            and self.instantiated_summation_module.output_frame == "detector"
-        ):
-            raise NotImplementedError(
-                "Source frame output is not currently supported for waveform generators "
-                "instantiated with a detector-frame summation module."
-            )
-        elif (
-            frame == "source"
-            and self.instantiated_summation_module.output_frame == "source"
-        ):
+        module_frame = self.instantiated_summation_module.output_frame
+
+        # the summation module already emits strain in its configured output frame (it applies
+        # the polarization rotation and mass/distance scaling for that frame), so a request for
+        # the same frame is returned unchanged.
+        if frame == module_frame:
             return complex_strain
-        elif (
-            frame == "detector"
-            and self.instantiated_summation_module.output_frame == "source"
-        ):
+
+        if frame == "detector" and module_frame == "source":
             to_SSB_frame(
                 complex_strain,
                 self.input_parameters["qS"],
@@ -298,6 +290,13 @@ class WaveformGenerator(ParallelModuleBase):
                 self.input_parameters["phiK"],
             )
             return complex_strain
+
+        # frame == "source" and module_frame == "detector": the detector-frame polarization
+        # rotation cannot be undone here.
+        raise NotImplementedError(
+            "Source frame output is not currently supported for waveform generators "
+            "instantiated with a detector-frame summation module."
+        )
 
     def get_interpolation_coefficients(self) -> Tuple["xp_ndarray", ...]:
         if self.instantiated_summation_module is None:
