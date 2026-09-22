@@ -187,31 +187,6 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNPEXBase):
         z = self.interp(w, u, grid_indices=mode_indices)
 
         return z
-    
-    def _adjust_parameters_and_mode_indices(
-            self,
-            a: Union[float, xp_ndarray],
-            p: Union[float, xp_ndarray],
-            e: Union[float, xp_ndarray],
-            x: Union[float, xp_ndarray],
-            specific_modes_arr: Optional[xp_ndarray] = None
-        ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
-        """
-        Subfunction for transforming parameters and mode indices as needed for evaluation. This function must be implemented in child classes.
-        This may include transforming to positive x, etc.
-
-        Args:
-            a: Dimensionless spin parameter of MBH.
-            p: Dimensionless semi-latus rectum.
-            e: Eccentricity.
-            x: Cosine of orbital inclination.
-            specific_modes_arr: Indices of modes to be generated. If None, all modes are generated. Can either
-                be a 1D array of mode indices or a 2D array of (l, m, k, n) values. Defaults to None.
-
-        Returns:
-            Transformed a, p, e, x, transformation prefactors, and relevant mode indices.
-        """
-        return self._transform_to_positive_x(a, p, e, x, specific_modes_arr)
 
     def __reduce__(self):
         return (self.__class__, (self.filename,))

@@ -373,7 +373,7 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
 
         return a_in, p, e, x_in, prefactors, specific_modes_arr, mode_indices, negative_m_mask
     
-    def _adjust_model_parameters_and_mode_indices(
+    def _adjust_parameters_and_mode_indices(
             self,
             a: Union[float, xp_ndarray],
             p: Union[float, xp_ndarray],
@@ -382,8 +382,10 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
             specific_modes_arr: Optional[xp_ndarray] = None
         ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
         """
-        Subfunction for transforming parameters and mode indices as needed for evaluation. This function must be implemented in child classes.
-        This may include transforming to positive x, etc.
+        Transform parameters and mode indices as needed for evaluation (e.g. mapping retrograde
+        orbits to the equivalent positive-``x`` configuration). The default applies the
+        prograde spin-flip symmetry via :meth:`_transform_to_positive_x`; models that represent
+        retrograde orbits differently (e.g. KerrSpherical, via negative ``x``) override this.
 
         Args:
             a: Dimensionless spin parameter of MBH.
@@ -467,7 +469,7 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
         if isinstance(specific_modes, list):
             specific_modes = self.xp.asarray(specific_modes)
 
-        a, p, e, x, prefactors, modes, mode_indices, conjugate_mask = self._adjust_model_parameters_and_mode_indices(
+        a, p, e, x, prefactors, modes, mode_indices, conjugate_mask = self._adjust_parameters_and_mode_indices(
             a, p, e, x, specific_modes_arr=specific_modes
         )
 
