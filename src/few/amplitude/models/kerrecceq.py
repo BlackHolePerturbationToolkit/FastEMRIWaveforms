@@ -1,6 +1,6 @@
 from typing import Optional, Union
 
-from ..base import AmplitudeLMKNAPEXBase
+from ..base import AmplitudeLMKNPEXBase
 from ...parameters.models import KerrEccEqModelParameters
 from ...interpolate.bsplines import (
     StackedLinearBicubicBSplineEvaluator,
@@ -13,7 +13,7 @@ from ...utils.citations import REFERENCE
 from ...utils.globals import get_file_manager
 from .common import ModeBuilder, load_region_amplitude_data
 
-class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
+class AmpInterpKerrEccEq(AmplitudeLMKNPEXBase):
     """Calculate waveform mode amplitudes in the Kerr eccentric equatorial regime with a bicubic spline + linear
     interpolation scheme.
 
@@ -49,7 +49,7 @@ class AmpInterpKerrEccEq(AmplitudeLMKNAPEXBase):
         mode_numbers = mode_builder(lmax=10, nmax=55)
         self.num_modes = len(mode_numbers)
 
-        AmplitudeLMKNAPEXBase.__init__(self, 
+        AmplitudeLMKNPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
             model_parameters=KerrEccEqModelParameters(kind="amplitude"),
             force_backend=force_backend,

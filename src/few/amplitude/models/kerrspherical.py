@@ -8,7 +8,7 @@ from ...utils.baseclasses import (
 from ...utils.globals import get_file_manager
 from ...parameters.mappings.kerrspherical import U_EDGE_BUFFER
 from ...parameters.models import KerrSphericalModelParameters
-from ..base import AmplitudeLMKNAPEXBase
+from ..base import AmplitudeLMKNPEXBase
 from ...interpolate.bsplines import StackedLinearBicubicBSplineEvaluator
 from ...utils.citations import REFERENCE
 from .common import ModeBuilder
@@ -30,7 +30,7 @@ def load_region_amplitude_data_spherical(
 
     return u_knots, y_knots, z_knots, coeffs
 
-class AmpInterpKerrSpherical(AmplitudeLMKNAPEXBase):
+class AmpInterpKerrSpherical(AmplitudeLMKNPEXBase):
     """Calculate Teukolsky amplitudes in the Kerr spherical regime with a bicubic spline + linear
     interpolation scheme.
 
@@ -67,7 +67,7 @@ class AmpInterpKerrSpherical(AmplitudeLMKNAPEXBase):
         mode_numbers = mode_builder(lmax=10, kmax=25)
         self.num_modes = len(mode_numbers)
 
-        AmplitudeLMKNAPEXBase.__init__(self,
+        AmplitudeLMKNPEXBase.__init__(self,
             mode_numbers=mode_numbers,
             model_parameters=KerrSphericalModelParameters(kind="amplitude"),
             force_backend = force_backend,

@@ -4,7 +4,7 @@ from scipy.interpolate import RectBivariateSpline
 import numpy as np
 from copy import deepcopy
 
-from ..base import AmplitudeLMKNAPEXBase
+from ..base import AmplitudeLMKNPEXBase
 from ...parameters.mappings.schwarzecc import schwarzecc_p_to_y
 from ...parameters.models import SchwarzEccModelParameters
 from ...interpolate.bsplines import (
@@ -17,7 +17,7 @@ from ...utils.baseclasses import (
 from ...utils.globals import get_file_manager
 from .common import ModeBuilder
 
-class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
+class AmpInterpSchwarzEcc(AmplitudeLMKNPEXBase):
     """Calculate waveform mode amplitudes in the Schwarzschild eccentric regime with a bicubic spline interpolation.
 
     When called with arguments :math:`(a, p, e, x)`, these parameters are transformed into a set of
@@ -49,7 +49,7 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
     ):
         mode_builder = ModeBuilder(force_backend=force_backend)
         mode_numbers = mode_builder(lmax=10, nmax=30)
-        AmplitudeLMKNAPEXBase.__init__(self, 
+        AmplitudeLMKNPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
             model_parameters=SchwarzEccModelParameters(kind="amplitude"),
             force_backend=force_backend,

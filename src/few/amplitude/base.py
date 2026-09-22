@@ -251,7 +251,7 @@ class AmplitudeLMKNBase(AmplitudeBase):
         return self._evaluate_mode_frequencies(frequencies_out, modes_out)
 
 
-class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
+class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
     """
     Base class used for amplitude modules that use (a, p, e, x) parameters and (l, m, k, n) modes.
 
@@ -268,10 +268,10 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase):
     equivalent prograde configuration using the symmetry relations.
     """
 
-    evaluation_labels: list[str] = ["a", "p", "e", "x"]
-    """The parameters this class evaluates on, in the order `_evaluate_amplitudes` expects
-    them. Parameters the model does not declare are supplied from the implicit values held by
-    its `model_parameters`."""
+    evaluation_labels: list[str] = ["chi1", "p", "e", "x"]
+    """The model-parameter names this class evaluates on, in the order `_evaluate_amplitudes`
+    expects them (spin is the canonical ``chi1``, passed as the ``a`` argument). Parameters the
+    model does not declare are supplied from the implicit values held by its `model_parameters`."""
 
     def __init__(
         self, 
