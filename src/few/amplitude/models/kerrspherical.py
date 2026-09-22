@@ -8,7 +8,7 @@ from ...utils.baseclasses import (
 from ...utils.globals import get_file_manager
 from ...parameters.mappings.kerrspherical import U_EDGE_BUFFER
 from ...parameters.models import KerrSphericalModelParameters
-from ..base import AmplitudeLMKNPEXBase
+from ..base import AmplitudeLMKNPEXBase, ModeTransform
 from ...interpolate.bsplines import StackedLinearBicubicBSplineEvaluator
 from ...utils.citations import REFERENCE
 from .common import ModeBuilder
@@ -141,15 +141,15 @@ class AmpInterpKerrSpherical(AmplitudeLMKNPEXBase):
         sign_mask = (specific_modes_arr[:, 0] + specific_modes_arr[:, 2]) % 2 == 1
         prefactors[negative_m_mask & sign_mask] *= -1
 
-        return (
-            a_in,
-            p,
-            e,
-            x_in,
-            prefactors,
-            specific_modes_arr,
-            mode_indices,
-            negative_m_mask,
+        return ModeTransform(
+            a=a_in,
+            p=p,
+            e=e,
+            x=x_in,
+            modes=specific_modes_arr,
+            mode_indices=mode_indices,
+            prefactors=prefactors,
+            conjugate_mask=negative_m_mask,
         )
 
     def _evaluate_amplitudes(
