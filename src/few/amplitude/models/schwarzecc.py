@@ -140,11 +140,6 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNPEXBase):
         """GPU or CPU interp2D"""
         return self.backend.interp2D
 
-    @property
-    def output_frame(self) -> str:
-        """Output frame of the waveform; currently, either 'source' or 'detector'."""
-        return "source"
-    
     def _evaluate_amplitudes(
             self,
             a: Union[float, xp_ndarray],

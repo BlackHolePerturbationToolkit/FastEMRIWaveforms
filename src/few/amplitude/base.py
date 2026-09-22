@@ -118,6 +118,12 @@ class AmplitudeBase(ABC, ParallelModuleBase):
     def _set_require_mass_distance_amplitude_scaling(self, value: Optional[bool]) -> bool:
         return self.require_mass_distance_amplitude_scaling if value is None else value
 
+    @staticmethod
+    def _to_host(*arrays):
+        """Bring arrays to the host (CPU) for host-only operations such as the coordinate maps,
+        which run in NumPy. Accepts NumPy or CuPy arrays; returns a tuple of NumPy arrays."""
+        return tuple(arr.get() if hasattr(arr, "get") else arr for arr in arrays)
+
     def __getattr__(self, name):
         # Only called when normal attribute lookup fails
         if hasattr(self.mode_library, name):
@@ -133,11 +139,9 @@ class AmplitudeBase(ABC, ParallelModuleBase):
         """Returns the parameters in the order specified by parameter_labels."""
         raise NotImplementedError
 
-    @property
-    @abstractmethod
-    def output_frame(self) -> str:
-        """Output frame of the waveform; currently, either 'source' or 'detector'."""
-        raise NotImplementedError
+    output_frame: str = "source"
+    """Frame the amplitudes are produced in ('source' or 'detector'). Most models are
+    source-frame; override this class attribute for a detector-frame model."""
 
     def get_amplitudes_from_model_parameters(
             self,
@@ -605,3 +609,62 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
             </ol>
             """
         )
+
+
+class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
+    """Base for two-region ("close" A / "far" B) grid-spline amplitude models.
+
+    Hoists the shared construction boilerplate so a concrete model only declares its identity
+    and how to load its interpolants. A subclass sets three class attributes:
+
+    - ``model_parameters_class``: its :class:`~few.parameters.base.ModelParameters` class (built
+      here with ``kind="amplitude"``).
+    - ``default_filename``: the coefficients file used when the caller passes no ``filename``.
+    - ``mode_builder_kwargs``: keyword arguments for :class:`ModeBuilder` (e.g.
+      ``dict(lmax=10, nmax=55)``).
+
+    and implements :meth:`_load_interpolants` (build the interpolants from the file, store any
+    grid metadata, assert the mode counts) plus :meth:`_evaluate_amplitudes`.
+    """
+
+    model_parameters_class: type
+    """The model-parameters class for this family, instantiated with ``kind='amplitude'``."""
+
+    default_filename: str
+    """Coefficients file used when no ``filename`` is supplied."""
+
+    mode_builder_kwargs: dict
+    """Keyword arguments passed to :class:`ModeBuilder` to enumerate this model's modes."""
+
+    def __init__(
+        self,
+        filename: Optional[str] = None,
+        downsample_Z: int = 1,
+        force_backend: BackendLike = None,
+        **kwargs,
+    ):
+        from .models.common import ModeBuilder
+        from ..utils.globals import get_file_manager
+
+        mode_numbers = ModeBuilder(force_backend=force_backend)(**self.mode_builder_kwargs)
+        self.num_modes = len(mode_numbers)
+
+        AmplitudeLMKNPEXBase.__init__(
+            self,
+            mode_numbers=mode_numbers,
+            model_parameters=self.model_parameters_class(kind="amplitude"),
+            force_backend=force_backend,
+            **kwargs,
+        )
+
+        self.filename = self.default_filename if filename is None else filename
+        self.downsample_Z = downsample_Z
+        self._load_interpolants(get_file_manager().get_file(self.filename))
+
+    def __reduce__(self):
+        return (self.__class__, (self.filename, self.downsample_Z))
+
+    def _load_interpolants(self, file_path: str) -> None:
+        """Build this model's interpolants from ``file_path``, store any grid metadata, and
+        assert the loaded mode counts match ``self.num_modes``. Implemented per model."""
+        raise NotImplementedError

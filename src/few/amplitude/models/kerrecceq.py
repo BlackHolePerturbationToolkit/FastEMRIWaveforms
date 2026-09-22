@@ -1,19 +1,17 @@
 from typing import Optional, Union
 
-from ..base import AmplitudeLMKNPEXBase
+from ..base import GridRegionAmplitudeBase
 from ...parameters.models import KerrEccEqModelParameters
 from ...interpolate.bsplines import (
     StackedLinearBicubicBSplineEvaluator,
 )
 from ...utils.baseclasses import (
-    BackendLike,
     xp_ndarray,
 )
 from ...utils.citations import REFERENCE
-from ...utils.globals import get_file_manager
-from .common import ModeBuilder, load_region_amplitude_data
+from .common import load_region_amplitude_data
 
-class AmpInterpKerrEccEq(AmplitudeLMKNPEXBase):
+class AmpInterpKerrEccEq(GridRegionAmplitudeBase):
     """Calculate waveform mode amplitudes in the Kerr eccentric equatorial regime with a bicubic spline + linear
     interpolation scheme.
 
@@ -31,55 +29,27 @@ class AmpInterpKerrEccEq(AmplitudeLMKNPEXBase):
             :class:`few.utils.baseclasses.KerrEccentricEquatorial`.
     """
 
-    filename: str
-
     interp_dict: dict[str, StackedLinearBicubicBSplineEvaluator]
-
     z_values: xp_ndarray
-    downsample_Z: int
 
-    def __init__(
-        self,
-        filename: Optional[str] = None,
-        downsample_Z: int = 1,
-        force_backend: BackendLike = None,
-        **kwargs,
-    ):
-        mode_builder = ModeBuilder(force_backend=force_backend)
-        mode_numbers = mode_builder(lmax=10, nmax=55)
-        self.num_modes = len(mode_numbers)
+    model_parameters_class = KerrEccEqModelParameters
+    default_filename = "ZNAmps_l10_m10_n55_DS2Outer.h5"
+    mode_builder_kwargs = dict(lmax=10, nmax=55)
 
-        AmplitudeLMKNPEXBase.__init__(self, 
-            mode_numbers=mode_numbers, 
-            model_parameters=KerrEccEqModelParameters(kind="amplitude"),
-            force_backend=force_backend,
-            **kwargs
-        )
-
-        self.filename = (
-            "ZNAmps_l10_m10_n55_DS2Outer.h5" if filename is None else filename
-        )
-        self.downsample_Z = downsample_Z
-
-        file_path = get_file_manager().get_file(self.filename)
-
+    def _load_interpolants(self, file_path: str) -> None:
         self.interp_dict = {}
         for region_ref in ["A", "B"]:
-            w_knots, u_knots, z_knots, coeffsA = load_region_amplitude_data(file_path, region_ref=region_ref)
+            w_knots, u_knots, z_knots, coeffs = load_region_amplitude_data(
+                file_path, region_ref=region_ref
+            )
             self.interp_dict[region_ref] = self.build_with_same_backend(
                 StackedLinearBicubicBSplineEvaluator,
-                args=[
-                    w_knots,
-                    u_knots,
-                    z_knots,
-                    coeffsA,
-                ],
+                args=[w_knots, u_knots, z_knots, coeffs],
             )
-        
+
         num_modes_A = self.interp_dict["A"].num_grids
         num_modes_B = self.interp_dict["B"].num_grids
-
-        assert num_modes_A == num_modes_B if hasattr(self, "interp_B") else True, "Number of modes in region A and region B must be the same."
+        assert num_modes_A == num_modes_B, "Number of modes in region A and region B must be the same."
         assert num_modes_A == self.num_modes, "Number of modes in region A must match the number of modes specified by the mode indices."
         self.z_values = self.xp.asarray(z_knots)
 
@@ -88,14 +58,6 @@ class AmpInterpKerrEccEq(AmplitudeLMKNPEXBase):
         """Return citations related to this module"""
         return [REFERENCE.KERR_ECC_EQ] + super().module_references()
 
-    @property
-    def output_frame(self) -> str:
-        """Output frame of the waveform; currently, either 'source' or 'detector'."""
-        return "source"
-
-    def __reduce__(self):
-        return (self.__class__, (self.filename, self.downsample_Z))
-        
     def _evaluate_amplitudes(
             self,
             a: Union[float, xp_ndarray],
@@ -120,23 +82,10 @@ class AmpInterpKerrEccEq(AmplitudeLMKNPEXBase):
         """
         assert self.xp.all(x == 1.0)  # all equatorial orbits with x = 1
 
-        try:
-            u, w, y, z, region_mask = self.model_parameters.domain.forward_map(
-                a.get(),
-                p.get(),
-                e.get(),
-                x.get(),
-                return_mask=True,
-            )
-
-        except AttributeError:
-            u, w, y, z, region_mask = self.model_parameters.domain.forward_map(
-                a,
-                p,
-                e,
-                x,
-                return_mask=True,
-            )
+        a_host, p_host, e_host, x_host = self._to_host(a, p, e, x)
+        u, w, y, z, region_mask = self.model_parameters.domain.forward_map(
+            a_host, p_host, e_host, x_host, return_mask=True,
+        )
         z_check = z[0].item()
 
         region_mask = self.xp.asarray(region_mask)
