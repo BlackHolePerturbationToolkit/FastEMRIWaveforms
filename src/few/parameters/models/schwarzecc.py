@@ -31,17 +31,12 @@ class SchwarzEccDomain(PEXDomain):
         edge = self.mapping._pmin_of_p_sep(p_sep)
         return edge if error_bounds else edge + self.validity_buffer
 
+    def max_p(self, e, x=1.0, chi1=0.0, p_sep=None, *, error_bounds=False):
+        # outer grid edge grows with eccentricity
+        return self.mapping.PMAX_SCHW + 2.0 * e
+
     def max_e(self, p, x=1.0, chi1=0.0, p_sep=None, *, error_bounds=False):
         return self.mapping.EMAX_SCHW
-
-    def interval(self, name, context, *, error_bounds=False):
-        if name == "p":
-            e = context.get("e")
-            return (
-                self.min_p(e, error_bounds=error_bounds),
-                self.mapping.PMAX_SCHW + 2.0 * e,
-            )
-        return super().interval(name, context, error_bounds=error_bounds)
 
 
 class SchwarzEccModelParameters(VacuumGRModelParameters):

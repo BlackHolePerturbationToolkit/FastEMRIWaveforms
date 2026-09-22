@@ -397,8 +397,8 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
     def distance_to_backward_boundary(self, state_vector):
         if self.flux_interpolant.fallback is not None:
             p, e, x = self.get_pex(state_vector)
-            p_max = self.model_parameters.domain.p_max
-            e_max = self.model_parameters.max_e(p, x, self.parameters["chi1"])
+            p_max = self.parameter_interval("p", p, e, x)[1]
+            e_max = self.parameter_interval("e", p, e, x)[1]
 
             # Subtract a small value to avoid numerical issues at the boundary
             dist_p = (p_max - 1e-9) - p

@@ -13,7 +13,7 @@ from ...trajectory.geodesic import _get_separatrix_kernel_inner
 from ...utils.numba import jit_no_cache
 from ..base import ParameterRole, VacuumGRModelParameters
 from ..coordinates import ELQ, PEX
-from ..domains import GridDomain
+from ..domains import TwoRegionGridDomain
 from ..mappings import kerrecceq as kerrecceq_map
 from ..mappings.kerrecceq import u_of_p as _u_of_p_ecceq
 from ..mappings.kerrecceq import w_of_euz as _w_of_euz_ecceq
@@ -40,18 +40,20 @@ def _emax_sep(e, args):
     return p - psep
 
 
-class KerrEccEqDomain(GridDomain):
+class KerrEccEqDomain(TwoRegionGridDomain):
     """The Kerr eccentric-equatorial domain of validity, backed by the KerrEccEq grid map.
 
-    ``contains`` is the exact unit-cube forward-map test (inherited from ``GridDomain``);
-    ``min_p`` / ``max_e`` are the scalar edges obtained by inverting the same map. The grid
-    edge is ``p_of_u`` (already a small distance above the separatrix); the domain-of-validity
-    edge floors that by ``validity_buffer``.
+    ``contains`` is the exact unit-cube forward-map test (inherited from
+    ``TwoRegionGridDomain``); ``min_p`` / ``max_p`` / ``max_e`` are the scalar edges obtained by
+    inverting the same map. The grid edge is ``p_of_u`` (already a small distance above the
+    separatrix); the domain-of-validity edge floors that by ``validity_buffer``.
     """
 
     mapping = kerrecceq_map
     coordinate_constraints = {"u": "p", "w": "e", "z": "chi1"}
-    p_max = kerrecceq_map.PMAX_REGIONB
+
+    def max_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+        return self.mapping.PMAX_REGIONB
 
     def min_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
         from ...trajectory.geodesic import get_separatrix

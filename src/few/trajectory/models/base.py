@@ -150,11 +150,39 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
             "get_pex must be implemented when subclassing InspiralPEXBase."
         )
 
+    def parameter_interval(
+        self, name: str, p: float = None, e: float = None, x: float = None
+    ) -> tuple[float, float]:
+        """
+        The ``(lo, hi)`` domain-of-validity interval for a canonical coordinate, obtained
+        through the domain's generic :meth:`~few.parameters.domains.Domain.interval` accessor
+        rather than any coordinate-specific edge method (``min_p``/``max_p``/``max_e``).
+
+        The ODE works in canonical ``(chi1, p, e, x)`` (``get_pex`` has already undone any state
+        transform), so this queries the domain directly; the current spin and cached separatrix
+        are supplied as context so the domain can evaluate coupled edges.
+
+        Arguments:
+            name: The canonical coordinate to bound, e.g. ``"p"`` or ``"e"``.
+            p, e, x: The current point; only those an edge actually depends on need be given.
+
+        Returns:
+            The ``(lo, hi)`` interval for ``name``.
+        """
+        canonical = {
+            "chi1": self.parameters.get("chi1", 0.0),
+            "p": p,
+            "e": e,
+            "x": x,
+            "p_sep": self.p_sep_cache,
+        }
+        return self.model_parameters.domain.interval(name, canonical)
+
     def get_min_p(self, e: float, x: float) -> float:
         """
         The smallest semi-latus rectum this model can be evaluated at, for the given
-        eccentricity and inclination. Delegates to the model parameters, which own the
-        domain edge and its connection to the physics.
+        eccentricity and inclination. Routes through :meth:`parameter_interval`, so the domain
+        edge and its connection to the physics stay owned by the model parameters.
 
         Arguments:
             e: The eccentricity value.
@@ -163,9 +191,7 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         Returns:
             The minimum p value for the given e and x values.
         """
-        return self.model_parameters.min_p(
-            e, x, self.parameters.get("chi1", 0.0), p_sep=self.p_sep_cache
-        )
+        return self.parameter_interval("p", e=e, x=x)[0]
 
     def get_separatrix_cache(self, state_vector: np.ndarray) -> float:
         """

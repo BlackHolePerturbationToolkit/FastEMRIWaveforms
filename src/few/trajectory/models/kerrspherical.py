@@ -294,7 +294,7 @@ class _KerrSphericalFluxBase(InspiralPEXBase):
     def distance_to_outer_grid_boundary(self, state_vector):
         if self.flux_interpolant.fallback is not None:
             p, e, x = self.get_pex(state_vector)
-            p_max = self.model_parameters.domain.p_max
+            p_max = self.parameter_interval("p", p, e, x)[1]
 
             # Subtract a small value to avoid numerical issues at the boundary
             dist_p = (p_max - 1e-9) - p

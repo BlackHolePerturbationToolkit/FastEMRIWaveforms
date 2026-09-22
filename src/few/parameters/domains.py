@@ -75,8 +75,9 @@ class Domain(ABC):
 class PEXDomain(Domain):
     """A domain whose canonical coordinates are quasi-Keplerian ``(chi1, p, e, x)``.
 
-    Supplies the scalar edges :meth:`min_p` and :meth:`max_e` as the concrete meaning of
-    ``interval('p', ...)`` and ``interval('e', ...)``. Subclasses implement the actual edges.
+    Supplies the scalar edges :meth:`min_p`/:meth:`max_p` and :meth:`max_e` as the concrete
+    meaning of ``interval('p', ...)`` and ``interval('e', ...)``. Subclasses implement the
+    actual edges; the defaults are the physical ceilings (``max_p = inf``, ``max_e = 1``).
     """
 
     canonical_names = ("chi1", "p", "e", "x")
@@ -86,12 +87,20 @@ class PEXDomain(Domain):
     """Distance the domain of validity sits inside the grid edge (added when
     ``error_bounds=False``)."""
 
-    p_max: float = np.inf
-    """Outer p edge; families with a finite grid override this."""
-
     @abstractmethod
     def min_p(self, e, x, chi1, p_sep=None, *, error_bounds=False) -> float:
         """Innermost p for the given ``(e, x, chi1)``."""
+
+    def max_p(self, e, x, chi1, p_sep=None, *, error_bounds=False) -> float:
+        """Outermost p for the given ``(e, x, chi1)``. Default: no outer edge (``inf``).
+        Families with a finite grid override this (constant, or e-dependent as for
+        Schwarzschild)."""
+        return np.inf
+
+    def min_e(self, p, x, chi1, p_sep=None, *, error_bounds=False) -> float:
+        """Smallest e for the given ``(p, x, chi1)``. Default: the physical floor of 0.0
+        (circular). Families needing a nonzero eccentricity floor override this."""
+        return 0.0
 
     def max_e(self, p, x, chi1, p_sep=None, *, error_bounds=False) -> float:
         """Largest e for the given ``(p, x, chi1)``. Default: the physical ceiling of 1.0."""
@@ -104,34 +113,35 @@ class PEXDomain(Domain):
         if name == "p":
             return (
                 self.min_p(context.get("e"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
-                self.p_max,
+                self.max_p(context.get("e"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
             )
         if name == "e":
             return (
-                0.0,
+                self.min_e(context.get("p"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
                 self.max_e(context.get("p"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
             )
         return None
 
     def contains(self, canonical, *, error_bounds=False, xp=np):
-        """Default: p within ``[min_p, p_max]`` and e within ``[0, max_e]``. Grid subclasses
+        """Default: p within ``[min_p, max_p]`` and e within ``[0, max_e]``. Grid subclasses
         override with the exact vectorised unit-cube map test."""
         p = canonical["p"]
         e = canonical["e"]
         p_lo, p_hi = self.interval("p", canonical, error_bounds=error_bounds)
-        _, e_hi = self.interval("e", canonical, error_bounds=error_bounds)
-        return (p >= p_lo) & (p <= p_hi) & (e >= 0.0) & (e <= e_hi)
+        e_lo, e_hi = self.interval("e", canonical, error_bounds=error_bounds)
+        return (p >= p_lo) & (p <= p_hi) & (e >= e_lo) & (e <= e_hi)
 
 
-class GridDomain(PEXDomain):
-    """A PEX domain backed by an interpolation grid.
+class TwoRegionGridDomain(PEXDomain):
+    """A PEX domain backed by a two-region ("close" A / "far" B) interpolation grid.
 
     The grid map is the ONE primitive, and this domain owns applying it: :meth:`forward_map`
-    (physical -> unit-cube) and :meth:`backward_map` (unit-cube -> physical) wrap the family's
-    ``mapping`` module at this domain's ``tuning``, so callers never import the raw map
-    functions. :meth:`contains` is the exact unit-cube test built on ``forward_map``, and
-    :meth:`min_p`/:meth:`max_e` (family specific, inverting the same map) are the scalar edges.
-    A family sets ``mapping`` and, if it wants named error messages, ``coordinate_constraints``.
+    (physical -> unit-cube, returning a region-A mask) and :meth:`backward_map` (unit-cube ->
+    physical, per region) wrap the family's ``mapping`` module at this domain's ``tuning``, so
+    callers never import the raw map functions. :meth:`contains` is the exact unit-cube test
+    built on ``forward_map``, and :meth:`min_p`/:meth:`max_p`/:meth:`max_e` (family specific,
+    inverting the same map) are the scalar edges. A family sets ``mapping`` and, if it wants
+    named error messages, ``coordinate_constraints``.
     """
 
     mapping = None
@@ -168,9 +178,15 @@ class GridDomain(PEXDomain):
         return self.mapping.backward_map(u, w, y, z, regionA=regionA, kind=self.tuning)
 
     def contains(self, canonical, *, error_bounds=False, xp=np):
-        coords = self.forward_map(
-            canonical["chi1"], canonical["p"], canonical["e"], canonical["x"],
+        # The forward map indexes its inputs with a shared mask, so a scalar sitting alongside
+        # arrays (e.g. a single spin against a trajectory's p/e/x arrays) must be broadcast up.
+        chi1, p, e, x = xp.broadcast_arrays(
+            *[
+                xp.atleast_1d(xp.asarray(canonical[name]))
+                for name in ("chi1", "p", "e", "x")
+            ]
         )
+        coords = self.forward_map(chi1, p, e, x)
         inside = None
         for c in coords:
             c = xp.asarray(c)
@@ -189,7 +205,7 @@ class SeparatrixDomain(PEXDomain):
 
     def __init__(self, validity_buffer: float = 0.05, p_max: float = 1e6):
         self.validity_buffer = validity_buffer
-        self.p_max = p_max
+        self._max_p = p_max
 
     def min_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
         from ..trajectory.geodesic import get_separatrix
@@ -197,6 +213,9 @@ class SeparatrixDomain(PEXDomain):
         if p_sep is None:
             p_sep = get_separatrix(chi1, e, x)
         return p_sep if error_bounds else p_sep + self.validity_buffer
+
+    def max_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+        return self._max_p
 
     def contains(self, canonical, *, error_bounds=False, xp=np):
         # only p is constrained (no grid on e/x); check it alone

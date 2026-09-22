@@ -10,19 +10,21 @@ from typing import Optional
 
 from ..base import VacuumGRModelParameters, ParameterRole
 from ..coordinates import PEX
-from ..domains import GridDomain
+from ..domains import TwoRegionGridDomain
 from ..mappings import kerrspherical as kerrspherical_map
 
 STATE = ParameterRole.STATE
 
 
-class KerrSphericalDomain(GridDomain):
+class KerrSphericalDomain(TwoRegionGridDomain):
     """Kerr spherical domain of validity. Only ``p`` is constrained (``e = 0``)."""
 
     mapping = kerrspherical_map
     coordinate_constraints = {"u": "p", "y": "x", "z": "chi1"}
     constrains = ("p",)
-    p_max = kerrspherical_map.PMAX_REGIONB
+
+    def max_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+        return self.mapping.PMAX_REGIONB
 
     def min_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
         from ...trajectory.geodesic import get_separatrix

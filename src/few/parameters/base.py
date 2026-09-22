@@ -202,6 +202,24 @@ class ModelParameters(Citable):
             )
         return self.domain.min_p(e, x, chi1, p_sep=p_sep, error_bounds=error_bounds)
 
+    def max_p(self, e, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
+        """The outermost semi-latus rectum, delegated to this model's :attr:`domain`.
+        ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
+        if self.domain is None:
+            raise NotImplementedError(
+                f"{type(self).__name__} has no domain and does not define max_p."
+            )
+        return self.domain.max_p(e, x, chi1, p_sep=p_sep, error_bounds=error_bounds)
+
+    def min_e(self, p, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
+        """The smallest eccentricity, delegated to this model's :attr:`domain`.
+        ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
+        if self.domain is None:
+            raise NotImplementedError(
+                f"{type(self).__name__} has no domain and does not define min_e."
+            )
+        return self.domain.min_e(p, x, chi1, p_sep=p_sep, error_bounds=error_bounds)
+
     def max_e(self, p, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
         """The largest eccentricity, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
@@ -342,6 +360,12 @@ class ModelParameters(Citable):
             inputs: Mapping of user-supplied parameter labels to values.
         """
         for parameter in self.implicit_parameters:
+            # STATE parameters are evolved coordinates; a model that does not declare one simply
+            # does not use it (e.g. an amplitude model handed the trajectory's phases, or a
+            # circular model handed e). Only undeclared STATIC parameters encode a fixed physical
+            # assumption (e.g. chi1 = 0 for a Schwarzschild model) worth enforcing.
+            if parameter.role is ParameterRole.STATE:
+                continue
             value = _lookup(inputs, parameter.name)
             if value is None:
                 continue
