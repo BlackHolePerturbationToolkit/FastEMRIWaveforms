@@ -124,6 +124,7 @@ class ModeGenerator(ParallelModuleBase):
         if len(specific_modes) == 0:
             raise ValueError("If specific_modes is a list, cannot be empty.")
 
+        # TODO: Double check if this is too expensive on GPU. CUPY unique is not as fast as numpy unique, but this is only done once per call.
         # Do not allow duplicate modes
         if self.xp.any(
             self.xp.unique(
