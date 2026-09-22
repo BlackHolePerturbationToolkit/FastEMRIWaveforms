@@ -181,17 +181,18 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             *eval_params, specific_modes_arr=specific_modes
         )
 
-        # transform carries the evaluation parameters (currently the PEX (a, p, e, x)); this line
-        # is where a future non-PEX param split would change.
-        amps = self._evaluate_amplitudes(
-            transform.a, transform.p, transform.e, transform.x,
-            mode_indices=transform.mode_indices,
-        )
+        amps = self._evaluate_amplitudes_from_transform(transform)
         amps = self._apply_mode_symmetry(amps, transform)
 
         return self._assemble_result(
             parameters, amps, transform, mass_distance_amplitude_scale_factor, specific_modes
         )
+
+    def _evaluate_amplitudes_from_transform(self, transform: "ModeTransform") -> xp_ndarray:
+        """Evaluate the interpolant from a :class:`ModeTransform`. Owned by the parameter family
+        (it reads the transform's evaluation parameters), keeping this template coordinate-
+        agnostic."""
+        raise NotImplementedError
 
     def _apply_mode_symmetry(self, amps: xp_ndarray, transform: "ModeTransform") -> xp_ndarray:
         """Apply the per-mode symmetry (prefactors + conjugation) recovered by the transform.
@@ -437,7 +438,14 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
             An array of complex mode amplitudes.
         """
         raise NotImplementedError("_evaluate_amplitudes must be implemented in child class.")
-    
+
+    def _evaluate_amplitudes_from_transform(self, transform: "ModeTransform") -> xp_ndarray:
+        """Unpack the PEX evaluation parameters from the transform and evaluate the interpolant."""
+        return self._evaluate_amplitudes(
+            transform.a, transform.p, transform.e, transform.x,
+            mode_indices=transform.mode_indices,
+        )
+
     def _transform_to_positive_x(
             self,
             a: Union[float, xp_ndarray],
