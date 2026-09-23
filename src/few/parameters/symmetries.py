@@ -28,6 +28,11 @@ class ParameterSymmetry:
     """Quantities which are unchanged under the symmetry. ``None`` means every quantity not in
     :attr:`odd` (only safe for the trivial symmetry)."""
 
+    def apply(self, chi1, p, e, x, s):
+        """Act on the point ``(chi1, p, e, x)`` with the symmetry element ``s``: ``-1`` flips,
+        ``+1`` is the identity (elementwise for arrays)."""
+        return chi1, p, e, x
+
     def reduce(self, chi1, p, e, x, xp=np):
         """Map the physical point ``(chi1, p, e, x)`` onto the point the grid covers.
 
@@ -67,10 +72,11 @@ class RetrogradeSpinFlip(ParameterSymmetry):
          "Phi_r", "Phi_theta"}
     )
 
+    def apply(self, chi1, p, e, x, s):
+        return chi1 * s, p, e, x * s
+
     def reduce(self, chi1, p, e, x, xp=np):
-        # scalars stay plain floats: the scalar edge functions take a non-array path
-        if np.ndim(x) == 0:
-            s = -1.0 if x < 0 else 1.0
-            return chi1 * s, p, e, abs(x), s
-        s = xp.where(x < 0, -1.0, 1.0)
-        return chi1 * s, p, e, xp.abs(x), s
+        # the representative with x > 0; scalars stay plain floats, as the scalar edge
+        # functions take a non-array path
+        s = (-1.0 if x < 0 else 1.0) if np.ndim(x) == 0 else xp.where(x < 0, -1.0, 1.0)
+        return (*self.apply(chi1, p, e, x, s), s)

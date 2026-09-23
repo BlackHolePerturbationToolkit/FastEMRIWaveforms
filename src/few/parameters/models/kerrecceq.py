@@ -20,6 +20,7 @@ from ..mappings.kerrecceq import w_of_euz as _w_of_euz_ecceq
 from ..symmetries import RetrogradeSpinFlip
 
 STATE = ParameterRole.STATE
+STATIC = ParameterRole.STATIC
 TOLERANCE = 1e-13
 
 
@@ -140,11 +141,9 @@ class KerrEccEqModelParameters(VacuumGRModelParameters):
             orbital = [
                 self.from_template("p", role=STATE),
                 self.from_template("e", role=STATE),
+                # prograde (+1) or retrograde (-1): held fixed along an equatorial inspiral
+                self.from_template("x", role=STATIC, default=1.0, restricted_to=(-1.0, 1.0)),
             ]
-            if kind == "amplitude":
-                orbital.append(
-                    self.from_template("x", role=STATE, default=1.0, bounds=(-1.0, 1.0), restricted_to=(-1.0, 1.0))
-                )
         else:  # elq
             orbital = [
                 self.from_template("E", role=STATE),

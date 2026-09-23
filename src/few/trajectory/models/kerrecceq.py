@@ -36,6 +36,16 @@ from .kernels import (
     _flux_kernel_supported,
 )
 class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
+    """Flux interpolant over the KerrEccEq grid, which covers prograde orbits of signed spin.
+
+    Retrograde orbits are recovered with the domain's
+    :class:`~few.parameters.symmetries.RetrogradeSpinFlip`: points are reduced before the grid
+    is evaluated, and the outputs (named by :attr:`output_names`) restored by their parity.
+    """
+
+    OUTPUT_NAMES = {"pe": ("pdot", "edot"), "EL": ("Edot", "Ldot")}
+    """The quantities each flux convention returns, in order."""
+
     def __init__(
         self,
         downsample: Optional[list[tuple[int, int, int]]] = None,
@@ -69,6 +79,10 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
         self.y2dot_spl = None
         self.flux_convention = flux_convention
         self._set_rhs_kernel(flux_convention)
+        self.symmetry = self._domain.symmetry
+        self.output_names = self.OUTPUT_NAMES[flux_convention]
+        self.output_parities = tuple(self.symmetry.parity(name) for name in self.output_names)
+        """Parity of each output under :attr:`symmetry`, passed to the jitted kernels."""
 
         with h5py.File(file_path, "r") as fluxData:
             self._set_interpolants_for_region(
@@ -140,14 +154,12 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
             y1dotNorm = Edot / EdotPN
             y2dotNorm = Ldot / LdotPN
         elif flux_convention == "pe":
-            # calculate pdot and edot from Edot and Ldot
+            # calculate pdot and edot from Edot and Ldot, at the equivalent point of
+            # non-negative spin (the nodes have x = 1 and signed spin)
             Edothere = (Edot).flatten()
-            Ldothere = (Ldot).flatten()
-            xgrid = np.sign(agrid)
-            xgrid[xgrid == 0] = 1
-
-            Ldothere = Ldothere * xgrid
-            agrid = np.abs(agrid)
+            s = np.where(agrid < 0, -1.0, 1.0)
+            agrid, pgrid, egrid, xgrid = self.symmetry.apply(agrid, pgrid, egrid, xgrid, s)
+            Ldothere = self.symmetry.restore("Ldot", Ldot.flatten(), s)
 
             pdot_out, edot_out = ELdot_to_PEdot_Jacobian(
                                 agrid,
@@ -206,15 +218,20 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
         if p_sep is None:
             p_sep = get_separatrix(a, e, x)
 
+        # evaluate the grid at the reduced (prograde) point, then restore the outputs
+        a_r, _, _, x_r, s = self.symmetry.reduce(a, p, e, x)
         splines = self.get_kernel_data()
         if self.flux_convention == "pe":
-            risco = get_separatrix(a * x, 0.0, 1.0)
-            status, y1dot, y2dot = self._flux_core(a * x, p, e, p_sep, risco, *splines)
+            risco = get_separatrix(a_r, 0.0, x_r)
+            status, y1dot, y2dot = self._flux_core(a_r, p, e, p_sep, risco, *splines)
         else:  # EL: risco unused
-            status, y1dot, y2dot = self._flux_core(a * x, p, e, p_sep, *splines)
+            status, y1dot, y2dot = self._flux_core(a_r, p, e, p_sep, *splines)
 
         self._raise_for_status(status)
-        return y1dot, y2dot
+        return tuple(
+            self.symmetry.restore(name, value, s)
+            for name, value in zip(self.output_names, (y1dot, y2dot))
+        )
 
 
 @jit
@@ -277,6 +294,20 @@ def _kerr_flux_el_core(a, p, e, p_sep, EdotA, LdotA, EdotB, LdotB):
     return status, -tricubic_eval(EdotB, u, w, z) * EdotPN, -tricubic_eval(LdotB, u, w, z) * LdotPN
 
 
+@jit
+def _orientation(x):
+    """The sign of the RetrogradeSpinFlip taking ``x`` onto the grid's ``x = +1``."""
+    return -1.0 if x < 0 else 1.0
+
+
+@jit
+def _restore(value, s, parity):
+    """Map a flux evaluated at the reduced point back to the physical point: ``s**parity``,
+    with the parities taken from :class:`~few.parameters.symmetries.RetrogradeSpinFlip` and
+    passed in the kernel args."""
+    return value * s if parity else value
+
+
 # The Kerr kernels call `_get_separatrix_kernel_inner`, whose Brent root-finder numba cannot
 # cache (it passes the separatrix polynomials as first-class functions, which materialise as
 # dynamic globals). Requesting caching here would only emit a NumbaWarning on every compile, so
@@ -288,68 +319,66 @@ def kerr_ecc_eq_flux_pex_rhs(t, y, ydot, args):
     State vector: ``(p, e, Phi_phi, Phi_r)``.
 
     Args tuple:
-    ``(a, nu, risco, pdot_splA, edot_splA, pdot_splB, edot_splB)``.
+    ``(a, x, nu, risco, parity1, parity2, pdot_splA, edot_splA, pdot_splB, edot_splB)``.
 
-    `risco` is the separatrix at zero eccentricity, which depends only on the spin and is
-    therefore constant over a trajectory; it is precomputed in `get_rhs_kernel_args` rather
-    than root-found at every evaluation. The flux itself comes from `_kerr_flux_pe_core`, shared
-    with the Python interpolant.
+    ``x = +/-1`` is the (fixed) orientation of the orbit. The flux is evaluated on the grid at the
+    reduced prograde point ``(a * s, p, e, 1)`` and restored by the output parities; the
+    frequencies are evaluated at the physical point. `risco` is the separatrix at zero
+    eccentricity of the reduced point, constant over a trajectory and so precomputed in
+    `get_rhs_kernel_args`. The flux comes from `_kerr_flux_pe_core`, shared with the Python
+    interpolant.
     """
-    a, nu, risco, pdot_splA, edot_splA, pdot_splB, edot_splB = args
+    a, x, nu, risco, parity1, parity2, pdot_splA, edot_splA, pdot_splB, edot_splB = args
 
     p = y[0]
     e = y[1]
-    x = 1.0
+    s = _orientation(x)
 
     p_sep = _get_separatrix_kernel_inner(a, e, x, SEPARATRIX_TOL)
     Omega_phi, _, Omega_r = _KerrGeoCoordinateFrequencies_kernel_inner(a, p, e, x)
 
     status, y1dot, y2dot = _kerr_flux_pe_core(
-        a * x, p, e, p_sep, risco, pdot_splA, edot_splA, pdot_splB, edot_splB
+        a * s, p, e, p_sep, risco, pdot_splA, edot_splA, pdot_splB, edot_splB
     )
     if status != BOUNDS_OK:
         _fill_nan(ydot)
         return RHS_KERNEL_FAILURE
 
-    ydot[0] = y1dot * nu
-    ydot[1] = y2dot * nu
+    ydot[0] = _restore(y1dot, s, parity1) * nu
+    ydot[1] = _restore(y2dot, s, parity2) * nu
     ydot[2] = Omega_phi
     ydot[3] = Omega_r
     return RHS_KERNEL_SUCCESS
 
 
-# The Kerr kernels call `_get_separatrix_kernel_inner`, whose Brent root-finder numba cannot
-# cache (it passes the separatrix polynomials as first-class functions, which materialise as
-# dynamic globals). Requesting caching here would only emit a NumbaWarning on every compile, so
-# these kernels are compiled without it.
 @jit_no_cache
 def kerr_ecc_eq_flux_elq_rhs(t, y, ydot, args):
     """RHS kernel for :class:`few.trajectory.models.KerrEccEqFluxELQ`.
 
     State vector: ``(E, L, Phi_phi, Phi_r)``.
 
-    Args tuple:
-    ``(a, nu, risco, Edot_splA, Ldot_splA, Edot_splB, Ldot_splB)``, shared with
-    `kerr_ecc_eq_flux_pex_rhs` so that both models can use one argument builder. `risco` is
-    unused here: the `EL` convention scales by `_PN_alt`, which does not involve it. The flux
-    comes from `_kerr_flux_el_core`, shared with the Python interpolant.
+    Args tuple: as for `kerr_ecc_eq_flux_pex_rhs`, so that both models share one argument
+    builder. Here the orientation comes from the sign of ``L`` (the args ``x`` is unused), and
+    `risco` is unused: the `EL` convention scales by `_PN_alt`, which does not involve it. The
+    flux comes from `_kerr_flux_el_core`, shared with the Python interpolant.
     """
-    a, nu, _, Edot_splA, Ldot_splA, Edot_splB, Ldot_splB = args
+    a, _, nu, _, parity1, parity2, Edot_splA, Ldot_splA, Edot_splB, Ldot_splB = args
 
     p, e, x = _ELQ_to_pex_kernel_inner(a, y[0], y[1], 0.0)
+    s = _orientation(x)
 
     p_sep = _get_separatrix_kernel_inner(a, e, x, SEPARATRIX_TOL)
     Omega_phi, _, Omega_r = _KerrGeoCoordinateFrequencies_kernel_inner(a, p, e, x)
 
     status, y1dot, y2dot = _kerr_flux_el_core(
-        a * x, p, e, p_sep, Edot_splA, Ldot_splA, Edot_splB, Ldot_splB
+        a * s, p, e, p_sep, Edot_splA, Ldot_splA, Edot_splB, Ldot_splB
     )
     if status != BOUNDS_OK:
         _fill_nan(ydot)
         return RHS_KERNEL_FAILURE
 
-    ydot[0] = y1dot * nu
-    ydot[1] = y2dot * nu
+    ydot[0] = _restore(y1dot, s, parity1) * nu
+    ydot[1] = _restore(y2dot, s, parity2) * nu
     ydot[2] = Omega_phi
     ydot[3] = Omega_r
     return RHS_KERNEL_SUCCESS
@@ -441,12 +470,16 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
     def get_rhs_kernel_args(self) -> tuple:
         splines = self.flux_interpolant.get_kernel_data()
         a = float(self.parameters["chi1"])
-        # risco depends only on the spin, so precompute it here for the fast path
-        risco = _get_separatrix_kernel_inner(a, 0.0, 1.0, SEPARATRIX_TOL)
+        x = float(self.parameters.get("x", 1.0))
+        # risco depends only on the (reduced) spin, so precompute it here for the fast path
+        a_r, _, _, x_r, _ = self.flux_interpolant.symmetry.reduce(a, None, None, x)
+        risco = _get_separatrix_kernel_inner(a_r, 0.0, x_r, SEPARATRIX_TOL)
         return (
             a,
+            x,
             float(self.parameters["nu"]),
             risco,
+            *self.flux_interpolant.output_parities,
             *splines,
         )
 
@@ -471,7 +504,7 @@ class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
     _fallback_convention = "peY"
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
-        return y[0], y[1], 1.0
+        return y[0], y[1], self.parameters.get("x", 1.0)
 
 
 class KerrEccEqFluxELQ(_KerrEccEqFluxBase):

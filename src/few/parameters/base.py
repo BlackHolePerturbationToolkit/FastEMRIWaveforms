@@ -48,9 +48,9 @@ class Parameter:
         bounds: Static domain-of-validity bounds. ``None`` means unbounded. Coupled bounds
             (those with a joint dependence, e.g. ``p`` and ``e``) are handled by the model's
             :attr:`~ModelParameters.domain` instead.
-        restricted_to: If set, restrict this (STATE) coordinate to a discrete set of allowed
-            values, e.g. ``(-1.0, 1.0)`` for an equatorial inclination or ``(0.0,)`` for a
-            circular eccentricity. ``None`` means unrestricted. Enforced by :meth:`check_bounds`.
+        restricted_to: If set, restrict this parameter to a discrete set of allowed values,
+            e.g. ``(-1.0, 1.0)`` for an equatorial inclination or ``(0.0,)`` for a circular
+            eccentricity. ``None`` means unrestricted. Enforced by :meth:`check_bounds`.
         description: Human-readable description, used in reprs and error messages.
             If not provided, will attempt to pull from the common definitions
             (`few.parameters.definitions.COMMON_DEFINITIONS`).
