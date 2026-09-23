@@ -8,6 +8,7 @@ from typing import Callable, Optional, Union
 import numpy as np
 
 from ...odeint.base import ODEBase
+from ...utils.baseclasses import PicklesByReconstruction
 from ...utils.inputs import populate_dict_with_mass_parameters
 from ...utils.exceptions import (
     InterpolantOutofBoundsException,
@@ -277,12 +278,7 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         nearest = min(abs(d) for d in distances)
         return -nearest if any(d < 0 for d in distances) else nearest
 
-def _rebuild_interpolant(cls, args, kwargs):
-    """Unpickle an interpolant by constructing it again from its recorded arguments."""
-    return cls(*args, **kwargs)
-
-
-class InterpolantWithOptionalFallback(ABC):
+class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
     """
     This base class acts as a scaffold for the interpolation requirements of specific models.
     Subclasses are responsible for loading, storing and interpolating data. Multiple datasets
@@ -291,19 +287,9 @@ class InterpolantWithOptionalFallback(ABC):
     They also implement safeguards against out-of-bounds interpolation, and can be provided with a callable
     fall-back for when accessing the interpolant out of bounds (e.g. Post-Newtonian information).
 
-    Instances pickle by reconstruction: the constructor arguments are recorded, and unpickling
-    calls the constructor again (reloading the data), as the compiled splines themselves cannot
-    be pickled.
+    Instances pickle by reconstruction (:class:`~few.utils.baseclasses.PicklesByReconstruction`),
+    reloading the data, as the compiled splines themselves cannot be pickled.
     """
-
-    def __new__(cls, *args, **kwargs):
-        instance = super().__new__(cls)
-        instance._init_args = (args, kwargs)
-        return instance
-
-    def __reduce__(self):
-        args, kwargs = self._init_args
-        return (_rebuild_interpolant, (type(self), args, kwargs))
 
     def __init__(
             self, 

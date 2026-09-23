@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..utils.baseclasses import ParallelModuleBase, xp_ndarray, BackendLike
+from ..utils.baseclasses import ParallelModuleBase, PicklesByReconstruction, xp_ndarray, BackendLike
 from ..utils.constants import MRSUN_SI, GPC_SI
 from ..parameters.base import ModelParameters
 from ..parameters.definitions import COMMON_DEFINITIONS
@@ -67,8 +67,23 @@ class ModeTransform(ABC):
 class PositiveInclinationModeTransform(ModeTransform):
     """Maps retrograde orbits (``x < 0``) to the equivalent positive-``x`` configuration. The
     parameter half is :class:`~few.parameters.symmetries.RetrogradeSpinFlip` (the same symmetry
-    the model's domain declares); this class adds its action on the modes, flipping the sign of
-    ``m``. The default for models whose grid assumes ``x > 0``."""
+    the model's domain declares); this class adds its action on the modes. The default for
+    models whose grid assumes ``x > 0``.
+
+    It implements the spin-flip symmetry of the eccentric equatorial family,
+
+        ``A_lmkn(-a, -x) = conj(A_{l,m,-k,-n}(a, x)) = (-1)^(l + k) A_{l,-m,k,n}(a, x)``,
+
+    so that a retrograde mode is ``A_lmkn(a, x) = conj(A_{l,m,-k,-n}(-a, |x|))``. In the code, the
+    second form is applied: ``m`` is flipped with the factor ``(-1)^(l + k)``, and the
+    negative-``m`` mode is then recovered from the stored ``(l, m, -k, -n)`` by the conjugation
+    symmetry, contributing a second ``(-1)^(l + k)`` and the conjugate.
+
+    Other families obey a different symmetry: for spherical orbits it is
+    ``A_lmkn(-a, -x) = (-1)^m conj(A_{l,m,-k-2m,-n}(a, x))``, which moves even the ``k = 0``
+    modes. This transform therefore refuses retrograde input for a mode library with polar
+    modes (``k != 0``). The KerrSpherical model needs no spin flip: it restricts ``a >= 0`` and
+    covers retrograde orbits with ``x < 0`` (:class:`SignedInclinationModeTransform`)."""
 
     symmetry = RetrogradeSpinFlip()
 
@@ -98,25 +113,29 @@ class PositiveInclinationModeTransform(ModeTransform):
         assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
         assert specific_modes_arr.shape[1] == mode_library.num_mode_labels, f"specific_modes_arr must have shape (num_modes, {mode_library.num_mode_labels})."
 
-        specific_modes_arr_transform = specific_modes_arr.copy()
-        specific_modes_arr_transform[:, 1] *= m_mode_sign # flip the sign of m, k, and n for the mode transformation
+        if m_mode_sign < 0 and int(mode_library.modemax[2]) != 0:
+            raise NotImplementedError(
+                "PositiveInclinationModeTransform implements the eccentric equatorial spin-flip "
+                "symmetry, which does not hold for a mode library with polar (k != 0) modes."
+            )
 
-        mode_indices = mode_library.get_mode_indices(specific_modes_arr_transform) # get the mode indices for the requested modes
-        negative_m_mask = (specific_modes_arr_transform[:, 1] < 0) # pick out negative m modes
+        # only m is flipped here: looking up a negative-m mode resolves it, by the conjugation
+        # symmetry, to the stored (l, |m|, -k, -n)
+        specific_modes_arr_transform = specific_modes_arr.copy()
+        specific_modes_arr_transform[:, 1] *= m_mode_sign
+
+        mode_indices = mode_library.get_mode_indices(specific_modes_arr_transform)
+        negative_m_mask = specific_modes_arr_transform[:, 1] < 0
 
         prefactors = xp.ones(mode_indices.shape[0], dtype=xp.complex128)
 
-         # factor of (-1)^l for (m, a, x) -> (-m, -a, -x) when x<0
-        sign_mask = (
-            specific_modes_arr[:, 0] +
-            specific_modes_arr[:, 2]
-        ) % 2 == 1
+        sign_mask = (specific_modes_arr[:, 0] + specific_modes_arr[:, 2]) % 2 == 1
+        # (-1)^(l + k) from the spin flip (a, x) -> (-a, -x), which takes m -> -m
         if m_mode_sign < 0:
             prefactors[sign_mask] *= -1
-
-        # (-1)^(l + k) for (m,k,n) -> (-m,-k,-n) when m<0
+        # (-1)^(l + k) from the conjugation symmetry (m, k, n) -> (-m, -k, -n), which also
+        # conjugates these modes (conjugate_mask)
         prefactors[negative_m_mask & sign_mask] *= -1
-        # also need to take the conjugate of these modes
 
         return ModeTransformResult(
             a=a_in,
@@ -174,7 +193,7 @@ class SignedInclinationModeTransform(ModeTransform):
         )
 
 
-class AmplitudeBase(ABC, ParallelModuleBase):
+class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
     r"""Base class used for amplitude modules.
 
     This class provides a common flexible interface to various amplitude
@@ -724,9 +743,6 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
         self.filename = self.default_filename if filename is None else filename
         self.downsample_Z = downsample_Z
         self._load_interpolants(get_file_manager().get_file(self.filename))
-
-    def __reduce__(self):
-        return (self.__class__, (self.filename, self.downsample_Z))
 
     def _load_interpolants(self, file_path: str) -> None:
         """Build this model's interpolants from ``file_path``, store any grid metadata, and

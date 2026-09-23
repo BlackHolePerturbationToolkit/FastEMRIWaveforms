@@ -182,6 +182,3 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNPEXBase):
         z = self.interp(w, u, grid_indices=mode_indices)
 
         return z
-
-    def __reduce__(self):
-        return (self.__class__, (self.filename,))

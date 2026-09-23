@@ -70,3 +70,56 @@ def test_unpickled_trajectory_matches_a_fresh_one(use_rhs_kernel):
     assert np.array_equal(fresh.t, restored.t)
     assert np.array_equal(fresh.p, restored.p)
     assert np.array_equal(fresh.e, restored.e)
+
+
+# ---------------------------------------------------------------------------------------
+# amplitude models
+# ---------------------------------------------------------------------------------------
+
+AMPLITUDE_POINTS = {
+    "AmpInterpKerrEccEq": dict(chi1=0.5, p=np.linspace(9, 12, 6), e=np.full(6, 0.2), x=np.ones(6)),
+    "AmpInterpKerrSpherical": dict(chi1=0.6, p=np.linspace(6, 9, 6), x=np.full(6, 0.7)),
+    "AmpInterpSchwarzEcc": dict(p=np.linspace(9, 12, 6), e=np.full(6, 0.2)),
+    "RomanAmplitude": dict(p=np.linspace(9, 12, 6), e=np.full(6, 0.2)),
+}
+
+
+def _amplitude_class(name):
+    import importlib
+
+    module = {
+        "AmpInterpKerrEccEq": "kerrecceq",
+        "AmpInterpKerrSpherical": "kerrspherical",
+        "AmpInterpSchwarzEcc": "schwarzecc",
+        "RomanAmplitude": "romannet",
+    }[name]
+    return getattr(importlib.import_module(f"few.amplitude.models.{module}"), name)
+
+
+@pytest.mark.parametrize("name", list(AMPLITUDE_POINTS))
+def test_amplitude_model_round_trips_with_identical_amplitudes(name):
+    model = _amplitude_class(name)(force_backend="cpu")
+    restored = _round_trip(model)
+    kwargs = dict(require_mass_distance_amplitude_scaling=False)
+    params = AMPLITUDE_POINTS[name]
+    original = model.get_amplitudes_from_model_parameters(dict(params), **kwargs).amplitudes
+    again = restored.get_amplitudes_from_model_parameters(dict(params), **kwargs).amplitudes
+    assert np.array_equal(np.asarray(original), np.asarray(again))
+
+
+def test_amplitude_model_keeps_its_forced_backend_and_options():
+    """A forced backend is recorded by name (Backend objects cannot be pickled), so the model
+    comes back on it; an unforced model records none, and resolves afresh when unpickled."""
+    from few.amplitude.models.kerrecceq import AmpInterpKerrEccEq
+    from few.utils.globals import get_backend
+
+    forced = AmpInterpKerrEccEq(force_backend=get_backend("cpu"), downsample_Z=2)
+    _, (_, args, kwargs) = forced.__reduce__()
+    assert kwargs == {"force_backend": "cpu", "downsample_Z": 2}
+
+    restored = _round_trip(forced)
+    assert restored.backend_name == "cpu"
+    assert restored.downsample_Z == 2
+
+    _, (_, _, unforced_kwargs) = AmpInterpKerrEccEq().__reduce__()
+    assert "force_backend" not in unforced_kwargs

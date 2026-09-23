@@ -32,6 +32,34 @@ class ParallelResultBase:
     """Base class for results produced by parallel modules."""
 
 
+def _reconstruct(cls, args, kwargs):
+    """Unpickle an instance of ``cls`` by constructing it again from its recorded arguments."""
+    return cls(*args, **kwargs)
+
+
+class PicklesByReconstruction:
+    """
+    Mixin pickling an object by reconstruction: its constructor arguments are recorded at
+    creation, and unpickling calls the constructor again with them.
+
+    For objects whose state cannot be pickled (compiled splines, backend modules) but can be
+    rebuilt from their arguments, e.g. by reloading a data file. Backends among the arguments
+    are recorded by name, as :class:`~few.cutils.Backend` objects cannot be pickled.
+    """
+
+    def __new__(cls, *args, **kwargs):
+        instance = super().__new__(cls)
+        instance._init_args = (args, kwargs)
+        return instance
+
+    def __reduce__(self):
+        args, kwargs = self._init_args
+        by_name = lambda value: value.name if isinstance(value, Backend) else value
+        args = tuple(by_name(value) for value in args)
+        kwargs = {key: by_name(value) for key, value in kwargs.items()}
+        return (_reconstruct, (type(self), args, kwargs))
+
+
 class ParallelModuleBase(Citable):
     """
     Base class for modules that can use a GPU (or revert back to CPU).
