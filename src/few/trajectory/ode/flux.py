@@ -10,6 +10,8 @@ from ...trajectory.geodesic import (
 
 from ...utils.mappings.kerrecceq import DELTAPMIN as DELTAPMIN_KERRECCEQ
 from ...utils.mappings.kerrspherical import DELTAPMIN as DELTAPMIN_KERRSPHERICAL
+from ...utils.mappings.kerrspherical import XMIN as XMIN_KERRSPHERICAL
+from ...utils.mappings.kerrspherical import A_MIN_NONZERO as A_MIN_NONZERO_KERRSPHERICAL
 
 from ...utils.numba import jit_no_cache
 from ...utils.utility import _brentq_jit
@@ -364,16 +366,17 @@ class _KerrSphericalFluxBase(InspiralBase):
     Args:
         downsample: List of two 3-tuples of integers to downsample the flux grid in u, y, z. The first list element
         refers to the inner grid, the second to the outer. Useful for testing error convergence. Defaults to None (no downsampling).
-        separatrix_buffer_dist: Distance from the separatrix to enforce as a buffer zone. Defaults to `2e-3`.
+        separatrix_buffer_dist: Distance from the separatrix to enforce as a buffer zone. Defaults to
+        `2 * DELTAPMIN_KERRSPHERICAL` (2e-5).
         **kwargs: Additional keyword arguments passed to the base class.
 
     """
 
     def __init__(
-        self, 
-        *args, 
-        downsample=None, 
-        separatrix_buffer_dist=2 * DELTAPMIN_KERRSPHERICAL, 
+        self,
+        *args,
+        downsample=None,
+        separatrix_buffer_dist=2 * DELTAPMIN_KERRSPHERICAL,
         **kwargs
     ):
         super().__init__(*args, separatrix_buffer_dist=separatrix_buffer_dist, **kwargs)
@@ -396,13 +399,33 @@ class _KerrSphericalFluxBase(InspiralBase):
     def get_parameter_bounds(
         self, parameters: dict[str, float]
     ) -> dict[str, tuple[float, float]]:
-        from ...utils.mappings.kerrspherical import AMAX
+        from ...utils.mappings.kerrspherical import AMAX, AMIN
         bounds = {
             "m1": (0.0, np.inf),
             "m2": (0.0, np.inf),
-            "a": (-AMAX, AMAX),
+            "a": (AMIN, AMAX),
         }
         return bounds
+
+    def check_parameter_bounds(self, parameters: dict):
+        super().check_parameter_bounds(parameters)
+        a = parameters.get("a", None)
+        if a is not None and 0 < a < A_MIN_NONZERO_KERRSPHERICAL:
+            raise ValueError(
+                f"a = {a} is below {A_MIN_NONZERO_KERRSPHERICAL}, where the "
+                "equatorial separatrix bracket collapses at inclined x. Use "
+                "a = 0 for a Schwarzschild background, or "
+                f"a >= {A_MIN_NONZERO_KERRSPHERICAL} for a small nonzero spin."
+            )
+
+    def cache(self, state_vector: np.ndarray):
+        _, _, x = self.get_pex(state_vector)
+        if not (XMIN_KERRSPHERICAL <= x <= 1.0):
+            raise ValueError(
+                f"The KerrSpherical model requires x in "
+                f"[{XMIN_KERRSPHERICAL}, 1]; got x = {x}."
+            )
+        super().cache(state_vector)
 
     def _min_p(
             self,

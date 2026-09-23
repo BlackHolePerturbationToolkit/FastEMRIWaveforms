@@ -5,7 +5,7 @@ Derived from the work of P. Lynch and O. Burke: https://github.com/Philip-Lynch/
 Based upon their work presented in https://iopscience.iop.org/article/10.1088/1361-6382/adf02b
 """
 
-from math import acos, asin, cos, sin, sqrt
+from math import acos, asin, cos, floor, pi, sin, sqrt
 
 import numpy as np
 from scipy.optimize import root
@@ -17,6 +17,8 @@ from ..utils.elliptic import (
     EllipK,
     EllipPi,
     EllipPiinc,
+    EllipPiincSqrt1MinusN,
+    EllipPiSqrt1MinusN,
     Jacobi_am,
     Jacobi_sn,
 )
@@ -65,12 +67,14 @@ def RadialQuasiKeplerianSol(p: float, e: float, psi: float) -> float:
 
 
 @jit
-def PolarMinoTimeSol(a: float, x: float, En: float, Lz: float, qz: float) -> float:
+def PolarMinoTimeSol(
+    a: float, x: float, En: float, Lz: float, Q: float, qz: float
+) -> float:
     """
     Polar coordinate as a function of Mino-time phase, qz.
     Equation (17) of Van de Meent (2020)
     """
-    zm, zp = _KerrGeoPolarRoots(a, x, En, Lz)
+    zm, zp = _KerrGeoPolarRoots(a, x, En, Lz, Q)
     kz = (a**2 * (1 - En**2) * zm**2) / zp**2
     u = (2 * (qz + np.pi / 2) * EllipK(kz**0.5)) / np.pi
     return zm * Jacobi_sn(u, kz)
@@ -104,7 +108,7 @@ def DeltaT(
     """
     rp, rm = 1 + (1 - a**2) ** 0.5, 1 - (1 - a**2) ** 0.5
     r1, r2, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, Q)
-    zm, zp = _KerrGeoPolarRoots(a, x, En, L)
+    zm, zp = _KerrGeoPolarRoots(a, x, En, L, Q)
 
     kr = ((r1 - r2) * (r3 - r4)) / ((r1 - r3) * (r2 - r4))
 
@@ -198,8 +202,9 @@ def DeltaPhi(
     r1, r2, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, Q)
     kr = (r1 - r2) * (r3 - r4) / (r1 - r3) / (r2 - r4)
 
-    z1, z2 = _KerrGeoPolarRoots(a, x, En, L)
-    kz = a**2 * (1 - En**2) * z1**2 / z2**2
+    z1, z2 = _KerrGeoPolarRoots(a, x, En, L, Q)
+    z1sq = 1 - x * x
+    kz = a**2 * (1 - En**2) * z1sq / z2**2
 
     xi_r = Jacobi_am(EllipK(kr**0.5) * qr / np.pi, kr)
     xi_z = Jacobi_am(EllipK(kz**0.5) * 2 * (qz + np.pi / 2) / np.pi, kz)
@@ -223,14 +228,20 @@ def DeltaPhi(
 
     phir_qr = factor * terms
 
-    phiz_qz = (
-        -L
-        / z2
-        * (
-            2 / np.pi * (qz + np.pi / 2) * EllipPi(z1**2, kz**0.5)
-            - EllipPiinc(z1**2, xi_z, kz**0.5)
-        )
-    )
+    if x * x == 0.0:
+        sgnx = 1.0 if x >= 0 else -1.0
+        L_Pi = sgnx * pi * z2 / 2
+        turns = (xi_z + pi / 2) / pi
+        bulk = floor(turns)
+        if turns == bulk:
+            L_Piinc = (2 * bulk - 1) * L_Pi
+        else:
+            L_Piinc = 2 * bulk * L_Pi
+    else:
+        L_Pi = L * EllipPiSqrt1MinusN(abs(x), kz**0.5)
+        L_Piinc = L * EllipPiincSqrt1MinusN(abs(x), xi_z, kz**0.5)
+
+    phiz_qz = -(2 / np.pi * (qz + np.pi / 2) * L_Pi - L_Piinc) / z2
 
     return phir_qr + phiz_qz
 
@@ -299,7 +310,7 @@ def RadialDarwinPhaseToMinoPhase(
 
 @jit
 def PolarMinoPhaseToDarwinPhase(
-    a: float, x: float, En: float, L: float, qz: float
+    a: float, x: float, En: float, L: float, Q: float, qz: float
 ) -> float:
     """
     Analytically convert polar Mino-time phase to Darwin phase.
@@ -314,7 +325,7 @@ def PolarMinoPhaseToDarwinPhase(
     bulk = qz - mod
     zm = (1 - x**2) ** 0.5
 
-    z = PolarMinoTimeSol(a, x, En, L, qz)
+    z = PolarMinoTimeSol(a, x, En, L, Q, qz)
 
     chi = acos(z / zm)
 
@@ -328,7 +339,7 @@ def PolarMinoPhaseToDarwinPhase(
 
 @jit
 def PolarDarwinPhaseToMinoPhase(
-    a: float, x: float, En: float, L: float, chi: float
+    a: float, x: float, En: float, L: float, Q: float, chi: float
 ) -> float:
     """
     Analytically convert polar Darwin phase to Mino-time phase.
@@ -339,7 +350,7 @@ def PolarDarwinPhaseToMinoPhase(
     if x == 1:  # TODO: retrograde?
         return chi
 
-    zm, zp = _KerrGeoPolarRoots(a, x, En, L)
+    zm, zp = _KerrGeoPolarRoots(a, x, En, L, Q)
 
     kz = (a**2 * (1 - En**2) * zm**2) / zp**2
 
@@ -389,7 +400,7 @@ def AzimuthalCoordinateToMinoPhase(
     """
     En, L, Q = _KerrGeoConstantsOfMotion_kernel_inner(a, p, e, x)
     qr = RadialDarwinPhaseToMinoPhase(a, p, e, x, En, Q, psi)
-    qz = PolarDarwinPhaseToMinoPhase(a, x, En, L, chi)
+    qz = PolarDarwinPhaseToMinoPhase(a, x, En, L, Q, chi)
     qphi = phi - DeltaPhi(a, p, e, x, En, L, Q, qr, qz)
     return qphi
 
@@ -434,7 +445,7 @@ def darwin_phases_to_boyer_lindquist_phases(
     En, L, Q = _KerrGeoConstantsOfMotion_kernel_inner(a, p, e, x)
 
     qr = RadialDarwinPhaseToMinoPhase(a, p, e, x, En, Q, psi)
-    qz = PolarDarwinPhaseToMinoPhase(a, x, En, L, chi)
+    qz = PolarDarwinPhaseToMinoPhase(a, x, En, L, Q, chi)
     qphi = phi - DeltaPhi(a, p, e, x, En, L, Q, qr, qz)
 
     Phi_phi, Phi_theta, Phi_r = MinoPhasestoBoyerLindquistPhases(
@@ -516,7 +527,7 @@ def _boyer_lindquist_phases_to_darwin_phases_inner(
     )
 
     psi = RadialMinoPhaseToDarwinPhase(a, p, e, En, Q, qr)
-    chi = PolarMinoPhaseToDarwinPhase(a, x, En, L, qz)
+    chi = PolarMinoPhaseToDarwinPhase(a, x, En, L, Q, qz)
     phi = AzimuthalMinoPhaseToCoordinate(a, p, e, x, En, L, Q, qr, qz, qphi)
     return psi, chi, phi
 

@@ -155,7 +155,7 @@ class KerrSphericalFluxPEX(_KerrSphericalFluxBase):
     def _error_bounds(
         self, state_vector: np.ndarray, label: str, grid: bool = False
     ) -> Optional[tuple[float, float]]:
-        from ..utils.mappings.kerrspherical import PMAX_REGIONB
+        from ..utils.mappings.kerrspherical import PMAX_REGIONB, XMIN
 
         p, e, x = self.get_pex(state_vector)
         a = self.parameters["a"]
@@ -163,6 +163,9 @@ class KerrSphericalFluxPEX(_KerrSphericalFluxBase):
         if label == "p":
             min_p = self._min_p(e, x, a, grid_bound=grid)
             return (min_p + 1e-8, PMAX_REGIONB)
+
+        elif label == "x":
+            return (XMIN, 1.0)
 
         elif label == "e":
             emax = self._max_e(p, x, a, grid_bound=grid)

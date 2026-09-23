@@ -441,6 +441,135 @@ def EllipPi(n: float, k: float, tol: float = 5e-4, max_iter: int = 100) -> float
 
 
 @jit
+def EllipPiSqrt1MinusN(
+    sqrt_delta: float, k: float, tol: float = 5e-4, max_iter: int = 100
+) -> float:
+    r"""
+    Computes the reparametrized complete elliptic integral of the third kind,
+    :math:`\Pi(\delta = \sqrt{1-n}, k)`.
+
+    This method is used when :math:`n` is close to 1 to avoid numerical issues with the
+    standard implementation of :math:`\Pi(n, k)`. Passing :math:`\sqrt{1-n}` rather than
+    :math:`n` itself preserves the precision of the small quantity :math:`1-n`, which is
+    otherwise destroyed by cancellation when :math:`n` is stored as a double.
+
+    Args:
+        sqrt_delta: The square root of (1 - n).
+        k: The elliptic modulus, where `k \in [0, 1]`.
+        tol: Unused; retained for signature compatibility with :func:`EllipPi`.
+        max_iter: Unused; retained for signature compatibility with :func:`EllipPi`.
+
+    Returns:
+        The complete elliptic integral :math:`\Pi(\delta = \sqrt{1-n}, k)`.
+
+    Note:
+        Only the ``sqrt_delta < 1e-2`` series branch is reached from the callers in
+        this package, which switch to this function precisely when :math:`n` is too
+        close to 1 for :func:`EllipPi`. The ``cel`` branch is kept so the function is
+        correct over its whole declared domain if called directly, and so that it
+        agrees with :func:`EllipPi` rather than with the older RF/RJ formulation.
+        Note that the series is an expansion in :math:`\delta/(1-k^2)` and loses
+        accuracy for :math:`k` within ~1e-3 of 1 at the top of its band.
+
+    """
+    buffer = 1e-10
+    if k < 0 and k > -buffer:
+        k = 0.0
+    elif k > 1 and k < 1 + buffer:
+        k = 1.0
+    if k < 0.0 or k > 1.0:
+        raise ValueError("Elliptic integral Pi(n, k) valid only for k in [0, 1]")
+    elif sqrt_delta < 1e-2:
+        x = k * k
+        y = 1 - x
+        sqy = sqrt(y)
+        delta = sqrt_delta * sqrt_delta
+        EE = EllipE(k)
+        EK = EllipK(k)
+        return (
+            0.5 * pi / sqy / sqrt_delta
+            - EE / y
+            + EK
+            + 0.25 * pi * x * sqrt_delta / sqy**3
+            - ((1.0 + x) * EE - (1.0 - x) * EK) / (3.0 * y * y) * delta
+            - 0.0625 * pi * x * (x - 4.0) * sqrt_delta**3 / sqy**5
+            - (
+                (2.0 * x * x - 7.0 * x - 3.0) * EE
+                - (x * x + 2.0 * x - 3.0) * EK
+            )
+            / (15.0 * y * y * y)
+            * delta**2
+        )
+    else:
+        kc2 = 1 - k * k
+        if kc2 <= 0.0:
+            return np.inf
+        delta = sqrt_delta * sqrt_delta
+        if delta == 0.0:
+            return np.inf
+        return cel(sqrt(kc2), delta, 1.0, 1.0)
+
+
+@jit
+def EllipPiincSqrt1MinusN(
+    sqrt_delta: float, phi: float, k: float, tol: float = 5e-4, max_iter: int = 100
+) -> float:
+    r"""
+    Reparametrised incomplete elliptic integral of the third kind,
+    :math:`\Pi(\delta = \sqrt{1-n}, \phi, k)`.
+
+    The incomplete counterpart of :func:`EllipPiSqrt1MinusN`, for use alongside it so
+    that a complete/incomplete pair is evaluated with the same characteristic. Two
+    places would otherwise lose the precision of :math:`1-n`: the complete integral
+    carrying the whole-period part, and the factor :math:`1 - n\sin^2\phi` in the
+    remainder, which is written here as :math:`\cos^2\phi + \delta\sin^2\phi`.
+
+    At :math:`\phi \equiv \pi/2 \pmod \pi` the remainder is exactly :math:`-\pi/2` and
+    the identity :math:`\Pi(n, \phi, k) = (2m-1)\Pi(n, k)` is used directly. Evaluating
+    the remainder there instead would go through :math:`\cos(-\pi/2)`, which is
+    :math:`6.1\times10^{-17}` rather than zero in double precision, and that offset is
+    amplified by :math:`1/\sqrt{\delta}` -- an absolute error of
+    :math:`6.1\times10^{-8}` at :math:`\sqrt{\delta} = 10^{-9}`.
+
+    Args:
+        sqrt_delta: The square root of (1 - n).
+        phi: The amplitude.
+        k: The elliptic modulus, where `k \in [0, 1]`.
+        tol: Numerical tolerance parameter (defaults to 5e-4)
+        max_iter: Unused; retained for signature compatibility with :func:`EllipPiinc`.
+
+    Returns:
+        The incomplete elliptic integral :math:`\Pi(\delta = \sqrt{1-n}, \phi, k)`.
+    """
+    if k < 0 or k > 1:
+        raise ValueError("Elliptic integral Pi(n, phi, k) valid only for k in [0, 1].")
+
+    delta = sqrt_delta * sqrt_delta
+    n = 1.0 - delta
+
+    turns = (phi + pi / 2) / pi
+    bulk = floor(turns)
+
+    if turns == bulk:
+        return (2 * bulk - 1) * EllipPiSqrt1MinusN(sqrt_delta, k, tol=tol)
+
+    remainder = (phi + pi / 2) % pi - pi / 2
+
+    if bulk != 0:
+        compl = 2 * bulk * EllipPiSqrt1MinusN(sqrt_delta, k, tol=tol)
+    else:
+        compl = 0.0
+
+    sr = sin(remainder)
+    cr2 = cos(remainder) ** 2
+    y = 1 - k * k * sr * sr
+    incompl = sr * RF(cr2, y, 1, tol=tol) + 1 / 3 * n * sr**3 * RJ(
+        cr2, y, 1, cr2 + delta * sr * sr, tol=tol
+    )
+    return compl + incompl
+
+
+@jit
 def EllipF(phi: float, k: float, tol: float = 5e-4, max_iter: int = 100) -> float:
     r"""
     Computes the incomplete elliptic integral of the first kind, :math:`F(\phi, k)`.
@@ -459,8 +588,13 @@ def EllipF(phi: float, k: float, tol: float = 5e-4, max_iter: int = 100) -> floa
         raise ValueError("Elliptic integral F(phi, k) valid only for k in [0, 1].")
 
     # identify bulk and remainder of the phase
+    turns = (phi + pi / 2) / pi
+    bulk = floor(turns)
+
+    if turns == bulk:
+        return (2 * bulk - 1) * EllipK(k, tol=tol)
+
     remainder = (phi + pi / 2) % pi - pi / 2
-    bulk = floor((phi + pi / 2) / pi)
 
     if bulk != 0:
         compl = 2 * bulk * EllipK(k, tol=tol)
@@ -490,8 +624,13 @@ def EllipEinc(phi: float, k: float, tol: float = 5e-4, max_iter: int = 100) -> f
     if k < 0 or k > 1:
         raise ValueError("Elliptic integral E(phi, k) valid only for k in [0, 1].")
 
+    turns = (phi + pi / 2) / pi
+    bulk = floor(turns)
+
+    if turns == bulk:
+        return (2 * bulk - 1) * EllipE(k, tol=tol)
+
     remainder = (phi + pi / 2) % pi - pi / 2
-    bulk = floor((phi + pi / 2) / pi)
 
     if bulk != 0:
         compl = 2 * bulk * EllipE(k, tol=tol)
@@ -526,8 +665,13 @@ def EllipPiinc(
     if k < 0 or k > 1:
         raise ValueError("Elliptic integral Pi(n, phi, k) valid only for k in [0, 1].")
 
+    turns = (phi + pi / 2) / pi
+    bulk = floor(turns)
+
+    if turns == bulk:
+        return (2 * bulk - 1) * EllipPi(n, k, tol=tol)
+
     remainder = (phi + pi / 2) % pi - pi / 2
-    bulk = floor((phi + pi / 2) / pi)
 
     if bulk != 0:
         compl = 2 * bulk * EllipPi(n, k, tol=tol)

@@ -1,51 +1,12 @@
 # Online mode selection for FastEMRIWaveforms Packages
 
-from dataclasses import dataclass, KW_ONLY
-from typing import Optional, Union
+from typing import Optional
 
-import numpy as np
-
-from ..amplitude.result import AmplitudeResultBase, AmplitudeResult, SphericalHarmonicResult
-from ..amplitude.base import ModeLibrary
-from ..trajectory.interface import EvolveTrajectory
-from ..trajectory.result import TrajectoryResult
-from ..utils.baseclasses import ParallelModuleBase, ParallelResultBase
+from ..amplitude.result import AmplitudeResult, ModeHarmonicResult
+from ..amplitude.library import ModeLibrary
+from ..utils.baseclasses import ParallelModuleBase
 from ..utils.baseclasses import BackendLike, xp_ndarray
-from ..utils.globals import get_logger
-from .ylm import SpinWeightedSphericalHarmonics
-
-
-def get_mode_frequencies(f_phi, f_theta, f_r, m, k, n):
-    return (
-        f_phi[:, None] * m[None, :]
-        + f_theta[:, None] * k[None, :]
-        + f_r[:, None] * n[None, :]
-    )
-
-@dataclass
-class ModeResultBase:
-    ylms: xp_ndarray
-
-@dataclass
-class ModeResultOptional:
-    estimated_mode_snr: Optional[xp_ndarray] = None
-    sort_by_snr_indices: Optional[xp_ndarray] = None
-    selection_weights: Optional[xp_ndarray] = None
-
-@dataclass
-class ModeResult(ModeResultOptional, AmplitudeResult, ParallelResultBase, ModeResultBase, AmplitudeResultBase):
-    """
-    Results from the ModeGenerator class. Contains the teukolsky amplitudes, ylms, mode indices, and optionally
-    the estimated SNR of each mode and the indices to sort modes by SNR.
-
-    Two per-mode complex weight arrays are carried, both laid out as
-    ``[plus-m block | minus-m block]``: `ylms` (harmonics combined with mode
-    selection, for polarisations) and `selection_weights` (selection alone, for bare
-    amplitudes; None means all-ones). Selection is encoded by zeroing entries, so
-    neither array can be recovered from the other.
-    """
-    # no need to define extended functionality here, as the ModeResultOptional dataclass is inherited and provides the optional fields. We just need to inherit from it.
-    pass
+from .result import ModeResult
 
 
 class ModeSelector(ParallelModuleBase):
@@ -63,18 +24,14 @@ class ModeSelector(ParallelModuleBase):
 
     args:
         mode_library: ModeLibrary object containing the mode indices and labels for the modes to be generated.
-        amplitude_result: Object that generates the amplitudes
-            for the waveform modes. This should be an instance of a class that has a
-            :code:`__call__` method that takes in model parameters or trajectory data
-            and returns the amplitudes for the modes.
-            It should also have mode-related attributes obtained from subclassing
-            `few.utils.baseclasses.SphericalHarmonic`.
-        ylm_result: Object that generates the Ylm values for the modes.
-            This should be an instance of a class that has a
-            :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
-            and returns the Ylm values for the modes.
-            Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates Ylm values
             for the modes based on the l and m indices.
+        sensitivity_fn: Sensitivity curve function that takes
+            a frequency (Hz) array as input and returns the Power Spectral Density (PSD)
+            of the sensitivity curve. Default is None. If this is not none, this
+            sennsitivity is used to weight the mode values when determining which
+            modes to keep. **Note**: if the sensitivity function is provided,
+            and GPUs are used, then this function must accept CuPy arrays as input.
+        sky_average: If True, then the modes are sky-averaged during mode selection. Default is False.
         include_minus_modes: If True, then include :math:`(-m, -k, -n)` mode when
             computing a :math:`(m, k, n)` mode. This only affects modes if :code:`mode_selection`
             is a list of specific modes when the class is called. If True, this list of modes
@@ -86,14 +43,7 @@ class ModeSelector(ParallelModuleBase):
             consideration and can have a considerable affect on the speed of
             the waveform, albeit at the cost of some accuracy (usually an
             acceptable loss). Default that gives good mismatch qualities is
-            1e-5.
-        sensitivity_fn: Sensitivity curve function that takes
-            a frequency (Hz) array as input and returns the Power Spectral Density (PSD)
-            of the sensitivity curve. Default is None. If this is not none, this
-            sennsitivity is used to weight the mode values when determining which
-            modes to keep. **Note**: if the sensitivity function is provided,
-            and GPUs are used, then this function must accept CuPy arrays as input.
-
+            1e-5. If None, then all modes are kept.
         **kwargs: Optional keyword arguments for the base class:
             :class:`few.utils.baseclasses.ParallelModuleBase`.
 
@@ -103,6 +53,9 @@ class ModeSelector(ParallelModuleBase):
         self,
         mode_library: ModeLibrary,
         sensitivity_fn: Optional[object] = None,
+        sky_average: Optional[bool] = False,
+        include_minus_modes: Optional[bool] = False,
+        mode_selection_threshold: Optional[float] = 1e-5,
         force_backend: BackendLike = None,
         **kwargs,
     ):
@@ -110,8 +63,21 @@ class ModeSelector(ParallelModuleBase):
 
         self.mode_library = mode_library
 
+        self.sky_average = sky_average
+        """bool: If True, then the modes are sky-averaged during mode selection. Default is False."""
+
         self.sensitivity_fn = sensitivity_fn
         """function: Sensitivity curve function that takes a frequency (Hz) array as input and returns the Power Spectral Density (PSD) of the sensitivity curve."""
+
+        self.include_minus_modes = include_minus_modes
+        """bool: If True, then include minus frequency modes with plus frequency
+                modes, e.g., :math:`(-m, -k, -n)` mode when computing a :math:`(m, k, n)` mode. """
+
+        self.mode_selection_threshold = (
+            mode_selection_threshold if mode_selection_threshold is not None else 0.0
+        )
+        """float: Target waveform mismatch used to determine the contributing modes.
+        0.0 (or a None passed at construction) keeps all modes."""
 
     @classmethod
     def supported_backends(cls):
@@ -126,15 +92,16 @@ class ModeSelector(ParallelModuleBase):
     def __call__(
         self,
         amplitude_result: AmplitudeResult,
-        ylm_result: Optional[SphericalHarmonicResult] = None,
+        harmonic_result: Optional[ModeHarmonicResult] = None,
         t: Optional[xp_ndarray] = None,
         include_minus_modes: Optional[bool] = True,
-        mode_selection_threshold: Optional[float] = 1e-5,
+        mode_selection_threshold: Optional[float] = None,
+        sky_average: Optional[bool] = None,
     ) -> ModeResult:
-        r"""Call to sort and filer waveform modes.
+        r"""Call to sort and filter waveform modes.
 
         This is the call function that takes an inspiral trajectory and
-        returns the waveform modes and ylms required to produce a waveform
+        returns the waveform modes and spherical harmonics required to produce a waveform
         of either a given mismatch or the requested mode content.
 
         args:
@@ -151,6 +118,15 @@ class ModeSelector(ParallelModuleBase):
                 acceptable loss). Default that gives good mismatch qualities is
                 1e-5.
         """
+        if mode_selection_threshold is None:
+            mode_selection_threshold = self.mode_selection_threshold
+        if mode_selection_threshold < 0.0 or mode_selection_threshold > 1.0:
+            raise ValueError(
+                f"Mode selection threshold must be between 0 and 1. Got {mode_selection_threshold}."
+            )
+        if include_minus_modes is None:
+            include_minus_modes = self.include_minus_modes
+
         # duration of each trajectory segment, used to estimate the SNR per segment
         if t is None:
             t = amplitude_result.t
@@ -161,16 +137,23 @@ class ModeSelector(ParallelModuleBase):
         # get amplitudes
         amplitudes = amplitude_result.amplitudes
 
-        # get ylms
-        ylms = ylm_result.ylms
-
         num_amplitudes = amplitudes.shape[1]
         num_m_zero_amplitudes = amplitude_result.m_zero_mask.sum()
         total_num_amplitudes = 2 * num_amplitudes - num_m_zero_amplitudes  # consider +m and -m, then remove m=0 modes that have no negative counterparts
 
+        # get ylms
+        if sky_average is None:
+            sky_average = self.sky_average
+
+        # if sky_average is True, then we don't need to compute the ylms, as they will be averaged over the sky. So we just set them to 1.0 for all modes.
+        if sky_average:
+            ylms = self.xp.ones(total_num_amplitudes, dtype=amplitudes.dtype)
+        else:
+            ylms = harmonic_result.harmonics
+
         num_ylms = ylms.shape[0]
         if total_num_amplitudes != num_ylms:
-            raise ValueError("Inconsistent number of modes in amplitude result and ylm result. ")
+            raise ValueError("Inconsistent number of modes in amplitude result and harmonic result. ")
 
         # create a mask for m = 0 modes that have no negative counterparts
         amp_m_zero_filter_mask = (~amplitude_result.m_zero_mask)
@@ -260,17 +243,31 @@ class ModeSelector(ParallelModuleBase):
 
         amplitudes_out = amplitudes[:, keep_modes]
 
-        estimated_mode_snr_out = np.sqrt(mode_snr2_ests[keep_modes])
+        estimated_mode_snr_out = self.xp.sqrt(mode_snr2_ests[keep_modes])
+
+        mode_frequencies_out = amplitude_result.mode_frequencies
+        if mode_frequencies_out is not None:
+            mode_frequencies_out = mode_frequencies_out[:, keep_modes]
+
+        frame = amplitude_result.frame
+        polarization_angle = harmonic_result.polarization_angle
+        if frame == 'detector' and polarization_angle is not None:
+            # polarization_angle rotates source -> detector. When the amplitudes are already in
+            # the detector frame, negate it so it rotates detector -> source instead.
+            polarization_angle = -polarization_angle
 
         # setup up teuk mode and ylm returns
         mode_data = ModeResult(
-            amplitudes = amplitudes_out,
-            ylms = ylms_out,
             modes = modes_out,
+            amplitudes = amplitudes_out,
+            frame = amplitude_result.frame,
+            mass_distance_amplitude_scale_factor = amplitude_result.mass_distance_amplitude_scale_factor,
+            harmonics = ylms_out,
+            polarization_angle = polarization_angle,
             backend = self.backend,
             estimated_mode_snr = estimated_mode_snr_out,
             sort_by_snr_indices = inv_inds,
-            mode_frequencies = amplitude_result.mode_frequencies[:, keep_modes],
+            mode_frequencies = mode_frequencies_out,
             selection_weights = selection_weights_out,
         )
 

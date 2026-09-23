@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import Optional, Union
+from cmath import exp
 
 from ..utils.baseclasses import ParallelResultBase
 from ..utils.globals import get_backend
@@ -8,7 +9,16 @@ from ..utils.baseclasses import xp_ndarray
 @dataclass
 class AmplitudeResultBase:
     modes: dict
+    """Dictionary of mode indices."""
     amplitudes: xp_ndarray
+    """Array of complex amplitudes. Shape (number of time samples, number of modes)."""
+    frame: str
+    """Frame of the amplitude data. Must be either 'source' or 'detector'."""
+
+@dataclass
+class AmplitudeResultBaseOptional:
+    mass_distance_amplitude_scale_factor: Optional[float] = None
+    """Scale factor for the mass and distance of the amplitude data."""
 
 @dataclass
 class AmplitudeResultOptional:
@@ -23,7 +33,7 @@ class AmplitudeResultOptional:
     m_arr: Optional[xp_ndarray] = None
 
 @dataclass
-class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResultBase):
+class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, ParallelResultBase, AmplitudeResultBase):
     """
     Data class to store amplitude data.
     
@@ -42,6 +52,8 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         m_zero_mask: Mask for m=0 modes (optional).
         l_arr: Array of l mode indices (optional).
         m_arr: Array of m mode indices (optional).
+        mass_distance_amplitude_scale_factor: The scale factor, recorded whenever ``m1``, ``m2`` and
+            ``distance`` are available (even if not applied); None if it could not be computed (optional).
     """
 
     def __post_init__(self):
@@ -110,11 +122,13 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
     def all_modes(self) -> xp_ndarray:
         return self.get_all_modes()
     
-    def get(self, name: str) -> xp_ndarray | float:
+    def get(self, name: str, default: xp_ndarray | float | None = None) -> xp_ndarray | float:
         """
         Get a specific parameter.
         """
-        if name in self.modes:
+        if name == "t":
+            return self.t if self.t is not None else default
+        elif name in self.modes:
             return self.modes[name]
         elif name == "amplitudes":
             return self.amplitudes
@@ -124,6 +138,8 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
             return self.modes_arr
         elif name == "all modes":
             return self.get_all_modes()
+        elif default is not None:
+            return default
         else:
             raise ValueError(f"Parameter {name} not found.")
     
@@ -186,7 +202,8 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         return indices, is_minus_frequency, was_1d
 
     def get_amplitudes(self,
-            modes: Optional[Union[list, xp_ndarray]] = None
+            modes: Optional[Union[list, xp_ndarray]] = None,
+            apply_mass_distance_amplitude_scaling: Optional[bool] = False
         ) -> Union[float, xp_ndarray]:
         """Get amplitude for specific mode.
 
@@ -195,8 +212,13 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         Returns:
             Amplitude for the specified modes.
         """
+        if apply_mass_distance_amplitude_scaling and self.mass_distance_amplitude_scale_factor is None:
+            raise ValueError("Mass-distance amplitude scaling requested, but no scale factor is available.")
+
         if modes is None:
-            return self.amplitudes
+            if apply_mass_distance_amplitude_scaling:
+                return self.amplitudes * self.mass_distance_amplitude_scale_factor
+            return self.amplitudes 
 
         indices, is_minus_frequency, was_1d = self._resolve_mode_indices(modes)
 
@@ -206,6 +228,8 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
                 self.minus_frequency_symmetry_operator(store[:, is_minus_frequency])
                 * self.minus_frequency_mode_prefactors[indices[is_minus_frequency]]
             )
+        if apply_mass_distance_amplitude_scaling:
+            store *= self.mass_distance_amplitude_scale_factor
 
         return store[:, 0] if was_1d else store
 
@@ -231,7 +255,7 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
 
         return store[:, 0] if was_1d else store
     
-    def get_minus_frequency_amplitudes(self) -> xp_ndarray:
+    def get_minus_frequency_amplitudes(self, apply_mass_distance_amplitude_scaling: bool = False) -> xp_ndarray:
         """Get minus frequency amplitudes.
 
         Returns:
@@ -239,9 +263,16 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         """
         if self.minus_frequency_modes_arr is None:
             raise ValueError("No minus frequency modes available.")
-        return self.minus_frequency_symmetry_operator(self.amplitudes) * self.minus_frequency_mode_prefactors
+
+        out = self.minus_frequency_symmetry_operator(self.amplitudes) * self.minus_frequency_mode_prefactors
+
+        if apply_mass_distance_amplitude_scaling:
+            if self.mass_distance_amplitude_scale_factor is None:
+                raise ValueError("Mass-distance amplitude scaling requested, but no scale factor is available.")
+            out *= self.mass_distance_amplitude_scale_factor
+        return out
     
-    def get_all_amplitudes(self) -> xp_ndarray:
+    def get_all_amplitudes(self, **kwargs) -> xp_ndarray:
         """Get all amplitudes.
 
         Returns:
@@ -249,16 +280,16 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
         """
 
         if self.which_frequency_modes == "all" or self.minus_frequency_modes_arr is None:
-            return self.amplitudes
+            return self.get_amplitudes(**kwargs)
         elif self.which_frequency_modes == "plus_m":
             return self.xp.concatenate((
-                self.amplitudes,
-                self.get_minus_frequency_amplitudes()[:, ~self.m_zero_mask]
+                self.get_amplitudes(**kwargs),
+                self.get_minus_frequency_amplitudes(**kwargs)[:, ~self.m_zero_mask]
             ), axis = -1)
         elif self.which_frequency_modes == "plus_frequency":
             return self.xp.concatenate((
-                self.amplitudes,
-                self.get_minus_frequency_amplitudes()
+                self.get_amplitudes(**kwargs),
+                self.get_minus_frequency_amplitudes(**kwargs)
             ))
         
     def get_all_modes(self) -> xp_ndarray:
@@ -283,26 +314,58 @@ class AmplitudeResult(AmplitudeResultOptional, ParallelResultBase, AmplitudeResu
     
     def __call__(
             self, 
-            modes: Union[list, xp_ndarray, str]
+            modes: Union[list, xp_ndarray, str],
+            **kwargs
         ) -> Union[float, xp_ndarray]:
         if isinstance(modes, str) and modes == "all":
-             return self.get_all_amplitudes()
+             return self.get_all_amplitudes(**kwargs)
         elif isinstance(modes, str):
             raise ValueError("If modes is a string, it must be 'all'.")
         
-        return self.get_amplitudes(modes)
+        return self.get_amplitudes(modes, **kwargs)
+
+@dataclass
+class ModeHarmonicResultBase:
+    harmonics: xp_ndarray
+    """Array of complex angular harmonics. Shape (number of modes, number of angles)."""
+
+@dataclass
+class ModeHarmonicResultBaseExtended:
+    l_arr: xp_ndarray
+    """Array of l mode indices. Shape (number of modes,)."""
+    m_arr: xp_ndarray
+    """Array of m mode indices. Shape (number of modes,)."""
+    theta: Union[xp_ndarray, float]
+    """Array of theta angles. Shape (number of angles,) or a single float."""
+    phi: Union[xp_ndarray, float]
+    """Array of phi angles. Shape (number of angles,) or a single float."""
+
+    def get_angles(self) -> tuple:
+        return self.theta, self.phi
+        
+    def get_modes(self) -> tuple:
+        return self.l_arr, self.m_arr
     
 @dataclass
-class SphericalHarmonicResult:
-    ylms: xp_ndarray
-    l_arr: xp_ndarray
-    m_arr: xp_ndarray
-    theta: Union[xp_ndarray, float]
-    phi: Union[xp_ndarray, float]
+class ModeHarmonicResultOptional:
+    polarization_angle: Optional[float] = None
+    """Polarization angle for a single viewing direction. Scalar float (or None)."""
+
     m_positive_mask: Optional[xp_ndarray] = None
     m_zero_mask: Optional[xp_ndarray] = None
     m_negative_mask: Optional[xp_ndarray] = None
 
+@dataclass
+class ModeHarmonicResultReduced(ModeHarmonicResultOptional, ModeHarmonicResultBase):
+    def get_angular_harmonics(self, apply_polarization_angle: bool = False) -> xp_ndarray:
+        if apply_polarization_angle and self.polarization_angle is not None:
+            # polarization_angle is a scalar (single viewing direction); float() keeps the
+            # rotation host-side and rejects a multi-element array with a clear error
+            return self.harmonics * exp(-2j * float(self.polarization_angle))
+        return self.harmonics
+
+@dataclass
+class ModeHarmonicResult(ModeHarmonicResultReduced, ModeHarmonicResultBaseExtended, ModeHarmonicResultBase):
     def __post_init__(self):
         if self.m_positive_mask is None:
             self.m_positive_mask = self.m_arr > 0
@@ -311,11 +374,24 @@ class SphericalHarmonicResult:
         if self.m_negative_mask is None:
             self.m_negative_mask = self.m_arr < 0
 
-    def get_harmonics(self) -> xp_ndarray:
-        return self.ylms
-    
-    def get_angles(self) -> tuple:
-        return self.theta_arr, self.phi_arr
-    
-    def get_modes(self) -> tuple:
-        return self.l_arr, self.m_arr
+@dataclass
+class ModeResultOptional:
+    estimated_mode_snr: Optional[xp_ndarray] = None
+    sort_by_snr_indices: Optional[xp_ndarray] = None
+    selection_weights: Optional[xp_ndarray] = None
+
+@dataclass
+class ModeResult(ModeResultOptional, ModeHarmonicResultReduced, AmplitudeResult, ParallelResultBase, ModeHarmonicResultBase, AmplitudeResultBase):
+    """
+    Results from the ModeGenerator class. Contains the amplitudes, spherical harmonics, mode indices, and optionally
+    the estimated SNR of each mode, the indices to sort modes by SNR, the selection weights for each mode, the mass-distance amplitude scaling factor,
+    and the polarization information.
+
+    Two per-mode complex weight arrays are carried, both laid out as
+    ``[plus-m block | minus-m block]``: `harmonics` (harmonics combined with mode
+    selection, for polarisations) and `selection_weights` (selection alone, for bare
+    amplitudes; None means all-ones). Selection is encoded by zeroing entries, so
+    neither array can be recovered from the other.
+    """
+    # no need to define extended functionality here, as the ModeResultOptional dataclass is inherited and provides the optional fields. We just need to inherit from it.
+    pass

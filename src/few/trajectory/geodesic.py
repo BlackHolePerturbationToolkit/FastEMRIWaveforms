@@ -5,7 +5,7 @@ import numpy as np
 from numba import cuda
 
 from ..utils.constants import PI
-from ..utils.elliptic import EllipE, EllipK, EllipPi
+from ..utils.elliptic import EllipE, EllipK, EllipPi, EllipPiSqrt1MinusN
 from ..utils.numba import cuda_jit, cuda_jit_no_cache, jit, jit_no_cache
 from ..utils.utility import _brentq_jit, _solveCubic
 
@@ -23,8 +23,13 @@ def _KerrGeoRadialRoots(a, p, e, En, Q):
 
 
 @jit
-def _KerrGeoPolarRoots(a, x, En, Lz):
-    return ((1 - x**2) ** 0.5, (a**2 * (1 - En**2) + Lz**2 / x**2) ** 0.5)
+def _KerrGeoPolarRoots(a, x, En, Lz, Q):
+    xsq = x * x
+    if xsq == 0.0 or Lz == 0.0:
+        zpsq = Q
+    else:
+        zpsq = a**2 * (1 - En**2) + Lz**2 / xsq
+    return ((1 - xsq) ** 0.5, zpsq**0.5)
 
 
 #############################
@@ -44,8 +49,14 @@ def _KerrGeoMinoFrequencies_kernel(a, p, e, x):
     a2 = a * a
 
     r1, r2, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, Q)
-    z1 = sqrt(1 - (x * x))
-    z2 = sqrt(a2 * (1 - En2) + L**2 / (1 - z1**2))
+    z1sq = 1 - x * x
+    z1 = sqrt(z1sq)
+
+    if abs(x * x) == 0.0 or abs(L) == 0.0:
+        z2sq = Q
+    else:
+        z2sq = a2 * (1 - En2) + L**2 / (x * x)
+    z2 = sqrt(z2sq)
 
     kr = sqrt((r1 - r2) / (r1 - r3) * (r3 - r4) / (r2 - r4))
 
@@ -98,19 +109,25 @@ def _KerrGeoMinoFrequencies_kernel(a, p, e, x):
     )
 
     if z1 == 0.0:
-        # Equatorial: kz vanishes, so the polar integrals collapse to K(0) = Pi(0, 0) = pi/2
-        # and the three polar frequencies are available in closed form. Evaluating them
-        # directly skips three complete elliptic integrals.
         Upsilon_z = z2
         Upsilon_tz = -a2 * En
         Upsilon_phiz = L
     else:
-        kz = sqrt(a2 * (1 - En2) * z1**2 / z2**2)
+        kz = sqrt(a2 * (1 - En2) * z1sq / z2sq)
         K_kz = EllipK(kz)
 
         Upsilon_z = PI * z2 / (2 * K_kz)
-        Upsilon_tz = -a2 * En + (En * Q / (1 - En2) / z1**2) * (1 - EllipE(kz) / K_kz)
-        Upsilon_phiz = L / K_kz * EllipPi(z1**2, kz)
+        Upsilon_tz = -a2 * En + (En * Q / (1 - En2) / z1sq) * (1 - EllipE(kz) / K_kz)
+
+        z1sq_err = abs(1 - sqrt(1 - z1sq) / abs(x)) if abs(x) > 0 else 0.0
+
+        if abs(x) == 0.0:
+            sgnx = 1.0 if x >= 0 else -1.0
+            Upsilon_phiz = sgnx * Upsilon_z
+        elif z1sq_err < 1e-7:
+            Upsilon_phiz = L / K_kz * EllipPi(z1sq, kz)
+        else:
+            Upsilon_phiz = L / K_kz * EllipPiSqrt1MinusN(abs(x), kz)
 
     Upsilon_t = Upsilon_tr + Upsilon_tz
     Upsilon_phi = Upsilon_phir + Upsilon_phiz
@@ -221,9 +238,11 @@ def _KerrGeoCoordinateFrequencies_kernel_inner(a, p, e, x):
             UpsilonPhi = x * UpsilonPhi
         return UpsilonPhi / Gamma, UpsilonTheta / Gamma, UpsilonR / Gamma
     else:
-        sgnx = 1 if x > 0 else -1
-        OmegaPhi, OmegaPhi, OmegaR = _SchwarzschildGeoCoordinateFrequencies_kernel(p, e)
-        return sgnx * OmegaPhi, OmegaPhi, OmegaR
+        sgnx = 1 if x >= 0 else -1
+        OmegaPhi, OmegaTheta, OmegaR = _SchwarzschildGeoCoordinateFrequencies_kernel(
+            p, e
+        )
+        return sgnx * OmegaPhi, OmegaTheta, OmegaR
 
 
 @jit
@@ -732,6 +751,106 @@ def _ddot(r, a, zm):
 
 
 @jit
+def _KerrGeoEnergyPolarExpansion(a, p, e, x):
+    poly_p = a**2 + a**2 * p - 3 * p**2 + p**3
+
+    sqrt_p_poly = sqrt(p / poly_p)
+    sqrt_a2_p2 = sqrt(a**2 + p**2)
+
+    term1 = ((a**2 - 2 * p + p**2) * sqrt_p_poly) / sqrt_a2_p2
+
+    inner_val = -(p * (a**2 - p**2)) / poly_p
+    term2_numerator = a * (inner_val**1.5) * x
+    term2_denominator = p * sqrt(p * (a**2 + p**2))
+    term2 = term2_numerator / term2_denominator
+
+    poly_long = -2 * a**4 + a**4 * p + 8 * a**2 * p**2 - 6 * p**4 - p**5
+    num3 = a**2 * (a**2 - 2 * p + p**2) * sqrt_p_poly * poly_long * x**2
+    den3 = 2 * (a**2 + p**2) ** 1.5 * poly_p**2
+    term3 = num3 / den3
+
+    return term1 - term2 - term3
+
+
+@jit
+def _KerrGeoAngularMomentumPolarExpansion(a, p, e, x):
+    poly_base = (p - 3) * p**2 + a**2 * (1 + p)
+
+    inv_poly = 1.0 / poly_base
+    sqrt_p_poly = sqrt(p / poly_base)
+    a2_p2 = a**2 + p**2
+    a2_minus_p2 = a**2 - p**2
+
+    term1 = sqrt((-(a**4) + p**4) / poly_base) * x
+
+    term2_coeff = a * sqrt(p / a2_p2)
+    term2_inner = (
+        (a**4 * (inv_poly**1.5))
+        - (p**4 * (inv_poly**1.5))
+        - (2 * sqrt(p) * sqrt_p_poly)
+    )
+    term2 = term2_coeff * term2_inner * x**2
+
+    part_a = -4 * (a2_minus_p2**2) * (p / poly_base) ** 1.5
+    part_b = (
+        (a - p) * sqrt(p) * (a + p) * sqrt(inv_poly) * (3 * a**2 + p * (3 * p - 2))
+    )
+
+    poly_large = (
+        p**6 * (7 * p - 12)
+        + a**2 * p**4 * (34 + p * (2 * p - 15))
+        + a**6 * (2 + p * (7 + 2 * p))
+        + a**4 * p**2 * (-16 + p * (4 * p - 15))
+    )
+    part_c = sqrt(p) * (a**2 + p * (p - 2)) * (inv_poly**2.5) * poly_large
+
+    num3 = a**2 * (part_a + part_b - part_c) * x**3
+    den3 = 2 * sqrt(p) * (a**2 + p * (p - 2)) * sqrt(-(a**4) + p**4)
+    term3 = num3 / den3
+
+    return term1 + term2 - term3
+
+
+@jit
+def _KerrGeoCarterConstantPolarExpansion(a, p, e, x):
+    poly_base = a**2 * (1 + p) + p**2 * (p - 3)
+    a2_p2 = a**2 + p**2
+    a2_p_mod = a**2 + p * (p - 2)
+
+    s1 = sqrt(-(a**2 * p) + p**3)
+    s2 = sqrt(-(a**2 * p**3) + p**5)
+    s3 = sqrt(-(a**2 * p**5) + p**7)
+    s4 = sqrt(-(a**2 * p**7) + p**9)
+    s5 = sqrt((p**9) * (p**2 - a**2))
+
+    num1 = p**2 * (a**4 + 2 * a**2 * (p - 2) * p + p**4)
+    den1 = a2_p2 * poly_base
+    term1 = num1 / den1
+
+    core_x = (
+        a**7 * s3
+        - 3 * a * (p - 2) * p**6 * (2 * s1 - s2)
+        + a**3 * p**4 * (4 * s1 - 16 * s2 + 7 * s3)
+        + a**5 * (5 * s5 - 4 * s4)
+    )
+    den2 = a2_p_mod * a2_p2 * (poly_base**2)
+    term2 = (2 * core_x * x) / den2
+
+    num3_poly = (
+        -4 * a**10
+        - ((p - 3) ** 2) * p**9
+        + 4 * a**4 * p**5 * (9 * p - 17)
+        + a**8 * p * (13 + (p - 10) * p)
+        - 2 * a**2 * p**6 * (-36 + p * (39 + (p - 14) * p))
+        + 2 * a**6 * p**2 * (-4 + p * (7 + p * (4 + p)))
+    )
+    den3 = (a2_p2**2) * (poly_base**3)
+    term3 = (p**3 * num3_poly * x**2) / den3
+
+    return term1 - term2 + term3
+
+
+@jit
 def _KerrGeoEnergy(a, p, e, x):
     zm = sqrt(1.0 - x * x)
     sgnax = 1 if a * x > 0 else -1
@@ -739,6 +858,9 @@ def _KerrGeoEnergy(a, p, e, x):
         e < 1e-10
     ):  # switch to spherical formulas A13-A17 (2102.02713) to avoid instability
         r = p
+
+        if abs(x) < 1e-3:
+            return _KerrGeoEnergyPolarExpansion(a, p, e, x)
 
         Kappa = _d(r, a, zm) * _hdot(r, a, zm) - _h(r, a, zm) * _ddot(r, a, zm)
         Epsilon = _d(r, a, zm) * _gdot(r, a, zm) - _g(r, a, zm) * _ddot(r, a, zm)
@@ -813,6 +935,9 @@ def _KerrGeoAngularMomentum(a, p, e, x, En):
 
     zm = sqrt(1 - (x * x))
 
+    if abs(x) < 1e-3 and abs(e) < 1e-10:
+        return _KerrGeoAngularMomentumPolarExpansion(a, p, e, x)
+
     sgnx = 1 if x > 0 else -1
 
     return (
@@ -821,7 +946,8 @@ def _KerrGeoAngularMomentum(a, p, e, x, En):
         * sqrt(
             (
                 -_d(r1, a, zm) * _h(r1, a, zm)
-                + (En * En) * (pow(_g(r1, a, zm), 2) + _f(r1, a, zm) * _h(r1, a, zm))
+                + (En * En)
+                * (pow(_g(r1, a, zm), 2) + _f(r1, a, zm) * _h(r1, a, zm))
             )
         )
     ) / _h(r1, a, zm)
@@ -830,6 +956,9 @@ def _KerrGeoAngularMomentum(a, p, e, x, En):
 @jit
 def _KerrGeoCarterConstant(a, p, e, x, En, L):
     zm = sqrt(1 - (x * x))
+
+    if abs(x) < 1e-3 and abs(e) < 1e-10:
+        return _KerrGeoCarterConstantPolarExpansion(a, p, e, x)
 
     return (zm * zm) * ((a * a) * (1 - (En * En)) + (L * L) / (1 - (zm * zm)))
 
@@ -1241,6 +1370,168 @@ def _separatrix_polynomial_equat(p, args):
     )
 
 
+@jit(signature_or_function="(float64, float64)")
+def _separatrix_polar_linear_correction(a, p0):
+    return -(
+        pow(0.6666666666666666, 0.5)
+        * pow(
+            (6 + p0 * (-14 + 15 * p0)) * pow(a, 8)
+            + pow(a, 10)
+            + 2 * (-24 + 5 * p0 * (-4 + 5 * p0)) * pow(a, 6) * pow(p0, 2)
+            + 2 * (110 + 7 * p0 * (-6 + 5 * p0)) * pow(a, 4) * pow(p0, 4)
+            + (-224 + 3 * p0 * (-56 + 15 * p0)) * pow(a, 2) * pow(p0, 6)
+            + (270 + 11 * (-10 + p0) * p0) * pow(p0, 8),
+            -0.5,
+        )
+        * pow(
+            pow(a, 2)
+            * (
+                3 * (-4 + p0) * p0 * pow(a, 8)
+                + pow(a, 10)
+                + 2 * (18 + p0 * (-14 + 3 * p0)) * pow(a, 6) * pow(p0, 2)
+                + 2 * (-18 + p0 * (6 + 5 * p0)) * pow(a, 4) * pow(p0, 4)
+                + (44 + 9 * (-4 + p0) * p0) * pow(a, 2) * pow(p0, 6)
+                + 3 * (-4 + pow(p0, 2)) * pow(p0, 8)
+            ),
+            0.5,
+        )
+    )
+
+
+@jit(signature_or_function="(float64, float64, float64)")
+def _separatrix_polar_quadratic_correction(a, p0, p1):
+    return (
+        (
+            6
+            * pow(a, 2)
+            * (
+                2 * (-2 + p0) * p0 * (-3 + 2 * p0) * pow(a, 6)
+                + (-2 + p0) * pow(a, 8)
+                + 2 * (-12 + 5 * p0 * (1 + p0)) * pow(a, 4) * pow(p0, 3)
+                + 2 * (22 + 3 * p0 * (-7 + 2 * p0)) * pow(a, 2) * pow(p0, 5)
+                + (-16 + 5 * pow(p0, 2)) * pow(p0, 7)
+            )
+            + (
+                4 * p0 * (12 + 5 * (3 - 5 * p0) * p0) * pow(a, 6)
+                + (7 - 15 * p0) * pow(a, 8)
+                - 10 * (44 + 21 * (-1 + p0) * p0) * pow(a, 4) * pow(p0, 3)
+                + 12 * (56 + (49 - 15 * p0) * p0) * pow(a, 2) * pow(p0, 5)
+                - 5 * (216 + 11 * (-9 + p0) * p0) * pow(p0, 7)
+            )
+            * pow(p1, 2)
+        )
+        * pow(
+            (6 + p0 * (-14 + 15 * p0)) * pow(a, 8)
+            + pow(a, 10)
+            + 2 * (-24 + 5 * p0 * (-4 + 5 * p0)) * pow(a, 6) * pow(p0, 2)
+            + 2 * (110 + 7 * p0 * (-6 + 5 * p0)) * pow(a, 4) * pow(p0, 4)
+            + (-224 + 3 * p0 * (-56 + 15 * p0)) * pow(a, 2) * pow(p0, 6)
+            + (270 + 11 * (-10 + p0) * p0) * pow(p0, 8),
+            -1,
+        )
+    ) / 3.0
+
+
+@jit(signature_or_function="(float64, float64, float64, float64)")
+def _separatrix_polar_cubic_correction(a, p0, p1, p2):
+    return (
+        pow(p1, -1)
+        * (
+            -6 * pow(a, 12)
+            - 60 * (216 + 11 * (-9 + p0) * p0) * p2 * pow(p0, 7) * pow(p1, 2)
+            + 6
+            * pow(a, 10)
+            * (4 * p0 * (3 + p2) - p2 * (8 + p2) + 2 * pow(p1, 2))
+            - 45 * (168 + 11 * (-8 + p0) * p0) * pow(p0, 6) * pow(p1, 4)
+            + 3
+            * pow(a, 8)
+            * (
+                8 * (7 + 4 * p2) * pow(p0, 3)
+                - 4 * pow(p0, 4)
+                + 4 * (12 + 7 * p2) * pow(p1, 2)
+                + 2 * pow(p0, 2) * (-36 - p2 * (56 + 15 * p2) + 24 * pow(p1, 2))
+                + 4 * p0 * (p2 * (24 + 7 * p2) - (28 + 15 * p2) * pow(p1, 2))
+                - 5 * pow(p1, 4)
+                - 12 * pow(p2, 2)
+            )
+            - 6 * (270 + 11 * (-10 + p0) * p0) * pow(p0, 8) * pow(p2, 2)
+            + 6
+            * pow(a, 2)
+            * pow(p0, 4)
+            * (
+                2 * pow(p0, 2) * (-112 + 45 * pow(p0, 2)) * pow(p1, 2)
+                + 4
+                * p0
+                * p2
+                * (
+                    pow(p0, 2) * (-16 + 5 * pow(p0, 2))
+                    + 6 * (56 + (49 - 15 * p0) * p0) * pow(p1, 2)
+                )
+                + 14 * (40 + 3 * (14 - 5 * p0) * p0) * pow(p1, 4)
+                + (224 + 3 * (56 - 15 * p0) * p0) * pow(p0, 2) * pow(p2, 2)
+            )
+            + 4
+            * pow(a, 6)
+            * (
+                6 * (-7 + 10 * p2) * pow(p0, 5)
+                + 4 * pow(p0, 6)
+                + 12
+                * pow(p0, 3)
+                * (p2 * (-12 + 5 * p2) + 5 * (2 - 5 * p2) * pow(p1, 2))
+                + 12 * pow(p1, 4)
+                + 6 * p0 * (24 * p2 * pow(p1, 2) + 5 * pow(p1, 4))
+                + 3
+                * pow(p0, 4)
+                * (12 + 20 * p2 + 50 * pow(p1, 2) - 25 * pow(p2, 2))
+                + 3
+                * pow(p0, 2)
+                * (
+                    12 * (-6 + 5 * p2) * pow(p1, 2)
+                    - 25 * pow(p1, 4)
+                    + 24 * pow(p2, 2)
+                )
+            )
+            + 2
+            * pow(a, 4)
+            * pow(p0, 2)
+            * (
+                12 * (5 + 12 * p2) * pow(p0, 5)
+                - 15 * pow(p0, 6)
+                + pow(p0, 4) * (-44 - 42 * p2 * (12 + 5 * p2) + 504 * pow(p1, 2))
+                + 12
+                * pow(p0, 3)
+                * (p2 * (44 + 21 * p2) - 21 * (6 + 5 * p2) * pow(p1, 2))
+                - 660 * pow(p1, 4)
+                + 60 * p0 * (-44 * p2 * pow(p1, 2) + 7 * pow(p1, 4))
+                - 15
+                * pow(p0, 2)
+                * (
+                    -4 * (22 + 21 * p2) * pow(p1, 2)
+                    + 35 * pow(p1, 4)
+                    + 44 * pow(p2, 2)
+                )
+            )
+        )
+        * pow(
+            (6 + p0 * (-14 + 15 * p0)) * pow(a, 8)
+            + pow(a, 10)
+            + 2 * (-24 + 5 * p0 * (-4 + 5 * p0)) * pow(a, 6) * pow(p0, 2)
+            + 2 * (110 + 7 * p0 * (-6 + 5 * p0)) * pow(a, 4) * pow(p0, 4)
+            + (-224 + 3 * p0 * (-56 + 15 * p0)) * pow(a, 2) * pow(p0, 6)
+            + (270 + 11 * (-10 + p0) * p0) * pow(p0, 8),
+            -1,
+        )
+    ) / 12.0
+
+
+@jit(signature_or_function="(float64, float64, float64)")
+def _separatrix_near_polar_expansion(a, p0, x):
+    p1 = _separatrix_polar_linear_correction(a, p0)
+    p2 = _separatrix_polar_quadratic_correction(a, p0, p1)
+    p3 = _separatrix_polar_cubic_correction(a, p0, p1, p2)
+    return p0 + p1 * x + p2 * x**2 + p3 * x**3
+
+
 @jit_no_cache(signature_or_function="(float64, float64, float64, float64)")
 def _get_separatrix_kernel_inner(a: float, e: float, x: float, tol: float):
     if a == 0:
@@ -1270,6 +1561,9 @@ def _get_separatrix_kernel_inner(a: float, e: float, x: float, tol: float):
 
         if x == 0.0:
             return polar_p_sep
+
+        elif abs(x) <= 1e-2:
+            return _separatrix_near_polar_expansion(a, polar_p_sep, x)
 
         elif x > 0.0:
             x_lo = 1.0 + e
@@ -1407,7 +1701,8 @@ def RadialDarwinFrequency(a, p, e, x, En, L, Q, psi, chi):
 @jit
 def PolarDarwinFrequency(a, p, e, x, En, L, psi, chi):
     r = p / (1 + e * cos(psi))
-    zm, zp = _KerrGeoPolarRoots(a, x, En, L)
+    Q = _KerrGeoCarterConstant(a, p, e, x, En, L)
+    zm, zp = _KerrGeoPolarRoots(a, x, En, L, Q)
     z = zm * cos(chi)
     beta = a * a * (1 - En * En)
 

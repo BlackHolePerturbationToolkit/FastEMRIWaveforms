@@ -10,6 +10,8 @@ from ...trajectory.geodesic import get_separatrix
 XMIN = -1
 AMAX = 0.999
 AMIN = 0
+A_MIN_NONZERO = 1e-9
+U_EDGE_BUFFER = (-5e-7, -1e-10)
 DELTAPMIN = 1e-5
 DELTAPMAX = 9 + DELTAPMIN
 EMAX = 0.9
@@ -20,7 +22,6 @@ BETA_FLUX = 2.0
 ALPHA_AMP = 1.0 / 2.0
 BETA_AMP = 2.0
 
-DPC_REGIONB = DELTAPMAX - DELTAPMIN
 PMAX_REGIONB = 200
 AMAX_REGIONB = 0.999
 AMIN_REGIONB = AMIN
@@ -91,7 +92,6 @@ def _kerrspherical_flux_forward_map(
             e,
             xI,
             pLSO,
-            True,
         ), False
 
 
@@ -105,20 +105,21 @@ def kerrspherical_forward_map(
     kind: str = "flux",
 ):
     """
-    Map from apex coordinates to interpolation coordinates for the KerrEccEq model.
+    Map from apex coordinates to interpolation coordinates for the KerrSpherical model.
     This mapping returns the interpolation coordinates (u, w, y, z) corresponding to the apex coordinates (p, e, xI, a).
 
     The interpolation coordinates are defined on the range [0, 1] and refer to either a "close" region A or a "far" region B.
     To also output an array indicating whether each point is in region A or B, set return_mask=True.
 
-    For either flux or amplitude interpolation with the KerrEccEq model, the same formulae are applied with different tunable
-    parameters. The default is flux interpolation, but amplitude interpolation can be selected by setting kind="amplitude".
+    kind selects between the flux and amplitude tunable parameters (alpha, beta); for this model the two kinds are
+    deliberately identical (ALPHA_AMP == ALPHA_FLUX, BETA_AMP == BETA_FLUX), and region B ignores kind entirely. The
+    default is flux interpolation, but amplitude interpolation can be selected by setting kind="amplitude".
 
     Arguments:
         a (float or np.ndarray): Spin parameter of the massive black hole.
         p (float or np.ndarray): Semi-latus rectum of inspiral.
         e (float or np.ndarray): Eccentricity of inspiral.
-        xI (float or np.ndarray): Cosine of inclination of inspiral. Only a value of 1 is supported.
+        xI (float or np.ndarray): Cosine of inclination of inspiral. Ranges over [-1, 1]; retrograde is xI < 0.
         pLSO (float or np.ndarray, optional): Separatrix value for the given parameters. If not provided, it will be computed.
         return_mask (bool, optional): If True, return a mask indicating whether the point is in region A or B.
             A value of True corresponds to region A. For kind="flux", a mask is always returned for efficiency.
@@ -128,15 +129,13 @@ def kerrspherical_forward_map(
     xp = np  # TODO: gpu
 
     if kind == "flux":
-        is_flux = True
         alpha = ALPHA_FLUX
         beta = BETA_FLUX
     elif kind == "amplitude":
-        is_flux = False
         alpha = ALPHA_AMP
         beta = BETA_AMP
     else:
-        raise ValueError
+        raise ValueError(f"kind must be 'flux' or 'amplitude', got {kind!r}")
 
     a = xp.atleast_1d(xp.asarray(a))
     p = xp.atleast_1d(xp.asarray(p))
@@ -148,16 +147,18 @@ def kerrspherical_forward_map(
     y = xp.zeros_like(a)
     z = xp.zeros_like(a)
 
-    a_sep_in = xp.abs(a)
-
-    asign = xp.sign(a)
-    asign[asign == 0] = 1
-
-    xI_sep_in = asign * xI
+    if xp.any(a < 0):
+        raise ValueError(
+            "The KerrSpherical model uses a >= 0 with x over [-1, 1]; "
+            f"got a = {a}. Pass (|a|, -x) for a retrograde configuration."
+        )
 
     # compute separatrix at all points
-    e_in = np.zeros(len(xI_sep_in))
-    pLSO = get_separatrix(a_sep_in, e_in, xI_sep_in)
+    e_in = np.zeros(len(xI))
+    if pLSO is None:
+        pLSO = get_separatrix(a, e_in, xI)
+    else:
+        pLSO = xp.atleast_1d(xp.asarray(pLSO))
 
     # handle regions A and B
     near = p <= pLSO + DELTAPMAX
@@ -172,7 +173,7 @@ def kerrspherical_forward_map(
 
     far = np.bitwise_not(near)
     if xp.any(far):
-        out = _UWYZ_of_apex_kernel(a[far], p[far], e_in[far], xI[far], pLSO[far], is_flux)
+        out = _UWYZ_of_apex_kernel(a[far], p[far], e_in[far], xI[far], pLSO[far])
         u[far] = out[0]
         w[far] = out[1]
         y[far] = out[2]
@@ -193,20 +194,21 @@ def kerrspherical_backward_map(
     kind: str = "flux",
 ):
     """
-    Map from interpolation coordinates to apex coordinates for the KerrEccEq model.
+    Map from interpolation coordinates to apex coordinates for the KerrSpherical model.
     This mapping returns the apex coordinates (a, p, e, xI) corresponding to the interpolation coordinates (u, w, y, z).
 
     There are two sets of interpolation coordinates. Both are defined on the range [0, 1], with one valid in a "close" region A
     and the other in a "far" region B.
 
-    For either flux or amplitude interpolation with the KerrEccEq model, the same formulae are applied with different tunable
-    parameters. The default is flux interpolation, but amplitude interpolation can be selected by setting kind="amplitude".
+    kind selects between the flux and amplitude tunable parameters (alpha, beta); for this model the two kinds are
+    deliberately identical (ALPHA_AMP == ALPHA_FLUX, BETA_AMP == BETA_FLUX), and region B ignores kind entirely. The
+    default is flux interpolation, but amplitude interpolation can be selected by setting kind="amplitude".
 
     Arguments:
         a (float or np.ndarray): Spin parameter of the massive black hole.
         p (float or np.ndarray): Semi-latus rectum of inspiral.
         e (float or np.ndarray): Eccentricity of inspiral.
-        xI (float or np.ndarray): Cosine of inclination of inspiral. Only a value of 1 is supported.
+        xI (float or np.ndarray): Cosine of inclination of inspiral. Ranges over [-1, 1]; retrograde is xI < 0.
         pLSO (float or np.ndarray, optional): Separatrix value for the given parameters. If not provided, it will be computed.
         regionA (bool, optional): If True, perform the transformation in RegionA. If False, perform transformation in RegionB.
             Default is True.
@@ -214,23 +216,21 @@ def kerrspherical_backward_map(
     """
     xp = np  # TODO: gpu
 
-    is_flux = kind == "flux"
-    is_amp = kind == "amplitude"
-    if is_flux:
+    if kind == "flux":
         alpha = ALPHA_FLUX
         beta = BETA_FLUX
-    elif is_amp:
+    elif kind == "amplitude":
         alpha = ALPHA_AMP
         beta = BETA_AMP
     else:
-        raise ValueError
+        raise ValueError(f"kind must be 'flux' or 'amplitude', got {kind!r}")
 
     # if scalar directly evaluate the kernel for speed
     if not hasattr(u, "__len__"):
         if regionA:
             return apex_of_uwyz(u, w, y, z, alpha=alpha, beta=beta)
         else:
-            return apex_of_UWYZ(u, w, y, z, is_flux)
+            return apex_of_UWYZ(u, w, y, z)
 
     # else, we have multiple points
     u = xp.atleast_1d(xp.asarray(u))
@@ -241,7 +241,7 @@ def kerrspherical_backward_map(
     if regionA:
         return apex_of_uwyz(u, w, y, z, alpha=alpha, beta=beta)
     else:
-        return apex_of_UWYZ(u, w, y, z, is_flux)
+        return apex_of_UWYZ(u, w, y, z)
 
 
 @njit
@@ -407,16 +407,12 @@ def apex_of_uwyz(
     )
     a = np.asarray(a)
     x = np.asarray(x)
-    a_in = np.abs(a)
 
-    asign = np.sign(a)
-    asign[asign == 0] = 1
-
-    x_in = asign * x
+    x_in = np.asarray(x).copy()
     x_in[np.abs(1 - x_in) < 1e-14] = 1.
     x_in[np.abs(1 + x_in) < 1e-14] = -1.
 
-    pLSO = get_separatrix(a_in, e, x_in)
+    pLSO = get_separatrix(a, e, x_in)
     p = p_of_u(u, pLSO, alpha)
     return a, p, e, x
 
@@ -437,18 +433,6 @@ def p_of_U_flux(U, pLSO):
         (DELTAPMIN_REGIONB) ** (-0.5)
         - U * ((DELTAPMIN_REGIONB) ** (-0.5) - (PMAX_REGIONB - pLSO) ** (-0.5))
     ) ** (-2) + pLSO
-
-
-@njit
-def U_of_p_amplitude(p, pLSO):
-    pc = pLSO + DPC_REGIONB
-    return (pc ** (-0.5) - p ** (-0.5)) / (pc ** (-0.5) - (PMAX_REGIONB + pc) ** (-0.5))
-
-
-@njit
-def p_of_U_amplitude(U, pLSO):
-    pc = pLSO + DPC_REGIONB
-    return (pc ** (-0.5) - U * (pc ** (-0.5) - (PMAX_REGIONB + pc) ** (-0.5))) ** (-2)
 
 
 @njit
@@ -492,12 +476,8 @@ def _UWYZ_of_apex_kernel(
     e,
     x,
     pLSO,
-    is_flux,
 ):
-    if is_flux:
-        u = U_of_p_flux(p, pLSO)
-    else:
-        u = U_of_p_amplitude(p, pLSO)
+    u = U_of_p_flux(p, pLSO)
     y = Y_of_x(x)
     z = Z_of_a(a)
     w = W_of_e(e)
@@ -509,7 +489,6 @@ def apex_of_UWYZ(
     w,
     y,
     z,
-    is_flux,
 ):
     a = a_of_Z(z)
     x = x_of_Y(y)
@@ -517,18 +496,11 @@ def apex_of_UWYZ(
 
     a = np.asarray(a)
     x = np.asarray(x)
-    a_in = np.abs(a)
 
-    asign = np.sign(a)
-    asign[asign == 0] = 1
-
-    x_in = asign * x
+    x_in = np.asarray(x).copy()
     x_in[np.abs(1 - x_in) < 1e-14] = 1.
     x_in[np.abs(1 + x_in) < 1e-14] = -1.
 
-    pLSO = get_separatrix(a_in, e, x_in)
-    if is_flux:
-        p = p_of_U_flux(u, pLSO)
-    else:
-        p = p_of_U_amplitude(u, pLSO)
+    pLSO = get_separatrix(a, e, x_in)
+    p = p_of_U_flux(u, pLSO)
     return a, p, e, x
