@@ -80,8 +80,6 @@ class AmpInterpKerrEccEq(GridRegionAmplitudeBase):
         Returns:
             An array of complex mode amplitudes.
         """
-        assert self.xp.all(x == 1.0)  # all equatorial orbits with x = 1
-
         a_host, p_host, e_host, x_host = self._to_host(a, p, e, x)
         u, w, y, z, region_mask = self.model_parameters.domain.forward_map(
             a_host, p_host, e_host, x_host, return_mask=True,
@@ -93,10 +91,6 @@ class AmpInterpKerrEccEq(GridRegionAmplitudeBase):
         w = self.xp.asarray(w)
         z = self.xp.asarray(z)
 
-        for elem in [u, w, z]:
-            if self.xp.any((elem < 0) | (elem > 1)):
-                raise ValueError("Amplitude interpolant accessed out-of-bounds.")
-            
         if mode_indices is not None:
             num_modes_eval = len(mode_indices)
         else:

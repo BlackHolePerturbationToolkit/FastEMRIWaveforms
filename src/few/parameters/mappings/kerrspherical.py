@@ -21,6 +21,8 @@ ALPHA_FLUX = 1.0 / 2.0
 BETA_FLUX = 2.0
 ALPHA_AMP = 1.0 / 2.0
 BETA_AMP = 2.0
+# unit-cube edges of the amplitude grid, where they differ from [0, 1] (read by the domain)
+GRID_EDGES_AMP = {"u": (U_EDGE_BUFFER[0], 1.0 - U_EDGE_BUFFER[1])}
 
 PMAX_REGIONB = 200
 AMAX_REGIONB = 0.999

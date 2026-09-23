@@ -20,6 +20,8 @@ from typing import Mapping, Optional
 
 import numpy as np
 
+from .symmetries import ParameterSymmetry
+
 
 class Domain(ABC):
     """Coordinate-generic domain of validity.
@@ -78,10 +80,17 @@ class PEXDomain(Domain):
     Supplies the scalar edges :meth:`min_p`/:meth:`max_p` and :meth:`max_e` as the concrete
     meaning of ``interval('p', ...)`` and ``interval('e', ...)``. Subclasses implement the
     actual edges; the defaults are the physical ceilings (``max_p = inf``, ``max_e = 1``).
+
+    If the family's grid covers only a reduced region of parameter space, it declares the
+    :attr:`symmetry` recovering the rest; points are reduced before any edge or map is
+    evaluated, so the edges only ever see reduced coordinates.
     """
 
     canonical_names = ("chi1", "p", "e", "x")
     constrains = ("p", "e")
+
+    symmetry: ParameterSymmetry = ParameterSymmetry()
+    """Symmetry mapping physical points onto the region the edges/grid are expressed in."""
 
     validity_buffer: float = 0.0
     """Distance the domain of validity sits inside the grid edge (added when
@@ -107,8 +116,9 @@ class PEXDomain(Domain):
         return 1.0
 
     def interval(self, name, context, *, error_bounds=False):
-        chi1 = context.get("chi1", 0.0)
-        x = context.get("x", 1.0)
+        chi1, _, _, x, _ = self.symmetry.reduce(
+            context.get("chi1", 0.0), None, None, context.get("x", 1.0)
+        )
         p_sep = context.get("p_sep")
         if name == "p":
             return (
@@ -142,11 +152,19 @@ class TwoRegionGridDomain(PEXDomain):
     built on ``forward_map``, and :meth:`min_p`/:meth:`max_p`/:meth:`max_e` (family specific,
     inverting the same map) are the scalar edges. A family sets ``mapping`` and, if it wants
     named error messages, ``coordinate_constraints``.
+
+    The ``mapping`` module is also the source of tuning-specific constants, looked up by the
+    tuning's suffix (``FLUX`` / ``AMP``): ``ALPHA_*`` / ``BETA_*``, and optionally
+    ``GRID_EDGES_*``, a ``{coordinate: (lo, hi)}`` table narrowing the unit-cube edges used by
+    :meth:`contains` (e.g. an interpolant's edge tolerance).
     """
 
     mapping = None
     """Module exposing ``forward_map``/``backward_map`` and the scalar-edge helpers used by
     ``min_p``/``max_e``."""
+
+    grid_coordinates = ("u", "w", "y", "z")
+    """Names of the unit-cube coordinates returned by :meth:`forward_map`, in order."""
 
     coordinate_constraints: Mapping[str, str] = {}
     """Grid coordinate -> parameter it constrains, for error messages
@@ -156,18 +174,33 @@ class TwoRegionGridDomain(PEXDomain):
         self.tuning = tuning  # "flux" (trajectory) | "amplitude"
         self.validity_buffer = validity_buffer
 
+    _TUNING_SUFFIX = {"flux": "FLUX", "amplitude": "AMP"}
+    """Suffix of the mapping module's ``ALPHA_*``/``BETA_*`` constants for each tuning."""
+
     @property
     def alpha(self):
-        return getattr(self.mapping, f"ALPHA_{self.tuning.upper()}")
+        return getattr(self.mapping, f"ALPHA_{self._TUNING_SUFFIX[self.tuning]}")
 
     @property
     def beta(self):
-        return getattr(self.mapping, f"BETA_{self.tuning.upper()}")
+        return getattr(self.mapping, f"BETA_{self._TUNING_SUFFIX[self.tuning]}")
+
+    @property
+    def grid_edges(self) -> Mapping[str, tuple[float, float]]:
+        """Unit-cube edges per grid coordinate for this tuning: ``[0, 1]`` unless the mapping
+        narrows them via ``GRID_EDGES_*``."""
+        edges = dict.fromkeys(self.grid_coordinates, (0.0, 1.0))
+        edges.update(
+            getattr(self.mapping, f"GRID_EDGES_{self._TUNING_SUFFIX[self.tuning]}", {})
+        )
+        return edges
 
     def forward_map(self, chi1, p, e, x, *, p_sep=None, return_mask=False):
         """Apply the family's forward map (physical ``(chi1, p, e, x)`` -> unit-cube grid
-        coordinates) at this domain's ``tuning``. Returns ``(u, w, y, z)``, plus a region-A
-        mask when ``return_mask`` is set."""
+        coordinates) at this domain's ``tuning``, after reducing the point by the domain's
+        :attr:`symmetry`. Returns ``(u, w, y, z)``, plus a region-A mask when ``return_mask``
+        is set."""
+        chi1, p, e, x, _ = self.symmetry.reduce(chi1, p, e, x)
         return self.mapping.forward_map(
             chi1, p, e, x, pLSO=p_sep, return_mask=return_mask, kind=self.tuning
         )
@@ -187,10 +220,12 @@ class TwoRegionGridDomain(PEXDomain):
             ]
         )
         coords = self.forward_map(chi1, p, e, x)
+        edges = self.grid_edges
         inside = None
-        for c in coords:
+        for name, c in zip(self.grid_coordinates, coords):
+            lo, hi = edges[name]
             c = xp.asarray(c)
-            ok = (c >= 0.0) & (c <= 1.0) & ~xp.isnan(c)
+            ok = (c >= lo) & (c <= hi) & ~xp.isnan(c)
             inside = ok if inside is None else (inside & ok)
         return inside
 

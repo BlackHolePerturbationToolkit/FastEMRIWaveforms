@@ -68,7 +68,8 @@ class KerrSphericalModelParameters(VacuumGRModelParameters):
             self.from_template("x", role=STATE, bounds=(kerrspherical_map.XMIN, 1.0)),
         ]
         if kind == "amplitude":
-            return [spin, *orbital]
+            e_pinned = self.from_template("e", role=STATE, default=0.0, restricted_to=(0.0,))
+            return [spin, orbital[0], e_pinned, orbital[1]]
         return [
             self.from_template("m1"),
             self.from_template("m2"),

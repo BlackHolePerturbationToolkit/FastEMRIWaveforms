@@ -8,6 +8,7 @@ from ..utils.baseclasses import ParallelModuleBase, xp_ndarray, BackendLike
 from ..utils.constants import MRSUN_SI, GPC_SI
 from ..parameters.base import ModelParameters
 from ..parameters.definitions import COMMON_DEFINITIONS
+from ..parameters.symmetries import RetrogradeSpinFlip
 from ..utils.utility import parameter_getter
 from .library import ModeLibrary
 from .result import AmplitudeResult
@@ -15,7 +16,7 @@ from ..trajectory.result import TrajectoryResult
 
 
 @dataclass
-class ModeTransform:
+class ModeTransformResult:
     """Result of mapping a requested configuration onto the grid's evaluation representation.
 
     A model may not store every mode/parameter it can produce: it evaluates a canonical set on
@@ -37,6 +38,140 @@ class ModeTransform:
     mode_indices: xp_ndarray
     prefactors: xp_ndarray
     conjugate_mask: xp_ndarray
+
+
+class ModeTransform(ABC):
+    """Encapsulates a mode/parameter symmetry used to map a requested ``(a, p, e, x)``
+    configuration (and the modes requested for it) onto the equivalent configuration the
+    model's grid actually stores (e.g. flipping retrograde orbits to positive ``x``, or vice
+    versa keeping the signed spin as-is). Declared as a class attribute on the amplitude model
+    that uses it.
+    """
+
+    @abstractmethod
+    def apply(
+        self,
+        xp,
+        mode_library: ModeLibrary,
+        a: xp_ndarray,
+        p: xp_ndarray,
+        e: xp_ndarray,
+        x: xp_ndarray,
+        specific_modes_arr: Optional[xp_ndarray] = None,
+    ) -> "ModeTransformResult":
+        """Apply the symmetry, returning the transformed evaluation parameters plus the
+        requested modes, their grid indices, per-mode prefactors and conjugate mask."""
+        raise NotImplementedError
+
+
+class PositiveInclinationModeTransform(ModeTransform):
+    """Maps retrograde orbits (``x < 0``) to the equivalent positive-``x`` configuration. The
+    parameter half is :class:`~few.parameters.symmetries.RetrogradeSpinFlip` (the same symmetry
+    the model's domain declares); this class adds its action on the modes, flipping the sign of
+    ``m``. The default for models whose grid assumes ``x > 0``."""
+
+    symmetry = RetrogradeSpinFlip()
+
+    def apply(
+        self,
+        xp,
+        mode_library: ModeLibrary,
+        a: Union[float, xp_ndarray],
+        p: Union[float, xp_ndarray],
+        e: Union[float, xp_ndarray],
+        x: Union[float, xp_ndarray],
+        specific_modes_arr: Optional[xp_ndarray] = None,
+    ) -> "ModeTransformResult":
+        a_in, p, e, x_in, s = self.symmetry.reduce(a, p, e, xp.ones_like(p) * x, xp=xp)
+        a_in = xp.ones(p.size) * a_in
+
+        # the mode relabelling is global, so the whole input must share one orientation
+        flipped = s < 0
+        if not (xp.all(flipped) or not xp.any(flipped)):
+            raise ValueError("Inputs must be all prograde (x > 0) or all retrograde (x < 0).")
+        m_mode_sign = -1 if bool(xp.all(flipped)) else 1
+
+        if specific_modes_arr is None:
+            # Generate all of the m >= 0 modes
+            specific_modes_arr = mode_library.mode_arr_no_mask
+
+        assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
+        assert specific_modes_arr.shape[1] == mode_library.num_mode_labels, f"specific_modes_arr must have shape (num_modes, {mode_library.num_mode_labels})."
+
+        specific_modes_arr_transform = specific_modes_arr.copy()
+        specific_modes_arr_transform[:, 1] *= m_mode_sign # flip the sign of m, k, and n for the mode transformation
+
+        mode_indices = mode_library.get_mode_indices(specific_modes_arr_transform) # get the mode indices for the requested modes
+        negative_m_mask = (specific_modes_arr_transform[:, 1] < 0) # pick out negative m modes
+
+        prefactors = xp.ones(mode_indices.shape[0], dtype=xp.complex128)
+
+         # factor of (-1)^l for (m, a, x) -> (-m, -a, -x) when x<0
+        sign_mask = (
+            specific_modes_arr[:, 0] +
+            specific_modes_arr[:, 2]
+        ) % 2 == 1
+        if m_mode_sign < 0:
+            prefactors[sign_mask] *= -1
+
+        # (-1)^(l + k) for (m,k,n) -> (-m,-k,-n) when m<0
+        prefactors[negative_m_mask & sign_mask] *= -1
+        # also need to take the conjugate of these modes
+
+        return ModeTransformResult(
+            a=a_in,
+            p=p,
+            e=e,
+            x=x_in,
+            modes=specific_modes_arr,
+            mode_indices=mode_indices,
+            prefactors=prefactors,
+            conjugate_mask=negative_m_mask,
+        )
+
+
+class SignedInclinationModeTransform(ModeTransform):
+    """Keeps ``x`` signed: retrograde orbits are represented by negative ``x`` directly, with the
+    spin left as given (these models require ``spin >= 0``), so no prograde flip is applied. Used
+    by models whose grid already covers both prograde and retrograde orbits via the sign of
+    ``x``."""
+
+    def apply(
+        self,
+        xp,
+        mode_library: ModeLibrary,
+        a: Union[float, xp_ndarray],
+        p: Union[float, xp_ndarray],
+        e: Union[float, xp_ndarray],
+        x: Union[float, xp_ndarray],
+        specific_modes_arr: Optional[xp_ndarray] = None,
+    ) -> "ModeTransformResult":
+        a_in = xp.ones(p.size) * a
+        x_in = xp.ones_like(p) * x
+
+        if specific_modes_arr is None:
+            specific_modes_arr = mode_library.mode_arr_no_mask
+
+        assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
+        assert specific_modes_arr.shape[1] == mode_library.num_mode_labels
+
+        mode_indices = mode_library.get_mode_indices(specific_modes_arr)
+        negative_m_mask = specific_modes_arr[:, 1] < 0
+
+        prefactors = xp.ones(mode_indices.shape[0], dtype=xp.complex128)
+        sign_mask = (specific_modes_arr[:, 0] + specific_modes_arr[:, 2]) % 2 == 1
+        prefactors[negative_m_mask & sign_mask] *= -1
+
+        return ModeTransformResult(
+            a=a_in,
+            p=p,
+            e=e,
+            x=x_in,
+            modes=specific_modes_arr,
+            mode_indices=mode_indices,
+            prefactors=prefactors,
+            conjugate_mask=negative_m_mask,
+        )
 
 
 class AmplitudeBase(ABC, ParallelModuleBase):
@@ -192,13 +327,13 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             parameters, amps, transform, mass_distance_amplitude_scale_factor, specific_modes
         )
 
-    def _evaluate_amplitudes_from_transform(self, transform: "ModeTransform") -> xp_ndarray:
-        """Evaluate the interpolant from a :class:`ModeTransform`. Owned by the parameter family
-        (it reads the transform's evaluation parameters), keeping this template coordinate-
-        agnostic."""
+    def _evaluate_amplitudes_from_transform(self, transform: "ModeTransformResult") -> xp_ndarray:
+        """Evaluate the interpolant from a :class:`ModeTransformResult`. Owned by the parameter
+        family (it reads the transform's evaluation parameters), keeping this template
+        coordinate-agnostic."""
         raise NotImplementedError
 
-    def _apply_mode_symmetry(self, amps: xp_ndarray, transform: "ModeTransform") -> xp_ndarray:
+    def _apply_mode_symmetry(self, amps: xp_ndarray, transform: "ModeTransformResult") -> xp_ndarray:
         """Apply the per-mode symmetry (prefactors + conjugation) recovered by the transform.
         Overridden per mode family; the default assumes none."""
         raise NotImplementedError
@@ -207,7 +342,7 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             self,
             parameters: Union[dict, TrajectoryResult],
             amps: xp_ndarray,
-            transform: "ModeTransform",
+            transform: "ModeTransformResult",
             mass_distance_amplitude_scale_factor: Optional[float],
             specific_modes: Optional[xp_ndarray],
         ) -> AmplitudeResult:
@@ -337,7 +472,7 @@ class AmplitudeLMKNBase(AmplitudeBase):
 
         return self._evaluate_mode_frequencies(frequencies_out, modes_out)
 
-    def _apply_mode_symmetry(self, amps: xp_ndarray, transform: "ModeTransform") -> xp_ndarray:
+    def _apply_mode_symmetry(self, amps: xp_ndarray, transform: "ModeTransformResult") -> xp_ndarray:
         """Apply the ``(l, m, k, n)`` per-mode prefactors and conjugate the modes recovered by
         the negative-``m`` symmetry."""
         amps = amps * transform.prefactors[self.xp.newaxis, :]
@@ -348,7 +483,7 @@ class AmplitudeLMKNBase(AmplitudeBase):
             self,
             parameters: Union[dict, TrajectoryResult],
             amps: xp_ndarray,
-            transform: "ModeTransform",
+            transform: "ModeTransformResult",
             mass_distance_amplitude_scale_factor: Optional[float],
             specific_modes: Optional[xp_ndarray],
         ) -> AmplitudeResult:
@@ -410,6 +545,12 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
     expects them (spin is the canonical ``chi1``, passed as the ``a`` argument). Parameters the
     model does not declare are supplied from the implicit values held by its `model_parameters`."""
 
+    mode_transform: "ModeTransform" = PositiveInclinationModeTransform()
+    """The mode/parameter symmetry this model uses to map a requested configuration onto its
+    grid's evaluation representation. Defaults to the prograde spin-flip symmetry (the common
+    case); models whose grid represents retrograde orbits differently (e.g. KerrSpherical, via
+    negative ``x``) override this with a different :class:`ModeTransform`."""
+
     def __init__(
         self, 
         mode_numbers: xp_ndarray,
@@ -443,89 +584,13 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
         """
         raise NotImplementedError("_evaluate_amplitudes must be implemented in child class.")
 
-    def _evaluate_amplitudes_from_transform(self, transform: "ModeTransform") -> xp_ndarray:
+    def _evaluate_amplitudes_from_transform(self, transform: "ModeTransformResult") -> xp_ndarray:
         """Unpack the PEX evaluation parameters from the transform and evaluate the interpolant."""
         return self._evaluate_amplitudes(
             transform.a, transform.p, transform.e, transform.x,
             mode_indices=transform.mode_indices,
         )
 
-    def _transform_to_positive_x(
-            self,
-            a: Union[float, xp_ndarray],
-            p: Union[float, xp_ndarray],
-            e: Union[float, xp_ndarray],
-            x: Union[float, xp_ndarray],
-            specific_modes_arr: Optional[xp_ndarray] = None
-        ) -> "ModeTransform":
-        """
-        Subfunction for transforming modes and parameters to the equivalent set with positive x.
-
-        Args:
-            a: Dimensionless spin parameter of MBH.
-            p: Dimensionless semi-latus rectum.
-            e: Eccentricity.
-            x: Cosine of orbital inclination.
-            specific_modes_arr: Indices of modes to be generated. If None, all modes are generated.
-                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
-
-        Returns:
-            Transformed a, p, e, x, prefactors, modes, and mode indices.
-        """
-        assert self.xp.all(a * x <= 0.0) or self.xp.all(
-            a * x >= 0.0
-        )  # either all prograde or all retrograde
-
-        # symmetry of flipping the sign of the spin to keep x positive
-        if self.xp.all(x < 0.0):
-            m_mode_sign = -1
-        else:
-            m_mode_sign = 1
-
-        x_in = self.xp.ones_like(p) * x
-
-        signed_spin = a * x_in
-        a_in = self.xp.ones(p.size) * signed_spin
-        x_in = self.xp.abs(x_in)
-        
-        if specific_modes_arr is None:
-            # Generate all of the m >= 0 modes
-            specific_modes_arr = self.mode_library.mode_arr_no_mask
-            
-        assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
-        assert specific_modes_arr.shape[1] == self.mode_library.num_mode_labels, f"specific_modes_arr must have shape (num_modes, {self.mode_library.num_mode_labels})."
-            
-        specific_modes_arr_transform = specific_modes_arr.copy()
-        specific_modes_arr_transform[:, 1] *= m_mode_sign # flip the sign of m, k, and n for the mode transformation
-        
-        mode_indices = self.mode_library.get_mode_indices(specific_modes_arr_transform) # get the mode indices for the requested modes
-        negative_m_mask = (specific_modes_arr_transform[:, 1] < 0) # pick out negative m modes
-
-        prefactors = self.xp.ones(mode_indices.shape[0], dtype=self.xp.complex128)
-        
-         # factor of (-1)^l for (m, a, x) -> (-m, -a, -x) when x<0
-        sign_mask = (
-            specific_modes_arr[:, 0] +
-            specific_modes_arr[:, 2]
-        ) % 2 == 1
-        if m_mode_sign < 0:
-            prefactors[sign_mask] *= -1
-        
-        # (-1)^(l + k) for (m,k,n) -> (-m,-k,-n) when m<0
-        prefactors[negative_m_mask & sign_mask] *= -1
-        # also need to take the conjugate of these modes
-
-        return ModeTransform(
-            a=a_in,
-            p=p,
-            e=e,
-            x=x_in,
-            modes=specific_modes_arr,
-            mode_indices=mode_indices,
-            prefactors=prefactors,
-            conjugate_mask=negative_m_mask,
-        )
-    
     def _adjust_parameters_and_mode_indices(
             self,
             a: Union[float, xp_ndarray],
@@ -533,12 +598,11 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
             e: Union[float, xp_ndarray],
             x: Union[float, xp_ndarray],
             specific_modes_arr: Optional[xp_ndarray] = None
-        ) -> "ModeTransform":
+        ) -> "ModeTransformResult":
         """
         Transform parameters and mode indices as needed for evaluation (e.g. mapping retrograde
-        orbits to the equivalent positive-``x`` configuration). The default applies the
-        prograde spin-flip symmetry via :meth:`_transform_to_positive_x`; models that represent
-        retrograde orbits differently (e.g. KerrSpherical, via negative ``x``) override this.
+        orbits to the equivalent positive-``x`` configuration). Delegates to :attr:`mode_transform`,
+        the mode/parameter symmetry this model declares.
 
         Args:
             a: Dimensionless spin parameter of MBH.
@@ -551,8 +615,8 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
         Returns:
             Transformed a, p, e, x, prefactors, modes, mode indices, and conjugate mask.
         """
-        return self._transform_to_positive_x(a, p, e, x, specific_modes_arr)
-        
+        return self.mode_transform.apply(self.xp, self.mode_library, a, p, e, x, specific_modes_arr)
+
     def get_model_parameters(
         self, 
         parameters: dict

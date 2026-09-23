@@ -17,6 +17,7 @@ from ..domains import TwoRegionGridDomain
 from ..mappings import kerrecceq as kerrecceq_map
 from ..mappings.kerrecceq import u_of_p as _u_of_p_ecceq
 from ..mappings.kerrecceq import w_of_euz as _w_of_euz_ecceq
+from ..symmetries import RetrogradeSpinFlip
 
 STATE = ParameterRole.STATE
 TOLERANCE = 1e-13
@@ -47,10 +48,15 @@ class KerrEccEqDomain(TwoRegionGridDomain):
     ``TwoRegionGridDomain``); ``min_p`` / ``max_p`` / ``max_e`` are the scalar edges obtained by
     inverting the same map. The grid edge is ``p_of_u`` (already a small distance above the
     separatrix); the domain-of-validity edge floors that by ``validity_buffer``.
+
+    The grid covers prograde orbits (``x = 1``) of signed spin; retrograde orbits are recovered
+    by :class:`~few.parameters.symmetries.RetrogradeSpinFlip`, so the edges below only ever see
+    ``x = 1``.
     """
 
     mapping = kerrecceq_map
     coordinate_constraints = {"u": "p", "w": "e", "z": "chi1"}
+    symmetry = RetrogradeSpinFlip()
 
     def max_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
         return self.mapping.PMAX_REGIONB
@@ -137,7 +143,7 @@ class KerrEccEqModelParameters(VacuumGRModelParameters):
             ]
             if kind == "amplitude":
                 orbital.append(
-                    self.from_template("x", role=STATE, default=1.0, bounds=(-1.0, 1.0))
+                    self.from_template("x", role=STATE, default=1.0, bounds=(-1.0, 1.0), restricted_to=(-1.0, 1.0))
                 )
         else:  # elq
             orbital = [

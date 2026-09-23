@@ -4,9 +4,8 @@ from typing import Optional, Union
 from ...utils.baseclasses import (
     xp_ndarray,
 )
-from ...parameters.mappings.kerrspherical import U_EDGE_BUFFER
 from ...parameters.models import KerrSphericalModelParameters
-from ..base import GridRegionAmplitudeBase, ModeTransform
+from ..base import GridRegionAmplitudeBase, SignedInclinationModeTransform
 from ...interpolate.bsplines import StackedLinearBicubicBSplineEvaluator
 from ...utils.citations import REFERENCE
 
@@ -52,6 +51,7 @@ class AmpInterpKerrSpherical(GridRegionAmplitudeBase):
     model_parameters_class = KerrSphericalModelParameters
     default_filename = "ZNAmps_l10_m10_k25_n0_DS2Outer_v2.h5"
     mode_builder_kwargs = dict(lmax=10, kmax=25)
+    mode_transform = SignedInclinationModeTransform()
 
     def _load_interpolants(self, file_path: str) -> None:
         u_knots, y_knots, z_knots, coeffsA = load_region_amplitude_data_spherical(file_path, region_ref="A")
@@ -76,36 +76,6 @@ class AmpInterpKerrSpherical(GridRegionAmplitudeBase):
         """Return citations related to this module"""
         return [REFERENCE.KERR_SPHERICAL] + super().module_references()
 
-    def _adjust_parameters_and_mode_indices(
-        self, a, p, e, x, specific_modes_arr=None
-    ):
-        a_in = self.xp.ones(p.size) * a
-        x_in = self.xp.ones_like(p) * x
-
-        if specific_modes_arr is None:
-            specific_modes_arr = self.mode_library.mode_arr_no_mask
-
-        assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
-        assert specific_modes_arr.shape[1] == self.mode_library.num_mode_labels
-
-        mode_indices = self.mode_library.get_mode_indices(specific_modes_arr)
-        negative_m_mask = specific_modes_arr[:, 1] < 0
-
-        prefactors = self.xp.ones(mode_indices.shape[0], dtype=self.xp.complex128)
-        sign_mask = (specific_modes_arr[:, 0] + specific_modes_arr[:, 2]) % 2 == 1
-        prefactors[negative_m_mask & sign_mask] *= -1
-
-        return ModeTransform(
-            a=a_in,
-            p=p,
-            e=e,
-            x=x_in,
-            modes=specific_modes_arr,
-            mode_indices=mode_indices,
-            prefactors=prefactors,
-            conjugate_mask=negative_m_mask,
-        )
-
     def _evaluate_amplitudes(
             self,
             a: Union[float, xp_ndarray],
@@ -128,9 +98,6 @@ class AmpInterpKerrSpherical(GridRegionAmplitudeBase):
         Returns:
             An array of complex mode amplitudes.
         """
-        if self.xp.any(self.xp.asarray(e) != 0):
-            raise ValueError(f"The eccentricity passed in (e={e}) is nonzero.")
-
         a_host, p_host, e_host, x_host = self._to_host(a, p, e, x)
         u, w, y, z, region_mask = self.model_parameters.domain.forward_map(
             a_host, p_host, e_host, x_host, return_mask=True,
@@ -140,14 +107,6 @@ class AmpInterpKerrSpherical(GridRegionAmplitudeBase):
         y = self.xp.asarray(y)
         z = self.xp.asarray(z)
         in_region_A = self.xp.asarray(region_mask)
-
-        if self.xp.any((u < U_EDGE_BUFFER[0]) | (u > 1 - U_EDGE_BUFFER[1])):
-            raise ValueError("Amplitude interpolant accessed out-of-bounds in u.")
-        for name, elem in (("y", y), ("z", z)):
-            if self.xp.any((elem < 0) | (elem > 1)):
-                raise ValueError(
-                    f"Amplitude interpolant accessed out-of-bounds in {name}."
-                )
 
         if mode_indices is not None:
             num_modes_eval = len(mode_indices)

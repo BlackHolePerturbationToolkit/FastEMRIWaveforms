@@ -43,10 +43,14 @@ class Parameter:
             declare it. For example, a circular model does not have ``e`` as a
             parameter, and so should implicitly assume ``e = 0``. If a different value
             to that which is explicitly assumed is passed to the model, an error will
-            be raised.
+            be raised. ``None`` means an undeclaring model assumes nothing about it (e.g. an
+            orbital phase), so any value supplied is ignored.
         bounds: Static domain-of-validity bounds. ``None`` means unbounded. Coupled bounds
             (those with a joint dependence, e.g. ``p`` and ``e``) are handled by the model's
             :attr:`~ModelParameters.domain` instead.
+        restricted_to: If set, restrict this (STATE) coordinate to a discrete set of allowed
+            values, e.g. ``(-1.0, 1.0)`` for an equatorial inclination or ``(0.0,)`` for a
+            circular eccentricity. ``None`` means unrestricted. Enforced by :meth:`check_bounds`.
         description: Human-readable description, used in reprs and error messages.
             If not provided, will attempt to pull from the common definitions
             (`few.parameters.definitions.COMMON_DEFINITIONS`).
@@ -57,6 +61,7 @@ class Parameter:
     default: Optional[float] = None
     implicit: Optional[float] = None
     bounds: Optional[tuple[float, float]] = None
+    restricted_to: Optional[tuple[float, ...]] = None
     description: str = field(default="")
 
     def __post_init__(self):
@@ -96,12 +101,17 @@ class Parameter:
         machinery as it is on the per-step path of the ODE solver.
         """
         bounds = self.resolve_bounds()
-        if bounds is None:
-            return
-        if hasattr(values, "__len__"):
-            check_array_in_bounds(self.name, values, bounds, xp=xp)
-        else:
-            check_value_in_bounds(self.name, values, bounds)
+        if bounds is not None:
+            if hasattr(values, "__len__"):
+                check_array_in_bounds(self.name, values, bounds, xp=xp)
+            else:
+                check_value_in_bounds(self.name, values, bounds)
+
+        if self.restricted_to is not None:
+            if hasattr(values, "__len__"):
+                check_array_in_set(self.name, values, self.restricted_to, xp=xp)
+            else:
+                check_value_in_set(self.name, values, self.restricted_to)
 
 
 def check_value_in_bounds(name: str, value: float, bounds: tuple[float, float]) -> None:
@@ -135,6 +145,31 @@ def check_array_in_bounds(
             f"Parameter '{name}' has {int(xp.count_nonzero(outside))} value(s) outside "
             f"of bounds ({lo}, {hi}); first offender at index "
             f"{bad_index} with value {bad_value}."
+        )
+
+
+def check_value_in_set(name: str, value: float, allowed: tuple[float, ...]) -> None:
+    """Scalar membership check. Raises :class:`ValueError` if ``value`` is not one of ``allowed``."""
+    if not any(value == a for a in allowed):
+        raise ValueError(
+            f"Parameter '{name}' with value {value!r} is not one of the allowed values {allowed}."
+        )
+
+
+def check_array_in_set(name: str, values, allowed: tuple[float, ...], xp=np) -> None:
+    """Array membership check. Raises :class:`ValueError` naming the first offending element if any
+    element of ``values`` is not one of ``allowed``."""
+    values = xp.asarray(values)
+    inside = xp.zeros(values.shape, dtype=bool)
+    for a in allowed:
+        inside = inside | (values == a)
+    outside = ~inside
+    if bool(xp.any(outside)):
+        bad_index = int(xp.argmax(outside))
+        bad_value = values.reshape(-1)[bad_index] if values.ndim else values
+        raise ValueError(
+            f"Parameter '{name}' has {int(xp.count_nonzero(outside))} value(s) not in the allowed "
+            f"set {allowed}; first offender at index {bad_index} with value {bad_value}."
         )
 
 
@@ -193,41 +228,34 @@ class ModelParameters(Citable):
     evolved state variables onto the domain's canonical coordinates. ``None`` means the
     declared names are already canonical."""
 
+    def _domain_edge(self, name, side, context, error_bounds):
+        """One edge (``side`` 0 = lower, 1 = upper) of coordinate ``name``, via
+        :meth:`Domain.interval` so that the domain's symmetry is applied."""
+        if self.domain is None:
+            raise NotImplementedError(
+                f"{type(self).__name__} has no domain and does not define the edges of {name}."
+            )
+        return self.domain.interval(name, context, error_bounds=error_bounds)[side]
+
     def min_p(self, e, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
         """The innermost semi-latus rectum, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        if self.domain is None:
-            raise NotImplementedError(
-                f"{type(self).__name__} has no domain and does not define min_p."
-            )
-        return self.domain.min_p(e, x, chi1, p_sep=p_sep, error_bounds=error_bounds)
+        return self._domain_edge("p", 0, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), error_bounds)
 
     def max_p(self, e, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
         """The outermost semi-latus rectum, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        if self.domain is None:
-            raise NotImplementedError(
-                f"{type(self).__name__} has no domain and does not define max_p."
-            )
-        return self.domain.max_p(e, x, chi1, p_sep=p_sep, error_bounds=error_bounds)
+        return self._domain_edge("p", 1, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), error_bounds)
 
     def min_e(self, p, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
         """The smallest eccentricity, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        if self.domain is None:
-            raise NotImplementedError(
-                f"{type(self).__name__} has no domain and does not define min_e."
-            )
-        return self.domain.min_e(p, x, chi1, p_sep=p_sep, error_bounds=error_bounds)
+        return self._domain_edge("e", 0, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), error_bounds)
 
     def max_e(self, p, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
         """The largest eccentricity, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        if self.domain is None:
-            raise NotImplementedError(
-                f"{type(self).__name__} has no domain and does not define max_e."
-            )
-        return self.domain.max_e(p, x, chi1, p_sep=p_sep, error_bounds=error_bounds)
+        return self._domain_edge("e", 1, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), error_bounds)
 
     def _to_canonical(self, values: Mapping[str, float]) -> dict:
         """Map values onto the domain's canonical coordinates via the state adapter."""
@@ -360,12 +388,8 @@ class ModelParameters(Citable):
             inputs: Mapping of user-supplied parameter labels to values.
         """
         for parameter in self.implicit_parameters:
-            # STATE parameters are evolved coordinates; a model that does not declare one simply
-            # does not use it (e.g. an amplitude model handed the trajectory's phases, or a
-            # circular model handed e). Only undeclared STATIC parameters encode a fixed physical
-            # assumption (e.g. chi1 = 0 for a Schwarzschild model) worth enforcing.
-            if parameter.role is ParameterRole.STATE:
-                continue
+            # every implicit value is a physical assumption of the model (e.g. chi1 = 0 for a
+            # Schwarzschild model, or x = 1 for an equatorial one)
             value = _lookup(inputs, parameter.name)
             if value is None:
                 continue
@@ -625,26 +649,23 @@ class VacuumGRModelParameters(ModelParameters):
         Parameter("Omega_r", role=ParameterRole.STATE),
         Parameter("Omega_theta", role=ParameterRole.STATE),
         Parameter("Omega_phi", role=ParameterRole.STATE),
-        # Phases: always assumed to be zero, whether the model requires them or not
+        # Phases: default zero; no implicit value, as a model that does not declare them assumes nothing
         Parameter(
             "Phi_phi",
             role=ParameterRole.STATE,
             default=0.0,
-            implicit=0.0,
             bounds=(-np.inf, np.inf),
         ),
         Parameter(
             "Phi_theta",
             role=ParameterRole.STATE,
             default=0.0,
-            implicit=0.0,
             bounds=(-np.inf, np.inf),
         ),
         Parameter(
             "Phi_r",
             role=ParameterRole.STATE,
             default=0.0,
-            implicit=0.0,
             bounds=(-np.inf, np.inf),
         ),
     )
