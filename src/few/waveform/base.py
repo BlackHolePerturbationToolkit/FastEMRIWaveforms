@@ -1,5 +1,5 @@
 from abc import abstractmethod
-from typing import TYPE_CHECKING, Any, Literal, Tuple, Type, overload
+from typing import TYPE_CHECKING, Any, Literal, Tuple, Type, overload, Optional
 
 from ..amplitude.generator import ModeGenerator
 from ..amplitude.ylm import ModeHarmonicGenerator, SpinWeightedSphericalHarmonics
@@ -13,6 +13,11 @@ from ..utils.inputs import (
     populate_dict_with_mass_parameters,
     to_SSB_frame,
 )
+
+from ..summation.aakwave import AAKSummation
+from ..utils.baseclasses import Pn5AAK
+from ..utils.constants import YRSID_SI
+import numpy as np
 
 if TYPE_CHECKING:
     from ..amplitude.base import AmplitudeBase
@@ -136,14 +141,16 @@ class WaveformModelBase(ParallelModuleBase):
         )
 
         self.mode_generator = (
-            self.mode_generator_class(
-                self.amplitude_generator, **kwargs
-            )
+            self.mode_generator_class(self.amplitude_generator, **kwargs)
             if self.amplitude_generator is not None
             else None
         )
 
-        self.ylm_gen = self.mode_generator.ylm_generator if self.mode_generator is not None else None
+        self.ylm_gen = (
+            self.mode_generator.ylm_generator
+            if self.mode_generator is not None
+            else None
+        )
 
     def __call__(
         self,
@@ -181,7 +188,9 @@ class WaveformModelBase(ParallelModuleBase):
                 "Input parameters must include 'theta' and 'phi' for waveform generation."
             )
         mode_result = (
-            self.mode_generator(trajectory_result, theta, phi, **(amplitude_kwargs or {}))
+            self.mode_generator(
+                trajectory_result, theta, phi, **(amplitude_kwargs or {})
+            )
             if self.mode_generator is not None
             else None
         )  # TODO: Mode Generator: if mode selection is set to None, then just generate all the modes
@@ -284,6 +293,11 @@ class WaveformGenerator(ParallelModuleBase):
             return complex_strain
         elif (
             frame == "detector"
+            and self.instantiated_summation_module.output_frame == "detector"
+        ):
+            return complex_strain
+        elif (
+            frame == "detector"
             and self.instantiated_summation_module.output_frame == "source"
         ):
             to_SSB_frame(
@@ -304,16 +318,24 @@ class WaveformGenerator(ParallelModuleBase):
 
     @overload
     def get_modes(
-        self, *args, group_modes_by: "str | xp_ndarray",
-        output_frame: str = "source", return_dict: Literal[False] = False,
-        apply_harmonics: bool = False, **kwargs
+        self,
+        *args,
+        group_modes_by: "str | xp_ndarray",
+        output_frame: str = "source",
+        return_dict: Literal[False] = False,
+        apply_harmonics: bool = False,
+        **kwargs,
     ) -> "xp_ndarray": ...
 
     @overload
     def get_modes(
-        self, *args, group_modes_by: "str | xp_ndarray",
-        output_frame: str = "source", return_dict: Literal[True] = True,
-        apply_harmonics: bool = False, **kwargs
+        self,
+        *args,
+        group_modes_by: "str | xp_ndarray",
+        output_frame: str = "source",
+        return_dict: Literal[True] = True,
+        apply_harmonics: bool = False,
+        **kwargs,
     ) -> "dict[int | tuple[int, ...], xp_ndarray]": ...
 
     def get_modes(
@@ -452,3 +474,51 @@ class WaveformGenerator(ParallelModuleBase):
         )
         out = self._to_frame(output_frame, out)
         return out
+
+
+class AAKWaveformModelBase(Pn5AAK, WaveformModelBase):
+    
+    r"""
+    Base class for waveform models built on the Augmented Analytic Kludge (AAK)
+    summation scheme.
+
+    This class generates waveforms based on the Augmented Analytic Kludge
+    given in the
+    `EMRI Kludge Suite <https://github.com/alvincjk/EMRI_Kludge_Suite/>`_.
+    The trajectory is chosen by user or by default in child classes.
+
+    The trajectory is calculated until the orbit reaches
+    within 0.1 of the separatrix, determined from
+    `arXiv:1912.07609 <https://arxiv.org/abs/1912.07609/>`_. The
+    fundamental frequencies along the trajectory at each point are then
+    calculated from the orbital parameters and the spin value given by (`Schmidt 2002 <https://arxiv.org/abs/gr-qc/0202090>`_).
+
+    These frequencies along the trajectory are then used to map to the
+    frequency basis of the `Analytic Kludge <https://arxiv.org/abs/gr-qc/0310125>`_. This mapping
+    takes the form of time evolving large mass and spin parameters, as
+    well as the use of phases and frequencies in
+    :math:`(alpha, \Phi, \gamma)`:
+
+    .. math:: \Phi = \Phi_\phi,
+
+    .. math:: \gamma = \Phi_\phi + \Phi_\Theta,
+
+    .. math:: alpha = \Phi_\phi + \Phi_\Theta + \Phi_r.
+
+    The frequencies in that basis are found by taking the time derivatives
+    of each equation above.
+
+    This class has GPU capabilities and works from the sparse trajectory
+    methodoligy with cubic spine interpolation of the smoothly varying
+    waveform quantities.
+
+    """
+
+    @property
+    def summation_options(self) -> dict:
+        return {"td": AAKSummation}
+
+    # Use the New API __call__ method
+    # No further implementation needed 
+
+    

@@ -244,6 +244,7 @@ class PN5(InspiralBase):
                 "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
             )
             parameters["a"] = 1e-6
+        self.parameters = self.default_values | parameters
         self.parameters.update(parameters)
 
     @property
