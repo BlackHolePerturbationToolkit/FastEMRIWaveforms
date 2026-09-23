@@ -6,7 +6,6 @@ from abc import ABC, abstractmethod
 from typing import Callable, Optional, Union
 
 import numpy as np
-from multispline.spline import BicubicSpline, CubicSpline, TricubicSpline
 
 from ...odeint.base import ODEBase
 from ...utils.inputs import populate_dict_with_mass_parameters
@@ -45,10 +44,9 @@ class MultiscaleBinaryODEBase(ODEBase):
         forwards-in-time integration. This is used to terminate trajectories integrating forwards in
         time when they reach the leading edge of the model's domain of validity.
 
-        By default, this is set to return a large number, meaning that no forwards boundary is
-        enforced. The user can overwrite this function to implement a finite forwards boundary
-        according to a specific model. Note that the returned value must be positive within the
-        domain of validity and cross zero at the boundary.
+        Subclasses must implement this. Inspiral models (`InspiralPEXBase`) stop at the inner
+        edge of their domain (the separatrix side). Note that the returned value must be
+        positive within the domain of validity and cross zero at the boundary.
         """
         raise NotImplementedError(
             "distance_to_forward_boundary must be implemented when subclassing MultiscaleBinaryODEBase."
@@ -62,10 +60,9 @@ class MultiscaleBinaryODEBase(ODEBase):
         used to terminate trajectories integrating backwards in time when they reach the outer boundary
         of the grid.
 
-        Inspiral models (`InspiralPEXBase`) stop at the outer edge of their domain unless a
-        fallback extends them beyond it. The user can overwrite this function to implement a
-        different outer boundary according to a specific model. Note that the returned value
-        must be positive within the domain of validity and cross zero at the boundary.
+        Subclasses must implement this. Inspiral models (`InspiralPEXBase`) stop at the outer
+        edge of their domain unless a fallback extends them beyond it. Note that the returned
+        value must be positive within the domain of validity and cross zero at the boundary.
         """
         raise NotImplementedError(
             "distance_to_backward_boundary must be implemented when subclassing MultiscaleBinaryODEBase."
@@ -280,6 +277,11 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         nearest = min(abs(d) for d in distances)
         return -nearest if any(d < 0 for d in distances) else nearest
 
+def _rebuild_interpolant(cls, args, kwargs):
+    """Unpickle an interpolant by constructing it again from its recorded arguments."""
+    return cls(*args, **kwargs)
+
+
 class InterpolantWithOptionalFallback(ABC):
     """
     This base class acts as a scaffold for the interpolation requirements of specific models.
@@ -288,7 +290,20 @@ class InterpolantWithOptionalFallback(ABC):
 
     They also implement safeguards against out-of-bounds interpolation, and can be provided with a callable
     fall-back for when accessing the interpolant out of bounds (e.g. Post-Newtonian information).
+
+    Instances pickle by reconstruction: the constructor arguments are recorded, and unpickling
+    calls the constructor again (reloading the data), as the compiled splines themselves cannot
+    be pickled.
     """
+
+    def __new__(cls, *args, **kwargs):
+        instance = super().__new__(cls)
+        instance._init_args = (args, kwargs)
+        return instance
+
+    def __reduce__(self):
+        args, kwargs = self._init_args
+        return (_rebuild_interpolant, (type(self), args, kwargs))
 
     def __init__(
             self, 
@@ -320,9 +335,12 @@ class InterpolantWithOptionalFallback(ABC):
         but for the purposes of efficiency they are expected to be passed in as separate arguments rather than as a
         dictionary or other data structure.
 
-        To implement bounds checking and fallback usage, define the `in_interpolant_bounds` method
-        and call it in this method; it should raise a `few.utils.exceptions.InterpolantOutofBoundsException`
-        when the input parameters are out of bounds.
+        To implement bounds checking and fallback usage, raise
+        `few.utils.exceptions.InterpolantOutofBoundsException` when the parameters lie beyond an
+        outer edge (the fallback may then take over), or
+        `few.utils.exceptions.InterpolantOutofBoundsNoFallbackException` when they lie beyond an
+        edge no fallback may cover. A numba flux core can return a directional status code
+        instead, translated into these by `_raise_for_status`.
 
         Ensure that the return values should be in the order expected by any dependent models.
 
@@ -335,17 +353,6 @@ class InterpolantWithOptionalFallback(ABC):
         Returns:
             tuple(float or np.ndarray): The interpolated values in the order expected by the model.
         """
-
-    def in_interpolant_bounds(self, *args, **kwargs):
-        """
-        Method to check whether the given parameters are within the bounds of the interpolant.
-        If the parameters are in in bounds, this function does nothing. If they are out of bounds, a
-        `few.utils.exceptions.InterpolantOutofBoundsException` error should be raised.
-        This method is used to determine whether to use the interpolant or fall back to a different method (e.g. PN).
-
-        If not implemented, this method does nothing (i.e. assumes the interpolant is valid for all parameters).
-        """
-        pass
 
     def _raise_for_status(self, status: int) -> None:
         """
@@ -415,21 +422,6 @@ class InterpolantWithOptionalFallback(ABC):
     def clear_kernel_data_cache(self) -> None:
         """Release the packed spline data cached by `get_kernel_data`."""
         self.__dict__.pop("_kernel_data_cache", None)
-
-    def __getstate__(self):
-        # TODO this is quite hacky but more elegant than what we had before. Will break
-        # if the user adds their own unpickleable things to the class.
-        state = self.__dict__.copy()
-        # the packed kernel data is large and can be rebuilt from the splines on demand
-        state.pop("_kernel_data_cache", None)
-        for key in list(state.keys()):
-            if isinstance(state[key], (CubicSpline, BicubicSpline, TricubicSpline)):
-                state.pop(key)
-        return state
-
-    def __setstate__(self, state):
-        self.__init__()
-        self.__dict__.update(state)  # type: ignore
 
     def __call__(
         self, *args, fallback_args=[], fallback_kwargs={}, **kwargs
