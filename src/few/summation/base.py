@@ -46,8 +46,12 @@ class SummationBase(ParallelModuleBase):
         self.output_frame = output_frame
 
         # define transformation flags based on output frame and mode result frame
-        self.apply_polarization_angle = False if self.output_frame == self.mode_result.frame else True
-        self.apply_mass_distance_amplitude_scaling = False if self.output_frame == 'source' else True
+        self.apply_polarization_angle = (
+            self.mode_result is not None and self.output_frame != self.mode_result.frame
+        )
+        self.apply_mass_distance_amplitude_scaling = (
+            False if self.output_frame == "source" else True
+        )
 
         self.num_pts: int = 0
         """Number of points in the output waveform."""
@@ -218,7 +222,9 @@ class SummationBase(ParallelModuleBase):
             )
 
         if self.apply_harmonics:
-            return self.mode_result.get_angular_harmonics(apply_polarization_angle=self.apply_polarization_angle)
+            return self.mode_result.get_angular_harmonics(
+                apply_polarization_angle=self.apply_polarization_angle
+            )
 
         weights = self.mode_result.selection_weights
         if weights is None:
@@ -274,7 +280,11 @@ class SummationBase(ParallelModuleBase):
 
         output = {}
         for row, label in enumerate(to_host(self.mode_group_labels)):
-            key = int(label[0]) if len(label) == 1 else tuple(int(index) for index in label)
+            key = (
+                int(label[0])
+                if len(label) == 1
+                else tuple(int(index) for index in label)
+            )
             if key in output:
                 output[key] += out[row]
             else:
