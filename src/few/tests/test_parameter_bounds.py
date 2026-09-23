@@ -259,3 +259,47 @@ def test_unsupported_fallback_convention_does_not_extend_the_model():
         error_on_backward_boundary=False,
     )
     assert np.max(out.p) == pytest.approx(200.0, abs=1e-6)
+
+
+# ---------------------------------------------------------------------------------------
+# the PN5 fallback on equatorial orbits: retrograde and negative spin
+# ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("p, e", [(30.0, 0.2), (60.0, 0.4), (150.0, 0.1)])
+@pytest.mark.parametrize("a, Y", [(0.5, 1.0), (0.5, -1.0), (-0.5, 1.0), (0.9, -1.0)])
+def test_pn5_fallback_equatorial_matches_general_formulas(a, Y, p, e):
+    """The equatorial branch (via Edot, Ldot and the Jacobian) must agree with the general
+    inclined formulas just off the equator, for either orientation and sign of the spin."""
+    from few.trajectory.models import PN5Fallback
+
+    fallback = PN5Fallback()
+    pdot, edot = fallback(a, p, e, Y, convention="peY")
+    pdot_gen, edot_gen, _ = fallback(a, p, e, Y * (1 - 1e-7), convention="peY")
+    # the two PN series truncate differently, most visibly at small p
+    assert pdot == pytest.approx(pdot_gen, rel=1e-3)
+    assert edot == pytest.approx(edot_gen, rel=1e-3)
+    assert pdot < 0  # an inspiral, whatever the orientation
+
+
+def test_pn5_fallback_equatorial_is_spin_flip_symmetric():
+    """(a, Y) and (-a, -Y) are the same orbit, so pdot and edot (both even) must agree."""
+    from few.trajectory.models import PN5Fallback
+
+    fallback = PN5Fallback()
+    for p, e in [(30.0, 0.2), (250.0, 0.6)]:
+        retro = fallback(0.5, p, e, -1.0, convention="peY")
+        flipped = fallback(-0.5, p, e, 1.0, convention="peY")
+        assert np.allclose(retro, flipped, rtol=1e-12, atol=0)
+
+
+def test_retrograde_trajectory_beyond_the_grid_is_flipped_spin():
+    """Beyond the grid the fallback drives the inspiral; retrograde must still be the
+    flipped-spin prograde orbit, and still inspiral."""
+    from few.trajectory.models import KerrEccEqFluxPEX
+
+    start = dict(p=205.0, e=0.1)
+    retro = _evolve(KerrEccEqFluxPEX, True, dict(start, chi1=0.5, x=-1.0), 1.0)
+    pro = _evolve(KerrEccEqFluxPEX, True, dict(start, chi1=-0.5, x=1.0), 1.0)
+    assert np.allclose(retro.p, pro.p, rtol=1e-11, atol=0)
+    assert np.allclose(retro.e, pro.e, rtol=1e-11, atol=0)
+    assert retro.p[-1] < retro.p[0]

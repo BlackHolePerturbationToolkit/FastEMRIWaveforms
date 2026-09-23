@@ -2,9 +2,8 @@
 
 from typing import Optional
 
-import numpy as np
-
 from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian_inner
+from ...parameters.symmetries import RetrogradeSpinFlip
 from ..geodesic import get_separatrix
 from ...utils.numba import jit
 from ._pn5_e10_series import (
@@ -56,6 +55,9 @@ def _edot_PN(p, e, risco, p_sep):
     )
 
 
+_SPIN_FLIP = RetrogradeSpinFlip()
+
+
 class PN5Fallback:
     """
     A fallback class for the PN5 fluxes, which can be used when numerical interpolants are out of bounds.
@@ -82,13 +84,17 @@ class PN5Fallback:
         if p_sep is None:
             p_sep = get_separatrix(a, e, Y)
 
-        if abs(Y) == 1:  # TODO: examine this, I'm pretty sure it doesn't work properly.
+        if abs(Y) == 1:  # equatorial
             Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
             Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
 
             if convention == "peY":
+                # the Jacobian takes the equivalent orbit of non-negative spin: flip (a, Y) by
+                # the sign of the spin, and Lzdot with them (it is odd under the flip)
+                s = -1.0 if a < 0 else 1.0
+                a_f, p_f, e_f, x_f = _SPIN_FLIP.apply(a, p, e, Y, s)
                 y1dot, y2dot = ELdot_to_PEdot_Jacobian_inner(
-                    abs(a), p, e, np.sign(a), Edot, Lzdot
+                    a_f, p_f, e_f, x_f, Edot, _SPIN_FLIP.restore("Ldot", Lzdot, s)
                 )
             elif convention == "ELQ":
                 y1dot, y2dot = Edot, Lzdot
