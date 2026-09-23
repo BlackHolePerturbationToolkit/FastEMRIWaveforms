@@ -489,7 +489,8 @@ class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
 
 class KerrEccEqFluxELQ(_KerrEccEqFluxBase):
     """
-    N.B. Bounds checking is not performed for ELQ coordinates.
+    Evolves ``(E, L)``. Bounds are checked on the equivalent ``(p, e, x)`` point, which the
+    model parameters' ELQ state adapter supplies to the domain.
     """
 
     state_vector_coordinates = "elq"

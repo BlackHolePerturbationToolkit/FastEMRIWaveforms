@@ -4,7 +4,7 @@ from multispline.spline import BicubicSpline
 from ...parameters.models.schwarzecc import (
     SchwarzEccModelParameters,
 )
-from ...parameters.mappings.schwarzecc import EMAX_SCHW, PMAX_SCHW
+from ...parameters.mappings.schwarzecc import DPMIN_SCHW, EMAX_SCHW, PMAX_SCHW
 from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian_inner
 
 from .base import InspiralPEXBase, InterpolantWithOptionalFallback
@@ -75,7 +75,7 @@ def _schwarz_flux_bounds_status(p, e):
         return BOUNDS_OUT_NO_FALLBACK
     if e > EMAX_SCHW:
         return BOUNDS_OUT_FALLBACK
-    if p < 6 + 2 * e + 0.05:
+    if p < 6 + 2 * e + DPMIN_SCHW:
         return BOUNDS_OUT_NO_FALLBACK
     if p > PMAX_SCHW + 2.0 * e:
         return BOUNDS_OUT_FALLBACK
@@ -228,7 +228,8 @@ class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
 
 class SchwarzEccFluxELQ(_SchwarzEccFluxBase):
     """
-    N.B. Bounds checking is not performed for ELQ coordinates.
+    Evolves ``(E, L)``. Bounds are checked on the equivalent ``(p, e, x)`` point, which the
+    model parameters' ELQ state adapter supplies to the domain.
     """
 
     state_vector_coordinates = "elq"

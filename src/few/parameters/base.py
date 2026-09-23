@@ -235,7 +235,13 @@ class ModelParameters(Citable):
             raise NotImplementedError(
                 f"{type(self).__name__} has no domain and does not define the edges of {name}."
             )
-        return self.domain.interval(name, context, error_bounds=error_bounds)[side]
+        interval = self.domain.interval(name, context, error_bounds=error_bounds)
+        if interval is None:
+            raise NotImplementedError(
+                f"The domain of {type(self).__name__} ({type(self.domain).__name__}) does not "
+                f"constrain {name}, so it has no edges for it."
+            )
+        return interval[side]
 
     def min_p(self, e, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
         """The innermost semi-latus rectum, delegated to this model's :attr:`domain`.
