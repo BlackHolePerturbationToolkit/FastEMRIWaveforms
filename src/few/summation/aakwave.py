@@ -10,7 +10,23 @@ from .base import SummationBase
 
 
 class AAKSummation(Pn5AAK, SummationBase):
-    """AAKSummation adapted to the generic SummationBase.__call__ contract."""
+    """Calculate an AAK waveform from an input trajectory.
+
+    Please see the documentations for
+    :class:`few.waveform.Pn5AAKWaveform`
+    for overall aspects of this model.
+
+    Given an input trajectory and other parameters, this module maps that
+    trajectory to the Analytic Kludge basis as performed for the Augmented
+    Analytic Kludge model. Please see
+    `the AAK paper <https://arxiv.org/abs/1510.06245>`_ for more information.
+
+    args:
+        **kwargs: Optional keyword arguments for the base classes:
+            :class:`few.utils.baseclasses.Pn5AAK`.
+            :class:`few.utils.baseclasses.SummationBase`.
+
+    """
 
     def __init__(
         self,
