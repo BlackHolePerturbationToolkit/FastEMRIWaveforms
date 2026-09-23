@@ -61,6 +61,9 @@ class PN5Fallback:
     A fallback class for the PN5 fluxes, which can be used when numerical interpolants are out of bounds.
     """
 
+    conventions = ("peY", "ELQ")
+    """The flux conventions this fallback can return."""
+
     def __init__(self, *args, **kwargs):
         pass
 

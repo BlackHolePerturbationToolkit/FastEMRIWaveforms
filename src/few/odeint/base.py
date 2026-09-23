@@ -114,12 +114,25 @@ class ODEBase(ABC):
         `model_parameters`. This is called whenever parameters are set, if the
         `check_domain_bounds` attribute is set to True.
 
+        The initial state is not checked here (``parameters`` may carry it too): that is the
+        job of `check_state_element_bounds`, on the first evaluation.
+
         Arguments:
             parameters: A dictionary of parameters.
         """
         self.model_parameters.check_bounds(
-            parameters, names=self.model_parameters.static_names
+            parameters, names=self.model_parameters.static_names, domain=False
         )
+
+    @property
+    def fallback_covers_outer_edges(self) -> bool:
+        """
+        Whether this model can be evaluated beyond the outer edges of its domain (e.g. by
+        falling back to a post-Newtonian model outside a data grid). If so, only the inner
+        edges bound the state, and there is no backward boundary at the outer edge. False
+        unless a model says otherwise.
+        """
+        return False
 
     def bounds_context(
         self, state_vector: np.ndarray | dict[str, float]
@@ -163,7 +176,10 @@ class ODEBase(ABC):
             A tuple of (min, max) bounds, or None if no bounds are defined.
         """
         return self.model_parameters.bounds(
-            label, self.bounds_context(state_vector), error_bounds=error_bounds
+            label,
+            self.bounds_context(state_vector),
+            error_bounds=error_bounds,
+            outer_edges=not self.fallback_covers_outer_edges,
         )
 
     def check_state_element_bounds(
@@ -182,15 +198,20 @@ class ODEBase(ABC):
             state_vector = self.state_vector_dict_to_array(state_vector)
 
         context = self.bounds_context(state_vector)
-        # the per-parameter dynamic bounds already express this model's domain exactly, and
-        # report it as an interval, which is what the solver and the root-finders want; the
-        # vectorised domain map is left to array-valued callers
+        # the static per-element bounds, then the domain's scalar edges on the canonical point
+        # (the vectorised domain map is left to array-valued callers); a model with a fallback
+        # beyond its outer edges is bounded by the inner edges alone
         self.model_parameters.check_bounds(
             context,
             names=self.state_vector_labels,
             parameter_values=context,
             error_bounds=error_bounds,
             domain=False,
+        )
+        self.model_parameters.check_domain_intervals(
+            context,
+            error_bounds=error_bounds,
+            outer_edges=not self.fallback_covers_outer_edges,
         )
 
     def check_state_element_domain_of_validity_bounds(

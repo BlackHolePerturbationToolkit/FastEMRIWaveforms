@@ -260,6 +260,11 @@ class _KerrSphericalFluxBase(InspiralPEXBase):
     model_parameters_class = KerrSphericalModelParameters
     """The model parameters class describing this family of models."""
 
+    _fallback_convention: str = "pex"
+    """The convention passed to the out-of-grid fallback. Not implemented by
+    :class:`~few.trajectory.models.PN5Fallback`, so a PN5 fallback does not extend this model
+    beyond its grid (see :attr:`fallback_covers_outer_edges`)."""
+
     def __init__(
         self,
         *args,
@@ -272,9 +277,6 @@ class _KerrSphericalFluxBase(InspiralPEXBase):
             model_parameters=self.model_parameters,
             **kwargs,
         )
-
-    def distance_to_backward_boundary(self, state_vector):
-        return self.distance_to_outer_grid_boundary(state_vector)
 
     @property
     def phase_labels(self) -> list[str]:
@@ -290,24 +292,6 @@ class _KerrSphericalFluxBase(InspiralPEXBase):
                 "a = 0 for a Schwarzschild background, or "
                 f"a >= {A_MIN_NONZERO_KERRSPHERICAL} for a small nonzero spin."
             )
-
-    def distance_to_outer_grid_boundary(self, state_vector):
-        if self.flux_interpolant.fallback is not None:
-            p, e, x = self.get_pex(state_vector)
-            p_max = self.parameter_interval("p", p, e, x)[1]
-
-            # Subtract a small value to avoid numerical issues at the boundary
-            dist_p = (p_max - 1e-9) - p
-
-            if dist_p < 0:
-                mult = -1
-            else:
-                mult = 1
-
-            dist = mult * abs(dist_p)
-            return dist
-        else:
-            return 1e100
 
     def get_forcing_functions(
         self,
@@ -325,7 +309,7 @@ class _KerrSphericalFluxBase(InspiralPEXBase):
             p_sep=p_sep,
             convention="pex",
             fallback_args=(a, p, e, x),
-            fallback_kwargs={"convention": "pex", "p_sep": p_sep},
+            fallback_kwargs={"convention": self._fallback_convention, "p_sep": p_sep},
         )
         return (y1dot * self.parameters["nu"], y2dot * self.parameters["nu"])
 

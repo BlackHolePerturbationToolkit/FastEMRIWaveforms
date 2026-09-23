@@ -62,10 +62,10 @@ class MultiscaleBinaryODEBase(ODEBase):
         used to terminate trajectories integrating backwards in time when they reach the outer boundary
         of the grid.
 
-        By default, this is set to return a large number, meaning that no outer boundary is enforced.
-        The user can overwrite this function to implement a finite outer boundary according to a
-        specific model. Note that the returned value must be positive within the domain of validity and
-        cross zero at the boundary.
+        Inspiral models (`InspiralPEXBase`) stop at the outer edge of their domain unless a
+        fallback extends them beyond it. The user can overwrite this function to implement a
+        different outer boundary according to a specific model. Note that the returned value
+        must be positive within the domain of validity and cross zero at the boundary.
         """
         raise NotImplementedError(
             "distance_to_backward_boundary must be implemented when subclassing MultiscaleBinaryODEBase."
@@ -239,6 +239,46 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         self.get_separatrix_cache(state_vector)
 
         return p - self.get_min_p(e, x)
+
+    @property
+    def fallback_covers_outer_edges(self) -> bool:
+        """
+        True when the flux interpolant has a fallback able to return this model's
+        ``_fallback_convention``: the fallback (e.g. PN) then takes over beyond the outer edges
+        of the grid, so the model extends past them. The inner edges are never covered by the
+        fallback. A fallback that does not declare its ``conventions`` is trusted to cover them.
+        """
+        interpolant = getattr(self, "flux_interpolant", None)
+        fallback = getattr(interpolant, "fallback", None)
+        if fallback is None:
+            return False
+        supported = getattr(fallback, "conventions", None)
+        convention = getattr(self, "_fallback_convention", None)
+        return supported is None or convention is None or convention in supported
+
+    def distance_to_backward_boundary(self, state_vector: np.ndarray) -> float:
+        """
+        The distance to the backwards-in-time boundary of the model domain: the outer edges of
+        the domain (in ``p`` and ``e``), unless a fallback extends the model beyond them, in
+        which case no backward boundary is imposed.
+
+        Negative once the state lies beyond an outer edge. The user can overwrite this function
+        to implement a different backwards termination condition.
+        """
+        domain = self.model_parameters.domain
+        if self.fallback_covers_outer_edges or domain is None:
+            return 1e100
+
+        p, e, x = self.get_pex(state_vector)
+        values = {"p": p, "e": e}
+        # a small margin inside the edge, so that the boundary is located without evaluating
+        # the grid beyond it
+        distances = [
+            (self.parameter_interval(name, p, e, x)[1] - 1e-9) - values[name]
+            for name in domain.constrains
+        ]
+        nearest = min(abs(d) for d in distances)
+        return -nearest if any(d < 0 for d in distances) else nearest
 
 class InterpolantWithOptionalFallback(ABC):
     """

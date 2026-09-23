@@ -184,3 +184,78 @@ def test_restricted_and_implicit_parameters_raise():
         )
     with pytest.raises(ValueError):  # a circular trajectory implicitly assumes e = 0
         KerrSphericalModelParameters(kind="trajectory").check_implicit_parameters(dict(e=0.3))
+
+
+# ---------------------------------------------------------------------------------------
+# the outer edge: a fallback extends the model beyond it, otherwise it is a boundary
+# ---------------------------------------------------------------------------------------
+
+def _evolve(model, fallback, params, duration, direction="forwards", **kwargs):
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import PN5Fallback
+    from few.utils.constants import YRSID_SI
+
+    if fallback:
+        kwargs["fallback"] = PN5Fallback
+    traj = EvolveTrajectory(model=model, use_rhs_kernel=False, **kwargs)
+    return traj(
+        dict(m1=1e6, m2=10.0, **params),
+        duration=duration * YRSID_SI,
+        integration_direction=direction,
+    )
+
+
+def test_start_beyond_outer_edge_needs_a_fallback():
+    from few.trajectory.models import KerrEccEqFluxPEX
+
+    outside = dict(chi1=0.5, p=205.0, e=0.1)  # beyond the grid's p_max = 200
+    out = _evolve(KerrEccEqFluxPEX, True, outside, 0.01)
+    assert out.p[0] == pytest.approx(205.0)
+    with pytest.raises(ValueError, match="outside the domain"):
+        _evolve(KerrEccEqFluxPEX, False, outside, 0.01)
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_start_below_inner_edge_always_raises(fallback):
+    from few.trajectory.models import KerrEccEqFluxPEX
+
+    # the fallback never covers the inner (separatrix-side) edge
+    with pytest.raises(ValueError, match="outside the domain"):
+        _evolve(KerrEccEqFluxPEX, fallback, dict(chi1=0.5, p=4.0, e=0.1), 0.01)
+
+
+def test_backward_integration_stops_at_the_outer_edge_without_a_fallback():
+    from few.trajectory.models import KerrEccEqFluxPEX
+
+    start = dict(chi1=0.5, p=190.0, e=0.1)
+    # by default reaching the edge is an error ...
+    with pytest.raises(ValueError, match="boundary of the model domain"):
+        _evolve(KerrEccEqFluxPEX, False, start, 1e5, "backwards")
+    # ... or a clean stop, at the edge
+    out = _evolve(
+        KerrEccEqFluxPEX, False, start, 1e5, "backwards", error_on_backward_boundary=False
+    )
+    assert np.max(out.p) == pytest.approx(200.0, abs=1e-6)
+
+
+def test_backward_integration_continues_past_the_outer_edge_with_a_fallback():
+    from few.trajectory.models import KerrEccEqFluxPEX
+
+    out = _evolve(KerrEccEqFluxPEX, True, dict(chi1=0.5, p=190.0, e=0.1), 1e5, "backwards")
+    assert np.max(out.p) > 200.0
+
+
+def test_unsupported_fallback_convention_does_not_extend_the_model():
+    """PN5 has no KerrSpherical 'pex' convention, so it must not be treated as covering."""
+    from few.trajectory.models import KerrSphericalFluxPEX, PN5Fallback
+
+    assert not KerrSphericalFluxPEX(fallback=PN5Fallback).fallback_covers_outer_edges
+    out = _evolve(
+        KerrSphericalFluxPEX,
+        True,
+        dict(chi1=0.6, p=190.0, x=0.7),
+        1e5,
+        "backwards",
+        error_on_backward_boundary=False,
+    )
+    assert np.max(out.p) == pytest.approx(200.0, abs=1e-6)

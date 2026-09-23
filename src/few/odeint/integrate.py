@@ -556,6 +556,11 @@ class Integrate:
         self.bad_num = 0
         self.bad_num_total = 0
 
+        # check the initial state against the domain before anything evaluates the model there
+        # (tuning the step size does), so that an invalid start is reported as such
+        if self.model.check_domain_bounds:
+            self.model.check_state_element_domain_of_validity_bounds(y0)
+
         if not self.fix_step_size:
             # we do not allow an initial step larger than ~10% of the interval to ensure there are a few steps taken
             # this is necessary for later in waveform generation (computing cubic splines).

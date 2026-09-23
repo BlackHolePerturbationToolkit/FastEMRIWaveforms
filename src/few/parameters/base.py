@@ -498,6 +498,7 @@ class ModelParameters(Citable):
         name: str,
         parameter_values: Optional[Mapping[str, float]] = None,
         error_bounds: bool = False,
+        outer_edges: bool = True,
     ) -> Optional[tuple[float, float]]:
         """
         The bounds on parameter ``name``. Coupled parameters (those in the model's
@@ -510,6 +511,8 @@ class ModelParameters(Citable):
                 model's implicit assumptions. Used to evaluate coupled (domain) bounds.
             error_bounds: If True, return error bounds rather than domain-of-validity bounds
                 (coupled parameters only).
+            outer_edges: If False, the domain's outer edges are replaced by the physical
+                ceilings (coupled parameters only), for a model with a fallback beyond them.
 
         Returns:
             A ``(lo, hi)`` tuple, or ``None`` if the parameter is unbounded.
@@ -517,7 +520,10 @@ class ModelParameters(Citable):
         merged = self.parameter_values(parameter_values)
         if self.domain is not None and name in self.domain.constrains:
             return self.domain.interval(
-                name, self._to_canonical(merged), error_bounds=error_bounds
+                name,
+                self._to_canonical(merged),
+                error_bounds=error_bounds,
+                outer_edges=outer_edges,
             )
         return self[name].resolve_bounds()
 
@@ -582,6 +588,44 @@ class ModelParameters(Citable):
             canonical = self._to_canonical(merged)
             if all(canonical.get(name) is not None for name in self.domain.canonical_names):
                 self.domain.check(canonical, error_bounds=error_bounds, xp=xp)
+
+    def check_domain_intervals(
+        self,
+        values: Mapping[str, float],
+        error_bounds: bool = False,
+        outer_edges: bool = True,
+    ) -> None:
+        """
+        Check a single point against the :attr:`domain`'s scalar edges, one constrained
+        coordinate at a time, raising :class:`ValueError` naming the coordinate if it lies
+        outside. This is the scalar counterpart of the vectorised :meth:`Domain.check` run by
+        :meth:`check_bounds`, and unlike it can relax the outer edges.
+
+        Skipped if this model has no domain, or the canonical point is incomplete.
+
+        Args:
+            values: Mapping of parameter and state names to (scalar) values; state
+                coordinates are mapped onto the domain's canonical ones.
+            error_bounds: If True, check against error bounds rather than domain-of-validity
+                bounds.
+            outer_edges: If False, only the inner edges are enforced (the outer ones are
+                replaced by the physical ceilings), for a model with a fallback beyond them.
+        """
+        if self.domain is None:
+            return
+        canonical = self._to_canonical(self.parameter_values(values))
+        if any(canonical.get(name) is None for name in self.domain.canonical_names):
+            return
+        for name in self.domain.constrains:
+            lo, hi = self.domain.interval(
+                name, canonical, error_bounds=error_bounds, outer_edges=outer_edges
+            )
+            value = canonical[name]
+            if not (lo <= value <= hi):
+                raise ValueError(
+                    f"Parameter '{name}' with value {value!r} lies outside the domain of "
+                    f"{type(self.domain).__name__}, which requires {lo} <= {name} <= {hi}."
+                )
 
     # -- display ---------------------------------------------------------------------
 

@@ -16,6 +16,7 @@ Two validity levels are distinguished by ``error_bounds``:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from functools import partial
 from typing import Mapping, Optional
 
 import numpy as np
@@ -55,9 +56,13 @@ class Domain(ABC):
         context: Mapping[str, float],
         *,
         error_bounds: bool = False,
+        outer_edges: bool = True,
     ) -> Optional[tuple[float, float]]:
         """The ``(lo, hi)`` bounds of canonical coordinate ``name`` given the others in
-        ``context``. ``None`` if ``name`` is not constrained by this domain."""
+        ``context``. ``None`` if ``name`` is not constrained by this domain.
+
+        ``outer_edges=False`` replaces the upper (outer) edges of the grid with the physical
+        ceilings, for a model whose fallback covers the region beyond them."""
 
     def check(
         self,
@@ -115,20 +120,23 @@ class PEXDomain(Domain):
         """Largest e for the given ``(p, x, chi1)``. Default: the physical ceiling of 1.0."""
         return 1.0
 
-    def interval(self, name, context, *, error_bounds=False):
+    def interval(self, name, context, *, error_bounds=False, outer_edges=True):
         chi1, _, _, x, _ = self.symmetry.reduce(
             context.get("chi1", 0.0), None, None, context.get("x", 1.0)
         )
         p_sep = context.get("p_sep")
+        # the outer edges without a grid are PEXDomain's own physical ceilings
+        max_p = self.max_p if outer_edges else partial(PEXDomain.max_p, self)
+        max_e = self.max_e if outer_edges else partial(PEXDomain.max_e, self)
         if name == "p":
             return (
                 self.min_p(context.get("e"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
-                self.max_p(context.get("e"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
+                max_p(context.get("e"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
             )
         if name == "e":
             return (
                 self.min_e(context.get("p"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
-                self.max_e(context.get("p"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
+                max_e(context.get("p"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
             )
         return None
 

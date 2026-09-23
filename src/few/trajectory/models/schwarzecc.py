@@ -177,24 +177,6 @@ class _SchwarzEccFluxBase(InspiralPEXBase):
     def phase_labels(self) -> list[str]:
         return ["Phi_phi", "Phi_r"]
 
-    def distance_to_backward_boundary(
-        self, state_vector: np.ndarray[tuple[int], np.dtype[np.float64]]
-    ) -> float:
-        if self.flux_interpolant.fallback is not None:
-            p, e, x = self.get_pex(state_vector)
-            dist_p = 3.817 - np.log((p - 2.0 * e - 2.1))
-            dist_e = 0.75 - e
-
-            if dist_p < 0 or dist_e < 0:
-                mult = -1
-            else:
-                mult = 1
-
-            dist = mult * min(abs(dist_p), abs(dist_e))
-            return dist
-        else:
-            return 1e100
-
     def get_forcing_functions(
         self, p: float, e: float, Omega_phi: float
     ) -> tuple[float, ...]:

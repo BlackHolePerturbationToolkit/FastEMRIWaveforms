@@ -423,26 +423,6 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
     def phase_labels(self) -> list[str]:
         return ["Phi_phi", "Phi_r"]
 
-    def distance_to_backward_boundary(self, state_vector):
-        if self.flux_interpolant.fallback is not None:
-            p, e, x = self.get_pex(state_vector)
-            p_max = self.parameter_interval("p", p, e, x)[1]
-            e_max = self.parameter_interval("e", p, e, x)[1]
-
-            # Subtract a small value to avoid numerical issues at the boundary
-            dist_p = (p_max - 1e-9) - p
-            dist_e = (e_max - 1e-9) - e
-
-            if dist_p < 0 or dist_e < 0:
-                mult = -1
-            else:
-                mult = 1
-
-            dist = mult * min(abs(dist_p), abs(dist_e))
-            return dist
-        else:
-            return 1e100
-
     def get_forcing_functions(
         self,
         a: float,
