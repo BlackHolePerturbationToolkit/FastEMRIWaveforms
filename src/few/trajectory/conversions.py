@@ -6,6 +6,7 @@ Based upon their work presented in https://iopscience.iop.org/article/10.1088/13
 """
 
 from math import acos, asin, cos, floor, pi, sin, sqrt
+from typing import TypeAlias
 
 import numpy as np
 from scipy.optimize import root
@@ -30,6 +31,8 @@ from .geodesic import (
     _KerrGeoRadialRoots,
 )
 
+Float64Arr: TypeAlias = np.ndarray[tuple[int], np.dtype[np.float64]]
+"""Type alias for a 1D array of float64 values, used for type hinting in function signatures."""
 
 @jit
 def unsignedfmod(x, y):
@@ -530,10 +533,6 @@ def _boyer_lindquist_phases_to_darwin_phases_inner(
     chi = PolarMinoPhaseToDarwinPhase(a, x, En, L, Q, qz)
     phi = AzimuthalMinoPhaseToCoordinate(a, p, e, x, En, L, Q, qr, qz, qphi)
     return psi, chi, phi
-
-
-Float64Arr = np.ndarray[tuple[int], np.dtype[np.float64]]
-
 
 def boyer_lindquist_phases_to_darwin_phases(
     a: Float64Arr,

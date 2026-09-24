@@ -2,99 +2,24 @@
 
 from typing import Optional, Union
 from dataclasses import dataclass
-from enum import Enum
 
 import numpy as np
 
 from few.amplitude.library import ModeLibrary
 from ..utils.harmonic import Wigner
-from ..utils.utility import parameter_getter
 
 # base classes
 from ..utils.baseclasses import ParallelModuleBase, xp_ndarray
 from ..utils.numba import jit
 from .result import ModeHarmonicResult
-from ..utils.globals import get_logger
 from ..utils.frame import (
     _observer_angles_to_source_angles_kernel,
     _polarization_angle_between_source_and_observer_frames_kernel
 )
+from ..parameters.angles import Frame, AngleParameters
 
 I = 1j
 
-_MISSING = object()
-"""Sentinel for absent parameter keys (distinguishes missing from a real None / 0.0)."""
-
-class Frame(Enum):
-    SOURCE = "source"
-    OBSERVER = "observer"
-
-
-class AngleParameters:
-    def __init__(
-        self,
-        source_angles=("theta", "phi"),
-        observer_angles=("alpha", "delta", "thetazS", "phizS"),
-        defaults=None,          # {key: value} used when key absent
-        locked=None,            # {key: convention_value} error if user supplies
-    ):
-        self.source_angles = tuple(source_angles)
-        self.observer_angles = tuple(observer_angles)
-        self.defaults = dict(defaults or {})
-        self.locked = dict(locked or {})
-        # locked keys imply a default too
-        self.defaults.update({k: v for k, v in self.locked.items() if k not in self.defaults})
-
-    def extract(self, params, override_angle_conventions=False):
-        get = parameter_getter(params)
-
-        present = lambda names: {n for n in names if get(n, _MISSING) is not _MISSING}
-        src = present(self.source_angles)
-        obs = present(self.observer_angles)
-
-        supplied_locked = (src | obs) & self.locked.keys()
-        # a supplied locked key that already equals the convention value is harmless;
-        # only a *differing* value conflicts with the fixed convention.
-        conflicting_locked = {k for k in supplied_locked if get(k, _MISSING) != self.locked[k]}
-
-        # locked keys carry no frame signal (they would just be filled from the default)
-        # unless a differing value was explicitly supplied, which still counts toward its
-        # frame so a cross-frame conflict is caught.
-        ignore = self.locked.keys() - conflicting_locked
-        src_real = src - ignore
-        obs_real = obs - ignore
-        if src_real and obs_real:
-            raise ValueError(f"Both frames: source={sorted(src_real)}, observer={sorted(obs_real)}")
-        if not src_real and not obs_real:
-            raise ValueError("No angle keys given")
-
-        frame, names = (Frame.SOURCE, self.source_angles) if src_real else (Frame.OBSERVER, self.observer_angles)
-
-        # enforce locked convention
-        if conflicting_locked and not override_angle_conventions:
-            raise ValueError(
-                f"{sorted(conflicting_locked)} are convention-fixed "
-                f"(={ {k: self.locked[k] for k in conflicting_locked} }); "
-                "pass override_angle_conventions=True to set them."
-            )
-        if conflicting_locked:
-            get_logger().warning(f"Overriding fixed angle convention for {sorted(conflicting_locked)}.")
-
-        out = {}
-        missing = []
-        for n in names:
-            v = get(n, _MISSING)
-            if v is _MISSING:
-                if n in self.defaults:
-                    v = self.defaults[n]
-                else:
-                    missing.append(n)
-                    continue
-            out[n] = v
-        if missing:
-            raise ValueError(f"{frame.value} frame missing key(s): {missing}")
-        return frame, out
-    
 class SpinWeightedSphericalHarmonics(ParallelModuleBase):
     r"""Spin-weighted Spherical Harmonics
 

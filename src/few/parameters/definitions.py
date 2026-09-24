@@ -1,0 +1,38 @@
+"""
+Definitions for stock-model parameters and state vector components.
+"""
+
+COMMON_DEFINITIONS = {
+    "a": "Dimensionless spin parameter of Kerr spacetime",
+    "M": "Mass of Kerr spacetime (solar masses)",
+    "p": "Orbital semi-latus rectum (dimensionless)",
+    "e": "Orbital eccentricity",
+    "x": "Cosine of orbital inclination",
+    "E": "Orbital energy",
+    "L": "Axial orbital angular momentum (z-component)",
+    "Q": "Carter constant of orbit",
+    "Y": "Alternative definition of cosine of orbital inclination",
+    "Phi_phi": "Azimuthal orbital phase (observer time action angle)",
+    "Phi_theta": "Polar orbital phase (observer time action angle)",
+    "Phi_r": "Radial orbital phase (observer time action angle)",
+    "m1": "Mass of primary object (solar masses)",
+    "m2": "Mass of secondary object (solar masses)",
+    "mtotal": "Total mass of the binary system (solar masses), defined as m1+m2",
+    "mu": "Reduced mass of the binary system (solar masses), defined as m1*m2/(m1+m2)",
+    "nu": "Symmetric mass ratio, defined as m1*m2/(m1+m2)^2",
+    "q": "Small mass ratio, defined as m2/m1",
+    "chi1": "Spin parameter of primary object (dimensionless)",
+    "chi2": "Spin parameter of secondary object (dimensionless)",
+    "l": "Angular mode number of spin-weighted spherical harmonics",
+    "m": "Azimuthal mode number of spin-weighted spherical harmonics",
+    "k": "Polar mode number of waveform harmonics",
+    "n": "Radial mode number of waveform harmonics",
+    "theta": "Polar angle in Boyer-Lindquist coordinates",
+    "phi": "Azimuthal angle in Boyer-Lindquist coordinates",
+    "thetazS": "Polar angle of the source z-axis in the observer frame",
+    "phizS": "Azimuthal angle of the source z-axis in the observer frame",
+    "alpha": "Right ascension of the source in the observer frame",
+    "delta": "Declination of the source in the observer frame",
+    "t": "Time in the observer frame",
+    "distance": "Luminosity distance to the source in the observer frame (Gpc)",
+}

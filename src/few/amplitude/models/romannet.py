@@ -3,8 +3,9 @@ from typing import Optional, Union
 from scipy.interpolate import RectBivariateSpline
 import numpy as np
 
-from ..base import AmplitudeLMKNAPEXBase
-from ...utils.mappings.schwarzecc import schwarzecc_p_to_y
+from ..base import AmplitudeLMKNPEXBase
+from ...parameters.mappings.schwarzecc import schwarzecc_p_to_y
+from ...parameters.models import SchwarzEccModelParameters
 from ...utils.baseclasses import (
     BackendLike,
     xp_ndarray,
@@ -13,7 +14,7 @@ from ...utils.globals import get_file_manager, get_logger
 from .common import ModeBuilder
 from ...utils.citations import REFERENCE
 
-class RomanAmplitude(AmplitudeLMKNAPEXBase):
+class RomanAmplitude(AmplitudeLMKNPEXBase):
     """Calculate waveform mode amplitudes with a ROMAN.
 
     ROMAN stands for reduced-order models with artificial neurons. Please see
@@ -88,9 +89,9 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
     def __init__(self, buffer_length=1000, force_backend: BackendLike = None, **kwargs):
         mode_builder = ModeBuilder(force_backend=force_backend)
         mode_numbers = mode_builder(lmax=10, nmax=30)
-        AmplitudeLMKNAPEXBase.__init__(self, 
+        AmplitudeLMKNPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
-            default_values = [0.0, None, None, 1.0],
+            model_parameters=SchwarzEccModelParameters(kind="amplitude"),
             force_backend=force_backend
         )
         # check if user has the necessary data
@@ -123,11 +124,6 @@ class RomanAmplitude(AmplitudeLMKNAPEXBase):
         self.amp_norm_spline = RectBivariateSpline(
             np.unique(y_in), np.unique(e_in), norm.reshape(num_e, num_y).T
         )
-
-    @property
-    def output_frame(self) -> str:
-        """Output frame of the waveform; currently, either 'source' or 'detector'."""
-        return "source"
 
     @property
     def neural_layer(self):

@@ -4,8 +4,9 @@ from scipy.interpolate import RectBivariateSpline
 import numpy as np
 from copy import deepcopy
 
-from ..base import AmplitudeLMKNAPEXBase
-from ...utils.mappings.schwarzecc import schwarzecc_p_to_y
+from ..base import AmplitudeLMKNPEXBase
+from ...parameters.mappings.schwarzecc import schwarzecc_p_to_y
+from ...parameters.models import SchwarzEccModelParameters
 from ...interpolate.bsplines import (
     StackedBicubicBSplineEvaluator,
 )
@@ -16,7 +17,7 @@ from ...utils.baseclasses import (
 from ...utils.globals import get_file_manager
 from .common import ModeBuilder
 
-class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
+class AmpInterpSchwarzEcc(AmplitudeLMKNPEXBase):
     """Calculate waveform mode amplitudes in the Schwarzschild eccentric regime with a bicubic spline interpolation.
 
     When called with arguments :math:`(a, p, e, x)`, these parameters are transformed into a set of
@@ -48,9 +49,9 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
     ):
         mode_builder = ModeBuilder(force_backend=force_backend)
         mode_numbers = mode_builder(lmax=10, nmax=30)
-        AmplitudeLMKNAPEXBase.__init__(self, 
+        AmplitudeLMKNPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
-            default_values = [0.0, None, None, 1.0],
+            model_parameters=SchwarzEccModelParameters(kind="amplitude"),
             force_backend=force_backend,
             **kwargs
         )
@@ -139,11 +140,6 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
         """GPU or CPU interp2D"""
         return self.backend.interp2D
 
-    @property
-    def output_frame(self) -> str:
-        """Output frame of the waveform; currently, either 'source' or 'detector'."""
-        return "source"
-    
     def _evaluate_amplitudes(
             self,
             a: Union[float, xp_ndarray],
@@ -186,31 +182,3 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNAPEXBase):
         z = self.interp(w, u, grid_indices=mode_indices)
 
         return z
-    
-    def _adjust_parameters_and_mode_indices(
-            self,
-            a: Union[float, xp_ndarray],
-            p: Union[float, xp_ndarray],
-            e: Union[float, xp_ndarray],
-            x: Union[float, xp_ndarray],
-            specific_modes_arr: Optional[xp_ndarray] = None
-        ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
-        """
-        Subfunction for transforming parameters and mode indices as needed for evaluation. This function must be implemented in child classes.
-        This may include transforming to positive x, etc.
-
-        Args:
-            a: Dimensionless spin parameter of MBH.
-            p: Dimensionless semi-latus rectum.
-            e: Eccentricity.
-            x: Cosine of orbital inclination.
-            specific_modes_arr: Indices of modes to be generated. If None, all modes are generated. Can either
-                be a 1D array of mode indices or a 2D array of (l, m, k, n) values. Defaults to None.
-
-        Returns:
-            Transformed a, p, e, x, transformation prefactors, and relevant mode indices.
-        """
-        return self._transform_to_positive_x(a, p, e, x, specific_modes_arr)
-
-    def __reduce__(self):
-        return (self.__class__, (self.filename,))

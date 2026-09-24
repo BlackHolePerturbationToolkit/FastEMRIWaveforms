@@ -7,10 +7,6 @@ from ..trajectory.geodesic import get_fundamental_frequencies
 
 # Cython imports
 # Python imports
-from ..utils.baseclasses import (
-    BackendLike,
-    SchwarzschildEccentric,
-)
 from ..utils.citations import REFERENCE
 from ..utils.constants import MTSUN_SI
 from .base import SummationBase
@@ -89,7 +85,7 @@ def searchsorted2d_vec(self, a, b, batch_size=-1, xp=None, **kwargs):
     return out
 
 
-class FDInterpolatedModeSum(SummationBase, SchwarzschildEccentric):
+class FDInterpolatedModeSum(SummationBase):
     """Create waveform by interpolating sparse trajectory in the frequency domain.
 
     It interpolates all of the modes of interest and phases at sparse
@@ -99,27 +95,12 @@ class FDInterpolatedModeSum(SummationBase, SchwarzschildEccentric):
     This class can be run on GPUs and CPUs.
     """
 
-    def __init__(self, /, force_backend: BackendLike = None, **kwargs):
-        SummationBase.__init__(
-            self,
-            **{
-                key: value
-                for key, value in kwargs.items()
-                if key in ["output_type", "pad_output", "odd_len"]
-            },
-            force_backend=force_backend,
-        )
-        SchwarzschildEccentric.__init__(
-            self,
-            **{
-                key: value
-                for key, value in kwargs.items()
-                if key in ["lmax", "kmax", "nmax"]
-            },
-            force_backend=force_backend,
-        )
+    def __init__(self, *args, **kwargs):
+        SummationBase.__init__(self, *args, **kwargs)
 
-        # self.kwargs = kwargs
+    @property
+    def output_domain(self) -> str:
+        return "fd"
 
     # eventually the name will change to adapt for the gpu implementantion
     @property

@@ -1,18 +1,199 @@
 from typing import Optional, Union
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 
 import numpy as np
 
-from ..utils.baseclasses import ParallelModuleBase, xp_ndarray, BackendLike
+from ..utils.baseclasses import ParallelModuleBase, PicklesByReconstruction, xp_ndarray, BackendLike
 from ..utils.constants import MRSUN_SI, GPC_SI
-from ..utils.definitions import COMMON_DEFINITIONS
+from ..parameters.base import ModelParameters
+from ..parameters.definitions import COMMON_DEFINITIONS
+from ..parameters.symmetries import RetrogradeSpinFlip
 from ..utils.utility import parameter_getter
 from .library import ModeLibrary
 from .result import AmplitudeResult
 from ..trajectory.result import TrajectoryResult
 
 
-class AmplitudeBase(ABC, ParallelModuleBase):
+@dataclass
+class ModeTransformResult:
+    """Result of mapping a requested configuration onto the grid's evaluation representation.
+
+    A model may not store every mode/parameter it can produce: it evaluates a canonical set on
+    its grid, then recovers the requested modes by symmetry (e.g. mapping retrograde orbits to
+    positive ``x``, or negative-``m`` modes to positive ``m``). This bundles the outcome:
+
+    - ``a, p, e, x``: the transformed parameters to actually evaluate on the grid.
+    - ``modes``: the requested modes, shape ``(num_modes, num_mode_labels)`` (e.g. l, m, k, n).
+    - ``mode_indices``: indices selecting those modes' grids for evaluation.
+    - ``prefactors``: per-mode complex factor applied to the evaluated amplitudes.
+    - ``conjugate_mask``: per-mode boolean; where True the evaluated amplitude is conjugated.
+    """
+
+    a: xp_ndarray
+    p: xp_ndarray
+    e: xp_ndarray
+    x: xp_ndarray
+    modes: xp_ndarray
+    mode_indices: xp_ndarray
+    prefactors: xp_ndarray
+    conjugate_mask: xp_ndarray
+
+
+class ModeTransform(ABC):
+    """Encapsulates a mode/parameter symmetry used to map a requested ``(a, p, e, x)``
+    configuration (and the modes requested for it) onto the equivalent configuration the
+    model's grid actually stores (e.g. flipping retrograde orbits to positive ``x``, or vice
+    versa keeping the signed spin as-is). Declared as a class attribute on the amplitude model
+    that uses it.
+    """
+
+    @abstractmethod
+    def apply(
+        self,
+        xp,
+        mode_library: ModeLibrary,
+        a: xp_ndarray,
+        p: xp_ndarray,
+        e: xp_ndarray,
+        x: xp_ndarray,
+        specific_modes_arr: Optional[xp_ndarray] = None,
+    ) -> "ModeTransformResult":
+        """Apply the symmetry, returning the transformed evaluation parameters plus the
+        requested modes, their grid indices, per-mode prefactors and conjugate mask."""
+        raise NotImplementedError
+
+
+class PositiveInclinationModeTransform(ModeTransform):
+    """Maps retrograde orbits (``x < 0``) to the equivalent positive-``x`` configuration. The
+    parameter half is :class:`~few.parameters.symmetries.RetrogradeSpinFlip` (the same symmetry
+    the model's domain declares); this class adds its action on the modes. The default for
+    models whose grid assumes ``x > 0``.
+
+    It implements the spin-flip symmetry of the eccentric equatorial family,
+
+        ``A_lmkn(-a, -x) = conj(A_{l,m,-k,-n}(a, x)) = (-1)^(l + k) A_{l,-m,k,n}(a, x)``,
+
+    so that a retrograde mode is ``A_lmkn(a, x) = conj(A_{l,m,-k,-n}(-a, |x|))``. In the code, the
+    second form is applied: ``m`` is flipped with the factor ``(-1)^(l + k)``, and the
+    negative-``m`` mode is then recovered from the stored ``(l, m, -k, -n)`` by the conjugation
+    symmetry, contributing a second ``(-1)^(l + k)`` and the conjugate.
+
+    Other families obey a different symmetry: for spherical orbits it is
+    ``A_lmkn(-a, -x) = (-1)^m conj(A_{l,m,-k-2m,-n}(a, x))``, which moves even the ``k = 0``
+    modes. This transform therefore refuses retrograde input for a mode library with polar
+    modes (``k != 0``). The KerrSpherical model needs no spin flip: it restricts ``a >= 0`` and
+    covers retrograde orbits with ``x < 0`` (:class:`SignedInclinationModeTransform`)."""
+
+    symmetry = RetrogradeSpinFlip()
+
+    def apply(
+        self,
+        xp,
+        mode_library: ModeLibrary,
+        a: Union[float, xp_ndarray],
+        p: Union[float, xp_ndarray],
+        e: Union[float, xp_ndarray],
+        x: Union[float, xp_ndarray],
+        specific_modes_arr: Optional[xp_ndarray] = None,
+    ) -> "ModeTransformResult":
+        a_in, p, e, x_in, s = self.symmetry.reduce(a, p, e, xp.ones_like(p) * x, xp=xp)
+        a_in = xp.ones(p.size) * a_in
+
+        # the mode relabelling is global, so the whole input must share one orientation
+        flipped = s < 0
+        if not (xp.all(flipped) or not xp.any(flipped)):
+            raise ValueError("Inputs must be all prograde (x > 0) or all retrograde (x < 0).")
+        m_mode_sign = -1 if bool(xp.all(flipped)) else 1
+
+        if specific_modes_arr is None:
+            # Generate all of the m >= 0 modes
+            specific_modes_arr = mode_library.mode_arr_no_mask
+
+        assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
+        assert specific_modes_arr.shape[1] == mode_library.num_mode_labels, f"specific_modes_arr must have shape (num_modes, {mode_library.num_mode_labels})."
+
+        if m_mode_sign < 0 and int(mode_library.modemax[2]) != 0:
+            raise NotImplementedError(
+                "PositiveInclinationModeTransform implements the eccentric equatorial spin-flip "
+                "symmetry, which does not hold for a mode library with polar (k != 0) modes."
+            )
+
+        # only m is flipped here: looking up a negative-m mode resolves it, by the conjugation
+        # symmetry, to the stored (l, |m|, -k, -n)
+        specific_modes_arr_transform = specific_modes_arr.copy()
+        specific_modes_arr_transform[:, 1] *= m_mode_sign
+
+        mode_indices = mode_library.get_mode_indices(specific_modes_arr_transform)
+        negative_m_mask = specific_modes_arr_transform[:, 1] < 0
+
+        prefactors = xp.ones(mode_indices.shape[0], dtype=xp.complex128)
+
+        sign_mask = (specific_modes_arr[:, 0] + specific_modes_arr[:, 2]) % 2 == 1
+        # (-1)^(l + k) from the spin flip (a, x) -> (-a, -x), which takes m -> -m
+        if m_mode_sign < 0:
+            prefactors[sign_mask] *= -1
+        # (-1)^(l + k) from the conjugation symmetry (m, k, n) -> (-m, -k, -n), which also
+        # conjugates these modes (conjugate_mask)
+        prefactors[negative_m_mask & sign_mask] *= -1
+
+        return ModeTransformResult(
+            a=a_in,
+            p=p,
+            e=e,
+            x=x_in,
+            modes=specific_modes_arr,
+            mode_indices=mode_indices,
+            prefactors=prefactors,
+            conjugate_mask=negative_m_mask,
+        )
+
+
+class SignedInclinationModeTransform(ModeTransform):
+    """Keeps ``x`` signed: retrograde orbits are represented by negative ``x`` directly, with the
+    spin left as given (these models require ``spin >= 0``), so no prograde flip is applied. Used
+    by models whose grid already covers both prograde and retrograde orbits via the sign of
+    ``x``."""
+
+    def apply(
+        self,
+        xp,
+        mode_library: ModeLibrary,
+        a: Union[float, xp_ndarray],
+        p: Union[float, xp_ndarray],
+        e: Union[float, xp_ndarray],
+        x: Union[float, xp_ndarray],
+        specific_modes_arr: Optional[xp_ndarray] = None,
+    ) -> "ModeTransformResult":
+        a_in = xp.ones(p.size) * a
+        x_in = xp.ones_like(p) * x
+
+        if specific_modes_arr is None:
+            specific_modes_arr = mode_library.mode_arr_no_mask
+
+        assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
+        assert specific_modes_arr.shape[1] == mode_library.num_mode_labels
+
+        mode_indices = mode_library.get_mode_indices(specific_modes_arr)
+        negative_m_mask = specific_modes_arr[:, 1] < 0
+
+        prefactors = xp.ones(mode_indices.shape[0], dtype=xp.complex128)
+        sign_mask = (specific_modes_arr[:, 0] + specific_modes_arr[:, 2]) % 2 == 1
+        prefactors[negative_m_mask & sign_mask] *= -1
+
+        return ModeTransformResult(
+            a=a_in,
+            p=p,
+            e=e,
+            x=x_in,
+            modes=specific_modes_arr,
+            mode_indices=mode_indices,
+            prefactors=prefactors,
+            conjugate_mask=negative_m_mask,
+        )
+
+
+class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
     r"""Base class used for amplitude modules.
 
     This class provides a common flexible interface to various amplitude
@@ -22,15 +203,42 @@ class AmplitudeBase(ABC, ParallelModuleBase):
     mode_library: ModeLibrary
     """Mode library object containing the mode indices for the model. This is used to determine which modes to generate based on the input parameters and specific modes."""
 
+    model_parameters: ModelParameters
+    """The model parameters for this model: the single source of truth for which
+    parameters the model declares, their ordering, defaults, implicit assumptions and bounds.
+    """
+
     def __init__(self,
         mode_numbers: xp_ndarray,
         mode_labels: list[str],
+        model_parameters: ModelParameters,
         force_backend: BackendLike = None,
         require_mass_distance_amplitude_scaling: Optional[bool] = None,
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
         self.mode_library = ModeLibrary(mode_numbers = mode_numbers, mode_labels = mode_labels, force_backend=force_backend)
+        self.model_parameters = model_parameters
         self.require_mass_distance_amplitude_scaling = require_mass_distance_amplitude_scaling if require_mass_distance_amplitude_scaling is not None else True
+
+    @property
+    def parameter_labels(self) -> list[str]:
+        """The labels of the parameters declared by this model, in model order."""
+        return self.model_parameters.names
+
+    @property
+    def num_parameters(self) -> int:
+        """The number of parameters declared by this model."""
+        return len(self.parameter_labels)
+
+    @property
+    def default_parameters(self) -> dict[str, float]:
+        """The declared parameters which have a default value, and those values."""
+        return self.model_parameters.defaults
+
+    @property
+    def model_parameter_labels(self) -> list[str]:
+        """The labels of the parameters which must be supplied by the user."""
+        return self.model_parameters.required_names
 
     def _mass_distance_amplitude_scaling(
         self,
@@ -64,6 +272,12 @@ class AmplitudeBase(ABC, ParallelModuleBase):
     def _set_require_mass_distance_amplitude_scaling(self, value: Optional[bool]) -> bool:
         return self.require_mass_distance_amplitude_scaling if value is None else value
 
+    @staticmethod
+    def _to_host(*arrays):
+        """Bring arrays to the host (CPU) for host-only operations such as the coordinate maps,
+        which run in NumPy. Accepts NumPy or CuPy arrays; returns a tuple of NumPy arrays."""
+        return tuple(arr.get() if hasattr(arr, "get") else arr for arr in arrays)
+
     def __getattr__(self, name):
         # Only called when normal attribute lookup fails
         if hasattr(self.mode_library, name):
@@ -79,27 +293,82 @@ class AmplitudeBase(ABC, ParallelModuleBase):
         """Returns the parameters in the order specified by parameter_labels."""
         raise NotImplementedError
 
-    @property
-    @abstractmethod
-    def output_frame(self) -> str:
-        """Output frame of the waveform; currently, either 'source' or 'detector'."""
-        raise NotImplementedError
+    output_frame: str = "source"
+    """Frame the amplitudes are produced in ('source' or 'detector'). Most models are
+    source-frame; override this class attribute for a detector-frame model."""
 
-    @abstractmethod
-    def get_amplitudes_from_model_parameters(self,
-            *args,
-            **kwargs
-        ):
-        """Amplitude Generator
+    def get_amplitudes_from_model_parameters(
+            self,
+            parameters: dict,
+            specific_modes: Optional[Union[list, xp_ndarray]] = None,
+            require_mass_distance_amplitude_scaling: Optional[bool] = None,
+        ) -> AmplitudeResult:
+        """Template driving amplitude generation, shared by all amplitude families.
 
-        Method to generate amplitudes from a set of input parameters. This method must be implemented in child classes.
+        The flow is fixed; each step is a hook resolved on the concrete model, so the two axes
+        vary independently:
 
-        raises:
-            NotImplementedError: The child class does not have this method.
-
+        - :meth:`get_model_parameters` / :meth:`_adjust_parameters_and_mode_indices` — the
+          *parameter* concern (e.g. the ``(a, p, e, x)`` handling of
+          :class:`AmplitudeLMKNPEXBase`).
+        - :meth:`_apply_mode_symmetry` / :meth:`_assemble_result` — the *mode* concern (e.g. the
+          ``(l, m, k, n)`` sign/conjugate rules of :class:`AmplitudeLMKNBase`).
+        - :meth:`_evaluate_amplitudes` — the concrete interpolant.
         """
+        require_mass_distance_amplitude_scaling = self._set_require_mass_distance_amplitude_scaling(
+            require_mass_distance_amplitude_scaling
+        )
+        # record the factor whenever it can be computed, even if it is not applied
+        mass_distance_amplitude_scale_factor = self._mass_distance_amplitude_scaling(
+            parameters, required=require_mass_distance_amplitude_scaling
+        )
+
+        eval_params = tuple(
+            self.xp.atleast_1d(v) for v in self.get_model_parameters(parameters)
+        )
+        lengths = [len(v) for v in eval_params]
+        non_one_lengths = {length for length in lengths if length > 1}
+        assert len(non_one_lengths) <= 1, (
+            f"Arrays must be length one or, if larger, have the same length. Found lengths: {lengths}"
+        )
+
+        if isinstance(specific_modes, list):
+            specific_modes = self.xp.asarray(specific_modes)
+
+        transform = self._adjust_parameters_and_mode_indices(
+            *eval_params, specific_modes_arr=specific_modes
+        )
+
+        amps = self._evaluate_amplitudes_from_transform(transform)
+        amps = self._apply_mode_symmetry(amps, transform)
+
+        return self._assemble_result(
+            parameters, amps, transform, mass_distance_amplitude_scale_factor, specific_modes
+        )
+
+    def _evaluate_amplitudes_from_transform(self, transform: "ModeTransformResult") -> xp_ndarray:
+        """Evaluate the interpolant from a :class:`ModeTransformResult`. Owned by the parameter
+        family (it reads the transform's evaluation parameters), keeping this template
+        coordinate-agnostic."""
         raise NotImplementedError
-    
+
+    def _apply_mode_symmetry(self, amps: xp_ndarray, transform: "ModeTransformResult") -> xp_ndarray:
+        """Apply the per-mode symmetry (prefactors + conjugation) recovered by the transform.
+        Overridden per mode family; the default assumes none."""
+        raise NotImplementedError
+
+    def _assemble_result(
+            self,
+            parameters: Union[dict, TrajectoryResult],
+            amps: xp_ndarray,
+            transform: "ModeTransformResult",
+            mass_distance_amplitude_scale_factor: Optional[float],
+            specific_modes: Optional[xp_ndarray],
+        ) -> AmplitudeResult:
+        """Package evaluated amplitudes into an :class:`AmplitudeResult`. Mode-family specific
+        (mode labels, minus-frequency bookkeeping, mode frequencies)."""
+        raise NotImplementedError
+
     def get_amplitudes(
             self,
             parameters: Union[dict, TrajectoryResult],
@@ -165,85 +434,6 @@ class AmplitudeBase(ABC, ParallelModuleBase):
             **kwargs
         )
 
-class DefaultParameterBase(ParallelModuleBase):
-    r"""Base class for sorting and accessing parameters.
-    """
-
-    parameter_labels: list[str]
-    """List of parameter labels for the model."""
-
-    default_values: list[Optional[Union[float, int]]]
-    """List of default values for the parameters. Must be the same length as parameter_labels. If a parameter does not have a default value, set to None."""
-
-    parameter_labels_and_defaults: dict[str, Optional[Union[float, int]]]
-    """Dictionary mapping parameter labels to their default values."""
-
-    default_parameters: dict[str, Union[float, int]]
-    """Dictionary of parameters that have default values."""
-
-    default_parameter_labels: list[str]
-    """List of parameter labels that have default values."""
-
-    model_parameter_labels: list[str]
-    """List of parameter labels that do not have default values and must be provided by the user."""
-
-    num_default_parameters: int
-    """Number of parameters that have default values."""
-
-    num_model_parameters: int
-    """Number of parameters that do not have default values and must be provided by the user."""
-
-    num_parameters: int
-    """Total number of parameters."""
-
-    def __init__(self, 
-        parameter_labels: list[str], 
-        default_values: Optional[Union[float, int]] = None, 
-        force_backend: BackendLike = None
-    ):
-        ParallelModuleBase.__init__(self, force_backend=force_backend)
-
-        if default_values is not None:
-            if len(parameter_labels) != len(default_values):
-                raise ValueError("Length of parameter_labels must match length of default_values.")
-        else:
-            default_values = [None for _ in parameter_labels]
-
-        self.parameter_labels = parameter_labels
-        self.default_values = default_values
-        self.parameter_labels_and_defaults = dict(zip(parameter_labels, default_values))
-
-        self.default_parameters = {
-            label: default
-            for label, default in self.parameter_labels_and_defaults.items()
-            if default is not None
-        }
-
-        self.default_parameter_labels = self.default_parameters.keys()
-
-        self.model_parameter_labels = [
-            label
-            for label, default in self.parameter_labels_and_defaults.items()
-            if default is None
-        ]
-
-        self.num_parameters = len(self.parameter_labels)
-        self.num_default_parameters = len(self.default_parameters)
-        self.num_model_parameters = len(self.model_parameter_labels)
-
-    def get_model_parameters_from_defaults(self, parameters: dict) -> tuple:
-        """Returns the parameters in the order specified by parameter_labels, filling in default values where necessary."""
-        params_out = ()
-        for label in self.parameter_labels:
-            try:
-                params_out += (parameters[label],)
-            except KeyError:
-                if label not in self.default_parameters:
-                    raise ValueError(f"Parameter {label} is required but not provided and does not have a default value.")
-                params_out += (self.default_parameters[label],)
-            
-        return params_out
-    
 class AmplitudeLMKNBase(AmplitudeBase):
     """
     Base class used for amplitude modules that use (l, m, k, n) modes.
@@ -255,10 +445,11 @@ class AmplitudeLMKNBase(AmplitudeBase):
     def __init__(
         self, 
         mode_numbers: xp_ndarray,  
+        model_parameters: ModelParameters,
         force_backend: BackendLike = None,
         **kwargs
     ):
-        AmplitudeBase.__init__(self, mode_numbers = mode_numbers, mode_labels = ["l", *self.mode_frequency_labels], force_backend=force_backend, **kwargs)
+        AmplitudeBase.__init__(self, mode_numbers = mode_numbers, mode_labels = ["l", *self.mode_frequency_labels], model_parameters = model_parameters, force_backend=force_backend, **kwargs)
 
     def _evaluate_mode_frequencies(
         self,
@@ -300,8 +491,58 @@ class AmplitudeLMKNBase(AmplitudeBase):
 
         return self._evaluate_mode_frequencies(frequencies_out, modes_out)
 
+    def _apply_mode_symmetry(self, amps: xp_ndarray, transform: "ModeTransformResult") -> xp_ndarray:
+        """Apply the ``(l, m, k, n)`` per-mode prefactors and conjugate the modes recovered by
+        the negative-``m`` symmetry."""
+        amps = amps * transform.prefactors[self.xp.newaxis, :]
+        amps[:, transform.conjugate_mask] = self.xp.conj(amps[:, transform.conjugate_mask])
+        return amps
 
-class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
+    def _assemble_result(
+            self,
+            parameters: Union[dict, TrajectoryResult],
+            amps: xp_ndarray,
+            transform: "ModeTransformResult",
+            mass_distance_amplitude_scale_factor: Optional[float],
+            specific_modes: Optional[xp_ndarray],
+        ) -> AmplitudeResult:
+        """Package ``(l, m, k, n)`` amplitudes, including the minus-``m`` frequency bookkeeping
+        (``(l, m, k, n) -> (l, -m, -k, -n)`` with the ``(-1)^(l+k)`` prefactor) and the mode
+        frequencies."""
+        modes = transform.modes
+        modes_out = {
+            key: modes[:, i] for i, key in enumerate(self.mode_library.mode_labels)
+        }
+
+        conj_modes_dict = {
+            key: (1 if key == "l" else -1) * modes[:, i]
+            for i, key in enumerate(self.mode_library.mode_labels)
+        }
+        conj_phase = self.xp.ones(transform.mode_indices.shape[0], dtype=self.xp.complex128)
+        # modes where the (-1)^(l+k) factor for (m,k,n) -> (-m,-k,-n) at m<0 is -1
+        conj_mask = (modes_out["l"] + modes_out["k"]) % 2 == 1
+        conj_phase[conj_mask] *= -1
+
+        which_frequency_modes = "plus_m" if specific_modes is None else "all"
+
+        t = parameters.get("t", None)
+        mode_frequencies = self.get_mode_frequencies(parameters, modes_out)
+
+        return AmplitudeResult(
+            modes=modes_out,
+            amplitudes=amps,
+            frame=self.output_frame,
+            t=t,
+            mode_frequencies=mode_frequencies,
+            which_frequency_modes=which_frequency_modes,
+            minus_frequency_modes=conj_modes_dict,
+            minus_frequency_mode_prefactors=conj_phase,
+            mass_distance_amplitude_scale_factor=mass_distance_amplitude_scale_factor,
+            backend=self.backend,
+        )
+
+
+class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
     """
     Base class used for amplitude modules that use (a, p, e, x) parameters and (l, m, k, n) modes.
 
@@ -318,15 +559,25 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
     equivalent prograde configuration using the symmetry relations.
     """
 
+    evaluation_labels: list[str] = ["chi1", "p", "e", "x"]
+    """The model-parameter names this class evaluates on, in the order `_evaluate_amplitudes`
+    expects them (spin is the canonical ``chi1``, passed as the ``a`` argument). Parameters the
+    model does not declare are supplied from the implicit values held by its `model_parameters`."""
+
+    mode_transform: "ModeTransform" = PositiveInclinationModeTransform()
+    """The mode/parameter symmetry this model uses to map a requested configuration onto its
+    grid's evaluation representation. Defaults to the prograde spin-flip symmetry (the common
+    case); models whose grid represents retrograde orbits differently (e.g. KerrSpherical, via
+    negative ``x``) override this with a different :class:`ModeTransform`."""
+
     def __init__(
         self, 
         mode_numbers: xp_ndarray,
-        default_values: Optional[Union[float, int]] = None,
+        model_parameters: ModelParameters,
         force_backend: BackendLike = None,
         **kwargs
     ):
-        AmplitudeLMKNBase.__init__(self, mode_numbers = mode_numbers, force_backend = force_backend, **kwargs)
-        DefaultParameterBase.__init__(self, parameter_labels = ["a", "p", "e", "x"], default_values=default_values, force_backend=force_backend)
+        AmplitudeLMKNBase.__init__(self, mode_numbers = mode_numbers, model_parameters = model_parameters, force_backend = force_backend, **kwargs)
 
     def _evaluate_amplitudes(
             self,
@@ -351,85 +602,26 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
             An array of complex mode amplitudes.
         """
         raise NotImplementedError("_evaluate_amplitudes must be implemented in child class.")
-    
-    def _transform_to_positive_x(
+
+    def _evaluate_amplitudes_from_transform(self, transform: "ModeTransformResult") -> xp_ndarray:
+        """Unpack the PEX evaluation parameters from the transform and evaluate the interpolant."""
+        return self._evaluate_amplitudes(
+            transform.a, transform.p, transform.e, transform.x,
+            mode_indices=transform.mode_indices,
+        )
+
+    def _adjust_parameters_and_mode_indices(
             self,
             a: Union[float, xp_ndarray],
             p: Union[float, xp_ndarray],
             e: Union[float, xp_ndarray],
             x: Union[float, xp_ndarray],
             specific_modes_arr: Optional[xp_ndarray] = None
-        ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
+        ) -> "ModeTransformResult":
         """
-        Subfunction for transforming modes and parameters to the equivalent set with positive x.
-
-        Args:
-            a: Dimensionless spin parameter of MBH.
-            p: Dimensionless semi-latus rectum.
-            e: Eccentricity.
-            x: Cosine of orbital inclination.
-            specific_modes_arr: Indices of modes to be generated. If None, all modes are generated.
-                Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
-
-        Returns:
-            Transformed a, p, e, x, prefactors, modes, and mode indices.
-        """
-        assert self.xp.all(a * x <= 0.0) or self.xp.all(
-            a * x >= 0.0
-        )  # either all prograde or all retrograde
-
-        # symmetry of flipping the sign of the spin to keep x positive
-        if self.xp.all(x < 0.0):
-            m_mode_sign = -1
-        else:
-            m_mode_sign = 1
-
-        x_in = self.xp.ones_like(p) * x
-
-        signed_spin = a * x_in
-        a_in = self.xp.ones(p.size) * signed_spin
-        x_in = self.xp.abs(x_in)
-        
-        if specific_modes_arr is None:
-            # Generate all of the m >= 0 modes
-            specific_modes_arr = self.mode_library.mode_arr_no_mask
-            
-        assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
-        assert specific_modes_arr.shape[1] == self.mode_library.num_mode_labels, f"specific_modes_arr must have shape (num_modes, {self.mode_library.num_mode_labels})."
-            
-        specific_modes_arr_transform = specific_modes_arr.copy()
-        specific_modes_arr_transform[:, 1] *= m_mode_sign # flip the sign of m, k, and n for the mode transformation
-        
-        mode_indices = self.mode_library.get_mode_indices(specific_modes_arr_transform) # get the mode indices for the requested modes
-        negative_m_mask = (specific_modes_arr_transform[:, 1] < 0) # pick out negative m modes
-
-        prefactors = self.xp.ones(mode_indices.shape[0], dtype=self.xp.complex128)
-        
-         # factor of (-1)^l for (m, a, x) -> (-m, -a, -x) when x<0
-        sign_mask = (
-            specific_modes_arr[:, 0] +
-            specific_modes_arr[:, 2]
-        ) % 2 == 1
-        if m_mode_sign < 0:
-            prefactors[sign_mask] *= -1
-        
-        # (-1)^(l + k) for (m,k,n) -> (-m,-k,-n) when m<0
-        prefactors[negative_m_mask & sign_mask] *= -1
-        # also need to take the conjugate of these modes
-
-        return a_in, p, e, x_in, prefactors, specific_modes_arr, mode_indices, negative_m_mask
-    
-    def _adjust_model_parameters_and_mode_indices(
-            self,
-            a: Union[float, xp_ndarray],
-            p: Union[float, xp_ndarray],
-            e: Union[float, xp_ndarray],
-            x: Union[float, xp_ndarray],
-            specific_modes_arr: Optional[xp_ndarray] = None
-        ) -> tuple[xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray, xp_ndarray]:
-        """
-        Subfunction for transforming parameters and mode indices as needed for evaluation. This function must be implemented in child classes.
-        This may include transforming to positive x, etc.
+        Transform parameters and mode indices as needed for evaluation (e.g. mapping retrograde
+        orbits to the equivalent positive-``x`` configuration). Delegates to :attr:`mode_transform`,
+        the mode/parameter symmetry this model declares.
 
         Args:
             a: Dimensionless spin parameter of MBH.
@@ -442,8 +634,8 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
         Returns:
             Transformed a, p, e, x, prefactors, modes, mode indices, and conjugate mask.
         """
-        return self._transform_to_positive_x(a, p, e, x, specific_modes_arr)
-        
+        return self.mode_transform.apply(self.xp, self.mode_library, a, p, e, x, specific_modes_arr)
+
     def get_model_parameters(
         self, 
         parameters: dict
@@ -451,101 +643,23 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
         """
         Extracts the (a, p, e, x) parameters from the input dictionary. May be useful to override in child classes.
 
+        Defaults are filled in for absent parameters, parameters this model does not declare
+        resolve to the value it implicitly assumes for them (raising if the user supplied a
+        different value), and the resulting values are bounds-checked.
+
         Args:
             parameters: Dictionary or related object containing the orbital parameters.
         Returns:
             Tuple of (a, p, e, x) arrays.
         """
-        return self.get_model_parameters_from_defaults(parameters)
-
-    def get_amplitudes_from_model_parameters(
-            self,
-            parameters: dict,
-            specific_modes: Optional[Union[list, xp_ndarray]] = None,
-            require_mass_distance_amplitude_scaling: Optional[bool] = None,
-        ) -> xp_ndarray:
-        """
-        Generate complex waveform amplitudes for a given set of parameters (a,p,e,x).
-
-        Args:
-            parameters: Dictionary containing the model parameters (a, p, e, x).
-            require_mass_distance_amplitude_scaling: Whether to compute the mass/distance amplitude scaling factor. Default is None.
-            specific_modes: Indices of modes to be generated. If None, all modes are generated. Can either
-                Otherwise must be a 2D array of (l, m, k, n) values. Defaults to None.
-        
-        Returns:
-            An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
-        """
-        require_mass_distance_amplitude_scaling = self._set_require_mass_distance_amplitude_scaling(
-            require_mass_distance_amplitude_scaling
+        values = self.model_parameters.values_in_order(
+            parameters, names=self.evaluation_labels
         )
-        # record the factor whenever it can be computed, even if it is not applied
-        mass_distance_amplitude_scale_factor = self._mass_distance_amplitude_scaling(
-            parameters, required=require_mass_distance_amplitude_scaling
+        self.model_parameters.check_bounds(
+            dict(zip(self.evaluation_labels, values)), xp=self.xp
         )
+        return values
 
-        a, p, e, x = self.get_model_parameters(parameters)
-
-        a = self.xp.atleast_1d(a)
-        p = self.xp.atleast_1d(p)
-        e = self.xp.atleast_1d(e)
-        x = self.xp.atleast_1d(x)
-
-        lengths = [len(arr) for arr in (a, p, e, x)]
-        non_one_lengths = {
-            l for l in lengths if l > 1
-        }  # Collect lengths greater than 1
-
-        assert len(non_one_lengths) <= 1, (
-            f"Arrays must be length one or, if larger, have the same length. Found lengths: {lengths}"
-        )
-
-        if isinstance(specific_modes, list):
-            specific_modes = self.xp.asarray(specific_modes)
-
-        a, p, e, x, prefactors, modes, mode_indices, conjugate_mask = self._adjust_model_parameters_and_mode_indices(
-            a, p, e, x, specific_modes_arr=specific_modes
-        )
-
-        amps = self._evaluate_amplitudes(a, p, e, x, mode_indices=mode_indices)
-
-        amps *= prefactors[self.xp.newaxis, :]
-        amps[:, conjugate_mask] = self.xp.conj(amps[:, conjugate_mask])
-        modes_out = {
-            key: modes[:, i] for i, key in enumerate(self.mode_library.mode_labels)
-        }
-
-        conj_modes_dict = {
-            key: (1 if key == "l" else -1) * modes[:, i] for i, key in enumerate(self.mode_library.mode_labels)
-        }
-        conj_phase = self.xp.ones(mode_indices.shape[0], dtype=self.xp.complex128)
-        # modes where the (-1)^(l+k) factor for (m,k,n) -> (-m,-k,-n) at m<0 is -1
-        conj_mask = (modes_out["l"] + modes_out["k"]) % 2 == 1
-        conj_phase[conj_mask] *= -1
-
-        if specific_modes is None:
-            which_frequency_modes = 'plus_m'
-        else:
-            which_frequency_modes = 'all'
-
-        t = parameters.get("t", None)
-        mode_frequencies = self.get_mode_frequencies(parameters, modes_out)
-
-        amps_data = AmplitudeResult(
-            modes = modes_out,
-            amplitudes = amps,
-            frame = self.output_frame,
-            t = t,
-            mode_frequencies = mode_frequencies,
-            which_frequency_modes = which_frequency_modes,
-            minus_frequency_modes = conj_modes_dict,
-            minus_frequency_mode_prefactors = conj_phase,
-            mass_distance_amplitude_scale_factor = mass_distance_amplitude_scale_factor,
-            backend = self.backend
-        )
-
-        return amps_data
-    
     def _repr_html_(self):
         default_parameters = getattr(self, "default_parameters", {})
 
@@ -578,3 +692,59 @@ class AmplitudeLMKNAPEXBase(AmplitudeLMKNBase, DefaultParameterBase):
             </ol>
             """
         )
+
+
+class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
+    """Base for two-region ("close" A / "far" B) grid-spline amplitude models.
+
+    Hoists the shared construction boilerplate so a concrete model only declares its identity
+    and how to load its interpolants. A subclass sets three class attributes:
+
+    - ``model_parameters_class``: its :class:`~few.parameters.base.ModelParameters` class (built
+      here with ``kind="amplitude"``).
+    - ``default_filename``: the coefficients file used when the caller passes no ``filename``.
+    - ``mode_builder_kwargs``: keyword arguments for :class:`ModeBuilder` (e.g.
+      ``dict(lmax=10, nmax=55)``).
+
+    and implements :meth:`_load_interpolants` (build the interpolants from the file, store any
+    grid metadata, assert the mode counts) plus :meth:`_evaluate_amplitudes`.
+    """
+
+    model_parameters_class: type
+    """The model-parameters class for this family, instantiated with ``kind='amplitude'``."""
+
+    default_filename: str
+    """Coefficients file used when no ``filename`` is supplied."""
+
+    mode_builder_kwargs: dict
+    """Keyword arguments passed to :class:`ModeBuilder` to enumerate this model's modes."""
+
+    def __init__(
+        self,
+        filename: Optional[str] = None,
+        downsample_Z: int = 1,
+        force_backend: BackendLike = None,
+        **kwargs,
+    ):
+        from .models.common import ModeBuilder
+        from ..utils.globals import get_file_manager
+
+        mode_numbers = ModeBuilder(force_backend=force_backend)(**self.mode_builder_kwargs)
+        self.num_modes = len(mode_numbers)
+
+        AmplitudeLMKNPEXBase.__init__(
+            self,
+            mode_numbers=mode_numbers,
+            model_parameters=self.model_parameters_class(kind="amplitude"),
+            force_backend=force_backend,
+            **kwargs,
+        )
+
+        self.filename = self.default_filename if filename is None else filename
+        self.downsample_Z = downsample_Z
+        self._load_interpolants(get_file_manager().get_file(self.filename))
+
+    def _load_interpolants(self, file_path: str) -> None:
+        """Build this model's interpolants from ``file_path``, store any grid metadata, and
+        assert the loaded mode counts match ``self.num_modes``. Implemented per model."""
+        raise NotImplementedError

@@ -2,14 +2,14 @@ from abc import abstractmethod
 from typing import TYPE_CHECKING, Any, Literal, Tuple, Type, overload
 
 from ..amplitude.generator import ModeGenerator
-from ..amplitude.ylm import ModeHarmonicGenerator, SpinWeightedSphericalHarmonics
+from ..amplitude.ylm import ModeHarmonicGenerator
 from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.lmkn import LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
 from ..utils.baseclasses import ParallelModuleBase
 from ..utils.constants import MRSUN_SI
+from ..parameters.angles import populate_dict_with_angular_parameters
 from ..utils.inputs import (
-    populate_dict_with_angular_parameters,
     populate_dict_with_mass_parameters,
     to_SSB_frame,
 )
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from ..amplitude.generator import ModeResult
     from ..summation.base import SummationBase
     from ..trajectory.base import TrajectoryBase
-    from ..trajectory.ode.base import MultiscaleBinaryODEBase
+    from ..trajectory.models.base import MultiscaleBinaryODEBase
     from ..trajectory.result import TrajectoryResult
     from ..utils.baseclasses import xp_ndarray
 
@@ -46,8 +46,9 @@ class WaveformModelBase(ParallelModuleBase):
         This selects the modes that contribute to the waveform and pairs them with their respective spin-weighted spherical harmonics.
         By default, the `few.amplitude.modeselector.ModeGenerator` class is used, which is designed to work with the in-built
         amplitude models.
-    - `ylm_generator`: The class used to generate the spin-weighted spherical harmonics given mode indices. By default, this is the
-        `few.amplitude.ylm.SpinWeightedSphericalHarmonics` class, which uses the `spherical` package to construct spin-weighted spherical harmonics.
+    - `harmonic_generator_class`: The class used to generate the harmonics paired with each mode. By default, this is
+        `few.amplitude.ylm.ModeHarmonicGenerator`, which evaluates spin-weighted spherical harmonics. Override it for
+        a model whose mode basis is not the standard spin-weighted spherical harmonics.
     - `trajectory_interface`: The class interfacing the trajectory model with the FEW integrator. By default, this is the
         `few.trajectory.EvolveTrajectory` class, which is designed to work with in-built trajectory models.
     """
@@ -58,8 +59,9 @@ class WaveformModelBase(ParallelModuleBase):
     amplitude_generator: "AmplitudeBase | None"
     """Instance of the amplitude module"""
 
-    ylm_gen: ModeHarmonicGenerator | None
-    """Instance of the Ylm module"""
+    harmonic_generator: ModeHarmonicGenerator | None
+    """Instance of the harmonic generator (that of the mode generator), built from
+    `harmonic_generator_class`"""
 
     mode_generator: "ModeGenerator | None"
     """Instance of the mode selector module"""
@@ -88,12 +90,18 @@ class WaveformModelBase(ParallelModuleBase):
         return ModeGenerator
 
     @property
-    def ylm_generator(self):
+    def harmonic_generator_class(self):
         """
-        The class used to generate the spin-weighted spherical harmonics given mode indices. By default, this is the `few.amplitude.ylm.SpinWeightedSphericalHarmonics`
-        class, which uses the `spherical` package to construct spin-weighted spherical harmonics. This should be overridden if the mode basis of
-        the `amplitude_model` is not the standard spin-weighted spherical harmonics, or if a different method for computing the
-        harmonics is desired.
+        The class used to generate the harmonics paired with each mode. By default, this is
+        `few.amplitude.ylm.ModeHarmonicGenerator`, which evaluates spin-weighted spherical harmonics.
+        This should be overridden if the mode basis of the `amplitude_model` is not the standard
+        spin-weighted spherical harmonics, or if a different method for computing the harmonics is
+        desired.
+
+        It is constructed as ``harmonic_generator_class(mode_library=..., force_backend=...,
+        **harmonic_generator_kwargs)`` and handed to the mode generator, unless a
+        ``harmonic_generator`` instance is given in ``mode_generator_kwargs``, which takes
+        precedence.
         """
         return ModeHarmonicGenerator
 
@@ -123,7 +131,18 @@ class WaveformModelBase(ParallelModuleBase):
         """
         return {"td": LMKNInterpolatedTDModeSum, "fd": FDInterpolatedModeSum}
 
-    def __init__(self, /, **kwargs):
+    def __init__(self, /, mode_generator_kwargs: dict[str, Any] | None = None, **kwargs):
+        """
+        Build the trajectory, amplitude and mode generators of this model.
+
+        Parameters:
+            mode_generator_kwargs: Keyword arguments for the mode generator only, e.g.
+                ``harmonic_generator`` (an instance, taking precedence over `harmonic_generator_class`),
+                ``harmonic_generator_kwargs`` (passed to `harmonic_generator_class`), ``mode_selector`` or
+                ``specific_modes``.
+            **kwargs: Keyword arguments passed to the trajectory and amplitude constructors.
+                ``force_backend`` is passed to every generator.
+        """
         force_backend = kwargs.get("force_backend", None)
         super().__init__(force_backend=force_backend)
 
@@ -135,15 +154,23 @@ class WaveformModelBase(ParallelModuleBase):
             self.amplitude_model(**kwargs) if self.amplitude_model is not None else None
         )
 
-        self.mode_generator = (
-            self.mode_generator_class(
-                self.amplitude_generator, **kwargs
+        self.mode_generator = None
+        if self.amplitude_generator is not None:
+            mode_generator_kwargs = dict(mode_generator_kwargs or {})
+            mode_generator_kwargs.setdefault("force_backend", force_backend)
+            if mode_generator_kwargs.get("harmonic_generator") is None:
+                mode_generator_kwargs["harmonic_generator"] = self.harmonic_generator_class(
+                    mode_library=self.amplitude_generator.mode_library,
+                    force_backend=force_backend,
+                    **(mode_generator_kwargs.pop("harmonic_generator_kwargs", None) or {}),
+                )
+            self.mode_generator = self.mode_generator_class(
+                self.amplitude_generator, **mode_generator_kwargs
             )
-            if self.amplitude_generator is not None
-            else None
-        )
 
-        self.ylm_gen = self.mode_generator.harmonic_generator if self.mode_generator is not None else None
+        self.harmonic_generator = (
+            self.mode_generator.harmonic_generator if self.mode_generator is not None else None
+        )
 
     def __call__(
         self,
@@ -168,6 +195,8 @@ class WaveformModelBase(ParallelModuleBase):
             amplitude_kwargs: A dictionary of keyword arguments to be passed to the amplitude generator.
             **kwargs: Additional keyword arguments to be passed to the `WaveformGenerator` constructor.
         """
+        # work on a copy: the derived masses and angles are added to it, not to the caller's dict
+        input_parameters = dict(input_parameters)
         populate_dict_with_mass_parameters(input_parameters)
         populate_dict_with_angular_parameters(input_parameters)
 
@@ -273,23 +302,15 @@ class WaveformGenerator(ParallelModuleBase):
                 "No summation module instantiated; cannot convert to source or detector frame."
             )
 
-        if (
-            frame == "source"
-            and self.instantiated_summation_module.output_frame == "detector"
-        ):
-            raise NotImplementedError(
-                "Source frame output is not currently supported for waveform generators "
-                "instantiated with a detector-frame summation module."
-            )
-        elif (
-            frame == "source"
-            and self.instantiated_summation_module.output_frame == "source"
-        ):
+        module_frame = self.instantiated_summation_module.output_frame
+
+        # the summation module already emits strain in its configured output frame (it applies
+        # the polarization rotation and mass/distance scaling for that frame), so a request for
+        # the same frame is returned unchanged.
+        if frame == module_frame:
             return complex_strain
-        elif (
-            frame == "detector"
-            and self.instantiated_summation_module.output_frame == "source"
-        ):
+
+        if frame == "detector" and module_frame == "source":
             to_SSB_frame(
                 complex_strain,
                 self.input_parameters["qS"],
@@ -298,6 +319,13 @@ class WaveformGenerator(ParallelModuleBase):
                 self.input_parameters["phiK"],
             )
             return complex_strain
+
+        # frame == "source" and module_frame == "detector": the detector-frame polarization
+        # rotation cannot be undone here.
+        raise NotImplementedError(
+            "Source frame output is not currently supported for waveform generators "
+            "instantiated with a detector-frame summation module."
+        )
 
     def get_interpolation_coefficients(self) -> Tuple["xp_ndarray", ...]:
         if self.instantiated_summation_module is None:
