@@ -15,7 +15,7 @@ from .base import TrajectoryBase
 from .events import BoundaryStoppingCondition
 from .geodesic import get_fundamental_frequencies
 from .models import STOCK_TRAJECTORY_OPTIONS
-from .ode.base import MultiscaleBinaryODEBase
+from .models.base import MultiscaleBinaryODEBase
 from .result import (
     TrajectoryResult,
     build_trajectory_result,
@@ -42,8 +42,8 @@ class EvolveTrajectory(TrajectoryBase):
     at any point in time.
 
     The trajectory operates on generic ODE functions provided in :mod:`few.trajectory.models`, built
-    on methods defined in :mod:`few.trajectory.ode`.
-    Users can subclass the base class structures defined in :mod:`few.trajectory.ode.base` to define their own ODE functions.
+    on methods defined in :mod:`few.trajectory.models`.
+    Users can subclass the base class structures defined in :mod:`few.trajectory.models.base` to define their own ODE functions.
     See the documentation for examples on how to do this.
 
     args:
@@ -59,7 +59,8 @@ class EvolveTrajectory(TrajectoryBase):
             `distance_to_forward_boundary` method of the ODE class on forwards integration
             (by default, the separatrix plus some buffer distance), and by its
             `distance_to_backward_boundary` method on backwards integration (by default, the
-            grid boundary, if any). Default is ``True``.
+            outer edge of the domain, unless a fallback extends the model beyond it). Default is
+            ``True``.
         error_on_forward_boundary: If ``True``, raise an error if the trajectory reaches the
             forward boundary of the model domain, rather than terminating there. As this boundary
             marks the expected end of a forwards trajectory (e.g. the separatrix for inspirals),
@@ -71,7 +72,7 @@ class EvolveTrajectory(TrajectoryBase):
             class :class:`few.trajectory.base.TrajectoryBase`
         **kwargs: Any keyword arguments for the integrator and ODE classes in
             :class:`few.trajectory.integrate` and
-            :class:`few.trajectory.ode`.
+            :mod:`few.trajectory.models`.
     """
 
     def __init__(
@@ -176,10 +177,13 @@ class EvolveTrajectory(TrajectoryBase):
             return abs(result.t[-1] - result.t[0]) - duration
 
         if bounds is None:
+            model_parameters = self.model.model_parameters
             if parameter_to_adjust in self.model.parameter_labels:
-                model_bounds = self.model.get_parameter_bounds(input_parameters)
+                model_bounds = model_parameters.bounds(
+                    parameter_to_adjust, input_parameters
+                )
                 if model_bounds is not None:
-                    bounds = model_bounds[parameter_to_adjust]
+                    bounds = model_bounds
             elif parameter_to_adjust in self.model.state_vector_labels:
                 # assign numeric value to state vector component in case no default is set.
                 # the value set should not matter, as the bounds on an input should not depend
@@ -187,7 +191,7 @@ class EvolveTrajectory(TrajectoryBase):
                 input_parameters[parameter_to_adjust] = 0.0
 
                 state_vector = self.model.state_vector_dict_to_array(input_parameters)
-                model_bounds = self.model.get_state_element_domain_of_validity_bounds(
+                model_bounds = self.model.get_state_element_bounds(
                     state_vector, parameter_to_adjust
                 )
                 if model_bounds is not None:

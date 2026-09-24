@@ -1,0 +1,118 @@
+"""5PN analytic trajectory model and its JIT kernel."""
+
+import numpy as np
+
+from ...odeint.base import RHS_KERNEL_SUCCESS
+from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian_inner
+from ...parameters.models import PN5ModelParameters
+from ...utils.numba import jit
+from ..geodesic import (
+    _KerrGeoCoordinateFrequencies_kernel_inner,
+    _Y_to_x_kernel_inner,
+    Y_to_x,
+    get_fundamental_frequencies,
+)
+from ._pn5_e10_series import (
+    dEdt8H_5PNe10,
+    dedt8H_5PNe10,
+    dLdt8H_5PNe10,
+    dpdt8H_5PNe10,
+    dYdt8H_5PNe10,
+)
+from .base import InspiralPEXBase
+
+
+@jit
+def pn5_rhs(t, y, ydot, args):
+    """RHS kernel for :class:`few.trajectory.models.PN5`.
+
+    State vector: ``(p, e, Y, Phi_phi, Phi_theta, Phi_r)``.
+
+    Args tuple: ``(a, nu)``.
+    """
+    a, nu = args
+
+    p = y[0]
+    e = y[1]
+    Y = y[2]
+
+    x = _Y_to_x_kernel_inner(a, p, e, Y)
+
+    if Y == 1:
+        Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
+        Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
+
+        sign_a = 1.0 if a > 0 else -1.0
+        pdot, edot = ELdot_to_PEdot_Jacobian_inner(abs(a), p, e, sign_a, Edot, Lzdot)
+        Ydot = 0.0
+    else:
+        pdot = dpdt8H_5PNe10(a, p, e, Y, 10, 10)
+        edot = dedt8H_5PNe10(a, p, e, Y, 10, 8)
+        Ydot = dYdt8H_5PNe10(a, p, e, Y, 7, 10)
+
+    ydot[0] = pdot * nu
+    ydot[1] = edot * nu
+    ydot[2] = Ydot * nu
+
+    Omega_phi, Omega_theta, Omega_r = _KerrGeoCoordinateFrequencies_kernel_inner(
+        a, p, e, x
+    )
+    ydot[3] = Omega_phi
+    ydot[4] = Omega_theta
+    ydot[5] = Omega_r
+    return RHS_KERNEL_SUCCESS
+
+
+class PN5(InspiralPEXBase):
+    model_parameters_class = PN5ModelParameters
+
+    def distance_to_backward_boundary(self, state_vector) -> float:
+        # Analytic model with no outer grid edge, so no backward boundary is enforced.
+        return 1e100
+
+    def set_parameters(self, parameters: dict):
+        parameters = dict(parameters)
+        if parameters.get("chi1", 0.0) < 1e-6:
+            from few import get_logger
+
+            get_logger().warning(
+                "Our model with spin breaks near a = 0. Adjusting to a = 1e-6."
+            )
+            parameters["chi1"] = 1e-6
+        super().set_parameters(parameters)
+
+    @property
+    def phase_labels(self) -> list[str]:
+        return ["Phi_phi", "Phi_theta", "Phi_r"]
+
+    def get_rhs_kernel(self):
+        if self.check_error_bounds:
+            return None
+        return pn5_rhs
+
+    def get_rhs_kernel_args(self) -> tuple:
+        return (float(self.parameters["chi1"]), float(self.parameters["nu"]))
+
+    def evaluate_rhs(self, ydot: np.ndarray, y: np.ndarray) -> None:
+        p, e, Y = y[:3]
+        a = self.parameters["chi1"]
+        x = Y_to_x(a, p, e, Y)
+        if Y == 1:
+            Edot = dEdt8H_5PNe10(a, p, e, Y, 10, 10)
+            Lzdot = dLdt8H_5PNe10(a, p, e, Y, 10, 10)
+
+            pdot, edot = ELdot_to_PEdot_Jacobian_inner(abs(a), p, e, np.sign(a), Edot, Lzdot)
+            Ydot = 0
+
+        else:
+            pdot = dpdt8H_5PNe10(a, p, e, Y, 10, 10)
+            edot = dedt8H_5PNe10(a, p, e, Y, 10, 8)
+            Ydot = dYdt8H_5PNe10(a, p, e, Y, 7, 10)
+
+        ydot[0] = pdot * self.parameters["nu"]
+        ydot[1] = edot * self.parameters["nu"]
+        ydot[2] = Ydot * self.parameters["nu"]
+        ydot[3:6] = get_fundamental_frequencies(a, p, e, x)
+
+    def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
+        return y[0], y[1], Y_to_x(self.parameters["chi1"], y[0], y[1], y[2])

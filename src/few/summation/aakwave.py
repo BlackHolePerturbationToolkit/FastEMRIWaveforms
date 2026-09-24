@@ -5,11 +5,11 @@ import numpy as np
 from few.utils.globals import get_logger
 
 # Python imports
-from ..utils.baseclasses import BackendLike, Pn5AAK
+from ..utils.baseclasses import BackendLike
 from .base import SummationBase
 
 
-class AAKSummation(Pn5AAK, SummationBase):
+class AAKSummation(SummationBase):
     """Calculate an AAK waveform from an input trajectory.
 
     Please see the documentations for
@@ -23,8 +23,7 @@ class AAKSummation(Pn5AAK, SummationBase):
 
     args:
         **kwargs: Optional keyword arguments for the base classes:
-            :class:`few.utils.baseclasses.Pn5AAK`.
-            :class:`few.utils.baseclasses.SummationBase`.
+            :class:`few.summation.base.SummationBase`.
 
     """
 
@@ -41,7 +40,6 @@ class AAKSummation(Pn5AAK, SummationBase):
         if output_frame != "detector":
             raise NotImplementedError("AAK only produces detector-frame waveforms.")
 
-        Pn5AAK.__init__(self)
         SummationBase.__init__(
             self, trajectory_result, mode_result, output_frame, **kwargs, force_backend=force_backend
         )
@@ -118,7 +116,7 @@ class AAKSummation(Pn5AAK, SummationBase):
             self.out,
             interp_coeffs_in,
             initial_params["M"],
-            initial_params["a"],
+            initial_params["chi1"],
             initial_params["mu"],
             qS,
             initial_params["phiS"],

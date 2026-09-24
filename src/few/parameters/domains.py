@@ -1,0 +1,267 @@
+"""
+Domains: the single source of truth for where a model family can be evaluated.
+
+A :class:`Domain` owns the coupled physical region of validity, expressed in a family's
+canonical coordinates. Scalar interval bounds (``min_p``/``max_e``), the vectorised in-domain
+check (``contains``), ODE termination and amplitude gating all derive from ONE ``Domain``. A
+model developer implements or configures one of these per family; they never write
+per-parameter bounds lambdas or a separate forward-map object.
+
+Two validity levels are distinguished by ``error_bounds``:
+  - ``error_bounds=False`` : domain of validity (where the model is trusted),
+  - ``error_bounds=True``  : the wider region where the model can be evaluated at all
+                             (the grid / error edge).
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from functools import partial
+from typing import Mapping, Optional
+
+import numpy as np
+
+from .symmetries import ParameterSymmetry
+
+
+class Domain(ABC):
+    """Coordinate-generic domain of validity.
+
+    Speaks a fixed set of ``canonical_names`` and, in those coordinates, answers:
+
+      - ``contains(canonical)``     : vectorised boolean, are these points inside?
+      - ``interval(name, context)`` : the ``(lo, hi)`` range of one constrained coordinate.
+    """
+
+    canonical_names: tuple[str, ...]
+    """The coordinates this domain is expressed in, e.g. ``('chi1', 'p', 'e', 'x')``."""
+
+    constrains: tuple[str, ...] = ()
+    """Canonical names for which this domain supplies an interval via :meth:`interval`."""
+
+    @abstractmethod
+    def contains(
+        self,
+        canonical: Mapping[str, "float | np.ndarray"],
+        *,
+        error_bounds: bool = False,
+        xp=np,
+    ) -> "bool | np.ndarray":
+        """Whether the given canonical points lie inside the domain (elementwise for arrays)."""
+
+    @abstractmethod
+    def interval(
+        self,
+        name: str,
+        context: Mapping[str, float],
+        *,
+        error_bounds: bool = False,
+        outer_edges: bool = True,
+    ) -> Optional[tuple[float, float]]:
+        """The ``(lo, hi)`` bounds of canonical coordinate ``name`` given the others in
+        ``context``. ``None`` if ``name`` is not constrained by this domain.
+
+        ``outer_edges=False`` replaces the upper (outer) edges of the grid with the physical
+        ceilings, for a model whose fallback covers the region beyond them."""
+
+    def check(
+        self,
+        canonical: Mapping[str, "float | np.ndarray"],
+        *,
+        error_bounds: bool = False,
+        xp=np,
+    ) -> None:
+        """Raise :class:`ValueError` if any point lies outside the domain."""
+        inside = self.contains(canonical, error_bounds=error_bounds, xp=xp)
+        if not bool(xp.all(inside)):
+            raise ValueError(
+                f"Parameters lie outside the domain of {type(self).__name__}."
+            )
+
+
+class PEXDomain(Domain):
+    """A domain whose canonical coordinates are quasi-Keplerian ``(chi1, p, e, x)``.
+
+    Supplies the scalar edges :meth:`min_p`/:meth:`max_p` and :meth:`max_e` as the concrete
+    meaning of ``interval('p', ...)`` and ``interval('e', ...)``. Subclasses implement the
+    actual edges; the defaults are the physical ceilings (``max_p = inf``, ``max_e = 1``).
+
+    If the family's grid covers only a reduced region of parameter space, it declares the
+    :attr:`symmetry` recovering the rest; points are reduced before any edge or map is
+    evaluated, so the edges only ever see reduced coordinates.
+    """
+
+    canonical_names = ("chi1", "p", "e", "x")
+    constrains = ("p", "e")
+
+    symmetry: ParameterSymmetry = ParameterSymmetry()
+    """Symmetry mapping physical points onto the region the edges/grid are expressed in."""
+
+    validity_buffer: float = 0.0
+    """Distance the domain of validity sits inside the grid edge (added when
+    ``error_bounds=False``)."""
+
+    @abstractmethod
+    def min_p(self, e, x, chi1, p_sep=None, *, error_bounds=False) -> float:
+        """Innermost p for the given ``(e, x, chi1)``."""
+
+    def max_p(self, e, x, chi1, p_sep=None, *, error_bounds=False) -> float:
+        """Outermost p for the given ``(e, x, chi1)``. Default: no outer edge (``inf``).
+        Families with a finite grid override this (constant, or e-dependent as for
+        Schwarzschild)."""
+        return np.inf
+
+    def min_e(self, p, x, chi1, p_sep=None, *, error_bounds=False) -> float:
+        """Smallest e for the given ``(p, x, chi1)``. Default: the physical floor of 0.0
+        (circular). Families needing a nonzero eccentricity floor override this."""
+        return 0.0
+
+    def max_e(self, p, x, chi1, p_sep=None, *, error_bounds=False) -> float:
+        """Largest e for the given ``(p, x, chi1)``. Default: the physical ceiling of 1.0."""
+        return 1.0
+
+    def interval(self, name, context, *, error_bounds=False, outer_edges=True):
+        chi1, _, _, x, _ = self.symmetry.reduce(
+            context.get("chi1", 0.0), None, None, context.get("x", 1.0)
+        )
+        p_sep = context.get("p_sep")
+        # the outer edges without a grid are PEXDomain's own physical ceilings
+        max_p = self.max_p if outer_edges else partial(PEXDomain.max_p, self)
+        max_e = self.max_e if outer_edges else partial(PEXDomain.max_e, self)
+        if name == "p":
+            return (
+                self.min_p(context.get("e"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
+                max_p(context.get("e"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
+            )
+        if name == "e":
+            return (
+                self.min_e(context.get("p"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
+                max_e(context.get("p"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
+            )
+        return None
+
+    def contains(self, canonical, *, error_bounds=False, xp=np):
+        """Default: p within ``[min_p, max_p]`` and e within ``[0, max_e]``. Grid subclasses
+        override with the exact vectorised unit-cube map test."""
+        p = canonical["p"]
+        e = canonical["e"]
+        p_lo, p_hi = self.interval("p", canonical, error_bounds=error_bounds)
+        e_lo, e_hi = self.interval("e", canonical, error_bounds=error_bounds)
+        return (p >= p_lo) & (p <= p_hi) & (e >= e_lo) & (e <= e_hi)
+
+
+class TwoRegionGridDomain(PEXDomain):
+    """A PEX domain backed by a two-region ("close" A / "far" B) interpolation grid.
+
+    The grid map is the ONE primitive, and this domain owns applying it: :meth:`forward_map`
+    (physical -> unit-cube, returning a region-A mask) and :meth:`backward_map` (unit-cube ->
+    physical, per region) wrap the family's ``mapping`` module at this domain's ``tuning``, so
+    callers never import the raw map functions. :meth:`contains` is the exact unit-cube test
+    built on ``forward_map``, and :meth:`min_p`/:meth:`max_p`/:meth:`max_e` (family specific,
+    inverting the same map) are the scalar edges. A family sets ``mapping`` and, if it wants
+    named error messages, ``coordinate_constraints``.
+
+    The ``mapping`` module is also the source of tuning-specific constants, looked up by the
+    tuning's suffix (``FLUX`` / ``AMP``): ``ALPHA_*`` / ``BETA_*``, and optionally
+    ``GRID_EDGES_*``, a ``{coordinate: (lo, hi)}`` table narrowing the unit-cube edges used by
+    :meth:`contains` (e.g. an interpolant's edge tolerance).
+    """
+
+    mapping = None
+    """Module exposing ``forward_map``/``backward_map`` and the scalar-edge helpers used by
+    ``min_p``/``max_e``."""
+
+    grid_coordinates = ("u", "w", "y", "z")
+    """Names of the unit-cube coordinates returned by :meth:`forward_map`, in order."""
+
+    coordinate_constraints: Mapping[str, str] = {}
+    """Grid coordinate -> parameter it constrains, for error messages
+    (e.g. ``{'u': 'p', 'w': 'e', 'z': 'chi1'}``)."""
+
+    def __init__(self, tuning: str = "flux", validity_buffer: float = 0.0):
+        self.tuning = tuning  # "flux" (trajectory) | "amplitude"
+        self.validity_buffer = validity_buffer
+
+    _TUNING_SUFFIX = {"flux": "FLUX", "amplitude": "AMP"}
+    """Suffix of the mapping module's ``ALPHA_*``/``BETA_*`` constants for each tuning."""
+
+    @property
+    def alpha(self):
+        return getattr(self.mapping, f"ALPHA_{self._TUNING_SUFFIX[self.tuning]}")
+
+    @property
+    def beta(self):
+        return getattr(self.mapping, f"BETA_{self._TUNING_SUFFIX[self.tuning]}")
+
+    @property
+    def grid_edges(self) -> Mapping[str, tuple[float, float]]:
+        """Unit-cube edges per grid coordinate for this tuning: ``[0, 1]`` unless the mapping
+        narrows them via ``GRID_EDGES_*``."""
+        edges = dict.fromkeys(self.grid_coordinates, (0.0, 1.0))
+        edges.update(
+            getattr(self.mapping, f"GRID_EDGES_{self._TUNING_SUFFIX[self.tuning]}", {})
+        )
+        return edges
+
+    def forward_map(self, chi1, p, e, x, *, p_sep=None, return_mask=False):
+        """Apply the family's forward map (physical ``(chi1, p, e, x)`` -> unit-cube grid
+        coordinates) at this domain's ``tuning``, after reducing the point by the domain's
+        :attr:`symmetry`. Returns ``(u, w, y, z)``, plus a region-A mask when ``return_mask``
+        is set."""
+        chi1, p, e, x, _ = self.symmetry.reduce(chi1, p, e, x)
+        return self.mapping.forward_map(
+            chi1, p, e, x, pLSO=p_sep, return_mask=return_mask, kind=self.tuning
+        )
+
+    def backward_map(self, u, w, y, z, *, regionA=True):
+        """Apply the family's backward map (unit-cube grid coordinates -> physical apex
+        ``(a, p, e, x)``) at this domain's ``tuning``, for the given grid region."""
+        return self.mapping.backward_map(u, w, y, z, regionA=regionA, kind=self.tuning)
+
+    def contains(self, canonical, *, error_bounds=False, xp=np):
+        # The forward map indexes its inputs with a shared mask, so a scalar sitting alongside
+        # arrays (e.g. a single spin against a trajectory's p/e/x arrays) must be broadcast up.
+        chi1, p, e, x = xp.broadcast_arrays(
+            *[
+                xp.atleast_1d(xp.asarray(canonical[name]))
+                for name in ("chi1", "p", "e", "x")
+            ]
+        )
+        coords = self.forward_map(chi1, p, e, x)
+        edges = self.grid_edges
+        inside = None
+        for name, c in zip(self.grid_coordinates, coords):
+            lo, hi = edges[name]
+            c = xp.asarray(c)
+            ok = (c >= lo) & (c <= hi) & ~xp.isnan(c)
+            inside = ok if inside is None else (inside & ok)
+        return inside
+
+
+class SeparatrixDomain(PEXDomain):
+    """A grid-less PEX domain: the only inner edge is the separatrix plus a buffer (e.g. PN5).
+
+    ``e`` is unconstrained beyond its per-parameter range, so only ``p`` is constrained.
+    """
+
+    constrains = ("p",)
+
+    def __init__(self, validity_buffer: float = 0.05, p_max: float = 1e6):
+        self.validity_buffer = validity_buffer
+        self._max_p = p_max
+
+    def min_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+        from ..trajectory.geodesic import get_separatrix
+
+        if p_sep is None:
+            p_sep = get_separatrix(chi1, e, x)
+        return p_sep if error_bounds else p_sep + self.validity_buffer
+
+    def max_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+        return self._max_p
+
+    def contains(self, canonical, *, error_bounds=False, xp=np):
+        # only p is constrained (no grid on e/x); check it alone
+        p = canonical["p"]
+        lo, hi = self.interval("p", canonical, error_bounds=error_bounds)
+        return (p >= lo) & (p <= hi)

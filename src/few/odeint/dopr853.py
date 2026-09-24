@@ -395,6 +395,19 @@ class DOPR853:
     For use with `few.odeint.integrate.Integrate` --- as an end user, you should not need to interact with this class directly.
     """
 
+    # `K` is a view of the first stages of `K_extended`, and the steps write through it. Pickling
+    # would turn the two into independent copies, silently corrupting the dense output, so the
+    # view is dropped and re-created instead.
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state.pop("K", None)
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "K_extended" in state:
+            self.K = self.K_extended[: self.n_stages + 1]
+
     def __init__(self, ode, state_vector_length=None):
         self.ode = ode
 
@@ -621,6 +634,19 @@ class DOPR853Batched:
     A batched version of DOPR853, which can take multiple steps at once.
     This is not currently supported but may be implemented in future.
     """
+
+    # `K` is a view of the first stages of `K_extended`, and the steps write through it. Pickling
+    # would turn the two into independent copies, silently corrupting the dense output, so the
+    # view is dropped and re-created instead.
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state.pop("K", None)
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "K_extended" in state:
+            self.K = self.K_extended[: self.n_stages + 1]
 
     def __init__(
         self,

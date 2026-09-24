@@ -1,0 +1,501 @@
+"""Kerr eccentric equatorial flux trajectory model, its interpolant, and its JIT kernels."""
+
+from typing import Optional
+
+import h5py
+import numpy as np
+from multispline.spline import TricubicSpline
+
+from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian
+from ...parameters.mappings.kerrecceq import _kerrecceq_flux_forward_map
+from ...parameters.models import KerrEccEqModelParameters
+from ...utils.multispline_wrappers import pack_tricubic_spline, tricubic_eval
+from ...utils.numba import jit, jit_no_cache
+from ..geodesic import (
+    ELQ_to_pex,
+    _ELQ_to_pex_kernel_inner,
+    _get_separatrix_kernel_inner,
+    _KerrGeoCoordinateFrequencies_kernel_inner,
+    get_fundamental_frequencies,
+    get_separatrix,
+)
+from .base import InspiralPEXBase, InterpolantWithOptionalFallback
+from .common import (
+    _PN_alt,
+    _pdot_PN,
+    _edot_PN,
+)
+from .kernels import (
+    BOUNDS_OK,
+    BOUNDS_OUT_FALLBACK,
+    BOUNDS_OUT_NO_FALLBACK,
+    RHS_KERNEL_FAILURE,
+    RHS_KERNEL_SUCCESS,
+    SEPARATRIX_TOL,
+    _fill_nan,
+    _flux_kernel_supported,
+)
+class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
+    """Flux interpolant over the KerrEccEq grid, which covers prograde orbits of signed spin.
+
+    Retrograde orbits are recovered with the domain's
+    :class:`~few.parameters.symmetries.RetrogradeSpinFlip`: points are reduced before the grid
+    is evaluated, and the outputs (named by :attr:`output_names`) restored by their parity.
+    """
+
+    OUTPUT_NAMES = {"pe": ("pdot", "edot"), "EL": ("Edot", "Ldot")}
+    """The quantities each flux convention returns, in order."""
+
+    def __init__(
+        self,
+        downsample: Optional[list[tuple[int, int, int]]] = None,
+        flux_convention: str = "pe",
+        **kwargs,
+    ):
+        super().__init__(**kwargs)  # call parent constructor to set up fallback
+
+        # the grid nodes come from the domain's backward map; a grid interpolant needs one
+        self._domain = self.model_parameters.domain
+        if self._domain is None:
+            raise ValueError(
+                "KerrEccEqFluxInterpolant requires model parameters with a grid domain "
+                "(construct the model with bounded=True)."
+            )
+
+        from ...utils.globals import get_file_manager
+
+        fp = "KerrEccEqFluxData.h5"
+
+        if downsample is None:
+            downsample = [(1, 1, 1), (1, 1, 1)]
+
+        downsample_inner = downsample[0]
+        downsample_outer = downsample[1]
+
+        fm = get_file_manager()
+        file_path = fm.get_file(fp)
+
+        self.y1dot_spl = None
+        self.y2dot_spl = None
+        self.flux_convention = flux_convention
+        self._set_rhs_kernel(flux_convention)
+        self.symmetry = self._domain.symmetry
+        self.output_names = self.OUTPUT_NAMES[flux_convention]
+        self.output_parities = tuple(self.symmetry.parity(name) for name in self.output_names)
+        """Parity of each output under :attr:`symmetry`, passed to the jitted kernels."""
+
+        with h5py.File(file_path, "r") as fluxData:
+            self._set_interpolants_for_region(
+                fluxData["regionA"], downsample_inner, flux_convention=flux_convention, regionA=True
+            )
+
+            self._set_interpolants_for_region(
+                fluxData["regionB"], downsample_outer, flux_convention=flux_convention, regionA=False
+            )
+
+    def _set_rhs_kernel(self, convention: str = "pe"):
+        # rhs_kernel: the (t, y, ydot, args) RHS used by the integrator.
+        # _flux_core: the (status, y1dot, y2dot)-returning numba core used by `interpolate`.
+        if convention == "pe":
+            self.rhs_kernel = kerr_ecc_eq_flux_pex_rhs
+            self._flux_core = _kerr_flux_pe_core
+        elif convention == "EL":
+            self.rhs_kernel = kerr_ecc_eq_flux_elq_rhs
+            self._flux_core = _kerr_flux_el_core
+        else:
+            raise ValueError(
+                f"Unsupported convention {convention} for flux output. Supported conventions are 'EL' and 'pe'."
+            )
+
+    def _set_interpolants_for_region(
+        self,
+        fluxRegion: h5py.Group,
+        downsample: list[tuple[int, int, int]],
+        flux_convention: str = "pe",
+        regionA: bool = True,
+    ):
+        u = np.linspace(0, 1, fluxRegion.attrs["NU"])[:: downsample[0]]
+        w = np.linspace(0, 1, fluxRegion.attrs["NW"])[:: downsample[1]]
+        z = np.linspace(0, 1, fluxRegion.attrs["NZ"])[:: downsample[2]]
+
+        ugrid, wgrid, zgrid = np.asarray(np.meshgrid(u, w, z, indexing="ij")).reshape(
+            3, -1
+        )
+
+        # unit-cube grid nodes -> physical apex, via the domain's backward map
+        agrid, pgrid, egrid, xgrid = self._domain.backward_map(
+            ugrid, wgrid, np.ones_like(zgrid), zgrid, regionA=regionA
+        )
+
+        Edot = fluxRegion["Edot"][()][
+            :: downsample[0],
+            :: downsample[1],
+            :: downsample[2],
+        ]
+        Ldot = fluxRegion["Ldot"][()][
+            :: downsample[0],
+            :: downsample[1],
+            :: downsample[2],
+        ]
+
+        if regionA:
+            key = "regionA"
+        else:
+            key = "regionB"
+
+        if self.y1dot_spl is None:
+            self.y1dot_spl = {}
+            self.y2dot_spl = {}
+
+        if flux_convention == "EL":
+            EdotPN, LdotPN = _PN_alt(pgrid, egrid)
+            EdotPN = EdotPN.reshape(u.size, w.size, z.size)
+            LdotPN = LdotPN.reshape(u.size, w.size, z.size)
+            y1dotNorm = Edot / EdotPN
+            y2dotNorm = Ldot / LdotPN
+        elif flux_convention == "pe":
+            # calculate pdot and edot from Edot and Ldot, at the equivalent point of
+            # non-negative spin (the nodes have x = 1 and signed spin)
+            Edothere = (Edot).flatten()
+            s = np.where(agrid < 0, -1.0, 1.0)
+            agrid, pgrid, egrid, xgrid = self.symmetry.apply(agrid, pgrid, egrid, xgrid, s)
+            Ldothere = self.symmetry.restore("Ldot", Ldot.flatten(), s)
+
+            pdot_out, edot_out = ELdot_to_PEdot_Jacobian(
+                                agrid,
+                                pgrid,
+                                egrid,
+                                xgrid,
+                                Edothere,
+                                Ldothere,
+                            )
+
+            # check whether there are no nans in the output and Edot and Ldot
+            if (
+                np.isnan(pdot_out).any()
+                or np.isnan(edot_out).any()
+                or np.isnan(Edot).any()
+                or np.isnan(Ldot).any()
+            ):
+                raise ValueError("Interpolation: nans in pdot, edot or Edot, Ldot.")
+
+            pdot = pdot_out.reshape(u.size, w.size, z.size)
+            edot = edot_out.reshape(u.size, w.size, z.size)
+
+            risco = get_separatrix(
+                agrid.flatten(), np.zeros_like(agrid.flatten()), xgrid.flatten()
+            )
+            psep = get_separatrix(agrid.flatten(), egrid.flatten(), xgrid.flatten())
+            pdot_pn = _pdot_PN(pgrid.flatten(), egrid.flatten(), risco, psep).reshape(
+                u.size, w.size, z.size
+            )
+            edot_pn = _edot_PN(pgrid.flatten(), egrid.flatten(), risco, psep).reshape(
+                u.size, w.size, z.size
+            )
+
+            y1dotNorm = pdot / pdot_pn
+            y2dotNorm = edot / edot_pn
+        else:
+            raise ValueError(
+                f"Unsupported convention {flux_convention} for flux output. Supported conventions are 'EL' and 'pe'."
+            )
+
+        self.y1dot_spl[key] = TricubicSpline(u, w, z, y1dotNorm)
+        self.y2dot_spl[key] = TricubicSpline(u, w, z, y2dotNorm)
+
+    def _build_kernel_data(self) -> tuple:
+        splines = (self.y1dot_spl["regionA"], self.y2dot_spl["regionA"], self.y1dot_spl["regionB"], self.y2dot_spl["regionB"])
+        return tuple(pack_tricubic_spline(spline) for spline in splines)
+
+    def interpolate(
+        self,
+        a: float,
+        p: float,
+        e: float,
+        x: float,
+        p_sep: Optional[float] = None,
+    ) -> tuple[float, float]:
+        if p_sep is None:
+            p_sep = get_separatrix(a, e, x)
+
+        # evaluate the grid at the reduced (prograde) point, then restore the outputs
+        a_r, _, _, x_r, s = self.symmetry.reduce(a, p, e, x)
+        splines = self.get_kernel_data()
+        if self.flux_convention == "pe":
+            risco = get_separatrix(a_r, 0.0, x_r)
+            status, y1dot, y2dot = self._flux_core(a_r, p, e, p_sep, risco, *splines)
+        else:  # EL: risco unused
+            status, y1dot, y2dot = self._flux_core(a_r, p, e, p_sep, *splines)
+
+        self._raise_for_status(status)
+        return tuple(
+            self.symmetry.restore(name, value, s)
+            for name, value in zip(self.output_names, (y1dot, y2dot))
+        )
+
+
+@jit
+def _kerr_flux_bounds_status(u, w, z):
+    """Directional grid-bounds test in unit-cube coordinates, shared by the flux cores.
+
+    Returns one of :data:`~few.trajectory.models.kernels.BOUNDS_OK`,
+    :data:`~few.trajectory.models.kernels.BOUNDS_OUT_FALLBACK` (beyond an outer edge in ``u``
+    or ``w``) or :data:`~few.trajectory.models.kernels.BOUNDS_OUT_NO_FALLBACK` (below an inner
+    edge, or out of range in ``z``)."""
+    edge_buffer = -1e-8
+    if u < edge_buffer:
+        return BOUNDS_OUT_NO_FALLBACK
+    if u > 1 - edge_buffer:
+        return BOUNDS_OUT_FALLBACK
+    if w < edge_buffer:
+        return BOUNDS_OUT_NO_FALLBACK
+    if w > 1 - edge_buffer:
+        return BOUNDS_OUT_FALLBACK
+    if not (edge_buffer < z < 1 - edge_buffer):
+        return BOUNDS_OUT_NO_FALLBACK
+    return BOUNDS_OK
+
+
+@jit_no_cache
+def _kerr_flux_pe_core(a, p, e, p_sep, risco, pdotA, edotA, pdotB, edotB):
+    """The KerrEccEq flux algorithm in the ``pe`` convention, written once for both the Python
+    interpolant and the jitted RHS kernel: forward-map -> grid-bounds -> PN-scaled spline eval.
+
+    ``risco`` (the separatrix at zero eccentricity, a function of the spin alone) is supplied by
+    the caller so the kernel path can precompute it once per trajectory. Operates on packed
+    tricubic splines and returns ``(status, pdot, edot)`` where ``status`` is a
+    :data:`~few.trajectory.models.kernels.BOUNDS_OK`-family code and the derivatives are the
+    pre-``nu`` fluxes. On a non-OK status the derivatives are zero."""
+    u, w, _, z, in_region_A = _kerrecceq_flux_forward_map(a, p, e, 1.0, p_sep)
+    status = _kerr_flux_bounds_status(u, w, z)
+    if status != BOUNDS_OK:
+        return status, 0.0, 0.0
+
+    pdotPN = _pdot_PN(p, e, risco, p_sep)
+    edotPN = _edot_PN(p, e, risco, p_sep)
+    if in_region_A:
+        return status, -tricubic_eval(pdotA, u, w, z) * pdotPN, -tricubic_eval(edotA, u, w, z) * edotPN
+    return status, -tricubic_eval(pdotB, u, w, z) * pdotPN, -tricubic_eval(edotB, u, w, z) * edotPN
+
+
+@jit_no_cache
+def _kerr_flux_el_core(a, p, e, p_sep, EdotA, LdotA, EdotB, LdotB):
+    """The KerrEccEq flux algorithm in the ``EL`` convention (scaled by ``_PN_alt``), shared by
+    the Python interpolant and the jitted RHS kernel. See :func:`_kerr_flux_pe_core`; returns
+    ``(status, Edot, Ldot)``."""
+    u, w, _, z, in_region_A = _kerrecceq_flux_forward_map(a, p, e, 1.0, p_sep)
+    status = _kerr_flux_bounds_status(u, w, z)
+    if status != BOUNDS_OK:
+        return status, 0.0, 0.0
+
+    EdotPN, LdotPN = _PN_alt(p, e)
+    if in_region_A:
+        return status, -tricubic_eval(EdotA, u, w, z) * EdotPN, -tricubic_eval(LdotA, u, w, z) * LdotPN
+    return status, -tricubic_eval(EdotB, u, w, z) * EdotPN, -tricubic_eval(LdotB, u, w, z) * LdotPN
+
+
+@jit
+def _orientation(x):
+    """The sign of the RetrogradeSpinFlip taking ``x`` onto the grid's ``x = +1``."""
+    return -1.0 if x < 0 else 1.0
+
+
+@jit
+def _restore(value, s, parity):
+    """Map a flux evaluated at the reduced point back to the physical point: ``s**parity``,
+    with the parities taken from :class:`~few.parameters.symmetries.RetrogradeSpinFlip` and
+    passed in the kernel args."""
+    return value * s if parity else value
+
+
+# The Kerr kernels call `_get_separatrix_kernel_inner`, whose Brent root-finder numba cannot
+# cache (it passes the separatrix polynomials as first-class functions, which materialise as
+# dynamic globals). Requesting caching here would only emit a NumbaWarning on every compile, so
+# these kernels are compiled without it.
+@jit_no_cache
+def kerr_ecc_eq_flux_pex_rhs(t, y, ydot, args):
+    """RHS kernel for :class:`few.trajectory.models.KerrEccEqFluxPEX`.
+
+    State vector: ``(p, e, Phi_phi, Phi_r)``.
+
+    Args tuple:
+    ``(a, x, nu, risco, parity1, parity2, pdot_splA, edot_splA, pdot_splB, edot_splB)``.
+
+    ``x = +/-1`` is the (fixed) orientation of the orbit. The flux is evaluated on the grid at the
+    reduced prograde point ``(a * s, p, e, 1)`` and restored by the output parities; the
+    frequencies are evaluated at the physical point. `risco` is the separatrix at zero
+    eccentricity of the reduced point, constant over a trajectory and so precomputed in
+    `get_rhs_kernel_args`. The flux comes from `_kerr_flux_pe_core`, shared with the Python
+    interpolant.
+    """
+    a, x, nu, risco, parity1, parity2, pdot_splA, edot_splA, pdot_splB, edot_splB = args
+
+    p = y[0]
+    e = y[1]
+    s = _orientation(x)
+
+    p_sep = _get_separatrix_kernel_inner(a, e, x, SEPARATRIX_TOL)
+    Omega_phi, _, Omega_r = _KerrGeoCoordinateFrequencies_kernel_inner(a, p, e, x)
+
+    status, y1dot, y2dot = _kerr_flux_pe_core(
+        a * s, p, e, p_sep, risco, pdot_splA, edot_splA, pdot_splB, edot_splB
+    )
+    if status != BOUNDS_OK:
+        _fill_nan(ydot)
+        return RHS_KERNEL_FAILURE
+
+    ydot[0] = _restore(y1dot, s, parity1) * nu
+    ydot[1] = _restore(y2dot, s, parity2) * nu
+    ydot[2] = Omega_phi
+    ydot[3] = Omega_r
+    return RHS_KERNEL_SUCCESS
+
+
+@jit_no_cache
+def kerr_ecc_eq_flux_elq_rhs(t, y, ydot, args):
+    """RHS kernel for :class:`few.trajectory.models.KerrEccEqFluxELQ`.
+
+    State vector: ``(E, L, Phi_phi, Phi_r)``.
+
+    Args tuple: as for `kerr_ecc_eq_flux_pex_rhs`, so that both models share one argument
+    builder. Here the orientation comes from the sign of ``L`` (the args ``x`` is unused), and
+    `risco` is unused: the `EL` convention scales by `_PN_alt`, which does not involve it. The
+    flux comes from `_kerr_flux_el_core`, shared with the Python interpolant.
+    """
+    a, _, nu, _, parity1, parity2, Edot_splA, Ldot_splA, Edot_splB, Ldot_splB = args
+
+    p, e, x = _ELQ_to_pex_kernel_inner(a, y[0], y[1], 0.0)
+    s = _orientation(x)
+
+    p_sep = _get_separatrix_kernel_inner(a, e, x, SEPARATRIX_TOL)
+    Omega_phi, _, Omega_r = _KerrGeoCoordinateFrequencies_kernel_inner(a, p, e, x)
+
+    status, y1dot, y2dot = _kerr_flux_el_core(
+        a * s, p, e, p_sep, Edot_splA, Ldot_splA, Edot_splB, Ldot_splB
+    )
+    if status != BOUNDS_OK:
+        _fill_nan(ydot)
+        return RHS_KERNEL_FAILURE
+
+    ydot[0] = _restore(y1dot, s, parity1) * nu
+    ydot[1] = _restore(y2dot, s, parity2) * nu
+    ydot[2] = Omega_phi
+    ydot[3] = Omega_r
+    return RHS_KERNEL_SUCCESS
+
+
+class _KerrEccEqFluxBase(InspiralPEXBase):
+    """
+    Kerr eccentric equatorial flux ODE class.
+
+    Args:
+        downsample: List of two 3-tuples of integers to downsample the flux grid in u, w, z. The first list element
+        refers to the inner grid, the second to the outer. Useful for testing error convergence. Defaults to None (no downsampling).
+        **kwargs: Additional keyword arguments passed to the base class.
+
+    """
+
+    model_parameters_class = KerrEccEqModelParameters
+    """The model parameters class describing this family of models."""
+
+    flux_convention: str = "pe"
+    """The flux output convention this variant integrates in (``"pe"`` or ``"EL"``). Set per
+    coordinate variant, alongside :attr:`state_vector_coordinates` and :meth:`get_pex`."""
+
+    _fallback_convention: str = "peY"
+    """The convention passed to the out-of-grid fallback, matching :attr:`flux_convention`."""
+
+    def __init__(
+        self,
+        *args,
+        downsample=None,
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        self.flux_interpolant = KerrEccEqFluxInterpolant(
+            downsample=downsample,
+            flux_convention=self.flux_convention,
+            model_parameters=self.model_parameters,
+            **kwargs,
+        )
+
+    @property
+    def phase_labels(self) -> list[str]:
+        return ["Phi_phi", "Phi_r"]
+
+    def get_forcing_functions(
+        self,
+        a: float,
+        p: float,
+        e: float,
+        x: float,
+        p_sep: Optional[float] = None,
+    ) -> tuple[float, float]:
+        y1dot, y2dot = self.flux_interpolant(
+            a,
+            p,
+            e,
+            x,
+            p_sep=p_sep,
+            fallback_args=(a, p, e, x),
+            fallback_kwargs={"convention": self._fallback_convention, "p_sep": p_sep},
+        )
+        return y1dot * self.parameters["nu"], y2dot * self.parameters["nu"]
+
+    def get_rhs_kernel(self):
+        if not _flux_kernel_supported(self):
+            return None
+        return self.flux_interpolant.rhs_kernel
+
+    def get_rhs_kernel_args(self) -> tuple:
+        splines = self.flux_interpolant.get_kernel_data()
+        a = float(self.parameters["chi1"])
+        x = float(self.parameters.get("x", 1.0))
+        # risco depends only on the (reduced) spin, so precompute it here for the fast path
+        a_r, _, _, x_r, _ = self.flux_interpolant.symmetry.reduce(a, None, None, x)
+        risco = _get_separatrix_kernel_inner(a_r, 0.0, x_r, SEPARATRIX_TOL)
+        return (
+            a,
+            x,
+            float(self.parameters["nu"]),
+            risco,
+            *self.flux_interpolant.output_parities,
+            *splines,
+        )
+
+    def evaluate_rhs(
+        self,
+        ydot: np.ndarray[tuple[int], np.dtype[np.float64]],
+        y: np.ndarray[tuple[int], np.dtype[np.float64]],
+    ) -> None:
+        a = self.parameters["chi1"]
+        p, e, x = self.get_pex(y)
+        Omega_phi, _, Omega_r = get_fundamental_frequencies(a, p, e, x)
+        y1dot, y2dot = self.get_forcing_functions(a, p, e, x, p_sep=self.p_sep_cache)
+        ydot[0] = y1dot
+        ydot[1] = y2dot
+        ydot[2] = Omega_phi
+        ydot[3] = Omega_r
+
+
+class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
+    state_vector_coordinates = "pex"
+    flux_convention = "pe"
+    _fallback_convention = "peY"
+
+    def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
+        return y[0], y[1], self.parameters.get("x", 1.0)
+
+
+class KerrEccEqFluxELQ(_KerrEccEqFluxBase):
+    """
+    Evolves ``(E, L)``. Bounds are checked on the equivalent ``(p, e, x)`` point, which the
+    model parameters' ELQ state adapter supplies to the domain.
+    """
+
+    state_vector_coordinates = "elq"
+    flux_convention = "EL"
+    _fallback_convention = "ELQ"
+
+    def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
+        return ELQ_to_pex(self.parameters["chi1"], y[0], y[1], 0.0)

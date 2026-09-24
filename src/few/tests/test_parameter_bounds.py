@@ -1,0 +1,305 @@
+"""
+Regression tests locking the current parameter/bounds behaviour of the stock model families.
+
+These pin the two-level ``min_p`` (grid edge vs domain-of-validity edge), the relationship
+between them (``domain`` = ``grid`` + the domain's ``validity_buffer``), and where trajectories terminate.
+They are the safety net for simplifying the parameter/bounds machinery: any refactor must keep
+these numbers identical.
+
+Run with ``pytest`` after ``pip install -e . --no-build-isolation`` (a fresh editable build is
+needed so ``import few`` resolves the current package layout).
+"""
+
+import numpy as np
+import pytest
+
+from few.trajectory.geodesic import get_separatrix
+from few.parameters.models import (
+    KerrEccEqModelParameters,
+    KerrSphericalModelParameters,
+    SchwarzEccModelParameters,
+    PN5ModelParameters,
+)
+from few.parameters.mappings.kerrecceq import DELTAPMIN as DELTAPMIN_ECC
+from few.parameters.mappings.kerrspherical import DELTAPMIN as DELTAPMIN_SPH
+
+
+# ---------------------------------------------------------------------------------------
+# min_p: the two levels and their relationship
+# ---------------------------------------------------------------------------------------
+
+def test_kerrecceq_min_p_levels():
+    mp = KerrEccEqModelParameters(kind="trajectory", state_vector_coordinates="pex")
+    chi1, e, x = 0.9, 0.3, 1.0
+    p_sep = get_separatrix(chi1, e, x)
+    grid = mp.min_p(e, x, chi1, error_bounds=True)
+    domain = mp.min_p(e, x, chi1, error_bounds=False)
+    # the map's p_of_u sits one DELTAPMIN above the separatrix (the grid edge)
+    assert grid == pytest.approx(p_sep + DELTAPMIN_ECC, abs=1e-9)
+    # the domain-of-validity edge is the grid edge floored by the domain's validity_buffer
+    assert domain == pytest.approx(grid + mp.domain.validity_buffer, abs=1e-12)
+    assert domain == pytest.approx(p_sep + 2 * DELTAPMIN_ECC, abs=1e-9)
+
+
+def test_kerrspherical_min_p_levels():
+    mp = KerrSphericalModelParameters(kind="trajectory", state_vector_coordinates="pex")
+    chi1, e, x = 0.9, 0.0, 0.7
+    p_sep = get_separatrix(chi1, e, x)
+    grid = mp.min_p(e, x, chi1, error_bounds=True)
+    domain = mp.min_p(e, x, chi1, error_bounds=False)
+    assert grid == pytest.approx(p_sep + DELTAPMIN_SPH, abs=1e-9)
+    assert domain == pytest.approx(grid + mp.domain.validity_buffer, abs=1e-12)
+
+
+def test_schwarzecc_min_p_levels():
+    mp = SchwarzEccModelParameters(kind="trajectory", state_vector_coordinates="pex")
+    e = 0.3
+    grid = mp.min_p(e, error_bounds=True)
+    domain = mp.min_p(e, error_bounds=False)
+    # grid edge is defined relative to the Schwarzschild separatrix 6 + 2e via the map
+    assert grid == pytest.approx(mp.domain.mapping._pmin_of_p_sep(6.0 + 2.0 * e), abs=1e-9)
+    assert domain == pytest.approx(grid + mp.domain.validity_buffer, abs=1e-12)
+    assert grid >= 6.0 + 2.0 * e
+
+
+def test_pn5_min_p_levels():
+    mp = PN5ModelParameters()
+    chi1, e, x = 0.5, 0.3, 1.0
+    p_sep = get_separatrix(chi1, e, x)
+    grid = mp.min_p(e, x, chi1, error_bounds=True)
+    domain = mp.min_p(e, x, chi1, error_bounds=False)
+    # PN5 is grid-less: the error edge is the separatrix itself
+    assert grid == pytest.approx(p_sep, abs=1e-9)
+    assert domain == pytest.approx(p_sep + mp.domain.validity_buffer, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    "factory, args",
+    [
+        (KerrEccEqModelParameters, dict(kind="trajectory", state_vector_coordinates="pex")),
+        (KerrSphericalModelParameters, dict(kind="trajectory", state_vector_coordinates="pex")),
+        (SchwarzEccModelParameters, dict(kind="trajectory", state_vector_coordinates="pex")),
+    ],
+)
+def test_domain_edge_is_grid_edge_plus_buffer(factory, args):
+    """The invariant that must survive any refactor: domain edge - grid edge == validity_buffer."""
+    mp = factory(**args)
+    e, x, chi1 = 0.2, 1.0, 0.5
+    grid = mp.min_p(e, x, chi1, error_bounds=True)
+    domain = mp.min_p(e, x, chi1, error_bounds=False)
+    assert domain - grid == pytest.approx(mp.domain.validity_buffer, abs=1e-12)
+
+
+# ---------------------------------------------------------------------------------------
+# trajectory termination: a plunging inspiral stops at the domain-of-validity edge
+# ---------------------------------------------------------------------------------------
+
+def test_kerrecceq_terminates_at_domain_edge():
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import KerrEccEqFluxPEX
+    from few.utils.constants import YRSID_SI
+
+    chi1 = 0.9
+    out = EvolveTrajectory(model=KerrEccEqFluxPEX)(
+        dict(m1=1e6, m2=10.0, chi1=chi1, p=8.0, e=0.3), duration=100 * YRSID_SI
+    )
+    p_sep_final = get_separatrix(chi1, out.e[-1], 1.0)
+    # terminates at p = p_sep + 2*DELTAPMIN (grid edge + validity_buffer)
+    assert out.p[-1] - p_sep_final == pytest.approx(2 * DELTAPMIN_ECC, abs=1e-4)
+
+
+# ---------------------------------------------------------------------------------------
+# check_bounds: gates in/out of the domain
+# ---------------------------------------------------------------------------------------
+
+def test_kerrecceq_check_bounds_gates_domain():
+    mp = KerrEccEqModelParameters(kind="amplitude")
+    # well inside the domain -> passes
+    mp.check_bounds(dict(chi1=0.5, p=12.0, e=0.1, x=1.0))
+    # below the inner edge -> raises
+    with pytest.raises(ValueError):
+        mp.check_bounds(dict(chi1=0.5, p=2.0, e=0.1, x=1.0))
+
+
+# ---------------------------------------------------------------------------------------
+# retrograde orbits: the domain, the trajectory and the restrictions
+# ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", ["trajectory", "amplitude"])
+def test_kerrecceq_retrograde_domain_is_flipped_spin(kind):
+    """(chi1, x=-1) is the prograde orbit of spin -chi1, so the domain must agree."""
+    mp = KerrEccEqModelParameters(kind=kind)
+    p = np.linspace(9.0, 12.0, 10)
+    e = np.linspace(0.1, 0.4, 10)
+    retro = mp.domain.contains(dict(chi1=0.5, p=p, e=e, x=-np.ones(10)))
+    pro = mp.domain.contains(dict(chi1=-0.5, p=p, e=e, x=np.ones(10)))
+    assert np.array_equal(retro, pro)
+    assert mp.min_p(0.3, -1.0, 0.5) == pytest.approx(mp.min_p(0.3, 1.0, -0.5), abs=1e-12)
+    assert mp.max_e(10.0, -1.0, 0.5) == pytest.approx(mp.max_e(10.0, 1.0, -0.5), abs=1e-12)
+
+
+@pytest.mark.parametrize("use_rhs_kernel", [True, False])
+def test_kerrecceq_retrograde_trajectory_is_flipped_spin(use_rhs_kernel):
+    """Retrograde evolves as the flipped-spin prograde orbit, with Phi_phi (odd) negated."""
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import KerrEccEqFluxPEX
+    from few.utils.constants import YRSID_SI
+
+    traj = EvolveTrajectory(model=KerrEccEqFluxPEX, use_rhs_kernel=use_rhs_kernel)
+    base = dict(m1=1e6, m2=10.0, p=10.0, e=0.3)
+    retro = traj(dict(base, chi1=0.5, x=-1.0), duration=0.5 * YRSID_SI)
+    pro = traj(dict(base, chi1=-0.5, x=1.0), duration=0.5 * YRSID_SI)
+    assert np.allclose(retro.t, pro.t, rtol=1e-12)
+    for even in ("p", "e", "Phi_r"):
+        assert np.allclose(getattr(retro, even), getattr(pro, even), rtol=1e-11, atol=0)
+    assert np.allclose(retro.Phi_phi, -pro.Phi_phi, rtol=1e-11, atol=0)
+
+
+@pytest.mark.parametrize("use_rhs_kernel", [True, False])
+def test_kerrecceq_elq_retrograde_restores_ldot(use_rhs_kernel):
+    """In the EL convention Ldot is odd, so L itself must come out negated."""
+    from few.trajectory.geodesic import get_kerr_geo_constants_of_motion
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import KerrEccEqFluxELQ
+    from few.utils.constants import YRSID_SI
+
+    traj = EvolveTrajectory(model=KerrEccEqFluxELQ, use_rhs_kernel=use_rhs_kernel)
+    E_r, L_r, _ = get_kerr_geo_constants_of_motion(0.5, 10.0, 0.3, -1.0)
+    E_p, L_p, _ = get_kerr_geo_constants_of_motion(-0.5, 10.0, 0.3, 1.0)
+    retro = traj(dict(m1=1e6, m2=10.0, chi1=0.5, E=E_r, L=L_r), duration=0.5 * YRSID_SI)
+    pro = traj(dict(m1=1e6, m2=10.0, chi1=-0.5, E=E_p, L=L_p), duration=0.5 * YRSID_SI)
+    assert np.allclose(retro.E, pro.E, rtol=1e-11, atol=0)
+    assert np.allclose(retro.L, -pro.L, rtol=1e-11, atol=0)
+
+
+def test_restricted_and_implicit_parameters_raise():
+    """Discrete restrictions and implicit assumptions are enforced, not silently ignored."""
+    with pytest.raises(ValueError):  # equatorial: x is restricted to +/-1
+        KerrEccEqModelParameters(kind="amplitude").check_bounds(
+            dict(chi1=0.5, p=12.0, e=0.1, x=0.5)
+        )
+    with pytest.raises(ValueError):  # circular: e is restricted to 0
+        KerrSphericalModelParameters(kind="amplitude").check_bounds(
+            dict(chi1=0.5, p=8.0, e=0.3, x=0.7)
+        )
+    with pytest.raises(ValueError):  # a circular trajectory implicitly assumes e = 0
+        KerrSphericalModelParameters(kind="trajectory").check_implicit_parameters(dict(e=0.3))
+
+
+# ---------------------------------------------------------------------------------------
+# the outer edge: a fallback extends the model beyond it, otherwise it is a boundary
+# ---------------------------------------------------------------------------------------
+
+def _evolve(model, fallback, params, duration, direction="forwards", **kwargs):
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import PN5Fallback
+    from few.utils.constants import YRSID_SI
+
+    if fallback:
+        kwargs["fallback"] = PN5Fallback
+    traj = EvolveTrajectory(model=model, use_rhs_kernel=False, **kwargs)
+    return traj(
+        dict(m1=1e6, m2=10.0, **params),
+        duration=duration * YRSID_SI,
+        integration_direction=direction,
+    )
+
+
+def test_start_beyond_outer_edge_needs_a_fallback():
+    from few.trajectory.models import KerrEccEqFluxPEX
+
+    outside = dict(chi1=0.5, p=205.0, e=0.1)  # beyond the grid's p_max = 200
+    out = _evolve(KerrEccEqFluxPEX, True, outside, 0.01)
+    assert out.p[0] == pytest.approx(205.0)
+    with pytest.raises(ValueError, match="outside the domain"):
+        _evolve(KerrEccEqFluxPEX, False, outside, 0.01)
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_start_below_inner_edge_always_raises(fallback):
+    from few.trajectory.models import KerrEccEqFluxPEX
+
+    # the fallback never covers the inner (separatrix-side) edge
+    with pytest.raises(ValueError, match="outside the domain"):
+        _evolve(KerrEccEqFluxPEX, fallback, dict(chi1=0.5, p=4.0, e=0.1), 0.01)
+
+
+def test_backward_integration_stops_at_the_outer_edge_without_a_fallback():
+    from few.trajectory.models import KerrEccEqFluxPEX
+
+    start = dict(chi1=0.5, p=190.0, e=0.1)
+    # by default reaching the edge is an error ...
+    with pytest.raises(ValueError, match="boundary of the model domain"):
+        _evolve(KerrEccEqFluxPEX, False, start, 1e5, "backwards")
+    # ... or a clean stop, at the edge
+    out = _evolve(
+        KerrEccEqFluxPEX, False, start, 1e5, "backwards", error_on_backward_boundary=False
+    )
+    assert np.max(out.p) == pytest.approx(200.0, abs=1e-6)
+
+
+def test_backward_integration_continues_past_the_outer_edge_with_a_fallback():
+    from few.trajectory.models import KerrEccEqFluxPEX
+
+    out = _evolve(KerrEccEqFluxPEX, True, dict(chi1=0.5, p=190.0, e=0.1), 1e5, "backwards")
+    assert np.max(out.p) > 200.0
+
+
+def test_unsupported_fallback_convention_does_not_extend_the_model():
+    """PN5 has no KerrSpherical 'pex' convention, so it must not be treated as covering."""
+    from few.trajectory.models import KerrSphericalFluxPEX, PN5Fallback
+
+    assert not KerrSphericalFluxPEX(fallback=PN5Fallback).fallback_covers_outer_edges
+    out = _evolve(
+        KerrSphericalFluxPEX,
+        True,
+        dict(chi1=0.6, p=190.0, x=0.7),
+        1e5,
+        "backwards",
+        error_on_backward_boundary=False,
+    )
+    assert np.max(out.p) == pytest.approx(200.0, abs=1e-6)
+
+
+# ---------------------------------------------------------------------------------------
+# the PN5 fallback on equatorial orbits: retrograde and negative spin
+# ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("p, e", [(30.0, 0.2), (60.0, 0.4), (150.0, 0.1)])
+@pytest.mark.parametrize("a, Y", [(0.5, 1.0), (0.5, -1.0), (-0.5, 1.0), (0.9, -1.0)])
+def test_pn5_fallback_equatorial_matches_general_formulas(a, Y, p, e):
+    """The equatorial branch (via Edot, Ldot and the Jacobian) must agree with the general
+    inclined formulas just off the equator, for either orientation and sign of the spin."""
+    from few.trajectory.models import PN5Fallback
+
+    fallback = PN5Fallback()
+    pdot, edot = fallback(a, p, e, Y, convention="peY")
+    pdot_gen, edot_gen, _ = fallback(a, p, e, Y * (1 - 1e-7), convention="peY")
+    # the two PN series truncate differently, most visibly at small p
+    assert pdot == pytest.approx(pdot_gen, rel=1e-3)
+    assert edot == pytest.approx(edot_gen, rel=1e-3)
+    assert pdot < 0  # an inspiral, whatever the orientation
+
+
+def test_pn5_fallback_equatorial_is_spin_flip_symmetric():
+    """(a, Y) and (-a, -Y) are the same orbit, so pdot and edot (both even) must agree."""
+    from few.trajectory.models import PN5Fallback
+
+    fallback = PN5Fallback()
+    for p, e in [(30.0, 0.2), (250.0, 0.6)]:
+        retro = fallback(0.5, p, e, -1.0, convention="peY")
+        flipped = fallback(-0.5, p, e, 1.0, convention="peY")
+        assert np.allclose(retro, flipped, rtol=1e-12, atol=0)
+
+
+def test_retrograde_trajectory_beyond_the_grid_is_flipped_spin():
+    """Beyond the grid the fallback drives the inspiral; retrograde must still be the
+    flipped-spin prograde orbit, and still inspiral."""
+    from few.trajectory.models import KerrEccEqFluxPEX
+
+    start = dict(p=205.0, e=0.1)
+    retro = _evolve(KerrEccEqFluxPEX, True, dict(start, chi1=0.5, x=-1.0), 1.0)
+    pro = _evolve(KerrEccEqFluxPEX, True, dict(start, chi1=-0.5, x=1.0), 1.0)
+    assert np.allclose(retro.p, pro.p, rtol=1e-11, atol=0)
+    assert np.allclose(retro.e, pro.e, rtol=1e-11, atol=0)
+    assert retro.p[-1] < retro.p[0]

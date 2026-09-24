@@ -7,8 +7,9 @@ from typing import Callable, Optional, Tuple, overload
 
 import numpy as np
 
+from ..parameters.base import ParameterRole, ModelParameters
+from ..parameters.definitions import COMMON_DEFINITIONS
 from ..utils.citations import Citable
-from ..utils.definitions import COMMON_DEFINITIONS
 
 RHS_KERNEL_SUCCESS = 1
 """Status code returned by a jitted RHS kernel for a successful step."""
@@ -22,7 +23,13 @@ class ODEBase(ABC):
     A baseclass for handling the evaluation of ODE derivatives by the integrator.
     """
 
-    parameters: dict
+    model_parameters: ModelParameters
+    """Model parameters for this model: defines the parameters of the model,
+    their ordering, default values and domain bounds.
+    Subclasses must set this attribute during construction.
+    """
+
+    static_parameters: dict
     """A dictionary of static parameters for this model. These parameters do not enter the RHS of the ODE as dynamic variables,
     for example the component masses (at adiabatic order). They can however be adjusted during integrator event handling.
     These parameters are set using the `set_parameters` method.
@@ -49,25 +56,23 @@ class ODEBase(ABC):
         self.check_error_bounds = check_error_bounds
 
     @property
-    @abstractmethod
     def state_vector_labels(self) -> list[str]:
         """
         A list of strings labelling the state vector components for the model.
         Used to map dictionaries to arrays for use by the ODE solver.
 
-        The user must implement this property when subclassing either ODEBase or its subclasses.
+        Taken from the state parameters declared by `model_parameters`, in declaration order.
         """
-        raise NotImplementedError
+        return self.model_parameters.state_names
 
     @property
-    @abstractmethod
-    def parameter_labels(self) -> list[str]:
+    def static_parameter_labels(self) -> list[str]:
         """
         A list of strings describing the parameters of the model, which remain constant during ODE integration.
 
-        The user must implement this property when subclassing either ODEBase or its subclasses.
+        Taken from the static parameters declared by `model_parameters`, in declaration order.
         """
-        raise NotImplementedError
+        return self.model_parameters.static_names
 
     @property
     def num_state_elements(self) -> int:
@@ -81,7 +86,7 @@ class ODEBase(ABC):
         """
         An integer describing the number of parameters for this model.
         """
-        return len(self.parameter_labels)
+        return len(self.static_parameter_labels)
 
     @abstractmethod
     def evaluate_rhs(self, ydot: np.ndarray, y: np.ndarray):
@@ -99,141 +104,134 @@ class ODEBase(ABC):
         A dictionary of default values for both the parameters and initial conditions of this model.
         This is used to populate missing values when the ODE is called.
 
-        The user can implement this property to define default values for the parameters and initial conditions of the model.
-        By default, no default values are defined and an empty dictionary is returned.
+        Taken from the defaults declared by `model_parameters`.
         """
-        return {}
+        return self.model_parameters.defaults
 
-    def get_parameter_bounds(self, parameters: dict) -> dict | None:
+    def check_static_parameter_bounds(self, parameters: dict):
         """
-        The user can implement this function to define parameter bounds.
-        Parameter bounds can be made to be conditional on the parameters themselves.
+        This function checks that the static parameters are within the bounds declared by
+        `model_parameters`. This is called whenever parameters are set, if the
+        `check_domain_bounds` attribute is set to True.
+
+        The initial state is not checked here (``parameters`` may carry it too): that is the
+        job of `check_state_element_bounds`, on the first evaluation.
 
         Arguments:
             parameters: A dictionary of parameters.
+        """
+        self.model_parameters.check_bounds(
+            parameters, names=self.model_parameters.static_names, domain=False
+        )
+
+    @property
+    def fallback_covers_outer_edges(self) -> bool:
+        """
+        Whether this model can be evaluated beyond the outer edges of its domain (e.g. by
+        falling back to a post-Newtonian model outside a data grid). If so, only the inner
+        edges bound the state, and there is no backward boundary at the outer edge. False
+        unless a model says otherwise.
+        """
+        return False
+
+    def bounds_context(
+        self, state_vector: np.ndarray | dict[str, float]
+    ) -> dict[str, float]:
+        """
+        Assemble the mapping of currently-known values against which dynamic bounds are
+        evaluated: the model's static parameters overlaid with the current state vector.
+
+        Arguments:
+            state_vector: State vector as an array or dictionary.
 
         Returns:
-            A dictionary of parameter bounds, where each key is a parameter label and
-            each value is a tuple of (min, max) bounds.
+            A dictionary mapping parameter and state vector labels to their current values.
         """
-        return None
+        if isinstance(state_vector, dict):
+            state = state_vector
+        else:
+            state = dict(zip(self.state_vector_labels, state_vector))
+        return {**getattr(self, "parameters", {}), **state}
 
-    def check_parameter_bounds(self, parameters: dict):
-        """
-        This function checks that parameters are within bounds, if any are defined.
-        This is called whenever parameters are set, if the `check_domain_bounds` attribute is set to True.
-
-        Arguments:
-            parameters: A dictionary of parameters.
-        """
-
-        bounds = self.get_parameter_bounds(parameters)
-        if bounds is not None:
-            for key, (min_bound, max_bound) in bounds.items():
-                if key in parameters:
-                    value = parameters[key]
-                    if not (min_bound <= value <= max_bound):
-                        raise ValueError(
-                            f"Parameter '{key}' with value {value} is out of bounds ({min_bound}, {max_bound})"
-                        )
-
-    def get_state_element_domain_of_validity_bounds(
-        self, state_vector: np.ndarray, label: str
+    def get_state_element_bounds(
+        self,
+        state_vector: np.ndarray | dict[str, float],
+        label: str,
+        error_bounds: bool = False,
     ) -> tuple[float, float] | None:
         """
-        This function returns the domain of validity bounds for a state vector component, if any are defined.
-        The user can implement this function to define state vector bounds.
-        These bounds are used to determine whether the *initial conditions* of an ODE integration
-        are in a regime where the model is expected to be valid.
+        The bounds on a single state vector component, as declared by `model_parameters` and
+        evaluated at the current state.
 
-        If any parameter is out of bounds,
-        a ValueError will be raised on the initial evaluation of the ODE rhs if the `check_domain_bounds` attribute is set to True.
+        Domain-of-validity bounds determine whether the *initial conditions* of an
+        integration lie in a regime where the model is expected to be valid. Error bounds are
+        the (typically wider) bounds outside of which the model cannot be evaluated at all.
 
         Arguments:
-            state_vector: State vector array.
+            state_vector: State vector as an array or dictionary.
             label: The label of the state vector component to get bounds for.
+            error_bounds: If True, return error bounds rather than domain-of-validity bounds.
 
         Returns:
             A tuple of (min, max) bounds, or None if no bounds are defined.
         """
-        return None
+        return self.model_parameters.bounds(
+            label,
+            self.bounds_context(state_vector),
+            error_bounds=error_bounds,
+            outer_edges=not self.fallback_covers_outer_edges,
+        )
+
+    def check_state_element_bounds(
+        self, state_vector: np.ndarray | dict[str, float], error_bounds: bool = False
+    ):
+        """
+        Check every state vector component against the bounds declared by `model_parameters`,
+        raising a :class:`ValueError` if any lies outside them.
+
+        Arguments:
+            state_vector: State vector as an array or dictionary.
+            error_bounds: If True, check against error bounds rather than domain-of-validity
+                bounds.
+        """
+        if isinstance(state_vector, dict):
+            state_vector = self.state_vector_dict_to_array(state_vector)
+
+        context = self.bounds_context(state_vector)
+        # the static per-element bounds, then the domain's scalar edges on the canonical point
+        # (the vectorised domain map is left to array-valued callers); a model with a fallback
+        # beyond its outer edges is bounded by the inner edges alone
+        self.model_parameters.check_bounds(
+            context,
+            names=self.state_vector_labels,
+            parameter_values=context,
+            error_bounds=error_bounds,
+            domain=False,
+        )
+        self.model_parameters.check_domain_intervals(
+            context,
+            error_bounds=error_bounds,
+            outer_edges=not self.fallback_covers_outer_edges,
+        )
 
     def check_state_element_domain_of_validity_bounds(
         self, state_vector: np.ndarray | dict[str, float]
     ):
         """
-        This function checks the domain of validity bounds for each state vector component, if any are defined.
-        These bounds are used to determine whether the *initial conditions* of an ODE integration
-        are in a regime where the model is expected to be valid.
-
-        If any parameter is out of bounds, a ValueError will be raised on the initial evaluation of the ODE rhs
-        if the `check_domain_bounds` attribute is set to True.
-
-        This check is called at each evaluation of the ODE class if the `check_domain_bounds` attribute
-        is set to True.
-
-        Arguments:
-            state_vector: State vector as an array or dictionary.
+        Check the state vector against the model's domain of validity. Called on the first
+        evaluation of an integration if `check_domain_bounds` is True.
         """
-        if isinstance(state_vector, dict):
-            state_vector = self.state_vector_dict_to_array(state_vector)
-
-        for i, key in enumerate(self.state_vector_labels):
-            bounds = self.get_state_element_domain_of_validity_bounds(state_vector, key)
-            if bounds is not None:
-                min_bound, max_bound = bounds
-                value = state_vector[i]
-                if not (min_bound <= value <= max_bound):
-                    raise ValueError(
-                        f"State vector component '{key}' with value {value} is out of bounds ({min_bound}, {max_bound})"
-                    )
-
-    def get_state_element_error_bounds(
-        self, state_vector: np.ndarray, label: str
-    ) -> tuple[float, float] | None:
-        """
-        This function returns the error bounds for a state vector component, if any are defined.
-        The user can implement this function to define state vector bounds.
-
-        If any parameter is out of bounds, the system is considered to be in an unphysical regime
-        and a ValueError will be raised upon evaluation of the RHS
-        if the `check_error_bounds` attribute is set to True.
-
-        Arguments:
-            state_vector: State vector array.
-            label: The label of the state vector component to get bounds for.
-
-        Returns:
-            A tuple of (min, max) bounds, or None if no bounds are defined.
-        """
-        return None
+        self.check_state_element_bounds(state_vector, error_bounds=False)
 
     def check_state_element_error_bounds(
         self, state_vector: np.ndarray | dict[str, float]
     ):
         """
-        This function checks that the state_vector is within error bounds, if any are defined.
-        If any state vector component is out of bounds, a ValueError is raised.
-
-        This check is called at each evaluation of the ODE class if the `check_error_bounds` attribute
-        is set to True. Note that this can be computationally expensive, so it is not recommended to set
-        `check_error_bounds` to True as part of intensive analyses.
-
-        Arguments:
-            state_vector: State vector as an array or dictionary.
+        Check the state vector against the model's error bounds. Called at each evaluation of
+        the ODE if `check_error_bounds` is True. Note that this can be computationally
+        expensive, so it is not recommended as part of intensive analyses.
         """
-        if isinstance(state_vector, dict):
-            state_vector = self.state_vector_dict_to_array(state_vector)
-
-        for i, key in enumerate(self.state_vector_labels):
-            bounds = self.get_state_element_error_bounds(state_vector, key)
-            if bounds is not None:
-                min_bound, max_bound = bounds
-                value = state_vector[i]
-                if not (min_bound <= value <= max_bound):
-                    raise ValueError(
-                        f"State vector component '{key}' with value {value} is out of bounds ({min_bound}, {max_bound})"
-                    )
+        self.check_state_element_bounds(state_vector, error_bounds=True)
 
     def set_parameters(self, parameters: dict):
         """
@@ -242,9 +240,15 @@ class ODEBase(ABC):
         Arguments:
             parameters: A dictionary of parameters.
         """
-        parameters = self.default_values | parameters
+        spec = self.model_parameters
+        spec.check_implicit_parameters(parameters)
+        parameters = spec.defaults | parameters
+        # resolve aliases (e.g. chi1 -> a) and fill defaults for the static parameters
+        parameters.update(
+            spec.resolve(parameters, check_implicit=False, role=ParameterRole.STATIC)
+        )
         if self.check_domain_bounds:
-            self.check_parameter_bounds(parameters)
+            self.check_static_parameter_bounds(parameters)
         self.parameters = parameters
 
     def state_vector_dict_to_array(self, parameters: dict) -> np.ndarray:
@@ -360,7 +364,7 @@ class ODEBase(ABC):
             + "".join(
                 [
                     f"<li><code>{label}</code> : {COMMON_DEFINITIONS.get(label, 'Not defined')}"
-                    for label in self.parameter_labels
+                    for label in self.static_parameter_labels
                 ]
             )
             + """

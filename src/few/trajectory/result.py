@@ -19,7 +19,7 @@ from .conversions import (
 )
 
 if TYPE_CHECKING:
-    from .ode.base import InspiralBase
+    from .models.base import InspiralPEXBase
 
 
 @dataclass
@@ -243,7 +243,7 @@ class TrajectoryResult[Citable]:
         Phi_r = traj_new.get("Phi_r", default=0.0, cast_to_npoint_array=True)
 
         psi, chi, phi = boyer_lindquist_phases_to_darwin_phases(
-            np.full_like(p, self.initial_conditions.get("a", 0.0)),
+            np.full_like(p, self.initial_conditions.get("chi1", 0.0)),
             p,
             e,
             x,
@@ -414,7 +414,7 @@ class TrajectoryResult[Citable]:
 
 
 def build_trajectory_result(
-    model: "InspiralBase",
+    model: "InspiralPEXBase",
     initial_conditions: dict[str, float],
     t: np.ndarray,
     state_vector: np.ndarray,
