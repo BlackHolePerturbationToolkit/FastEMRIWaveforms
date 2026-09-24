@@ -233,6 +233,22 @@ class ODEBase(ABC):
         """
         self.check_state_element_bounds(state_vector, error_bounds=True)
 
+    @property
+    def parameters(self) -> dict:
+        """The model's parameters, as resolved by `set_parameters`."""
+        try:
+            return self._parameters
+        except AttributeError:
+            # an AttributeError, so that getattr(model, "parameters", default) still works
+            raise AttributeError(
+                f"{type(self).__name__} has no parameters yet: call set_parameters(...) first, "
+                "or pass parameters=... when calling the model."
+            ) from None
+
+    @parameters.setter
+    def parameters(self, value: dict):
+        self._parameters = value
+
     def set_parameters(self, parameters: dict):
         """
         This function sets the parameters of the model.

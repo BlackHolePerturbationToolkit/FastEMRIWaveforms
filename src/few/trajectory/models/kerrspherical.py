@@ -325,7 +325,7 @@ class _KerrSphericalFluxBase(InspiralPEXBase):
         if x < 0:
             Omega_phi += 2.0 * Omega_theta
 
-        y1dot, y2dot = self.get_forcing_functions(a, p, e, x, p_sep=self.p_sep_cache)
+        y1dot, y2dot = self.get_forcing_functions(a, p, e, x, p_sep=self.get_separatrix_cache(y))
         ydot[0] = y1dot
         ydot[1] = y2dot
         ydot[2] = Omega_phi

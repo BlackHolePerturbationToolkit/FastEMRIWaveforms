@@ -78,13 +78,19 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
 
     p_sep_cache: Optional[float] = None
     """
-    Cached value of the separatrix, updated before the RHS is called.
+    Cached value of the separatrix, for the state in `_p_sep_cache_key`. Read it through
+    `get_separatrix_cache`, which recomputes it whenever the state differs.
     """
 
-    _p_sep_cache_state: Optional[np.ndarray] = None
+    _p_sep_cache_key: Optional[tuple] = None
     """
-    State vector for which `p_sep_cache` is valid.
+    The state vector (as a tuple) for which `p_sep_cache` is valid. Reset whenever the
+    parameters are set, as the separatrix also depends on the spin.
     """
+
+    _p_sep_cache_ex: Optional[tuple] = None
+    """The ``(e, x)`` that `p_sep_cache` was computed at, so that `parameter_interval` (which
+    takes a point, not a state) only reuses it when it applies."""
 
     state_vector_coordinates: str = "pex"
     """
@@ -172,7 +178,8 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
             "p": p,
             "e": e,
             "x": x,
-            "p_sep": self.p_sep_cache,
+            # reuse the cached separatrix only if it was computed at this (e, x)
+            "p_sep": self.p_sep_cache if (e, x) == self._p_sep_cache_ex else None,
         }
         return self.model_parameters.domain.interval(name, canonical)
 
@@ -201,13 +208,20 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         during the evaluation of the ODE rhs.
         This function is called before `evaluate_rhs` when this class is called.
         """
-        if self.p_sep_cache is None or not np.array_equal(
-            state_vector, self._p_sep_cache_state
-        ):
+        key = tuple(state_vector)  # a tuple compare is ~10x cheaper than np.array_equal
+        if key != self._p_sep_cache_key:
             _, e, x = self.get_pex(state_vector)
             self.p_sep_cache = get_separatrix(self.parameters.get("chi1", 0.0), e, x)
-            self._p_sep_cache_state = state_vector.copy()
+            self._p_sep_cache_key = key
+            self._p_sep_cache_ex = (e, x)
         return self.p_sep_cache
+
+    def set_parameters(self, parameters: dict):
+        super().set_parameters(parameters)
+        # the cached separatrix belongs to the old parameters (it depends on the spin)
+        self.p_sep_cache = None
+        self._p_sep_cache_key = None
+        self._p_sep_cache_ex = None
 
     def cache(self, state_vector: np.ndarray):
         """
@@ -218,8 +232,8 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         during the evaluation of the ODE rhs.
         This function is called before `evaluate_rhs` when this class is called.
         """
-        _, e, x = self.get_pex(state_vector)
-        self.p_sep_cache = get_separatrix(self.parameters.get("chi1", 0.0), e, x)
+        # one writer, so that the cached value and the state it belongs to always move together
+        self.get_separatrix_cache(state_vector)
 
     def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
         """
@@ -268,6 +282,7 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
             return 1e100
 
         p, e, x = self.get_pex(state_vector)
+        self.get_separatrix_cache(state_vector)  # the edges read the cached separatrix
         values = {"p": p, "e": e}
         # a small margin inside the edge, so that the boundary is located without evaluating
         # the grid beyond it

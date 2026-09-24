@@ -214,18 +214,17 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
         e: float,
         x: float,
         p_sep: Optional[float] = None,
+        r_isco: Optional[float] = None,
     ) -> tuple[float, float]:
         if p_sep is None:
             p_sep = get_separatrix(a, e, x)
+        if r_isco is None:
+            r_isco = get_separatrix(a, 0.0, x)
 
         # evaluate the grid at the reduced (prograde) point, then restore the outputs
         a_r, _, _, x_r, s = self.symmetry.reduce(a, p, e, x)
         splines = self.get_kernel_data()
-        if self.flux_convention == "pe":
-            risco = get_separatrix(a_r, 0.0, x_r)
-            status, y1dot, y2dot = self._flux_core(a_r, p, e, p_sep, risco, *splines)
-        else:  # EL: risco unused
-            status, y1dot, y2dot = self._flux_core(a_r, p, e, p_sep, *splines)
+        status, y1dot, y2dot = self._flux_core(a_r, p, e, p_sep, r_isco, *splines)
 
         self._raise_for_status(status)
         return tuple(
@@ -279,7 +278,7 @@ def _kerr_flux_pe_core(a, p, e, p_sep, risco, pdotA, edotA, pdotB, edotB):
 
 
 @jit_no_cache
-def _kerr_flux_el_core(a, p, e, p_sep, EdotA, LdotA, EdotB, LdotB):
+def _kerr_flux_el_core(a, p, e, p_sep, risco, EdotA, LdotA, EdotB, LdotB):
     """The KerrEccEq flux algorithm in the ``EL`` convention (scaled by ``_PN_alt``), shared by
     the Python interpolant and the jitted RHS kernel. See :func:`_kerr_flux_pe_core`; returns
     ``(status, Edot, Ldot)``."""
@@ -362,7 +361,7 @@ def kerr_ecc_eq_flux_elq_rhs(t, y, ydot, args):
     `risco` is unused: the `EL` convention scales by `_PN_alt`, which does not involve it. The
     flux comes from `_kerr_flux_el_core`, shared with the Python interpolant.
     """
-    a, _, nu, _, parity1, parity2, Edot_splA, Ldot_splA, Edot_splB, Ldot_splB = args
+    a, _, nu, risco, parity1, parity2, Edot_splA, Ldot_splA, Edot_splB, Ldot_splB = args
 
     p, e, x = _ELQ_to_pex_kernel_inner(a, y[0], y[1], 0.0)
     s = _orientation(x)
@@ -371,7 +370,7 @@ def kerr_ecc_eq_flux_elq_rhs(t, y, ydot, args):
     Omega_phi, _, Omega_r = _KerrGeoCoordinateFrequencies_kernel_inner(a, p, e, x)
 
     status, y1dot, y2dot = _kerr_flux_el_core(
-        a * s, p, e, p_sep, Edot_splA, Ldot_splA, Edot_splB, Ldot_splB
+        a * s, p, e, p_sep, risco, Edot_splA, Ldot_splA, Edot_splB, Ldot_splB
     )
     if status != BOUNDS_OK:
         _fill_nan(ydot)
@@ -405,6 +404,12 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
     _fallback_convention: str = "peY"
     """The convention passed to the out-of-grid fallback, matching :attr:`flux_convention`."""
 
+    r_isco: Optional[float] = None
+    """The separatrix at zero eccentricity (the ISCO) for the current parameters. It depends
+    only on the spin and orientation, so is fixed for a trajectory: it is computed once when
+    the parameters are set, and shared by the Python and jitted RHS paths. The orientation is
+    that of the ``x`` parameter (default prograde); the ``EL`` convention does not use it."""
+
     def __init__(
         self,
         *args,
@@ -419,6 +424,13 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
             **kwargs,
         )
 
+    def set_parameters(self, parameters: dict):
+        super().set_parameters(parameters)
+        a_r, _, _, x_r, _ = self.flux_interpolant.symmetry.reduce(
+            float(self.parameters["chi1"]), None, None, float(self.parameters.get("x", 1.0))
+        )
+        self.r_isco = _get_separatrix_kernel_inner(a_r, 0.0, x_r, SEPARATRIX_TOL)
+
     @property
     def phase_labels(self) -> list[str]:
         return ["Phi_phi", "Phi_r"]
@@ -430,6 +442,7 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
         e: float,
         x: float,
         p_sep: Optional[float] = None,
+        r_isco: Optional[float] = None,
     ) -> tuple[float, float]:
         y1dot, y2dot = self.flux_interpolant(
             a,
@@ -437,6 +450,7 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
             e,
             x,
             p_sep=p_sep,
+            r_isco=r_isco,
             fallback_args=(a, p, e, x),
             fallback_kwargs={"convention": self._fallback_convention, "p_sep": p_sep},
         )
@@ -449,16 +463,11 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
 
     def get_rhs_kernel_args(self) -> tuple:
         splines = self.flux_interpolant.get_kernel_data()
-        a = float(self.parameters["chi1"])
-        x = float(self.parameters.get("x", 1.0))
-        # risco depends only on the (reduced) spin, so precompute it here for the fast path
-        a_r, _, _, x_r, _ = self.flux_interpolant.symmetry.reduce(a, None, None, x)
-        risco = _get_separatrix_kernel_inner(a_r, 0.0, x_r, SEPARATRIX_TOL)
         return (
-            a,
-            x,
+            float(self.parameters["chi1"]),
+            float(self.parameters.get("x", 1.0)),
             float(self.parameters["nu"]),
-            risco,
+            self.r_isco,
             *self.flux_interpolant.output_parities,
             *splines,
         )
@@ -471,7 +480,9 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
         a = self.parameters["chi1"]
         p, e, x = self.get_pex(y)
         Omega_phi, _, Omega_r = get_fundamental_frequencies(a, p, e, x)
-        y1dot, y2dot = self.get_forcing_functions(a, p, e, x, p_sep=self.p_sep_cache)
+        y1dot, y2dot = self.get_forcing_functions(
+            a, p, e, x, p_sep=self.get_separatrix_cache(y), r_isco=self.r_isco
+        )
         ydot[0] = y1dot
         ydot[1] = y2dot
         ydot[2] = Omega_phi
