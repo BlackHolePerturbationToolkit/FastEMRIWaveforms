@@ -11,8 +11,8 @@ from ...odeint.base import ODEBase
 from ...utils.baseclasses import PicklesByReconstruction
 from ...utils.inputs import populate_dict_with_mass_parameters
 from ...utils.exceptions import (
-    InterpolantOutofBoundsException,
-    InterpolantOutofBoundsNoFallbackException,
+    InterpolantOutOfBoundsException,
+    InterpolantOutOfBoundsNoFallbackException,
 )
 from ..geodesic import get_separatrix
 from ...parameters.base import ModelParameters
@@ -337,9 +337,9 @@ class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
         dictionary or other data structure.
 
         To implement bounds checking and fallback usage, raise
-        `few.utils.exceptions.InterpolantOutofBoundsException` when the parameters lie beyond an
+        `few.utils.exceptions.InterpolantOutOfBoundsException` when the parameters lie beyond an
         outer edge (the fallback may then take over), or
-        `few.utils.exceptions.InterpolantOutofBoundsNoFallbackException` when they lie beyond an
+        `few.utils.exceptions.InterpolantOutOfBoundsNoFallbackException` when they lie beyond an
         edge no fallback may cover. A numba flux core can return a directional status code
         instead, translated into these by `_raise_for_status`.
 
@@ -366,11 +366,11 @@ class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
         from .kernels import BOUNDS_OUT_FALLBACK, BOUNDS_OUT_NO_FALLBACK
 
         if status == BOUNDS_OUT_NO_FALLBACK:
-            raise InterpolantOutofBoundsNoFallbackException(
+            raise InterpolantOutOfBoundsNoFallbackException(
                 "Interpolation: parameters below an inner grid edge; no fallback permitted."
             )
         if status == BOUNDS_OUT_FALLBACK:
-            raise InterpolantOutofBoundsException(
+            raise InterpolantOutOfBoundsException(
                 "Interpolation: parameters beyond an outer grid edge."
             )
 
@@ -429,14 +429,14 @@ class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
     ) -> tuple[float, ...]:
         try:
             return self.interpolate(*args, **kwargs)
-        except InterpolantOutofBoundsException:
+        except InterpolantOutOfBoundsException:
             try:
                 return self.from_fallback(*fallback_args, **fallback_kwargs)
             except NotImplementedError:
                 raise ValueError(
                     "Interpolant evaluated out of bounds with no fallback in place."
                 )
-        except InterpolantOutofBoundsNoFallbackException:
+        except InterpolantOutOfBoundsNoFallbackException:
             raise ValueError(
                 "Interpolant evaluated out of bounds with no fallback permitted."
             )

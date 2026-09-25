@@ -91,15 +91,15 @@ class FileManagerDisabledAccess(FileManagerException):
 
 
 ### Trajectory-related exceptions
-class TrajectoryOffGridException(Exception):
+class TrajectoryOffGridException(FewException):
     """Exception raised when a trajectory goes off-grid (except for the lower boundary in p)."""
 
 
-class InterpolantOutofBoundsException(Exception):
+class InterpolantOutOfBoundsException(FewException):
     """Exception raised when an interpolant class is given out-of-bounds parameters."""
 
 
-class InterpolantOutofBoundsNoFallbackException(Exception):
+class InterpolantOutOfBoundsNoFallbackException(FewException):
     """Exception raised when an interpolant class is given out-of-bounds parameters, and a fallback
     should not be used.
     """
