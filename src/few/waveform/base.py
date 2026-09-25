@@ -6,7 +6,7 @@ from ..amplitude.ylm import ModeHarmonicGenerator
 from ..summation.fdinterp import FDInterpolatedModeSum
 from ..summation.lmkn import LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
-from ..utils.baseclasses import ParallelModuleBase
+from ..utils.baseclasses import BackendLike, ParallelModuleBase
 from ..utils.constants import MRSUN_SI
 from ..parameters.angles import populate_dict_with_angular_parameters
 from ..utils.inputs import (
@@ -131,33 +131,53 @@ class WaveformModelBase(ParallelModuleBase):
         """
         return {"td": LMKNInterpolatedTDModeSum, "fd": FDInterpolatedModeSum}
 
-    def __init__(self, /, mode_generator_kwargs: dict[str, Any] | None = None, **kwargs):
+    def __init__(
+        self,
+        /,
+        trajectory_model_kwargs: dict[str, Any] | None = None,
+        amplitude_model_kwargs: dict[str, Any] | None = None,
+        mode_generator_kwargs: dict[str, Any] | None = None,
+        force_backend: BackendLike = None,
+    ):
         """
         Build the trajectory, amplitude and mode generators of this model.
 
+        Each generator gets only its own options: they are distinct from the ``trajectory_kwargs``
+        and ``amplitude_kwargs`` of :meth:`__call__`, which are passed when the generators are
+        run rather than built.
+
         Parameters:
+            trajectory_model_kwargs: Keyword arguments for the trajectory interface and model
+                only, e.g. ``use_rhs_kernel``, ``fallback``, ``downsample`` or ``bounded``.
+            amplitude_model_kwargs: Keyword arguments for the amplitude model only, e.g.
+                ``filename`` or ``downsample_Z``.
             mode_generator_kwargs: Keyword arguments for the mode generator only, e.g.
                 ``harmonic_generator`` (an instance, taking precedence over `harmonic_generator_class`),
                 ``harmonic_generator_kwargs`` (passed to `harmonic_generator_class`), ``mode_selector`` or
                 ``specific_modes``.
-            **kwargs: Keyword arguments passed to the trajectory and amplitude constructors.
-                ``force_backend`` is passed to every generator.
+            force_backend: The backend to use, passed to every generator.
         """
-        force_backend = kwargs.get("force_backend", None)
         super().__init__(force_backend=force_backend)
 
+        def with_backend(options):
+            options = dict(options or {})
+            if force_backend is not None:
+                options.setdefault("force_backend", force_backend)
+            return options
+
         self.trajectory_generator = self.trajectory_interface(
-            model=self.trajectory_model, **kwargs
+            model=self.trajectory_model, **with_backend(trajectory_model_kwargs)
         )
 
         self.amplitude_generator = (
-            self.amplitude_model(**kwargs) if self.amplitude_model is not None else None
+            self.amplitude_model(**with_backend(amplitude_model_kwargs))
+            if self.amplitude_model is not None
+            else None
         )
 
         self.mode_generator = None
         if self.amplitude_generator is not None:
-            mode_generator_kwargs = dict(mode_generator_kwargs or {})
-            mode_generator_kwargs.setdefault("force_backend", force_backend)
+            mode_generator_kwargs = with_backend(mode_generator_kwargs)
             if mode_generator_kwargs.get("harmonic_generator") is None:
                 mode_generator_kwargs["harmonic_generator"] = self.harmonic_generator_class(
                     mode_library=self.amplitude_generator.mode_library,

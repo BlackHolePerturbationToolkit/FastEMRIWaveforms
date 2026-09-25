@@ -66,3 +66,40 @@ def test_default_harmonics_give_the_same_waveform_as_explicit_ones():
     h_default = np.asarray(default(dict(PARAMS), **CALL).get_polarisations(dt=10.0, output_frame="source"))
     h_explicit = np.asarray(explicit(dict(PARAMS), **CALL).get_polarisations(dt=10.0, output_frame="source"))
     assert np.array_equal(h_default, h_explicit)
+
+
+def test_trajectory_options_reach_only_the_trajectory():
+    from few.trajectory.models import PN5Fallback
+
+    model = _eccentric_model(
+        trajectory_model_kwargs=dict(use_rhs_kernel=True, downsample=[(2, 2, 2), (1, 1, 1)])
+    )
+    assert model.trajectory_generator.integrator.use_rhs_kernel is True
+    assert model.trajectory_generator.model.flux_interpolant.y1dot_spl["regionA"].nx == 64
+
+    with_fallback = _eccentric_model(trajectory_model_kwargs=dict(fallback=PN5Fallback))
+    assert isinstance(with_fallback.trajectory_generator.model.flux_interpolant.fallback, PN5Fallback)
+
+
+def test_amplitude_options_reach_only_the_amplitude_model():
+    model = _eccentric_model(amplitude_model_kwargs=dict(downsample_Z=2))
+    assert model.amplitude_generator.downsample_Z == 2
+
+
+def test_force_backend_reaches_every_generator():
+    model = _eccentric_model(force_backend="cpu")
+    assert model.backend_name == "cpu"
+    assert model.amplitude_generator.backend_name == "cpu"
+    assert model.mode_generator.backend_name == "cpu"
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        dict(use_rhs_kernel=True),  # a trajectory option outside trajectory_model_kwargs
+        dict(amplitude_kwargs={}),  # the __call__ name, passed to the constructor
+    ],
+)
+def test_an_option_without_a_destination_is_rejected(options):
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        _eccentric_model(**options)
