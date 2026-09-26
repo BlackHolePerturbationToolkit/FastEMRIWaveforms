@@ -287,9 +287,16 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         mode_inds = self._mode_inds
 
         # one pass when every plus-m term can be mirrored from the conjugate pass, else a second
-        # pass evaluating the plus-m terms at F = -f
+        # pass evaluating the plus-m terms at F = -f. `grid.symmetric` alone is not enough: a
+        # one-sided f_out (e.g. all-positive) is also "symmetric" (no on-grid frequency is
+        # missing its negation, since every negation is off-grid), but then no bin has a mirror
+        # partner to write to, so the plus-m term would be silently dropped everywhere instead of
+        # only at the rare boundary bin (e.g. the unpaired Nyquist bin of an even-length default
+        # grid) that a genuinely two-sided grid tolerates. Fixes
+        # test_positive_only_f_out_matches_default_grid.
+        any_mirror = bool(self.xp.any(grid.mirror_inds >= 0))
         passes = [(1.0, True, grid.symmetric)]
-        if not grid.symmetric:
+        if not grid.symmetric or not any_mirror:
             passes.append((-1.0, False, False))
 
         for sign, write_conjugate, write_mirror in passes:

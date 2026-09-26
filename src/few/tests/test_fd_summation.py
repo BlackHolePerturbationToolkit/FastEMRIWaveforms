@@ -406,3 +406,85 @@ def test_synthetic_chirp_matches_analytic_spa(beta, rtol):
 def test_negative_polish_steps_raise(generator):
     with pytest.raises(ValueError, match="polish_steps"):
         _fd_module(generator)(dt=DT, polish_steps=-1)
+
+
+@pytest.fixture(scope="module")
+def fd_default(generator):
+    fd = _fd_module(generator)
+    out = fd(dt=DT, apply_harmonics=True).copy()
+    return fd, out, fd.frequencies.copy()
+
+
+@pytest.mark.parametrize("option", ["mode", "l", "m", "multipole"])
+def test_grouped_rows_sum_to_the_ungrouped_output(generator, fd_default, option):
+    fd, total, _ = fd_default
+    grouped = fd(dt=DT, group_modes_by=option, apply_harmonics=True)
+    assert np.allclose(grouped.sum(axis=0), total, rtol=0, atol=1e-10 * np.abs(total).max())
+    fd_keys = list(fd.get_mode_group_dict(grouped).keys())
+    td_keys = list(generator.get_modes(dt=DT, group_modes_by=option, return_dict=True).keys())
+    assert fd_keys == td_keys
+
+
+def test_f_out_subsets_match_the_default_grid(generator, fd_default):
+    fd, total, f = fd_default
+    zero = f.size // 2
+    every_seventh = np.arange(0, f.size, 7)  # its negations are mostly off-grid: second pass
+    symmetric = np.where(np.abs(np.arange(f.size) - zero) % 7 == 0)[0]  # mirror pass only
+    scale = np.abs(total).max()
+    for idx in (every_seventh, symmetric):
+        out = fd(f_out=f[idx], apply_harmonics=True)
+        assert np.allclose(out, total[idx], rtol=0, atol=1e-10 * scale)
+
+
+def test_positive_only_f_out_matches_default_grid(generator, fd_default):
+    fd, total, f = fd_default
+    idx = np.where(f > 0)[0][::5]
+    out = fd(f_out=f[idx], apply_harmonics=True)
+    assert np.allclose(out, total[idx], rtol=0, atol=1e-10 * np.abs(total).max())
+
+
+def test_unsorted_f_out_is_returned_in_the_callers_order(generator, fd_default, caplog):
+    fd, total, f = fd_default
+    idx = np.arange(0, f.size, 11)
+    perm = np.random.default_rng(1).permutation(idx.size)
+    with caplog.at_level(logging.WARNING, logger="few"):
+        out = fd(f_out=f[idx][perm], apply_harmonics=True)
+    assert "unsorted" in caplog.text
+    assert np.allclose(out, total[idx][perm], rtol=0, atol=1e-10 * np.abs(total).max())
+    assert np.array_equal(fd.frequencies, f[idx][perm])
+
+
+def test_weighting_flags_scale_fd_exactly_as_td(generator):
+    """Per-mode rows differ between flag settings only by constant complex weights, so the
+    FD ratio at a bin must equal the TD ratio at a sample."""
+    from few.summation.lmkn import LMKNInterpolatedTDModeSum
+
+    fd_src, fd_det = _fd_module(generator, "source"), _fd_module(generator, "detector")
+    td_src = LMKNInterpolatedTDModeSum(generator.trajectory_result, generator.mode_result, "source", force_backend="cpu")
+    td_det = LMKNInterpolatedTDModeSum(generator.trajectory_result, generator.mode_result, "detector", force_backend="cpu")
+    groups = _selection(fd_src, [_mode_index(fd_src, (2, 2, 0, 0))])
+
+    def ratio(a, b):
+        peak = np.unravel_index(np.argmax(np.abs(b)), b.shape)
+        return a[peak] / b[peak]
+
+    fd_h = fd_src(dt=DT, group_modes_by=groups, apply_harmonics=True).copy()
+    fd_b = fd_src(dt=DT, group_modes_by=groups, apply_harmonics=False).copy()
+    td_h = td_src(dt=DT, group_modes_by=groups, apply_harmonics=True).copy()
+    td_b = td_src(dt=DT, group_modes_by=groups, apply_harmonics=False).copy()
+    for row in (0, 1):
+        assert np.isclose(ratio(fd_h[row], fd_b[row]), ratio(td_h[row], td_b[row]), rtol=1e-10)
+
+    fd_d = fd_det(dt=DT, group_modes_by=groups, apply_harmonics=True)
+    td_d = td_det(dt=DT, group_modes_by=groups, apply_harmonics=True)
+    for row in (0, 1):
+        assert np.isclose(ratio(fd_d[row], fd_h[row]), ratio(td_d[row], td_h[row]), rtol=1e-10)
+
+
+def test_oversized_out_is_written_only_in_grid_columns(generator, fd_default):
+    fd, total, f = fd_default
+    out = np.zeros(f.size + 17, dtype=np.complex128)
+    result = fd(dt=DT, apply_harmonics=True, out=out)
+    assert result is out
+    assert np.allclose(out[: f.size], total, rtol=0, atol=1e-10 * np.abs(total).max())
+    assert np.all(out[f.size :] == 0)
