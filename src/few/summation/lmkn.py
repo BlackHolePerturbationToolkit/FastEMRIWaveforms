@@ -10,14 +10,13 @@ if TYPE_CHECKING:
     from ..utils.baseclasses import xp_ndarray
 
 
-class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
-    """Create waveform by interpolating mode amplitudes and phases and summing them together.
-    Assumes input mode amplitudes are Fourier modes specified according to the `(l, m, k, n)` convention.
+class LMKNInterpolatedModeSumBase(SummationBase):
+    """Shared set-up for summing interpolated mode amplitudes specified according to the
+    `(l, m, k, n)` convention, in either the time or the frequency domain.
 
-    On initialisation, this class creates cubic spline interpolants for the mode amplitudes.
-    Then, when called, these interpolants are evaluated at the requested time nodes and summed
-    together with the appropriate ylm values to create the final waveform.
-
+    On initialisation, this class builds cubic spline interpolants of the mode amplitudes and
+    collects the 8-coefficient phase splines of the trajectory. Subclasses supply the output
+    domain and the `sum` method.
     """
 
     def __init__(self, *args, **kwargs):
@@ -41,11 +40,6 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
         self.spline = self.build_with_same_backend(
             StackedCubicSplineInterpolant, args=[self.t_knots, y_all]
         )
-
-    @property
-    def get_waveform(self) -> Callable:
-        """GPU or CPU waveform generation."""
-        return self.backend.get_waveform_wrap
 
     @classmethod
     def supported_backends(cls):
@@ -88,6 +82,22 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
             conjugate_labels = labels * self.xp.asarray([1, -1])
 
         self.mode_group_labels = self.xp.concatenate([labels, conjugate_labels])
+
+
+class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSummationBase):
+    """Create waveform by interpolating mode amplitudes and phases and summing them together.
+    Assumes input mode amplitudes are Fourier modes specified according to the `(l, m, k, n)` convention.
+
+    On initialisation, this class creates cubic spline interpolants for the mode amplitudes.
+    Then, when called, these interpolants are evaluated at the requested time nodes and summed
+    together with the appropriate ylm values to create the final waveform.
+
+    """
+
+    @property
+    def get_waveform(self) -> Callable:
+        """GPU or CPU waveform generation."""
+        return self.backend.get_waveform_wrap
 
     def sum(
         self,
