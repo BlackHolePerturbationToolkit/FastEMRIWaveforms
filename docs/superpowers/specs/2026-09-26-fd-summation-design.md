@@ -46,7 +46,7 @@ possible.
     `InterpolatedTDSummationBase`, with `output_domain = "fd"` and
     `_setup_kernel_args(dt, f_out)` (§3.1).
 - **`few/summation/lmkn.py`**
-  - Extract a shared mixin, `LMKNInterpolatedModeSumMixin`, holding everything
+  - Extract a shared base class, `LMKNInterpolatedModeSumBase(SummationBase)`, holding everything
     in `LMKNInterpolatedTDModeSum` that is not domain-specific:
     - `__init__`: amplitude `StackedCubicSplineInterpolant` over
       `trajectory_result.t` (real parts stacked above imaginary parts), and the
@@ -55,9 +55,9 @@ possible.
       `get_spline_coefficients_for_labels(["Phi_phi", "Phi_theta", "Phi_r"])`);
     - `supported_backends`, `mode_grouping_options`,
       `perform_custom_mode_grouping`.
-  - `LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumMixin, InterpolatedTDSummationBase)`:
+  - `LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSummationBase)`:
     keeps its `get_waveform` property and `sum()`; behaviour unchanged.
-  - New `LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumMixin, InterpolatedFDSummationBase)`:
+  - New `LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSummationBase)`:
     adds `get_waveform_fd` / `get_bin_ranges_fd` properties and `sum()`.
     Declares `module_references` including `REFERENCE.FD`.
 - **`few/summation/fdinterp.py`**: deleted.
@@ -230,6 +230,7 @@ Replaces `make_generic_kerr_waveform_fd`.
 | Neither `dt` nor `f_out` | `ValueError`, as TD. |
 | `num_modes > 65535` | Stride loop over the mode grid dimension. |
 | Retrograde / negative-frequency modes | Signed `F` ranges; no `abs()` hack. |
+| Unpaired `−N/2 · df` (Nyquist) bin, default grid with even `N` | Receives no plus-m contribution (its mirror `+N/2 · df` is off-grid). Documented, not special-cased; matches legacy. |
 
 ### 4.3 Legacy flags not carried over
 
@@ -237,12 +238,28 @@ Replaces `make_generic_kerr_waveform_fd`.
 and `group_modes_by`. `mask_positive` → callers slice `out`.
 `integrate_backwards` (already disabled in legacy) → dropped.
 
+### 4.4 Legacy bugs intentionally not reproduced
+
+Found by reading the legacy code (not by running it):
+
+1. **Out-of-bounds mirror write.** In `make_generic_kerr_waveform_fd`, for bin
+   `i = 0` (`−Nyquist`) the mirror index `zero_index + |zero_index − i|`
+   equals `N`, one past the end of `waveform`. Python clamps `i` to
+   `[0, N − 1]` but never the mirror index. Reached only by modes whose
+   frequency range extends to `−Nyquist`. The new kernel bounds-checks the
+   mirror index and drops off-grid contributions (§3.2).
+2. **Off-by-one polarisation pairing for even `N`.** `fdinterp.py` forms
+   `h̃+`/`h̃×` from `fd_sig + flip(fd_sig)`; `flip` pairs bin `j` with
+   `N − 1 − j`, i.e. `f_j` with `−f_j − df` when `N` is even (exact only for
+   odd `N`). The polarisation split is out of scope here; if it is added at
+   the waveform layer it must pair `f` with `−f` explicitly.
+
 ## 5. Files touched
 
 | File | Change |
 |---|---|
 | `src/few/summation/base.py` | Add `InterpolatedFDSummationBase`. |
-| `src/few/summation/lmkn.py` | Extract `LMKNInterpolatedModeSumMixin`; add `LMKNInterpolatedFDModeSum`. |
+| `src/few/summation/lmkn.py` | Extract shared `LMKNInterpolatedModeSumBase`; add `LMKNInterpolatedFDModeSum`. |
 | `src/few/summation/fdinterp.py` | Delete. |
 | `src/few/waveform/base.py` | Map `"fd"` to new class; update import/docstrings. |
 | `src/few/cutils/interpolate.cu`, `interpolate.hh` | Add FD kernels; remove legacy FD kernels. |
@@ -284,5 +301,5 @@ implementation.
 9. **Backends** — CPU always; GPU parity vs CPU (`rtol ~ 1e-10`) skipped when
    no GPU backend is available, using the existing `tagged_test` / backend
    helpers.
-10. **Regression** — existing TD tests pass after the `lmkn.py` mixin
+10. **Regression** — existing TD tests pass after the `lmkn.py` base-class
     extraction; full suite run before each commit.
