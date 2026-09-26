@@ -2,8 +2,13 @@ from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
-from .base import InterpolatedTDSummationBase, SummationBase
+from .base import (
+    InterpolatedFDSummationBase,
+    InterpolatedTDSummationBase,
+    SummationBase,
+)
 from ..interpolate.piecewise import StackedCubicSplineInterpolant
+from ..utils.citations import REFERENCE
 from ..utils.utility import unique_rows
 
 if TYPE_CHECKING:
@@ -166,6 +171,69 @@ class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSumma
                 self.out[:] = self.out[:, inverse_sort_order]
             else:
                 self.out[:] = self.out[inverse_sort_order]
+
+
+class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSummationBase):
+    """Create a frequency-domain waveform from interpolated mode amplitudes and phases using the
+    stationary-phase approximation. Assumes input mode amplitudes are Fourier modes specified
+    according to the `(l, m, k, n)` convention.
+
+    The output is the Fourier transform `h(f) = ∫ h(t) exp(-2πift) dt` of the complex strain
+    `h = h_plus - i h_cross` produced by `LMKNInterpolatedTDModeSum`, with the same shapes,
+    mode grouping and weighting options. Mode frequencies are derived from the trajectory's
+    phase splines. The output frequencies of the last call are stored in `frequencies`.
+    """
+
+    frequencies: "xp_ndarray | None" = None
+    """Sorted output frequencies (Hz) of the most recent call."""
+
+    @property
+    def get_fd_bin_ranges(self) -> Callable:
+        """GPU or CPU per-(mode, segment) output bin ranges."""
+        return self.backend.get_fd_bin_ranges_wrap
+
+    @classmethod
+    def module_references(cls) -> list[REFERENCE]:
+        """Return citations related to this module"""
+        return [REFERENCE.FD] + super().module_references()
+
+    @property
+    def _device(self) -> int:
+        return self.xp.cuda.Device().id if self.backend.uses_gpu else -1
+
+    @property
+    def _mode_inds(self) -> "xp_ndarray":
+        """Mode indices flattened as `[l..., m..., k..., n...]`, as the kernels expect."""
+        return self.xp.ascontiguousarray(
+            self.xp.asarray(self.mode_result.modes_arr.T).flatten().astype(np.int32)
+        )
+
+    def bin_ranges(self, f: "xp_ndarray", sign: float) -> "tuple[xp_ndarray, xp_ndarray]":
+        """Inclusive ranges of indices into the sorted frequencies `f` whose values `sign * f` each
+        mode sweeps through within each knot interval. Returns `(start, end)` int32 arrays of shape
+        `(num_modes, n_knots - 1)`; an empty range has `end < start`."""
+        num_modes = self.mode_result.modes_arr.shape[0]
+        n_knots = len(self.t_knots)
+        start = self.xp.zeros((num_modes, n_knots - 1), dtype=np.int32)
+        end = self.xp.zeros((num_modes, n_knots - 1), dtype=np.int32)
+        f = self.xp.ascontiguousarray(self.xp.asarray(f, dtype=np.float64))
+        self.get_fd_bin_ranges(
+            start,
+            end,
+            self.t_knots,
+            self.xp.ascontiguousarray(self.phase_interp_array),
+            self._mode_inds,
+            n_knots,
+            num_modes,
+            f,
+            len(f),
+            float(sign),
+            self._device,
+        )
+        return start, end
+
+    def sum(self, /, dt: float | None = None, f_out: "xp_ndarray | None" = None, **kwargs):
+        raise NotImplementedError("Implemented in the next task.")
 
 
 class LMKNDirectTDModeSum(SummationBase):

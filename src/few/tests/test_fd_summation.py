@@ -102,3 +102,97 @@ def test_empty_f_out_raises(generator):
     module = _grid_only(generator)
     with pytest.raises(ValueError, match="at least one frequency"):
         module(f_out=np.array([]))
+
+
+from few.odeint.dopr853 import evaluate_dense_output_given_coefficients as _dense
+
+PHASES = ["Phi_phi", "Phi_theta", "Phi_r"]
+
+
+def _fd_module(generator, output_frame="source"):
+    from few.summation.lmkn import LMKNInterpolatedFDModeSum
+
+    return LMKNInterpolatedFDModeSum(
+        generator.trajectory_result, generator.mode_result, output_frame, force_backend="cpu"
+    )
+
+
+def _mode_frequency(trajectory, mode, t, order=1):
+    """d^order(m Phi_phi + k Phi_theta + n Phi_r)/dt^order / 2 pi, from the phase spline."""
+    coeffs = trajectory.get_spline_coefficients_for_labels(PHASES)
+    return _dense(np.atleast_1d(t), trajectory.t, coeffs, order=order) @ np.asarray(mode[1:], float) / (2 * np.pi)
+
+
+def test_bin_ranges_cover_the_bins_each_segment_sweeps(generator):
+    module = _fd_module(generator)
+    trajectory = generator.trajectory_result
+    t = trajectory.t
+    f = np.fft.fftshift(np.fft.fftfreq(30001, DT))
+    modes = np.asarray(module.mode_result.modes_arr)
+    for sign in (1.0, -1.0):
+        start, end = module.bin_ranges(f, sign)
+        assert start.shape == end.shape == (len(modes), len(t) - 1)
+        for seg in range(len(t) - 1):
+            ts = np.linspace(t[seg], t[seg + 1], 2001)
+            F = np.stack([_mode_frequency(trajectory, mode, ts) for mode in modes])
+            lo, hi = F.min(axis=1), F.max(axis=1)
+            if sign < 0:
+                lo, hi = -hi, -lo
+            ref_start = np.searchsorted(f, lo, side="left")
+            ref_end = np.searchsorted(f, hi, side="right") - 1
+            # the kernel uses a cubic Hermite frequency model; allow one bin at each edge
+            assert np.abs(start[:, seg] - ref_start).max() <= 1
+            assert np.abs(end[:, seg] - ref_end).max() <= 1
+
+
+def _call_bin_ranges(phase, t_knots, mode_rows, f, sign=1.0):
+    from few.utils.globals import get_backend
+
+    backend = get_backend("cpu")
+    mode_inds = np.ascontiguousarray(np.asarray(mode_rows, dtype=np.int32).T.flatten())
+    num_modes, n_seg = len(mode_rows), len(t_knots) - 1
+    start = np.zeros((num_modes, n_seg), dtype=np.int32)
+    end = np.zeros((num_modes, n_seg), dtype=np.int32)
+    backend.get_fd_bin_ranges_wrap(
+        start, end, np.ascontiguousarray(t_knots, dtype=np.float64), np.ascontiguousarray(phase),
+        mode_inds, len(t_knots), num_modes, np.ascontiguousarray(f), len(f), float(sign), -1,
+    )
+    return start, end
+
+
+def _polynomial_phase_array(t_knots, omega, alpha=0.0, beta=0.0):
+    """Phase-spline array (TD layout) for Phi_phi(t) = omega t + alpha t^2 / 2 + beta t^3 / 6,
+    Phi_theta = Phi_r = 0. On each knot interval the phase is a cubic in s = (t - t_i) / h,
+    a0 + a1 s + a2 s^2 + a3 s^3, whose nested 8-coefficient form is c0 = a0, c1 = a1 + a2 + a3,
+    c2 = -a2 - a3, c3 = -a3 (c4..c7 = 0)."""
+    n_knots = len(t_knots)
+    h = np.diff(t_knots, append=2 * t_knots[-1] - t_knots[-2])
+    t = t_knots
+    a0 = omega * t + alpha * t**2 / 2 + beta * t**3 / 6
+    a1 = (omega + alpha * t + beta * t**2 / 2) * h
+    a2 = (alpha + beta * t) * h**2 / 2
+    a3 = beta * h**3 / 6
+    coeffs = np.zeros((n_knots, 3, 8))
+    coeffs[:, 0, 0] = a0
+    coeffs[:, 0, 1] = a1 + a2 + a3
+    coeffs[:, 0, 2] = -a2 - a3
+    coeffs[:, 0, 3] = -a3
+    return np.transpose(coeffs, [2, 0, 1]).flatten()
+
+
+def test_bin_ranges_for_linear_frequency_segment():
+    """Constant mode frequency makes the Hermite cubic degenerate (c1 = c2 = c3 = 0). The range
+    must still be the single bin at that frequency, with no NaN. Knot widths and frequencies are
+    powers of two so the kernel reproduces the frequency exactly."""
+    t_knots = np.array([0.0, 128.0, 384.0])
+    F = 8 / 1024  # Phi_phi frequency; mode (2, 1, 0, 0) sits at F
+    f = np.arange(-32, 33) / 1024  # F is f[40]
+    start, end = _call_bin_ranges(_polynomial_phase_array(t_knots, 2 * np.pi * F), t_knots, [[2, 1, 0, 0]], f)
+    assert start.tolist() == [[40, 40]] and end.tolist() == [[40, 40]]
+
+
+def test_bin_ranges_are_empty_for_a_zero_frequency_mode():
+    t_knots = np.array([0.0, 128.0, 384.0])
+    f = np.arange(-32, 33) / 1024
+    start, end = _call_bin_ranges(_polynomial_phase_array(t_knots, 1.0), t_knots, [[2, 0, 0, 0]], f)
+    assert np.all(end < start)

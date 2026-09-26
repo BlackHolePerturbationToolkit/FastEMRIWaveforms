@@ -77,6 +77,7 @@ class BackendMethods:
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
     get_waveform_generic_fd_wrap: typing.Callable[(...), None]
+    get_fd_bin_ranges_wrap: typing.Callable[(...), None]
     neural_layer_wrap: typing.Callable[(...), None]
     transform_output_wrap: typing.Callable[(...), None]
     xp: types.ModuleType
@@ -104,6 +105,7 @@ class Backend:
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
     get_waveform_generic_fd_wrap: typing.Callable[(...), None]
+    get_fd_bin_ranges_wrap: typing.Callable[(...), None]
     neural_layer_wrap: typing.Callable[(...), None]
     transform_output_wrap: typing.Callable[(...), None]
 
@@ -148,6 +150,7 @@ class Backend:
         self.interpolate_arrays_wrap = methods.interpolate_arrays_wrap
         self.get_waveform_wrap = methods.get_waveform_wrap
         self.get_waveform_generic_fd_wrap = methods.get_waveform_generic_fd_wrap
+        self.get_fd_bin_ranges_wrap = methods.get_fd_bin_ranges_wrap
         self.neural_layer_wrap = methods.neural_layer_wrap
         self.transform_output_wrap = methods.transform_output_wrap
         self.xp = methods.xp
@@ -230,6 +233,7 @@ class CpuBackend(Backend):
             interpolate_arrays_wrap=few_backend_cpu.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cpu.pyinterp.get_waveform_wrap,
             get_waveform_generic_fd_wrap=few_backend_cpu.pyinterp.get_waveform_generic_fd_wrap,
+            get_fd_bin_ranges_wrap=few_backend_cpu.pyinterp.get_fd_bin_ranges_wrap,
             neural_layer_wrap=few_backend_cpu.pymatmul.neural_layer_wrap,
             transform_output_wrap=few_backend_cpu.pymatmul.transform_output_wrap,
             xp=numpy,
@@ -570,6 +574,7 @@ class _CudaMajorBackend(_CudaBackend):
             interpolate_arrays_wrap=pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=pyinterp.get_waveform_wrap,
             get_waveform_generic_fd_wrap=pyinterp.get_waveform_generic_fd_wrap,
+            get_fd_bin_ranges_wrap=pyinterp.get_fd_bin_ranges_wrap,
             neural_layer_wrap=pymatmul.neural_layer_wrap,
             transform_output_wrap=pymatmul.transform_output_wrap,
             xp=cupy,

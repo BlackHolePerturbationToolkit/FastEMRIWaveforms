@@ -37,5 +37,8 @@ void get_waveform_generic_fd(cmplx *waveform,
               double *frequencies, int *mode_start_inds, int *mode_end_inds, int num_segments,
               cmplx *Ylm_all, int zero_index, bool include_minus_m, bool separate_modes);
 
+void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
+                       int n_knots, int num_modes, double *f_grid, int n_f, double sign, int dev);
+
 
 #endif // __INTERP_H__

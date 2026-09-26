@@ -1619,3 +1619,227 @@ void get_waveform_generic_fd(cmplx *waveform,
         #endif
 
 }
+
+/////////////////////////////////
+/////////
+/////////  FREQUENCY-DOMAIN (STATIONARY-PHASE) SUMMATION
+/////////
+/////////////////////////////////
+
+#define FD_NUM_THREADS 256
+// Newton polishing on the exact phase-spline frequency is skipped when |Fdot| is below this
+// fraction of |Fddot| * (segment width), i.e. close to a frequency turnover.
+#define FD_TURNOVER_EPS 1e-8
+
+// Phase and mode-frequency derivatives of one (m, k, n) mode at x = t - t_knot.
+// F = d(phase)/dt / 2 pi, Fdot = dF/dt, Fddot = d^2F/dt^2.
+typedef struct
+{
+  double phase;
+  double F;
+  double Fdot;
+  double Fddot;
+} FDModeState;
+
+// Evaluates the 8-coefficient phase splines (layout shared with make_waveform:
+// phase_interp_array[c * 3 * n_knots + 3 * knot + phase]) and their first three
+// derivatives, and combines them into the (m, k, n) mode.
+CUDA_CALLABLE_MEMBER
+FDModeState fd_mode_state(const double *phase_interp_array, int n_knots, int knot, double h, double x, int m, int k, int n)
+{
+  const int stride = 3 * n_knots;
+  const int mkn[3] = {m, k, n};
+  const double s = x / h;
+  const double s1 = 1.0 - s;
+  const double s2 = s * s, s3 = s2 * s, s4 = s3 * s, s5 = s4 * s, s6 = s5 * s;
+
+  FDModeState out = {0.0, 0.0, 0.0, 0.0};
+  for (int p = 0; p < 3; p++)
+  {
+    if (mkn[p] == 0)
+      continue;
+    const double *c = phase_interp_array + 3 * knot + p;
+    const double c0 = c[0], c1 = c[stride], c2 = c[2 * stride], c3 = c[3 * stride];
+    const double c4 = c[4 * stride], c5 = c[5 * stride], c6 = c[6 * stride], c7 = c[7 * stride];
+
+    const double val = c0 + s * (c1 + s1 * (c2 + s * (c3 + s1 * (c4 + s * (c5 + s1 * (c6 + s * c7))))));
+    const double d1 = c1 + c2 * (1. - 2. * s) + c3 * (2. * s - 3. * s2) + c4 * (2. * s - 6. * s2 + 4. * s3) + c5 * (3. * s2 - 8. * s3 + 5. * s4) + c6 * (3. * s2 - 12. * s3 + 15. * s4 - 6. * s5) + c7 * (4. * s3 - 15. * s4 + 18. * s5 - 7. * s6);
+    const double d2 = -2. * c2 + c3 * (2. - 6. * s) + c4 * (2. - 12. * s + 12. * s2) + c5 * (6. * s - 24. * s2 + 20. * s3) + c6 * (6. * s - 36. * s2 + 60. * s3 - 30. * s4) + c7 * (12. * s2 - 60. * s3 + 90. * s4 - 42. * s5);
+    const double d3 = -6. * c3 + c4 * (-12. + 24. * s) + c5 * (6. - 48. * s + 60. * s2) + c6 * (6. - 72. * s + 180. * s2 - 120. * s3) + c7 * (24. * s - 180. * s2 + 360. * s3 - 210. * s4);
+
+    out.phase += mkn[p] * val;
+    out.F += mkn[p] * d1;
+    out.Fdot += mkn[p] * d2;
+    out.Fddot += mkn[p] * d3;
+  }
+  out.F /= (2. * M_PI * h);
+  out.Fdot /= (2. * M_PI * h * h);
+  out.Fddot /= (2. * M_PI * h * h * h);
+  return out;
+}
+
+CUDA_CALLABLE_MEMBER
+inline double fd_cubic(const double *c, double x)
+{
+  return c[0] + x * (c[1] + x * (c[2] + x * c[3]));
+}
+
+// Cubic Hermite model of the mode frequency on knot interval seg, in x = t - t_knots[seg],
+// matching the exact frequency and its derivative at both ends. c[0..3] are the monomial
+// coefficients; *h_out is the interval width.
+CUDA_CALLABLE_MEMBER
+void fd_segment_hermite(const double *phase_interp_array, const double *t_knots, int n_knots, int seg, int m, int k, int n, double *c, double *h_out)
+{
+  const double h = t_knots[seg + 1] - t_knots[seg];
+  const FDModeState a = fd_mode_state(phase_interp_array, n_knots, seg, h, 0.0, m, k, n);
+  const FDModeState b = fd_mode_state(phase_interp_array, n_knots, seg, h, h, m, k, n);
+  const double slope = (b.F - a.F) / h;
+  c[0] = a.F;
+  c[1] = a.Fdot;
+  c[2] = (3. * slope - 2. * a.Fdot - b.Fdot) / h;
+  c[3] = (a.Fdot + b.Fdot - 2. * slope) / (h * h);
+  *h_out = h;
+}
+
+// Critical points of the cubic strictly inside (0, h), sorted ascending; returns how many (0-2).
+// Uses the cancellation-free form of the quadratic formula, so a vanishing leading
+// coefficient is harmless.
+CUDA_CALLABLE_MEMBER
+int fd_cubic_critical_points(const double *c, double h, double *xc)
+{
+  const double a = 3. * c[3], b = 2. * c[2], cc = c[1];
+  double r[2];
+  int nr = 0;
+  if (a == 0.0)
+  {
+    if (b != 0.0)
+      r[nr++] = -cc / b;
+  }
+  else
+  {
+    const double disc = b * b - 4. * a * cc;
+    if (disc >= 0.0)
+    {
+      const double q = -0.5 * (b + copysign(sqrt(disc), b));
+      if (q != 0.0)
+      {
+        r[nr++] = q / a;
+        r[nr++] = cc / q;
+      }
+      else
+      {
+        r[nr++] = 0.0;
+      }
+    }
+  }
+  int count = 0;
+  for (int i = 0; i < nr; i++)
+  {
+    if (r[i] > 0.0 && r[i] < h)
+      xc[count++] = r[i];
+  }
+  if (count == 2 && xc[0] > xc[1])
+  {
+    const double tmp = xc[0];
+    xc[0] = xc[1];
+    xc[1] = tmp;
+  }
+  return count;
+}
+
+CUDA_CALLABLE_MEMBER
+inline int fd_lower_bound(const double *f, int n_f, double v)
+{
+  int lo = 0, hi = n_f;
+  while (lo < hi)
+  {
+    const int mid = lo + (hi - lo) / 2;
+    if (f[mid] < v)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo;
+}
+
+CUDA_CALLABLE_MEMBER
+inline int fd_upper_bound(const double *f, int n_f, double v)
+{
+  int lo = 0, hi = n_f;
+  while (lo < hi)
+  {
+    const int mid = lo + (hi - lo) / 2;
+    if (f[mid] <= v)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo;
+}
+
+// For every (mode, knot interval), the inclusive index range [bin_start, bin_end] of sorted grid
+// frequencies f with sign * f inside the range of the mode's Hermite frequency model on that
+// interval. Output arrays have shape (num_modes, n_knots - 1); an empty range has end < start.
+CUDA_KERNEL
+void fd_bin_ranges(int *bin_start, int *bin_end, const double *t_knots, const double *phase_interp_array, const int *mode_inds,
+                   int n_knots, int num_modes, const double *f_grid, int n_f, double sign)
+{
+  const int n_seg = n_knots - 1;
+  const int total = num_modes * n_seg;
+#ifdef __CUDACC__
+  const int start = blockIdx.x * blockDim.x + threadIdx.x;
+  const int diff = blockDim.x * gridDim.x;
+#else
+  const int start = 0;
+  const int diff = 1;
+#endif
+  for (int idx = start; idx < total; idx += diff)
+  {
+    const int mode = idx / n_seg;
+    const int seg = idx % n_seg;
+    const int m = mode_inds[num_modes + mode];
+    const int k = mode_inds[2 * num_modes + mode];
+    const int n = mode_inds[3 * num_modes + mode];
+    if (m == 0 && k == 0 && n == 0)
+    {
+      bin_start[idx] = 0;
+      bin_end[idx] = -1;
+      continue;
+    }
+
+    double c[4], h;
+    fd_segment_hermite(phase_interp_array, t_knots, n_knots, seg, m, k, n, c, &h);
+    double Fmin = fmin(c[0], fd_cubic(c, h));
+    double Fmax = fmax(c[0], fd_cubic(c, h));
+    double xc[2];
+    const int nc = fd_cubic_critical_points(c, h, xc);
+    for (int i = 0; i < nc; i++)
+    {
+      const double v = fd_cubic(c, xc[i]);
+      Fmin = fmin(Fmin, v);
+      Fmax = fmax(Fmax, v);
+    }
+    const double lo = (sign > 0.0) ? Fmin : -Fmax;
+    const double hi = (sign > 0.0) ? Fmax : -Fmin;
+    bin_start[idx] = fd_lower_bound(f_grid, n_f, lo);
+    bin_end[idx] = fd_upper_bound(f_grid, n_f, hi) - 1;
+  }
+}
+
+void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
+                       int n_knots, int num_modes, double *f_grid, int n_f, double sign, int dev)
+{
+#ifdef __CUDACC__
+  cudaSetDevice(dev);
+  const int total = num_modes * (n_knots - 1);
+  int num_blocks = (total + FD_NUM_THREADS - 1) / FD_NUM_THREADS;
+  if (num_blocks < 1)
+    num_blocks = 1;
+  fd_bin_ranges<<<num_blocks, FD_NUM_THREADS>>>(bin_start, bin_end, t_knots, phase_interp_array, mode_inds,
+                                                n_knots, num_modes, f_grid, n_f, sign);
+  cudaDeviceSynchronize();
+  gpuErrchk(cudaGetLastError());
+#else
+  fd_bin_ranges(bin_start, bin_end, t_knots, phase_interp_array, mode_inds, n_knots, num_modes, f_grid, n_f, sign);
+#endif
+}

@@ -21,6 +21,9 @@ cdef extern from "interpolate.hh":
               double *frequencies, int *mode_start_inds, int *mode_end_inds, int num_segments, cmplx *Ylm_all, int zero_index,
               bool include_minus_m, bool separate_modes);
 
+    void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
+                           int n_knots, int num_modes, double *f_grid, int n_f, double sign, int dev);
+
 
 def interpolate_arrays_wrap(*args, **kwargs):
 
@@ -124,3 +127,43 @@ def get_waveform_generic_fd_wrap(*args, **kwargs):
               delta_t, <double *>old_time_arr_in, init_length, data_length,
               <double *>frequencies_in, <int *>mode_start_inds_in, <int *>mode_end_inds_in, num_segments,
               <cmplx *>Ylm_all_in, zero_index, include_minus_m, separate_modes)
+
+
+def get_fd_bin_ranges_wrap(*args, **kwargs):
+
+    targs, kwargs = wrapper(*args, **kwargs)
+
+    (
+        bin_start,
+        bin_end,
+        t_knots,
+        phase_interp_array,
+        mode_inds,
+        n_knots,
+        num_modes,
+        f_grid,
+        n_f,
+        sign,
+        device
+    ) = targs
+
+    cdef size_t bin_start_in = bin_start
+    cdef size_t bin_end_in = bin_end
+    cdef size_t t_knots_in = t_knots
+    cdef size_t phase_interp_array_in = phase_interp_array
+    cdef size_t mode_inds_in = mode_inds
+    cdef size_t f_grid_in = f_grid
+
+    get_fd_bin_ranges(
+        <int *>bin_start_in,
+        <int *>bin_end_in,
+        <double *>t_knots_in,
+        <double *>phase_interp_array_in,
+        <int *>mode_inds_in,
+        n_knots,
+        num_modes,
+        <double *>f_grid_in,
+        n_f,
+        sign,
+        device
+    )
