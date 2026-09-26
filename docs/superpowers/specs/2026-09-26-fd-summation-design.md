@@ -110,6 +110,10 @@ S(F) ≈ A(t*) · amp_term2(Ḟ, F̈) · exp(i (2π F t* − Φ(t*)))
 amp_term2 = −(Ḟ / |F̈|) · (2 / √3) · SPAFunc(x) / √x,   x = 2π Ḟ³ / (3 F̈²)
 ```
 
+Note: this formula uses the mathematical definition `SPAFunc(x) = i√x e^{-ix} K_{1/3}(-ix)`.
+The C++ `SPAFunc` returns its negative, so the kernel omits the leading minus sign; legacy
+compensated with `fd_sig = -flip(...)`.
+
 summed over stationary points. In the numpy convention
 `h̃(f) = ∫ h(t) e^{-2πift} dt`:
 

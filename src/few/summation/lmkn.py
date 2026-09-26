@@ -89,6 +89,15 @@ class LMKNInterpolatedModeSumBase(SummationBase):
 
         self.mode_group_labels = self.xp.concatenate([labels, conjugate_labels])
 
+    def _kernel_grouping_args(self) -> "tuple[bool, int, xp_ndarray]":
+        """Mode-grouping arguments for the summation kernels: `(group_modes, num_groups,
+        group_inds)`. `num_groups` counts the plus-m groups (half the output rows); the kernels
+        ignore it and the dummy `group_inds` when `group_modes` is False."""
+        if self.mode_groups is not None and self.num_mode_groups is not None:
+            group_inds = self.xp.asarray(self.mode_groups).flatten().astype(np.int32)
+            return True, self.num_mode_groups // 2, group_inds
+        return False, 0, self.xp.zeros(1, dtype=np.int32)
+
 
 class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSummationBase):
     """Create waveform by interpolating mode amplitudes and phases and summing them together.
@@ -134,16 +143,7 @@ class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSumma
             device,
         ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
 
-        if self.mode_groups is not None and self.num_mode_groups is not None:
-            group_modes = True
-            num_mode_groups = self.num_mode_groups
-            group_inds = self.xp.asarray(self.mode_groups).flatten().astype(np.int32)
-        else:
-            group_modes = False
-            num_mode_groups = 1
-            group_inds = self.xp.zeros(
-                1, dtype=np.int32
-            )  # dummy group_inds since not grouping modes
+        group_modes, num_groups, group_inds = self._kernel_grouping_args()
 
         self.get_waveform(
             self.out.reshape(-1),  # self.out is already C-contiguous (see _allocate_output_memory)
@@ -162,7 +162,7 @@ class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSumma
             t0,
             dt,
             group_modes,
-            num_mode_groups // 2,
+            num_groups,
             group_inds,
             device,
         )
@@ -278,14 +278,7 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
                 "Skipping modes with m = k = n = 0: their frequency is identically zero, so the stationary-phase approximation does not apply."
             )
 
-        if self.mode_groups is not None and self.num_mode_groups is not None:
-            group_modes = True
-            num_mode_groups = self.num_mode_groups
-            group_inds = self.xp.asarray(self.mode_groups).flatten().astype(np.int32)
-        else:
-            group_modes = False
-            num_mode_groups = 2
-            group_inds = self.xp.zeros(1, dtype=np.int32)  # dummy group_inds since not grouping modes
+        group_modes, num_groups, group_inds = self._kernel_grouping_args()
 
         n_knots = len(self.t_knots)
         num_modes = self.mode_result.modes_arr.shape[0]
@@ -319,7 +312,7 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
                 write_conjugate,
                 write_mirror,
                 group_modes,
-                num_mode_groups // 2,
+                num_groups,
                 group_inds,
                 int(polish_steps),
                 self._device,

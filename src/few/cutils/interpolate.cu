@@ -1100,7 +1100,9 @@ CUDA_CALLABLE_MEMBER
 cmplx SPAFunc(const double x)
 {
 
-    //$x = (2\pi/3)\dot f^3/\ddot f^2$ and spafunc is $i \sqrt{x} e^{-i x} K_{1/3}(-i x)$.
+    // $x = (2\pi/3)\dot f^3/\ddot f^2$. Returns $-(i \sqrt{x} e^{-i x} K_{1/3}(-i x))$, the negative
+    // of the usual SPA function (checked against scipy's kv in both branches below). Callers
+    // account for the sign: make_waveform_fd omits the leading minus of the uniform approximation.
   cmplx II(0.0, 1.0);
   cmplx ans;
   const double Gamp13 = 2.67893853470774763;  // Gamma(1/3)
