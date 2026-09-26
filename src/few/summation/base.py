@@ -1,3 +1,4 @@
+import dataclasses
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Tuple
 
@@ -453,4 +454,82 @@ class InterpolatedTDSummationBase(SummationBase):
             unsorted,
             inverse_sort_order,
             device,
+        )
+
+
+@dataclasses.dataclass
+class FrequencyGrid:
+    """Sorted output frequencies for frequency-domain summation, with the index of each
+    frequency's negation."""
+
+    f: xp_ndarray
+    """Output frequencies in Hz, sorted ascending."""
+
+    mirror_inds: xp_ndarray
+    """Index of `-f[i]` in `f`, or -1 when `-f[i]` is not a grid value."""
+
+    symmetric: bool
+    """True when every `-f[i]` inside `[f[0], f[-1]]` is a grid value, so each plus-m term can be
+    written to the mirror bin of the conjugate term that shares its stationary point."""
+
+    inverse_sort_order: xp_ndarray | None
+    """Permutation restoring the caller's order of a custom `f_out`, or None if already sorted."""
+
+
+class InterpolatedFDSummationBase(SummationBase):
+    """
+    Base class for summation modules which build frequency-domain output from interpolated
+    input quantities, defining a helper method for setting up the output frequency grid.
+    """
+
+    @property
+    def output_domain(self) -> str:
+        return "fd"
+
+    def _setup_frequency_grid(
+        self,
+        dt: float | None = None,
+        f_out: xp_ndarray | None = None,
+    ) -> FrequencyGrid:
+        """Build the output frequency grid.
+
+        Arguments:
+            dt: Time cadence in seconds. With no `f_out`, the grid is the `fftshift`-ordered
+                FFT grid of `num_pts + num_pts_pad` samples at this cadence.
+            f_out: Custom output frequencies in Hz, any spacing. Sorted internally if unsorted.
+        """
+        inverse_sort_order = None
+        if f_out is None:
+            if dt is None:
+                raise ValueError(
+                    "Must provide dt or f_out for interpolated frequency-domain summation."
+                )
+            n = self.num_pts + self.num_pts_pad
+            # built by hand rather than with fftfreq, as numpy and cupy differ slightly
+            f = self.xp.concatenate(
+                (self.xp.arange(-(n // 2), 0), self.xp.arange(0, (n - 1) // 2 + 1))
+            ).astype(np.float64) / (n * dt)
+        else:
+            f = self.xp.asarray(f_out, dtype=np.float64)
+            order = self.xp.argsort(f)
+            if not bool(self.xp.all(order == self.xp.arange(f.size))):
+                get_logger().warning(
+                    "f_out is unsorted. The output waveform will require additional sorting operations after summation, which may increase memory costs and runtime."
+                )
+                inverse_sort_order = self.xp.argsort(order)
+                f = f[order]
+        f = self.xp.ascontiguousarray(f)
+
+        candidates = self.xp.clip(self.xp.searchsorted(f, -f), 0, f.size - 1)
+        tolerance = 1e-12 * float(self.xp.max(self.xp.abs(f))) if f.size else 0.0
+        matched = self.xp.abs(f[candidates] + f) <= tolerance
+        mirror_inds = self.xp.where(matched, candidates, -1).astype(np.int32)
+        off_grid = (-f < f[0]) | (-f > f[-1])
+        symmetric = bool(self.xp.all(matched | off_grid))
+
+        return FrequencyGrid(
+            f=f,
+            mirror_inds=self.xp.ascontiguousarray(mirror_inds),
+            symmetric=symmetric,
+            inverse_sort_order=inverse_sort_order,
         )
