@@ -96,3 +96,9 @@ def test_grid_requires_dt_or_f_out(generator):
     module = _grid_only(generator)
     with pytest.raises(ValueError, match="dt or f_out"):
         module()
+
+
+def test_empty_f_out_raises(generator):
+    module = _grid_only(generator)
+    with pytest.raises(ValueError, match="at least one frequency"):
+        module(f_out=np.array([]))

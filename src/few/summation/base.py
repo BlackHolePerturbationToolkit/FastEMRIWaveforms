@@ -511,6 +511,8 @@ class InterpolatedFDSummationBase(SummationBase):
             ).astype(np.float64) / (n * dt)
         else:
             f = self.xp.asarray(f_out, dtype=np.float64)
+            if f.size == 0:
+                raise ValueError("f_out must contain at least one frequency.")
             order = self.xp.argsort(f)
             if not bool(self.xp.all(order == self.xp.arange(f.size))):
                 get_logger().warning(
@@ -521,7 +523,7 @@ class InterpolatedFDSummationBase(SummationBase):
         f = self.xp.ascontiguousarray(f)
 
         candidates = self.xp.clip(self.xp.searchsorted(f, -f), 0, f.size - 1)
-        tolerance = 1e-12 * float(self.xp.max(self.xp.abs(f))) if f.size else 0.0
+        tolerance = 1e-12 * float(self.xp.max(self.xp.abs(f)))
         matched = self.xp.abs(f[candidates] + f) <= tolerance
         mirror_inds = self.xp.where(matched, candidates, -1).astype(np.int32)
         off_grid = (-f < f[0]) | (-f > f[-1])
