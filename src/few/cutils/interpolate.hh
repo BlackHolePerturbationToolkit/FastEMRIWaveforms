@@ -40,5 +40,10 @@ void get_waveform_generic_fd(cmplx *waveform,
 void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
                        int n_knots, int num_modes, double *f_grid, int n_f, double sign, int dev);
 
+void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
+                     cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
+                     int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
+                     double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps, int dev);
+
 
 #endif // __INTERP_H__

@@ -196,3 +196,206 @@ def test_bin_ranges_are_empty_for_a_zero_frequency_mode():
     f = np.arange(-32, 33) / 1024
     start, end = _call_bin_ranges(_polynomial_phase_array(t_knots, 1.0), t_knots, [[2, 0, 0, 0]], f)
     assert np.all(end < start)
+
+
+from scipy.signal.windows import tukey
+from scipy.special import kv
+
+TAPER = 0.2  # Tukey window: 10% taper at each end
+FLAT = (0.15, 0.85)  # stationary times, as a fraction of T, well inside the flat part
+
+
+def _mismatch(a, b):
+    return 1.0 - np.real(np.vdot(a, b)) / np.sqrt(np.vdot(a, a).real * np.vdot(b, b).real)
+
+
+def _mode_index(module, mode):
+    return int(np.where((np.asarray(module.mode_result.modes_arr) == mode).all(axis=1))[0][0])
+
+
+def _selection(module, indices):
+    groups = -np.ones(module.mode_result.modes_arr.shape[0], dtype=np.int32)
+    groups[list(indices)] = 0
+    return groups
+
+
+def _band(trajectory, mode, fraction, sign):
+    T = trajectory.t[-1]
+    F = _mode_frequency(trajectory, mode, np.linspace(fraction[0] * T, fraction[1] * T, 2001))
+    lo, hi = F.min(), F.max()
+    return (lo, hi) if sign > 0 else (-hi, -lo)
+
+
+def _windowed_fft(td):
+    return DT * np.fft.fftshift(np.fft.fft(tukey(td.shape[-1], TAPER) * td, axis=-1), axes=-1)
+
+
+def test_single_mode_matches_fft_of_td(generator):
+    fd = _fd_module(generator)
+    mode = (2, 2, 0, 0)
+    groups = _selection(fd, [_mode_index(fd, mode)])
+    td = np.asarray(generator.get_modes(dt=DT, group_modes_by=groups))
+    out = fd(dt=DT, group_modes_by=groups, apply_harmonics=False)
+    assert out.shape == td.shape
+    fft = _windowed_fft(td)
+    f = fd.frequencies
+    for row, sign in ((0, -1.0), (1, 1.0)):  # plus-m term sits at -F, conjugate term at +F
+        lo, hi = _band(generator.trajectory_result, mode, FLAT, sign)
+        band = (f >= lo) & (f <= hi)
+        assert band.sum() > 50
+        mismatch = _mismatch(out[row, band], fft[row, band])
+        print(f"row {row}: mismatch {mismatch:.3e} over {band.sum()} bins")
+        assert mismatch < 1e-3
+
+
+def test_low_frequency_mode_sum_matches_fft_of_td(generator):
+    fd = _fd_module(generator)
+    trajectory = generator.trajectory_result
+    modes = np.asarray(fd.mode_result.modes_arr)
+    t = np.linspace(trajectory.t[0], trajectory.t[-1], 4001)
+    nyquist = 0.5 / DT
+    chosen = [j for j, mode in enumerate(modes) if np.abs(_mode_frequency(trajectory, mode, t)).max() < 0.4 * nyquist]
+    assert len(chosen) >= 5
+    groups = _selection(fd, chosen)
+    td_rows = np.asarray(generator.get_modes(dt=DT, group_modes_by=groups, apply_harmonics=True))
+    out = fd(dt=DT, group_modes_by=groups, apply_harmonics=True)
+    fft = _windowed_fft(td_rows.sum(axis=0))
+    total = out.sum(axis=0)
+    f = fd.frequencies
+    flat = np.zeros(f.size, bool)
+    edge = np.zeros(f.size, bool)
+    for j in chosen:
+        for sign in (1.0, -1.0):
+            lo, hi = _band(trajectory, modes[j], FLAT, sign)
+            flat |= (f >= lo) & (f <= hi)
+            for piece in ((0.0, FLAT[0]), (FLAT[1], 1.0)):
+                lo, hi = _band(trajectory, modes[j], piece, sign)
+                edge |= (f >= lo) & (f <= hi)
+    mask = flat & ~edge
+    assert mask.sum() > 100
+    mismatch = _mismatch(total[mask], fft[mask])
+    print(f"sum of {len(chosen)} modes: mismatch {mismatch:.3e} over {mask.sum()} bins")
+    assert mismatch < 1e-3
+
+
+def test_plus_and_conjugate_rows_are_mirror_images(generator):
+    fd = _fd_module(generator)
+    j = _mode_index(fd, (2, 2, 0, 0))
+    out = fd(dt=DT, group_modes_by=_selection(fd, [j]), apply_harmonics=False)
+    f = fd.frequencies
+    assert np.all(out[0, f > 0] == 0) and np.all(out[1, f < 0] == 0)
+    weights = np.asarray(fd.summation_weights)
+    num_modes = fd.mode_result.modes_arr.shape[0]
+    l, m, k, n = fd.mode_result.modes_arr[j]
+    w_plus, w_conj = weights[j], (-1) ** (l + k) * weights[num_modes + j]
+    zero = f.size // 2
+    i = np.arange(1, f.size)
+    mirror = 2 * zero - i
+    ok = (mirror >= 0) & (mirror < f.size)
+    expected = w_conj * np.conj(out[0, mirror[ok]] / w_plus)
+    assert np.allclose(out[1, i[ok]], expected, rtol=1e-12, atol=1e-12 * np.abs(out[1]).max())
+
+
+def test_even_grid_nyquist_bin_has_no_plus_term(generator):
+    fd = _fd_module(generator)
+    n = 2 * 4001
+    f = np.fft.fftshift(np.fft.fftfreq(n, DT))
+    out = fd(f_out=f, group_modes_by="mode", apply_harmonics=False)
+    num_modes = fd.mode_result.modes_arr.shape[0]
+    assert np.all(out[:num_modes, 0] == 0)  # -Nyquist: plus-m partner +Nyquist is off-grid
+    assert np.all(np.isfinite(out))
+
+
+def test_backwards_trajectory_raises(generator, monkeypatch):
+    fd = _fd_module(generator)
+    monkeypatch.setattr(fd, "t_knots", fd.t_knots[::-1].copy())
+    with pytest.raises(NotImplementedError, match="decreasing"):
+        fd(dt=DT)
+
+
+def test_degenerate_modes_are_flagged(caplog):
+    from few.summation.lmkn import LMKNInterpolatedFDModeSum
+
+    modes = np.array([[2, 2, 0, 0], [2, 0, 0, 0], [3, 0, 0, 1]])
+    assert LMKNInterpolatedFDModeSum._degenerate_modes(modes).tolist() == [False, True, False]
+
+
+def test_zero_frequency_mode_contributes_nothing():
+    from few.utils.globals import get_backend
+
+    t_knots = np.array([0.0, 128.0, 384.0])
+    phase = _polynomial_phase_array(t_knots, 1.0)
+    rows = [[2, 0, 0, 0]]
+    f = np.linspace(-0.02, 0.02, 41)
+    start, end = _call_bin_ranges(phase, t_knots, rows, f)
+    # force a non-empty range to prove the main kernel itself skips the mode
+    start[:] = 0
+    end[:] = f.size - 1
+    out = np.zeros(f.size, dtype=np.complex128)
+    amp = np.zeros(4 * len(t_knots) * 2)
+    amp[0 : len(t_knots) * 2 : 2] = 1.0  # unit real amplitude at every knot
+    get_backend("cpu").get_waveform_fd_wrap(
+        out, t_knots, amp, phase, np.ones(2, dtype=np.complex128),
+        np.ascontiguousarray(np.asarray(rows, np.int32).T.flatten()), start, end,
+        len(t_knots), 1, f.size, f, np.full(f.size, -1, np.int32), 1.0, True, False,
+        False, 1, np.zeros(1, np.int32), 0, -1,
+    )
+    assert np.all(out == 0)
+
+@pytest.mark.parametrize(
+    "beta, rtol",
+    [
+        (0.0, 1e-9),  # linear frequency: linear solver branch, Fddot = 0 SPA branch
+        (2 * np.pi * 2e-10, 1e-5),  # quadratic frequency: near-degenerate cubic falls back to quadratic;
+        # SPAFunc uses an asymptotic series for |x| > 7, hence the looser tolerance
+    ],
+)
+def test_synthetic_chirp_matches_analytic_spa(beta, rtol):
+    """Unit-amplitude chirp Phi_phi = omega t + alpha t^2 / 2 + beta t^3 / 6 in mode (2, 1, 0, 0),
+    whose stationary times are known in closed form."""
+    from few.utils.globals import get_backend
+
+    two_pi = 2 * np.pi
+    t_knots = np.array([0.0, 1000.0, 2500.0, 4000.0])
+    omega, alpha = two_pi * 0.01, two_pi * 1e-6
+    phase = _polynomial_phase_array(t_knots, omega, alpha, beta)
+    rows = [[2, 1, 0, 0]]
+    f = 0.0095 + 1e-4 * np.arange(61)
+    start, end = _call_bin_ranges(phase, t_knots, rows, f)
+    n_knots = len(t_knots)
+    amp = np.zeros(4 * n_knots * 2)
+    amp[0 : n_knots * 2 : 2] = 1.0  # unit real amplitude
+    out = np.zeros(f.size, dtype=np.complex128)
+    get_backend("cpu").get_waveform_fd_wrap(
+        out, t_knots, amp, phase, np.ones(2, dtype=np.complex128),
+        np.ascontiguousarray(np.asarray(rows, np.int32).T.flatten()), start, end,
+        n_knots, 1, f.size, f, np.full(f.size, -1, np.int32), 1.0, True, False,
+        False, 1, np.zeros(1, np.int32), 0, -1,
+    )
+    for i, F in enumerate(f):
+        # stationary times: omega + alpha t + beta t^2 / 2 = 2 pi F
+        if beta:
+            candidates = np.roots([beta / 2, alpha, omega - two_pi * F])
+        else:
+            candidates = np.array([(two_pi * F - omega) / alpha])
+        S = 0j
+        for root in np.atleast_1d(candidates):
+            t = root.real
+            if root.imag != 0 or not (0 <= t <= t_knots[-1]):
+                continue
+            Fdot, Fddot = (alpha + beta * t) / two_pi, beta / two_pi
+            if Fddot == 0:
+                amp_term2 = np.exp(-1j * np.sign(Fdot) * np.pi / 4) / np.sqrt(abs(Fdot))
+            else:
+                x = two_pi * Fdot**3 / (3 * Fddot**2)
+                spafunc = 1j * np.sqrt(x + 0j) * np.exp(-1j * x) * kv(1 / 3, -1j * x)
+                amp_term2 = -Fdot / abs(Fddot) * 2 / np.sqrt(3) * spafunc / np.sqrt(x + 0j)
+            phi = omega * t + alpha * t**2 / 2 + beta * t**3 / 6
+            S += amp_term2 * np.exp(1j * (two_pi * F * t - phi))
+        # (l + k) even and unit weights: the conjugate bin holds conj(S)
+        assert np.isclose(out[i], np.conj(S), rtol=rtol, atol=1e-12), (i, F)
+
+
+def test_negative_polish_steps_raise(generator):
+    with pytest.raises(ValueError, match="polish_steps"):
+        _fd_module(generator)(dt=DT, polish_steps=-1)

@@ -24,6 +24,11 @@ cdef extern from "interpolate.hh":
     void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
                            int n_knots, int num_modes, double *f_grid, int n_f, double sign, int dev);
 
+    void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
+                         cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
+                         int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
+                         double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps, int dev);
+
 
 def interpolate_arrays_wrap(*args, **kwargs):
 
@@ -165,5 +170,70 @@ def get_fd_bin_ranges_wrap(*args, **kwargs):
         <double *>f_grid_in,
         n_f,
         sign,
+        device
+    )
+
+
+def get_waveform_fd_wrap(*args, **kwargs):
+
+    targs, kwargs = wrapper(*args, **kwargs)
+
+    (
+        waveform,
+        t_knots,
+        interp_array,
+        phase_interp_array,
+        weights,
+        mode_inds,
+        bin_start,
+        bin_end,
+        n_knots,
+        num_modes,
+        n_out_array,
+        f_grid,
+        mirror_inds,
+        sign,
+        write_conjugate,
+        write_mirror,
+        group_modes,
+        num_groups,
+        group_inds,
+        polish_steps,
+        device
+    ) = targs
+
+    cdef size_t waveform_in = waveform
+    cdef size_t t_knots_in = t_knots
+    cdef size_t interp_array_in = interp_array
+    cdef size_t phase_interp_array_in = phase_interp_array
+    cdef size_t weights_in = weights
+    cdef size_t mode_inds_in = mode_inds
+    cdef size_t bin_start_in = bin_start
+    cdef size_t bin_end_in = bin_end
+    cdef size_t f_grid_in = f_grid
+    cdef size_t mirror_inds_in = mirror_inds
+    cdef size_t group_inds_in = group_inds
+
+    get_waveform_fd(
+        <cmplx *>waveform_in,
+        <double *>t_knots_in,
+        <double *>interp_array_in,
+        <double *>phase_interp_array_in,
+        <cmplx *>weights_in,
+        <int *>mode_inds_in,
+        <int *>bin_start_in,
+        <int *>bin_end_in,
+        n_knots,
+        num_modes,
+        n_out_array,
+        <double *>f_grid_in,
+        <int *>mirror_inds_in,
+        sign,
+        write_conjugate,
+        write_mirror,
+        group_modes,
+        num_groups,
+        <int *>group_inds_in,
+        polish_steps,
         device
     )

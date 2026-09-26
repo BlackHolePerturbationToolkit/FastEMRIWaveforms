@@ -6,6 +6,7 @@
 
 // adjust imports based on CUDA or not
 #include <vector>
+#include <cfloat>
 
 #ifdef __CUDACC__
 #include "cusparse.h"
@@ -1630,6 +1631,10 @@ void get_waveform_generic_fd(cmplx *waveform,
 // Newton polishing on the exact phase-spline frequency is skipped when |Fdot| is below this
 // fraction of |Fddot| * (segment width), i.e. close to a frequency turnover.
 #define FD_TURNOVER_EPS 1e-8
+// Relative width (in units of the segment width, or of its frequency span) of the window around
+// a knot inside which a stationary point is assigned to a segment by comparing frequencies with
+// the knot frequency, instead of comparing its round-off-affected root time with the knot time.
+#define FD_KNOT_EPS 1.4901161193847656e-08 // sqrt(DBL_EPSILON)
 
 // Phase and mode-frequency derivatives of one (m, k, n) mode at x = t - t_knot.
 // F = d(phase)/dt / 2 pi, Fdot = dF/dt, Fddot = d^2F/dt^2.
@@ -1819,6 +1824,12 @@ void fd_bin_ranges(int *bin_start, int *bin_end, const double *t_knots, const do
       Fmin = fmin(Fmin, v);
       Fmax = fmax(Fmax, v);
     }
+    // widen by the knot window plus a few ulps, so bins whose stationary point sits at a knot are
+    // visited by both neighbouring segments whatever the round-off; make_waveform_fd then assigns
+    // each such stationary point to exactly one of them
+    const double pad = FD_KNOT_EPS * (Fmax - Fmin) + 4.0 * DBL_EPSILON * fmax(fabs(Fmin), fabs(Fmax));
+    Fmin -= pad;
+    Fmax += pad;
     const double lo = (sign > 0.0) ? Fmin : -Fmax;
     const double hi = (sign > 0.0) ? Fmax : -Fmin;
     bin_start[idx] = fd_lower_bound(f_grid, n_f, lo);
@@ -1841,5 +1852,336 @@ void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *ph
   gpuErrchk(cudaGetLastError());
 #else
   fd_bin_ranges(bin_start, bin_end, t_knots, phase_interp_array, mode_inds, n_knots, num_modes, f_grid, n_f, sign);
+#endif
+}
+
+// Closed-form real roots of the Hermite frequency cubic F_H(x) = F on one knot interval. Written
+// in u = x / h. Everything independent of F is set up once per (mode, segment) by
+// fd_cubic_prepare; per bin only the constant term changes (fd_cubic_roots).
+//
+// This is the legacy closed-form cubic solve in real arithmetic. A leading coefficient below
+// sqrt(eps) of the largest coefficient switches to the stable quadratic (or linear) formula
+// (this balances the error of dropping the cubic term against the cancellation error of the
+// cubic formula), and the discriminant decides how many real roots exist, so complex roots
+// never leak in as spurious stationary points.
+#define FD_CUBIC_DEGENERATE_EPS 1.4901161193847656e-08 // sqrt(DBL_EPSILON)
+
+typedef struct
+{
+  int order;         // 3 cubic, 2 quadratic, 1 linear, 0 constant (no roots)
+  double h;          // interval width
+  double a, b, c, d; // F_H = a u^3 + b u^2 + c u + d
+  double shift;      // cubic: u = y + shift, y^3 + p y + q = 0
+  double p;
+  double q0;         // cubic: q = q0 - F / a
+  double inv_a;
+} FDCubicSolver;
+
+CUDA_CALLABLE_MEMBER
+FDCubicSolver fd_cubic_prepare(const double *hc, double h)
+{
+  FDCubicSolver sv;
+  sv.h = h;
+  sv.a = hc[3] * h * h * h;
+  sv.b = hc[2] * h * h;
+  sv.c = hc[1] * h;
+  sv.d = hc[0];
+  sv.shift = 0.0;
+  sv.p = 0.0;
+  sv.q0 = 0.0;
+  sv.inv_a = 0.0;
+
+  const double scale = fmax(fabs(sv.a), fmax(fabs(sv.b), fabs(sv.c)));
+  if (scale == 0.0)
+    sv.order = 0;
+  else if (fabs(sv.a) > FD_CUBIC_DEGENERATE_EPS * scale)
+  {
+    sv.order = 3;
+    sv.inv_a = 1.0 / sv.a;
+    const double B = sv.b * sv.inv_a, C = sv.c * sv.inv_a, D = sv.d * sv.inv_a;
+    sv.shift = -B / 3.0;
+    sv.p = C - B * B / 3.0;
+    sv.q0 = 2.0 * B * B * B / 27.0 - B * C / 3.0 + D;
+  }
+  else if (fabs(sv.b) > FD_CUBIC_DEGENERATE_EPS * scale)
+    sv.order = 2;
+  else
+    sv.order = 1;
+  return sv;
+}
+
+// Solutions x of F_H(x) = F in [-FD_KNOT_EPS h, (1 + FD_KNOT_EPS) h], clamped to [0, h]. Roots
+// within the knot windows are kept on both sides of a knot; make_waveform_fd decides which of the
+// two segments owns them. Exact duplicates (after clamping) count once. Returns how many (0-3).
+CUDA_CALLABLE_MEMBER
+int fd_cubic_roots(const FDCubicSolver *sv, double F, double *roots)
+{
+  double u[3];
+  int nu = 0;
+  const double e = sv->d - F;
+  if (sv->order == 3)
+  {
+    const double q = sv->q0 - F * sv->inv_a;
+    const double half_q = 0.5 * q;
+    const double third_p = sv->p / 3.0;
+    const double disc = half_q * half_q + third_p * third_p * third_p;
+    if (disc > 0.0)
+    {
+      // one real root (Cardano), arranged so the two cube-root terms never cancel
+      const double t = cbrt(fabs(half_q) + sqrt(disc));
+      u[nu++] = -copysign(1.0, q) * (t - third_p / t) + sv->shift;
+    }
+    else if (third_p == 0.0)
+    {
+      u[nu++] = sv->shift; // triple root, p = q = 0
+    }
+    else
+    {
+      // three real roots (trigonometric form)
+      const double r = sqrt(-third_p);
+      const double cos_theta = fmax(-1.0, fmin(1.0, -half_q / (r * r * r)));
+      const double theta = acos(cos_theta) / 3.0;
+      for (int j = 0; j < 3; j++)
+        u[nu++] = 2.0 * r * cos(theta - 2.0 * M_PI * j / 3.0) + sv->shift;
+    }
+  }
+  else if (sv->order == 2)
+  {
+    const double disc = sv->c * sv->c - 4.0 * sv->b * e;
+    if (disc >= 0.0)
+    {
+      const double qq = -0.5 * (sv->c + copysign(sqrt(disc), sv->c));
+      u[nu++] = qq / sv->b;
+      if (qq != 0.0)
+        u[nu++] = e / qq;
+    }
+  }
+  else if (sv->order == 1)
+  {
+    u[nu++] = -e / sv->c;
+  }
+
+  int count = 0;
+  const double window = FD_KNOT_EPS * sv->h;
+  for (int j = 0; j < nu; j++)
+  {
+    double x = u[j] * sv->h;
+    // !(x >= -window) also rejects NaN
+    if (!(x >= -window) || x > sv->h + window)
+      continue;
+    x = fmin(fmax(x, 0.0), sv->h);
+    bool duplicate = false;
+    for (int i = 0; i < count; i++)
+      duplicate = duplicate || (roots[i] == x);
+    if (!duplicate)
+      roots[count++] = x;
+  }
+  return count;
+}
+
+CUDA_CALLABLE_MEMBER
+inline void fd_accumulate(cmplx *target, cmplx value)
+{
+#ifdef __CUDA_ARCH__
+  atomicAddComplex(target, value);
+#else
+  *target += value;
+#endif
+}
+
+CUDA_CALLABLE_MEMBER
+inline bool fd_isfinite(double v)
+{
+  return (v == v) && (fabs(v) <= 1.7976931348623157e308);
+}
+
+// Stationary-phase frequency-domain mode sum.
+//
+// For each (mode, knot interval) and each output bin i in [bin_start, bin_end], the target mode
+// frequency is F = sign * f_grid[i]. S(F) = ∫ A e^{-iΦ} e^{2πiFt} dt is evaluated at every
+// stationary point of the interval, and scattered as:
+//   - sign > 0: conjugate term (-1)^(l+k) W- conj(S) to bin i (m != 0, write_conjugate), and the
+//     plus term W+ S to mirror_inds[i] when write_mirror (skipped when that index is -1);
+//   - sign < 0: plus term W+ S to bin i.
+// Stationary points come from the closed-form Hermite cubic solve, optionally refined by
+// polish_steps Newton steps on the exact phase-spline frequency (0 matches legacy).
+// Output layout and grouping follow make_waveform.
+CUDA_KERNEL
+void make_waveform_fd(cmplx *waveform, const double *t_knots, const double *interp_array, const double *phase_interp_array,
+                      const cmplx *weights, const int *mode_inds, const int *bin_start, const int *bin_end,
+                      int n_knots, int num_modes, int n_out_array, const double *f_grid, const int *mirror_inds,
+                      double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, const int *group_inds,
+                      int polish_steps)
+{
+  const int n_seg = n_knots - 1;
+  const int num_base = n_knots * (2 * num_modes);
+
+#ifdef __CUDACC__
+  const int seg_first = blockIdx.x, seg_diff = gridDim.x;
+  const int mode_first = blockIdx.y, mode_diff = gridDim.y;
+#else
+  const int seg_first = 0, seg_diff = 1;
+  const int mode_first = 0, mode_diff = 1;
+#endif
+
+  for (int mode = mode_first; mode < num_modes; mode += mode_diff)
+  {
+    const int l = mode_inds[mode];
+    const int m = mode_inds[num_modes + mode];
+    const int k = mode_inds[2 * num_modes + mode];
+    const int n = mode_inds[3 * num_modes + mode];
+    if (m == 0 && k == 0 && n == 0)
+      continue;
+
+    int group_idx = 0;
+    if (group_modes)
+    {
+      group_idx = group_inds[mode];
+      if (group_idx < 0)
+        continue;
+    }
+    const int plus_row = group_modes ? group_idx : 0;
+    const int conj_row = group_modes ? group_idx + num_groups : 0;
+    const cmplx w_plus = weights[mode];
+    const cmplx w_conj = weights[num_modes + mode] * (((l + k) & 1) ? -1.0 : 1.0); // conjugate mode symmetry factor
+
+    for (int seg = seg_first; seg < n_seg; seg += seg_diff)
+    {
+      const int first_bin = bin_start[mode * n_seg + seg];
+      const int last_bin = bin_end[mode * n_seg + seg];
+      if (last_bin < first_bin)
+        continue;
+
+      double hc[4], h;
+      fd_segment_hermite(phase_interp_array, t_knots, n_knots, seg, m, k, n, hc, &h);
+      const FDCubicSolver solver = fd_cubic_prepare(hc, h);
+      const bool last_seg = (seg == n_seg - 1);
+
+      // A stationary point at an interior knot is found by both neighbouring intervals, with
+      // root times perturbed by round-off. Inside the knot windows it is assigned by frequency
+      // instead: the interval after the knot owns F on or beyond the knot frequency, in the
+      // direction the frequency is moving there. Both intervals evaluate the knot state with
+      // identical arguments, so they agree bit for bit. The ends of the trajectory have no
+      // competing interval and are closed.
+      const double window = FD_KNOT_EPS * h;
+      const FDModeState knot_lo = fd_mode_state(phase_interp_array, n_knots, seg, h, 0.0, m, k, n);
+      FDModeState knot_hi = knot_lo;
+      if (!last_seg)
+        knot_hi = fd_mode_state(phase_interp_array, n_knots, seg + 1, t_knots[seg + 2] - t_knots[seg + 1], 0.0, m, k, n);
+
+      const int ind_re = seg * (2 * num_modes) + mode;
+      const int ind_im = ind_re + num_modes;
+      const double re0 = interp_array[ind_re], re1 = interp_array[num_base + ind_re];
+      const double re2 = interp_array[2 * num_base + ind_re], re3 = interp_array[3 * num_base + ind_re];
+      const double im0 = interp_array[ind_im], im1 = interp_array[num_base + ind_im];
+      const double im2 = interp_array[2 * num_base + ind_im], im3 = interp_array[3 * num_base + ind_im];
+
+#ifdef __CUDACC__
+      const int bin_first = first_bin + threadIdx.x, bin_diff = blockDim.x;
+#else
+      const int bin_first = first_bin, bin_diff = 1;
+#endif
+      for (int i = bin_first; i <= last_bin; i += bin_diff)
+      {
+        const double F = sign * f_grid[i];
+        double roots[3];
+        const int nroots = fd_cubic_roots(&solver, F, roots);
+        if (nroots == 0)
+          continue;
+
+        cmplx S(0.0, 0.0);
+        for (int r = 0; r < nroots; r++)
+        {
+          double x = roots[r];
+          if (seg > 0 && x <= window && (F - knot_lo.F) * knot_lo.Fdot < 0.0)
+            continue; // owned by the previous interval
+          if (!last_seg && x >= h - window && !((F - knot_hi.F) * knot_hi.Fdot < 0.0))
+            continue; // owned by the next interval
+          FDModeState st = fd_mode_state(phase_interp_array, n_knots, seg, h, x, m, k, n);
+
+          // optional polish on the exact phase-spline frequency; the neighbouring interval owns a root that leaves this one
+          bool keep = true;
+          for (int it = 0; it < polish_steps; it++)
+          {
+            if (fabs(st.Fdot) <= FD_TURNOVER_EPS * fabs(st.Fddot) * h)
+              break;
+            x -= (st.F - F) / st.Fdot;
+            if (!(x >= -window) || x > h + window)
+            {
+              keep = false;
+              break;
+            }
+            x = fmin(fmax(x, 0.0), h);
+            st = fd_mode_state(phase_interp_array, n_knots, seg, h, x, m, k, n);
+          }
+          if (!keep || st.Fdot == 0.0)
+            continue;
+
+          const double amp_re = re0 + x * (re1 + x * (re2 + x * re3));
+          const double amp_im = im0 + x * (im1 + x * (im2 + x * im3));
+
+          cmplx amp_term2;
+          if (st.Fddot == 0.0)
+          {
+            // large-x limit of the uniform approximation below
+            amp_term2 = cmplx(cos(M_PI / 4.), -copysign(sin(M_PI / 4.), st.Fdot)) / sqrt(fabs(st.Fdot));
+          }
+          else
+          {
+            // x = (2 pi / 3) Fdot^3 / Fddot^2. SPAFunc(x) evaluates -i sqrt(x) e^{-ix} K_{1/3}(-ix)
+            // (note the sign, checked against scipy's kv in both of its branches), so the uniform
+            // approximation -(Fdot / |Fddot|) (2 / sqrt 3) [i sqrt(x) e^{-ix} K_{1/3}(-ix)] / sqrt(x)
+            // carries a plus sign here. Its large-x limit is the Fddot = 0 branch above.
+            const double arg = 2. * M_PI * st.Fdot * st.Fdot * st.Fdot / (3. * st.Fddot * st.Fddot);
+            amp_term2 = st.Fdot / fabs(st.Fddot) * 2. / sqrt(3.) * SPAFunc(arg) / gcmplx::sqrt(cmplx(arg, 0.0));
+          }
+
+          const double t = t_knots[seg] + x;
+          double sin_p, cos_p;
+          few_sincos(2. * M_PI * F * t - st.phase, &sin_p, &cos_p);
+          const cmplx contribution = cmplx(amp_re, amp_im) * amp_term2 * cmplx(cos_p, sin_p);
+          if (fd_isfinite(contribution.real()) && fd_isfinite(contribution.imag()))
+            S += contribution;
+        }
+
+        int plus_bin = -1, conj_bin = -1;
+        if (sign > 0.0)
+        {
+          if (write_mirror)
+            plus_bin = mirror_inds[i];
+          if (write_conjugate && m != 0)
+            conj_bin = i;
+        }
+        else
+        {
+          plus_bin = i;
+        }
+        if (plus_bin >= 0)
+          fd_accumulate(&waveform[plus_row * n_out_array + plus_bin], w_plus * S);
+        if (conj_bin >= 0)
+          fd_accumulate(&waveform[conj_row * n_out_array + conj_bin], w_conj * gcmplx::conj(S));
+      }
+    }
+  }
+}
+
+void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
+                     cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
+                     int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
+                     double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps, int dev)
+{
+#ifdef __CUDACC__
+  cudaSetDevice(dev);
+  const int mode_blocks = num_modes < 65535 ? num_modes : 65535;
+  dim3 grid(n_knots - 1, mode_blocks);
+  make_waveform_fd<<<grid, FD_NUM_THREADS>>>(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
+                                             bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,
+                                             sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps);
+  cudaDeviceSynchronize();
+  gpuErrchk(cudaGetLastError());
+#else
+  make_waveform_fd(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
+                   bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,
+                   sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps);
 #endif
 }
