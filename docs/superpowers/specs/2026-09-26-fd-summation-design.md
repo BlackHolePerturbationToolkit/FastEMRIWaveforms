@@ -171,19 +171,36 @@ Replaces `make_generic_kerr_waveform_fd`.
   (mode, segment). Segment phase coefficients and the mode's amplitude
   coefficients are loaded once per block.
 - **Per bin**, target frequency `F`:
-  1. Find the real roots of `F_H(t) − F` on the segment: split the segment at
-     the critical points of `F_H` (stable quadratic formula) into at most
-     three monotone pieces, and solve each bracketing piece with safeguarded
-     Newton–bisection. Each piece owns `[lo, hi)`, and the last piece of the
-     last segment is closed at `t_end`. This replaces legacy `cube_roots`,
-     which divides by the leading coefficient (NaN when the Hermite cubic is
-     degenerate) and keeps the real parts of complex roots (spurious
-     stationary points; legacy `TODO: check imaginary part`). The result is
-     the same set of stationary points, found robustly.
-  2. Newton-polish each root, at most 2 steps, on the exact
-     `F(t) = Φ̇ / 2π` from the phase spline. Skip polishing when
-     `|Ḟ| < ε_turn · |F̈| · Δt_seg` (near a turnover). Discard a root that
-     leaves the segment after polishing (the neighbouring segment owns it).
+  1. Solve the cubic `F_H(t) = F` in closed form, as legacy does, but in real
+     arithmetic. Everything that does not depend on `F` is computed once per
+     (mode, segment): the cubic in `u = (t − t_i)/h`, its leading coefficient,
+     the depressed-cubic shift and `p`, and the constant part of `q`. Per bin
+     only `q = q₀ − F/a` changes. The discriminant then picks one of two forms:
+     - Cardano for one real root, with one `sqrt` and one `cbrt`, written to
+       avoid cancellation;
+     - the trigonometric form for three real roots, with one `acos` and three
+       `cos`.
+
+     This fixes the two legacy `cube_roots` defects without iteration:
+     - a leading coefficient `|a| ≤ √ε · max(|a|, |b|, |c|)` switches to the
+       stable quadratic formula, or the linear one, instead of dividing by ~0
+       (legacy gives NaN);
+     - complex roots are never produced, so their real parts can no longer
+       pass as spurious stationary points (legacy
+       `TODO: check imaginary part`).
+
+     The `√ε` threshold balances the error of dropping the cubic term against
+     the cancellation error of the cubic formula. A constant `F_H` has no
+     roots. Exact duplicate roots count once. Roots are kept on `[t_i, t_{i+1})`,
+     and the last segment is closed at `t_end`.
+  2. Optional Newton polish on the exact `F(t) = Φ̇ / 2π` from the phase
+     spline, `polish_steps` iterations (a `__call__` keyword, **default 0**,
+     matching legacy, which uses its frequency spline root directly). At a
+     stationary point the phase `2πFt − Φ` is flat, so a root-time error `δt`
+     shifts it by only about `π·Ḟ·δt²`; polishing costs one extra phase-spline
+     evaluation per step and is kept for accuracy studies. When enabled:
+     skip polishing when `|Ḟ| < ε_turn · |F̈| · Δt_seg` (near a turnover), and
+     discard a root that leaves the segment (the neighbouring segment owns it).
   3. Evaluate `Φ`, `Ḟ`, `F̈` from the phase spline and `A` from the amplitude
      spline at `t*`; form `S` as in §3. Guards: skip a root with `Ḟ = 0`
      exactly; when `F̈ = 0` exactly use the leading-order SPA factor
@@ -211,7 +228,7 @@ Replaces `make_generic_kerr_waveform_fd`.
   (+ declarations in `interpolate.hh`).
 - `get_waveform_generic_fd_wrap` in `pyinterp.pyx` and its registrations in
   `few/cutils/__init__.py`.
-- `cube_roots` (unused once the legacy kernel is gone; see §3.3 step 1).
+- `cube_roots` (replaced by the real-arithmetic closed-form solver; see §3.3 step 1).
 - Kept: `SPAFunc` and its Bessel helpers, `atomicAddComplex`.
 
 ### 3.5 New code in `cutils`
@@ -239,7 +256,8 @@ Replaces `make_generic_kerr_waveform_fd`.
 
 | Case | Handling |
 |---|---|
-| Turnover (`Ḟ → 0`) | Legacy `SPAFunc` uniform approximation; Newton polish skipped below the `ε_turn` threshold. |
+| Turnover (`Ḟ → 0`) | Legacy `SPAFunc` uniform approximation; three-real-root branch of the cubic solver; optional Newton polish skipped below the `ε_turn` threshold. |
+| Near-quadratic or linear frequency on a segment | Quadratic / linear fallback of the cubic solver (§3.3 step 1). |
 | Root on segment boundary | Owned by `[t_i, t_{i+1})`; last segment closed. |
 | Degenerate mode (`Fmax − Fmin ≈ 0` over whole trajectory, e.g. `m = k = n = 0`) | Mode skipped; one warning per call. Detected in Python from the phase-spline frequency at the knots. |
 | Frequencies outside grid | Empty bin ranges skipped; no aliasing (unlike TD). |
