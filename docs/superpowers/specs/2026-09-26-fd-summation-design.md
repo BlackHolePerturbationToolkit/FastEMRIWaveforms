@@ -121,19 +121,26 @@ at `−F`. `W±` are the two halves of `summation_weights`.
 
 ### 3.1 Python side (`_setup_kernel_args` + `sum`)
 
-1. Build the frequency grid (default or `f_out`). Set `symmetric = True` for
-   the default grid, and for an `f_out` whose negation equals itself. The
-   default grid with even `N` has one unpaired bin, `−N/2 · df` (Nyquist):
-   its plus-m contribution would need `F = +N/2 · df`, which is not a grid
-   value, so it receives no plus-m contribution. This is documented, not
-   special-cased.
+1. Build the sorted frequency grid (default or `f_out`) and store it as
+   `self.frequencies`. Build `mirror_inds[i]`: the index of `−f[i]` on the
+   grid, or `−1` if `−f[i]` is not a grid value. Set `symmetric = True` when
+   every `−f[i]` that lies inside `[f[0], f[−1]]` has a partner. The default
+   grid is always symmetric in this sense. With even `N` it has one unpaired
+   bin, `−N/2 · df` (Nyquist): its plus-m contribution would need
+   `F = +N/2 · df`, which lies outside the grid, so it receives no plus-m
+   contribution. This is documented, not special-cased.
 2. Launch pre-kernel `fd_bin_ranges` (§3.2) to get per-(mode, segment) bin
    index ranges on device.
 3. Call `get_waveform_fd` with arguments laid out like TD `get_waveform`:
    `out, t_knots, amp interp_array, phase_interp_array, weights, mode_inds,
-   bin ranges, grid (f values, uniform flag, f0, df), mirror-index info,
-   n_knots, num_modes, n_out, group_modes, num_groups, group_inds, device`.
+   bin_start, bin_end, n_knots, num_modes, n_out, f_grid, mirror_inds, sign,
+   write_conjugate, write_mirror, group_modes, num_groups, group_inds, device`.
+   Symmetric grid: one call (pass A, `sign = +1`, mirror on). Otherwise two
+   calls: pass A with mirror off, then pass B (`sign = −1`, plus terms only).
 4. Undo the `f_out` sort permutation if needed.
+5. Trajectories integrated backwards (decreasing `t`) raise
+   `NotImplementedError`; the TD kernel makes the same increasing-time
+   assumption.
 
 ### 3.2 Pre-kernel `fd_bin_ranges`
 
@@ -145,15 +152,15 @@ One thread per (mode, segment):
 - `Fmin`, `Fmax` from the endpoint values plus interior extrema of `F_H`
   (roots of its quadratic derivative that lie in the segment).
 - Pass A range: indices of grid values `f` with `f ∈ [Fmin, Fmax]`
-  (conjugate bins; `F = +f`). Uniform grid: ceil/floor arithmetic from
-  `f0`, `df`. Custom grid: binary search.
+  (conjugate bins; `F = +f`), found by binary search on the sorted grid (one
+  code path for default and custom grids; `O(log N)` per thread).
 - Pass B range (only when `symmetric` is false): indices of grid values `f`
   with `−f ∈ [Fmin, Fmax]` (plus bins; `F = −f`).
 - Store as `int32` arrays of shape `(num_modes, n_knots − 1)` for start and
   end per pass; an empty range has `start > end`.
-- For the symmetric case, the plus bin for pass-A bin `i` is the mirror index
-  `2 · zero_index − i`; if that falls outside `[0, N)` the plus contribution is
-  dropped (it lies off the grid).
+- For the symmetric case, the plus bin for pass-A bin `i` is `mirror_inds[i]`;
+  when that is `−1` the plus contribution is dropped (it lies off the grid).
+- Modes with `m = k = n = 0` get an empty range.
 
 ### 3.3 Main kernel `make_waveform_fd`
 
@@ -164,14 +171,24 @@ Replaces `make_generic_kerr_waveform_fd`.
   (mode, segment). Segment phase coefficients and the mode's amplitude
   coefficients are loaded once per block.
 - **Per bin**, target frequency `F`:
-  1. `cube_roots` on `F_H(t) − F`; keep real roots with `t ∈ [t_i, t_{i+1})`
-     (last segment closed at `t_end`).
+  1. Find the real roots of `F_H(t) − F` on the segment: split the segment at
+     the critical points of `F_H` (stable quadratic formula) into at most
+     three monotone pieces, and solve each bracketing piece with safeguarded
+     Newton–bisection. Each piece owns `[lo, hi)`, and the last piece of the
+     last segment is closed at `t_end`. This replaces legacy `cube_roots`,
+     which divides by the leading coefficient (NaN when the Hermite cubic is
+     degenerate) and keeps the real parts of complex roots (spurious
+     stationary points; legacy `TODO: check imaginary part`). The result is
+     the same set of stationary points, found robustly.
   2. Newton-polish each root, at most 2 steps, on the exact
      `F(t) = Φ̇ / 2π` from the phase spline. Skip polishing when
      `|Ḟ| < ε_turn · |F̈| · Δt_seg` (near a turnover). Discard a root that
      leaves the segment after polishing (the neighbouring segment owns it).
   3. Evaluate `Φ`, `Ḟ`, `F̈` from the phase spline and `A` from the amplitude
-     spline at `t*`; form `S` as in §3.
+     spline at `t*`; form `S` as in §3. Guards: skip a root with `Ḟ = 0`
+     exactly; when `F̈ = 0` exactly use the leading-order SPA factor
+     `exp(−i·sign(Ḟ)·π/4) / √|Ḟ|` (the large-`x` limit of `amp_term2`);
+     drop non-finite contributions.
   4. Scatter:
      - conjugate bin (`+F`): `(−1)^(l+k) · W− · conj(S)`, skipped for `m = 0`
        (TD writes no conjugate row for `m = 0`);
@@ -194,7 +211,8 @@ Replaces `make_generic_kerr_waveform_fd`.
   (+ declarations in `interpolate.hh`).
 - `get_waveform_generic_fd_wrap` in `pyinterp.pyx` and its registrations in
   `few/cutils/__init__.py`.
-- Kept: `cube_roots`, `SPAFunc` and its Bessel helpers, `atomicAddComplex`.
+- `cube_roots` (unused once the legacy kernel is gone; see §3.3 step 1).
+- Kept: `SPAFunc` and its Bessel helpers, `atomicAddComplex`.
 
 ### 3.5 New code in `cutils`
 
@@ -295,7 +313,9 @@ implementation.
    Python brute-force reference (dense `F(t)` sampling + bisection, then the
    SPA formula).
 7. **Degenerate mode** — `m = k = n = 0` mode skipped with a warning; output
-   unchanged.
+   unchanged. The shipped mode libraries contain no such mode, so this is
+   tested by calling both kernels directly with synthetic `mode_inds`, and the
+   warning through the Python helper that detects such modes.
 8. **Errors** — missing `dt`/`f_out` raises `ValueError`; one smoke check for
    a wrong `out` shape.
 9. **Backends** — CPU always; GPU parity vs CPU (`rtol ~ 1e-10`) skipped when
