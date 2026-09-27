@@ -683,6 +683,23 @@ class BackendStatusUnavailable:
     reason: BackendUnavailableException
 
 
+def _without_tracebacks(exc: BaseException) -> BaseException:
+    """Drop the tracebacks along an exception's cause/context chain, in place, and return it.
+
+    A backend's load failure is stored for the life of the process. Its tracebacks reference
+    the frames of the failed attempt, which link back through their callers to whatever object
+    first requested a backend, keeping that object (for an amplitude model, ~10 GB) alive.
+    The exception types and messages are kept for re-raising.
+    """
+    seen = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        current.with_traceback(None)
+        current = current.__cause__ or current.__context__
+    return exc
+
+
 class BackendAccessException(FewException):
     """Method raised by BackendManager if requested backend cannot be accessed"""
 
@@ -745,7 +762,7 @@ class BackendsManager:
         try:
             new_status = BackendStatusLoaded(instance=KNOWN_BACKENDS[backend_name]())
         except BackendUnavailableException as e:
-            new_status = BackendStatusUnavailable(reason=e)
+            new_status = BackendStatusUnavailable(reason=_without_tracebacks(e))
 
         self._registry[backend_name] = new_status
         return new_status
