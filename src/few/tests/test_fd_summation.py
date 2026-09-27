@@ -516,3 +516,61 @@ def test_oversized_out_is_written_only_in_grid_columns(generator, fd_default):
     assert result is out
     assert np.allclose(out[: f.size], total, rtol=0, atol=1e-10 * np.abs(total).max())
     assert np.all(out[f.size :] == 0)
+
+
+from scipy.optimize import brentq
+
+
+def _spa_reference(fd, j, F):
+    """S(F) for mode j by brute force: every stationary point on the whole trajectory from dense
+    sampling plus brentq on the exact phase-spline frequency, then the legacy SPA formula."""
+    trajectory = fd.trajectory_result
+    mode = np.asarray(fd.mode_result.modes_arr[j])
+    num_modes = fd.mode_result.modes_arr.shape[0]
+    t = np.linspace(trajectory.t[0], trajectory.t[-1], 40001)
+    g = _mode_frequency(trajectory, mode, t) - F
+    S = 0j
+    for a in np.where(np.sign(g[:-1]) * np.sign(g[1:]) < 0)[0]:
+        ts = brentq(lambda s: _mode_frequency(trajectory, mode, s)[0] - F, t[a], t[a + 1], xtol=1e-12)
+        Fdot = _mode_frequency(trajectory, mode, ts, order=2)[0]
+        Fddot = _mode_frequency(trajectory, mode, ts, order=3)[0]
+        phase = 2 * np.pi * _mode_frequency(trajectory, mode, ts, order=0)[0]
+        # fd.spline(...).squeeze()s a length-1 t-axis, so a scalar ts gives shape (ninterps,)
+        # rather than (ninterps, 1); index the mode directly instead of the brief's [:, 0].
+        y = np.asarray(fd.spline(np.atleast_1d(ts)))
+        A = y[j] + 1j * y[num_modes + j]
+        x = 2 * np.pi * Fdot**3 / (3 * Fddot**2)
+        spafunc = 1j * np.sqrt(x + 0j) * np.exp(-1j * x) * kv(1 / 3, -1j * x)
+        amp = -Fdot / abs(Fddot) * 2 / np.sqrt(3) * spafunc / np.sqrt(x + 0j)
+        S += A * amp * np.exp(1j * (2 * np.pi * F * ts - phase))
+    return S
+
+
+@pytest.mark.parametrize("polish_steps", [0, 2])
+@pytest.mark.parametrize("mode", [(2, 2, 0, 0), (2, 1, 0, -1), (2, 0, 0, 1)])
+def test_kernel_matches_brute_force_spa(generator, mode, polish_steps):
+    """(2, 0, 0, 1) has a frequency turnover in this fixture (checked below), so bins near the
+    turnover frequency have two stationary points."""
+    fd = _fd_module(generator)
+    j = _mode_index(fd, mode)
+    trajectory = generator.trajectory_result
+    F_track = _mode_frequency(trajectory, mode, np.linspace(trajectory.t[0], trajectory.t[-1], 4001))
+    if mode == (2, 0, 0, 1):
+        Fdot_track = _mode_frequency(trajectory, mode, np.linspace(trajectory.t[0], trajectory.t[-1], 4001), order=2)
+        assert Fdot_track.min() < 0 < Fdot_track.max()
+    out = fd(dt=DT, group_modes_by=_selection(fd, [j]), apply_harmonics=False, polish_steps=polish_steps)
+    f = fd.frequencies
+    weights = np.asarray(fd.summation_weights)
+    num_modes = fd.mode_result.modes_arr.shape[0]
+    l, m, k, n = mode
+    w_plus, w_conj = weights[j], (-1) ** (l + k) * weights[num_modes + j]
+    inside = np.where((f > F_track.min()) & (f < F_track.max()))[0]
+    # include the bins nearest the frequency extrema, where turnovers put two stationary points
+    picks = np.unique(np.concatenate([inside[:: max(1, inside.size // 8)], inside[:3], inside[-3:]]))
+    for i in picks:
+        S = _spa_reference(fd, j, f[i])
+        if m != 0:
+            assert np.isclose(out[1, i], w_conj * np.conj(S), rtol=1e-5, atol=1e-9 * abs(S)), (mode, f[i])
+        mirror = 2 * (f.size // 2) - i
+        if 0 <= mirror < f.size:
+            assert np.isclose(out[0, mirror], w_plus * S, rtol=1e-5, atol=1e-9 * abs(S)), (mode, f[i])
