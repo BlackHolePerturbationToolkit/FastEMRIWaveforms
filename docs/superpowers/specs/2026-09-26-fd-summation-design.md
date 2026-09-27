@@ -127,20 +127,28 @@ at `−F`. `W±` are the two halves of `summation_weights`.
 
 1. Build the sorted frequency grid (default or `f_out`) and store it as
    `self.frequencies`. Build `mirror_inds[i]`: the index of `−f[i]` on the
-   grid, or `−1` if `−f[i]` is not a grid value. Set `symmetric = True` when
-   every `−f[i]` that lies inside `[f[0], f[−1]]` has a partner. The default
-   grid is always symmetric in this sense. With even `N` it has one unpaired
-   bin, `−N/2 · df` (Nyquist): its plus-m contribution would need
-   `F = +N/2 · df`, which lies outside the grid, so it receives no plus-m
-   contribution. This is documented, not special-cased.
+   grid, or `−1` if `−f[i]` is not a grid value. Build `unpaired_inds`: the
+   indices `i` with `mirror_inds[i] < 0`, i.e. bins whose negation is not
+   itself a grid value, so the plus-m term cannot reach them by mirroring the
+   conjugate-term computation at their partner bin. The default grid has
+   `unpaired_inds = []` for odd `N`; with even `N` it has one unpaired bin,
+   `−N/2 · df` (Nyquist), whose partner `+N/2 · df` lies outside the grid.
+   A one-sided `f_out` (e.g. all-positive) has every bin unpaired except a
+   `0` bin, which is its own mirror partner.
 2. Launch pre-kernel `fd_bin_ranges` (§3.2) to get per-(mode, segment) bin
    index ranges on device.
 3. Call `get_waveform_fd` with arguments laid out like TD `get_waveform`:
    `out, t_knots, amp interp_array, phase_interp_array, weights, mode_inds,
    bin_start, bin_end, n_knots, num_modes, n_out, f_grid, mirror_inds, sign,
    write_conjugate, write_mirror, group_modes, num_groups, group_inds, device`.
-   Symmetric grid: one call (pass A, `sign = +1`, mirror on). Otherwise two
-   calls: pass A with mirror off, then pass B (`sign = −1`, plus terms only).
+   Pass A (`sign = +1`, `write_conjugate = True`, `write_mirror = True`)
+   always runs over the full grid: it writes the conjugate term to bin `i`,
+   and the plus-m term to `mirror_inds[i]` whenever that is `≥ 0` (a no-op at
+   unpaired bins). When `unpaired_inds` is non-empty, pass B (`sign = −1`,
+   plus terms only) then runs on the sub-grid `f_out[unpaired_inds]` (still
+   sorted, since `unpaired_inds` is a subsequence of the sorted grid), writing
+   into a fresh zero buffer of that sub-grid's length, which is added into
+   `out` at the `unpaired_inds` columns.
 4. Undo the `f_out` sort permutation if needed.
 5. Trajectories integrated backwards (decreasing `t`) raise
    `NotImplementedError`; the TD kernel makes the same increasing-time
@@ -158,12 +166,13 @@ One thread per (mode, segment):
 - Pass A range: indices of grid values `f` with `f ∈ [Fmin, Fmax]`
   (conjugate bins; `F = +f`), found by binary search on the sorted grid (one
   code path for default and custom grids; `O(log N)` per thread).
-- Pass B range (only when `symmetric` is false): indices of grid values `f`
-  with `−f ∈ [Fmin, Fmax]` (plus bins; `F = −f`).
+- Pass B range (only when `unpaired_inds` is non-empty): indices, into the
+  `unpaired_inds` sub-grid, of values `f` with `−f ∈ [Fmin, Fmax]` (plus bins;
+  `F = −f`).
 - Store as `int32` arrays of shape `(num_modes, n_knots − 1)` for start and
   end per pass; an empty range has `start > end`.
-- For the symmetric case, the plus bin for pass-A bin `i` is `mirror_inds[i]`;
-  when that is `−1` the plus contribution is dropped (it lies off the grid).
+- In pass A, the plus bin for bin `i` is `mirror_inds[i]`; when that is `−1`
+  the plus contribution is dropped there (it is filled by pass B instead).
 - Modes with `m = k = n = 0` get an empty range.
 
 ### 3.3 Main kernel `make_waveform_fd`
@@ -213,9 +222,9 @@ Replaces `make_generic_kerr_waveform_fd`.
   4. Scatter:
      - conjugate bin (`+F`): `(−1)^(l+k) · W− · conj(S)`, skipped for `m = 0`
        (TD writes no conjugate row for `m = 0`);
-     - plus bin (`−F`): `W+ · S`, via the mirror index (symmetric grid) or
-       computed in pass B (non-symmetric grid), where the target is `F = −f`
-       and only the plus contribution is written.
+     - plus bin (`−F`): `W+ · S`, via the mirror index in pass A (paired
+       bins) or computed directly in pass B (unpaired bins), where the
+       target is `F = −f` and only the plus contribution is written.
 - **Accumulation:** `atomicAddComplex` on GPU, `+=` on CPU. Grouped output
   uses `group_inds` row offsets (`row` for plus, `row + num_groups` for
   conjugate) and skips `group_inds < 0`, as TD does.
@@ -270,7 +279,7 @@ Replaces `make_generic_kerr_waveform_fd`.
 | Neither `dt` nor `f_out` | `ValueError`, as TD. |
 | `num_modes > 65535` | Stride loop over the mode grid dimension. |
 | Retrograde / negative-frequency modes | Signed `F` ranges; no `abs()` hack. |
-| Unpaired `−N/2 · df` (Nyquist) bin, default grid with even `N` | Receives no plus-m contribution (its mirror `+N/2 · df` is off-grid). Documented, not special-cased; matches legacy. |
+| Unpaired bins (bins whose negation is not a grid value, e.g. the default grid's `−N/2 · df` Nyquist bin for even `N`, or every bin of a one-sided `f_out`) | Every bin receives both terms: pass A's mirror write covers paired bins, and pass B fills unpaired bins on their own sub-grid. |
 
 ### 4.3 Legacy flags not carried over
 

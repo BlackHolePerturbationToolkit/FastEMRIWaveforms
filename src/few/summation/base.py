@@ -468,9 +468,11 @@ class FrequencyGrid:
     mirror_inds: xp_ndarray
     """Index of `-f[i]` in `f`, or -1 when `-f[i]` is not a grid value."""
 
-    symmetric: bool
-    """True when every `-f[i]` inside `[f[0], f[-1]]` is a grid value, so each plus-m term can be
-    written to the mirror bin of the conjugate term that shares its stationary point."""
+    unpaired_inds: xp_ndarray
+    """Indices `i` with `mirror_inds[i] < 0`: bins whose negation is not itself a grid value, so
+    the plus-m term cannot be written there by mirroring the conjugate-term computation at its
+    partner bin and instead needs a direct evaluation at those bins. Empty when every bin is
+    paired."""
 
     inverse_sort_order: xp_ndarray | None
     """Permutation restoring the caller's order of a custom `f_out`, or None if already sorted."""
@@ -526,12 +528,13 @@ class InterpolatedFDSummationBase(SummationBase):
         tolerance = 1e-12 * float(self.xp.max(self.xp.abs(f)))
         matched = self.xp.abs(f[candidates] + f) <= tolerance
         mirror_inds = self.xp.where(matched, candidates, -1).astype(np.int32)
-        off_grid = (-f < f[0]) | (-f > f[-1])
-        symmetric = bool(self.xp.all(matched | off_grid))
+        unpaired_inds = self.xp.ascontiguousarray(
+            self.xp.where(mirror_inds < 0)[0].astype(np.int32)
+        )
 
         return FrequencyGrid(
             f=f,
             mirror_inds=self.xp.ascontiguousarray(mirror_inds),
-            symmetric=symmetric,
+            unpaired_inds=unpaired_inds,
             inverse_sort_order=inverse_sort_order,
         )

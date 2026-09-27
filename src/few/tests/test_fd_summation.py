@@ -59,13 +59,15 @@ def test_default_grid_matches_fftshifted_fftfreq(generator, parity):
         pytest.fail("no cadence in range gives the requested length parity")
     grid = module.grid
     assert np.allclose(grid.f, np.fft.fftshift(np.fft.fftfreq(n, dt)), rtol=0, atol=1e-15)
-    assert grid.symmetric
     assert grid.inverse_sort_order is None
     zero = n // 2
     for i in (1, zero - 3, zero, n - 1):
         assert grid.mirror_inds[i] == 2 * zero - i
     if n % 2 == 0:
         assert grid.mirror_inds[0] == -1  # the unpaired Nyquist bin
+        assert grid.unpaired_inds.tolist() == [0]
+    else:
+        assert grid.unpaired_inds.tolist() == []
 
 
 def test_unsorted_f_out_is_sorted_and_warns(generator, caplog):
@@ -78,18 +80,18 @@ def test_unsorted_f_out_is_sorted_and_warns(generator, caplog):
     assert np.array_equal(module.grid.f[module.grid.inverse_sort_order], f)
 
 
-def test_non_symmetric_f_out_is_flagged(generator):
+def test_unpaired_bins_are_listed(generator):
     module = _grid_only(generator)
     module(f_out=np.array([-2e-3, -1e-3, 0.0, 1.5e-3, 2e-3]))
-    assert not module.grid.symmetric  # -1.5e-3 is inside the grid but absent
     assert module.grid.mirror_inds.tolist() == [4, -1, 2, -1, 0]
+    assert module.grid.unpaired_inds.tolist() == [1, 3]  # -1.5e-3 is inside the grid but absent
 
 
-def test_one_sided_f_out_counts_as_symmetric(generator):
+def test_one_sided_f_out_has_all_bins_unpaired(generator):
     module = _grid_only(generator)
     module(f_out=np.array([1e-3, 2e-3, 3e-3]))
-    assert module.grid.symmetric  # every negation lies off-grid; nothing is missing
     assert module.grid.mirror_inds.tolist() == [-1, -1, -1]
+    assert module.grid.unpaired_inds.tolist() == [0, 1, 2]  # every negation lies off-grid
 
 
 def test_grid_requires_dt_or_f_out(generator):
@@ -250,10 +252,12 @@ def test_single_mode_matches_fft_of_td(generator):
 
 @pytest.mark.xfail(
     strict=False,
-    reason="The plunging fixture's late-edge bands cover every flat band, so the mask is empty; the "
-    "test design and threshold await the user's decision. Measured alternatives: summed mismatch "
-    "1.169e-3 excluding early edges only, 1.518e-2 with no exclusion; per mode 1e-6 to 2.4e-4, "
-    "except turnover or small-|Fdot| modes at 0.13 to 0.83.",
+    reason="The plunging fixture's late-edge bands cover every flat band, so the mask is empty. "
+    "Measured alternatives: summed mismatch 1.169e-3 excluding early edges only, 1.518e-2 with no "
+    "exclusion; per mode 1e-6 to 2.4e-4, except turnover or small-|Fdot| modes at 0.13 to 0.83. The "
+    "legacy FDInterpolatedModeSum reproduces the same mismatches on this fixture (1.169e-3 "
+    "early-edge-only, 1.518e-2 with no exclusion, identical to 4 digits), so this is an accepted "
+    "fixture/SPA-accuracy limit rather than a bug in this module.",
 )
 def test_low_frequency_mode_sum_matches_fft_of_td(generator):
     fd = _fd_module(generator)
@@ -303,13 +307,15 @@ def test_plus_and_conjugate_rows_are_mirror_images(generator):
     assert np.allclose(out[1, i[ok]], expected, rtol=1e-12, atol=1e-12 * np.abs(out[1]).max())
 
 
-def test_even_grid_nyquist_bin_has_no_plus_term(generator):
+def test_even_grid_nyquist_bin_gets_its_plus_term(generator):
     fd = _fd_module(generator)
     n = 2 * 4001
     f = np.fft.fftshift(np.fft.fftfreq(n, DT))
     out = fd(f_out=f, group_modes_by="mode", apply_harmonics=False)
-    num_modes = fd.mode_result.modes_arr.shape[0]
-    assert np.all(out[:num_modes, 0] == 0)  # -Nyquist: plus-m partner +Nyquist is off-grid
+    # -Nyquist has no on-grid +Nyquist partner to mirror from, so it is filled by pass B alone;
+    # a single-bin grid containing just that frequency runs pass B only, on the same bin.
+    single = fd(f_out=f[:1], group_modes_by="mode", apply_harmonics=False)
+    assert np.allclose(out[:, 0], single[:, 0], rtol=1e-12, atol=0)
     assert np.all(np.isfinite(out))
 
 
@@ -439,6 +445,28 @@ def test_f_out_subsets_match_the_default_grid(generator, fd_default):
 def test_positive_only_f_out_matches_default_grid(generator, fd_default):
     fd, total, f = fd_default
     idx = np.where(f > 0)[0][::5]
+    out = fd(f_out=f[idx], apply_harmonics=True)
+    assert np.allclose(out, total[idx], rtol=0, atol=1e-10 * np.abs(total).max())
+
+
+def test_mixed_f_out_matches_default_grid(generator, fd_default):
+    """A grid with some bins paired (a symmetric core around zero) and others' negations
+    lying outside the grid (a one-sided tail) must still get every bin's plus-m term."""
+    fd, total, f = fd_default
+    zero = f.size // 2
+    core = np.arange(zero - 200, zero + 201)  # paired core: |i - zero| <= 200
+    tail = np.arange(zero + 201, f.size, 3)  # one-sided positive tail beyond the core
+    idx = np.concatenate([core, tail])
+    out = fd(f_out=f[idx], apply_harmonics=True)
+    assert np.allclose(out, total[idx], rtol=0, atol=1e-10 * np.abs(total).max())
+
+
+def test_positive_f_out_with_zero_matches_default_grid(generator, fd_default):
+    """The zero bin is its own mirror partner (mirror_inds[zero] == zero), so a one-sided grid
+    that includes it must not treat it as unpaired."""
+    fd, total, f = fd_default
+    zero = f.size // 2
+    idx = np.concatenate([[zero], np.where(f > 0)[0][::5]])
     out = fd(f_out=f[idx], apply_harmonics=True)
     assert np.allclose(out, total[idx], rtol=0, atol=1e-10 * np.abs(total).max())
 

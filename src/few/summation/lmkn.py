@@ -286,44 +286,71 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         weights = self.xp.ascontiguousarray(self.xp.asarray(self.summation_weights, dtype=np.complex128))
         mode_inds = self._mode_inds
 
-        # one pass when every plus-m term can be mirrored from the conjugate pass, else a second
-        # pass evaluating the plus-m terms at F = -f. `grid.symmetric` alone is not enough: a
-        # one-sided f_out (e.g. all-positive) is also "symmetric" (no on-grid frequency is
-        # missing its negation, since every negation is off-grid), but then no bin has a mirror
-        # partner to write to, so the plus-m term would be silently dropped everywhere instead of
-        # only at the rare boundary bin (e.g. the unpaired Nyquist bin of an even-length default
-        # grid) that a genuinely two-sided grid tolerates. Fixes
-        # test_positive_only_f_out_matches_default_grid.
-        any_mirror = bool(self.xp.any(grid.mirror_inds >= 0))
-        passes = [(1.0, True, grid.symmetric)]
-        if not grid.symmetric or not any_mirror:
-            passes.append((-1.0, False, False))
+        # Pass A (sign +1) always mirrors: it writes the conjugate term directly to bin i, and
+        # the plus-m term to the mirror bin mirror_inds[i] whenever that bin is itself present in
+        # the grid (the kernel's write is a no-op wherever mirror_inds[i] < 0). A bin's negation
+        # is not always a grid value -- e.g. the unpaired -Nyquist bin of an even-length default
+        # grid, or every bin of a one-sided f_out -- so those bins never get their plus-m term
+        # from pass A and need a direct evaluation at F = -f (pass B, below).
+        bin_start, bin_end = self.bin_ranges(grid.f, 1.0)
+        self.get_waveform_fd(
+            self.out.reshape(-1),  # self.out is already C-contiguous (see _allocate_output_memory)
+            self.t_knots,
+            self.spline.interp_array,
+            phase,
+            weights,
+            mode_inds,
+            bin_start,
+            bin_end,
+            n_knots,
+            num_modes,
+            self.out.shape[-1],
+            grid.f,
+            grid.mirror_inds,
+            1.0,
+            True,
+            True,
+            group_modes,
+            num_groups,
+            group_inds,
+            int(polish_steps),
+            self._device,
+        )
 
-        for sign, write_conjugate, write_mirror in passes:
-            bin_start, bin_end = self.bin_ranges(grid.f, sign)
+        # Pass B fills in the plus-m term at the bins pass A's mirror write could not reach
+        # (grid.unpaired_inds), evaluated directly on that sub-grid with sign -1, then added
+        # into out at those same columns. Fixes test_positive_only_f_out_matches_default_grid,
+        # test_mixed_f_out_matches_default_grid, test_positive_f_out_with_zero_matches_default_grid.
+        if grid.unpaired_inds.size > 0:
+            f_sub = grid.f[grid.unpaired_inds]
+            bin_start_sub, bin_end_sub = self.bin_ranges(f_sub, -1.0)
+            buffer = self.xp.zeros(
+                self.out.shape[:-1] + (f_sub.size,), dtype=np.complex128
+            )
             self.get_waveform_fd(
-                self.out.reshape(-1),  # self.out is already C-contiguous (see _allocate_output_memory)
+                buffer.reshape(-1),
                 self.t_knots,
                 self.spline.interp_array,
                 phase,
                 weights,
                 mode_inds,
-                bin_start,
-                bin_end,
+                bin_start_sub,
+                bin_end_sub,
                 n_knots,
                 num_modes,
-                self.out.shape[-1],
-                grid.f,
-                grid.mirror_inds,
-                sign,
-                write_conjugate,
-                write_mirror,
+                f_sub.size,
+                f_sub,
+                grid.mirror_inds[grid.unpaired_inds],
+                -1.0,
+                False,
+                False,
                 group_modes,
                 num_groups,
                 group_inds,
                 int(polish_steps),
                 self._device,
             )
+            self.out[..., grid.unpaired_inds] += buffer
 
         if grid.inverse_sort_order is not None:
             n_f = grid.f.size
