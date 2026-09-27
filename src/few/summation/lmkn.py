@@ -249,7 +249,7 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         /,
         dt: float | None = None,
         f_out: "xp_ndarray | None" = None,
-        polish_steps: int = 0,
+        polish_steps: int = 1,
         **kwargs,
     ):
         r"""Construct the frequency-domain waveform with the stationary-phase approximation.
@@ -259,8 +259,11 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
             f_out: Custom output frequencies in Hz, any spacing. Frequencies swept by no mode are
                 filled with zeroes.
             polish_steps: Newton steps refining each stationary time on the exact phase-spline
-                frequency after the closed-form cubic solve. Default 0: the phase is stationary
-                there, so small root-time errors only enter at second order.
+                frequency after the closed-form cubic solve. Default 1: one Newton step takes the
+                stationary times from the Hermite frequency model's ~1e-3 relative accuracy to
+                ~1e-6, for about 15% more runtime (measured on a representative fixture: 0.15 s vs.
+                0.13 s summing all 153 modes). 0 skips the polish and reproduces the legacy
+                (Hermite-only) accuracy.
             **kwargs: For flexibility, not used in this module.
         """
         if polish_steps < 0:

@@ -546,11 +546,13 @@ def _spa_reference(fd, j, F):
     return S
 
 
-@pytest.mark.parametrize("polish_steps", [0, 2])
+@pytest.mark.parametrize("polish_steps", [0, 1, 2])
 @pytest.mark.parametrize("mode", [(2, 2, 0, 0), (2, 1, 0, -1), (2, 0, 0, 1)])
 def test_kernel_matches_brute_force_spa(generator, mode, polish_steps):
     """(2, 0, 0, 1) has a frequency turnover in this fixture (checked below), so bins near the
     turnover frequency have two stationary points."""
+    # polish_steps=0 uses the Hermite frequency model only, i.e. legacy-level accuracy (~1e-3).
+    rtol = 1e-3 if polish_steps == 0 else 1e-5
     fd = _fd_module(generator)
     j = _mode_index(fd, mode)
     trajectory = generator.trajectory_result
@@ -570,7 +572,7 @@ def test_kernel_matches_brute_force_spa(generator, mode, polish_steps):
     for i in picks:
         S = _spa_reference(fd, j, f[i])
         if m != 0:
-            assert np.isclose(out[1, i], w_conj * np.conj(S), rtol=1e-5, atol=1e-9 * abs(S)), (mode, f[i])
+            assert np.isclose(out[1, i], w_conj * np.conj(S), rtol=rtol, atol=1e-9 * abs(S)), (mode, f[i])
         mirror = 2 * (f.size // 2) - i
         if 0 <= mirror < f.size:
-            assert np.isclose(out[0, mirror], w_plus * S, rtol=1e-5, atol=1e-9 * abs(S)), (mode, f[i])
+            assert np.isclose(out[0, mirror], w_plus * S, rtol=rtol, atol=1e-9 * abs(S)), (mode, f[i])

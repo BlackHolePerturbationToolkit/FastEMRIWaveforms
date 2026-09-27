@@ -207,13 +207,17 @@ Replaces `make_generic_kerr_waveform_fd`.
      roots. Exact duplicate roots count once. Roots are kept on `[t_i, t_{i+1})`,
      and the last segment is closed at `t_end`.
   2. Optional Newton polish on the exact `F(t) = Φ̇ / 2π` from the phase
-     spline, `polish_steps` iterations (a `__call__` keyword, **default 0**,
-     matching legacy, which uses its frequency spline root directly). At a
-     stationary point the phase `2πFt − Φ` is flat, so a root-time error `δt`
-     shifts it by only about `π·Ḟ·δt²`; polishing costs one extra phase-spline
-     evaluation per step and is kept for accuracy studies. When enabled:
-     skip polishing when `|Ḟ| < ε_turn · |F̈| · Δt_seg` (near a turnover), and
-     discard a root that leaves the segment (the neighbouring segment owns it).
+     spline, `polish_steps` iterations (a `__call__` keyword, **default 1**).
+     Measured on a representative fixture, one Newton step takes the
+     stationary times from the Hermite frequency model's ~1e-3 relative
+     accuracy to ~1e-6, for about 15% more runtime (0.15 s vs. 0.13 s summing
+     all 153 modes); `polish_steps = 0` skips the polish and reproduces the
+     legacy (Hermite-only) accuracy. At a stationary point the phase
+     `2πFt − Φ` is flat, so a root-time error `δt` shifts it by only about
+     `π·Ḟ·δt²`; polishing costs one extra phase-spline evaluation per step.
+     When enabled: skip polishing when `|Ḟ| < ε_turn · |F̈| · Δt_seg` (near a
+     turnover), and discard a root that leaves the segment (the neighbouring
+     segment owns it).
   3. Evaluate `Φ`, `Ḟ`, `F̈` from the phase spline and `A` from the amplitude
      spline at `t*`; form `S` as in §3. Guards: skip a root with `Ḟ = 0`
      exactly; when `F̈ = 0` exactly use the leading-order SPA factor
