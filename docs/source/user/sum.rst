@@ -19,7 +19,7 @@ Summation Package
 ..     :show-inheritance:
 ..     :inherited-members:
 
-.. .. automodule:: few.summation.fdinterp
+.. .. autoclass:: few.summation.lmkn.LMKNInterpolatedFDModeSum
 ..     :members:
 ..     :show-inheritance:
 ..     :inherited-members:

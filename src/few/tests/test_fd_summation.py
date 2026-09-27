@@ -576,3 +576,40 @@ def test_kernel_matches_brute_force_spa(generator, mode, polish_steps):
         mirror = 2 * (f.size // 2) - i
         if 0 <= mirror < f.size:
             assert np.isclose(out[0, mirror], w_plus * S, rtol=rtol, atol=1e-9 * abs(S)), (mode, f[i])
+
+
+def test_waveform_model_fd_output_uses_the_new_mode_sum():
+    from few.summation.lmkn import LMKNInterpolatedFDModeSum
+    from few.waveform.models import GSFEccentricWaveform
+
+    gen = GSFEccentricWaveform(force_backend="cpu")(
+        dict(PARAMS), output_domain="fd", output_frame="source", trajectory_kwargs=dict(duration=2e5)
+    )
+    assert type(gen.instantiated_summation_module) is LMKNInterpolatedFDModeSum
+    h = gen.get_polarisations(dt=DT, output_frame="source")
+    assert h.ndim == 1 and np.all(np.isfinite(h)) and np.abs(h).max() > 0
+
+
+def test_legacy_fd_code_is_gone():
+    import importlib.util
+
+    from few.utils.globals import get_backend
+
+    assert importlib.util.find_spec("few.summation.fdinterp") is None
+    assert not hasattr(get_backend("cpu"), "get_waveform_generic_fd_wrap")
+
+
+@pytest.mark.skipif(
+    not __import__("few.utils.globals", fromlist=["has_backend"]).has_backend("gpu"),
+    reason="no GPU backend available",
+)
+def test_gpu_matches_cpu(generator):
+    from few.summation.lmkn import LMKNInterpolatedFDModeSum
+
+    cpu = _fd_module(generator)(dt=DT, group_modes_by="multipole", apply_harmonics=True)
+    gpu_module = LMKNInterpolatedFDModeSum(
+        generator.trajectory_result, generator.mode_result, "source", force_backend="gpu"
+    )
+    gpu = gpu_module(dt=DT, group_modes_by="multipole", apply_harmonics=True)
+    gpu = gpu.get() if hasattr(gpu, "get") else np.asarray(gpu)
+    assert np.allclose(gpu, cpu, rtol=1e-10, atol=1e-10 * np.abs(cpu).max())
