@@ -528,6 +528,19 @@ class InterpolatedFDSummationBase(SummationBase):
         tolerance = 1e-12 * float(self.xp.max(self.xp.abs(f)))
         matched = self.xp.abs(f[candidates] + f) <= tolerance
         mirror_inds = self.xp.where(matched, candidates, -1).astype(np.int32)
+
+        # Matching by nearest-candidate search is not one-to-one: with duplicate f_out values,
+        # several bins can each find the same negation candidate (e.g. f_out = [f_j, f_i, f_i]
+        # with f_j = -f_i both match f_i to f_j, and both f_i copies match f_j to the *same*
+        # index). Keep a mirror only when it points back: mirror_inds[mirror_inds[i]] == i.
+        # A bin whose reciprocal fails is left unpaired, so it gets its plus-m term from the
+        # direct pass-B evaluation instead of a duplicated / missing mirror write.
+        safe_mirror = self.xp.clip(mirror_inds, 0, f.size - 1)
+        reciprocal = mirror_inds[safe_mirror] == self.xp.arange(f.size)
+        mirror_inds = self.xp.where(
+            (mirror_inds >= 0) & reciprocal, mirror_inds, -1
+        ).astype(np.int32)
+
         unpaired_inds = self.xp.ascontiguousarray(
             self.xp.where(mirror_inds < 0)[0].astype(np.int32)
         )

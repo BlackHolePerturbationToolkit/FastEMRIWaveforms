@@ -2,7 +2,7 @@
 
 - **Branch:** `refactoring-fd-summation` (from `refactoring` @ `121d105d`)
 - **Date:** 2026-09-26
-- **Status:** approved in conversation; pending written-spec review
+- **Status:** implemented on branch.
 
 ## 1. Goal
 
@@ -68,7 +68,15 @@ possible.
 
 ### Call API
 
-Identical to TD; no new keyword arguments.
+Identical to TD, plus one new keyword: `polish_steps` (default 1), the number of Newton
+polish steps applied to each stationary time (§3.3 step 2).
+
+`t0`, `duration` and `pad_output` only size the default frequency grid, exactly as for TD's
+default time grid; they do not window the summation. The stationary-phase sum always covers
+the whole trajectory, so a `duration` shorter than the trajectory, or a `t0` after its start,
+only changes which frequencies the default grid samples, not which times contribute to the
+value at each frequency (a warning is emitted when this looks like the caller expected
+windowing; see `LMKNInterpolatedFDModeSum.sum`).
 
 - **Default grid:** `N = num_pts + num_pts_pad` from `dt` / `duration` /
   `pad_output` (existing base-class logic), then
@@ -140,7 +148,8 @@ at `−F`. `W±` are the two halves of `summation_weights`.
 3. Call `get_waveform_fd` with arguments laid out like TD `get_waveform`:
    `out, t_knots, amp interp_array, phase_interp_array, weights, mode_inds,
    bin_start, bin_end, n_knots, num_modes, n_out, f_grid, mirror_inds, sign,
-   write_conjugate, write_mirror, group_modes, num_groups, group_inds, device`.
+   write_conjugate, write_mirror, group_modes, num_groups, group_inds,
+   polish_steps, device`.
    Pass A (`sign = +1`, `write_conjugate = True`, `write_mirror = True`)
    always runs over the full grid: it writes the conjugate term to bin `i`,
    and the plus-m term to `mirror_inds[i]` whenever that is `≥ 0` (a no-op at
@@ -181,8 +190,12 @@ Replaces `make_generic_kerr_waveform_fd`.
 
 - **Launch:** grid `(n_knots − 1, min(num_modes, 65535))` with a stride loop
   over modes; `NUM_THREADS_FD = 256` threads striding over the bins of that
-  (mode, segment). Segment phase coefficients and the mode's amplitude
-  coefficients are loaded once per block.
+  (mode, segment). Each thread recomputes the per-(mode, segment) setup
+  (segment phase coefficients, the mode's amplitude coefficients, and the
+  `F`-independent parts of the cubic solve in step 1) independently; hoisting
+  this shared setup into block-local/shared memory once per block, instead of
+  recomputing it per thread, is a possible GPU optimisation not implemented
+  here.
 - **Per bin**, target frequency `F`:
   1. Solve the cubic `F_H(t) = F` in closed form, as legacy does, but in real
      arithmetic. Everything that does not depend on `F` is computed once per
@@ -204,8 +217,15 @@ Replaces `make_generic_kerr_waveform_fd`.
 
      The `√ε` threshold balances the error of dropping the cubic term against
      the cancellation error of the cubic formula. A constant `F_H` has no
-     roots. Exact duplicate roots count once. Roots are kept on `[t_i, t_{i+1})`,
-     and the last segment is closed at `t_end`.
+     roots. Exact duplicate roots count once. A root within `ε · h` of an
+     interior knot (`ε = √DBL_EPSILON`) is found by both neighbouring
+     intervals and is owned by whichever side the mode frequency is moving
+     toward there: the previous interval owns it iff
+     `(F − F_knot) · Ḟ_knot < 0`, evaluated identically by both intervals so
+     they agree bit for bit; the other interval discards it (bin ranges are
+     padded by the same window so neither interval's range excludes a root it
+     might need to evaluate and then discard). Trajectory ends have no
+     competing interval and are closed.
   2. Optional Newton polish on the exact `F(t) = Φ̇ / 2π` from the phase
      spline, `polish_steps` iterations (a `__call__` keyword, **default 1**).
      Measured on a representative fixture, one Newton step takes the
@@ -275,8 +295,8 @@ Replaces `make_generic_kerr_waveform_fd`.
 |---|---|
 | Turnover (`Ḟ → 0`) | Legacy `SPAFunc` uniform approximation; three-real-root branch of the cubic solver; optional Newton polish skipped below the `ε_turn` threshold. |
 | Near-quadratic or linear frequency on a segment | Quadratic / linear fallback of the cubic solver (§3.3 step 1). |
-| Root on segment boundary | Owned by `[t_i, t_{i+1})`; last segment closed. |
-| Degenerate mode (`Fmax − Fmin ≈ 0` over whole trajectory, e.g. `m = k = n = 0`) | Mode skipped; one warning per call. Detected in Python from the phase-spline frequency at the knots. |
+| Root on segment boundary | Within `ε · h` of an interior knot (`ε = √DBL_EPSILON`): owned by the interval on the side the mode frequency is moving toward, i.e. the previous interval owns it iff `(F − F_knot) · Ḟ_knot < 0`; bin ranges padded by the same window. Trajectory ends are closed. |
+| Degenerate mode (mode indices `m = k = n = 0`, so its frequency is identically zero) | Mode skipped; one warning per call. Detected in Python by `_degenerate_modes` directly from the mode indices, not from the phase-spline frequency. |
 | Frequencies outside grid | Empty bin ranges skipped; no aliasing (unlike TD). |
 | Unsorted `f_out` | Sort, warn, permute back (as TD `t_out`). |
 | Non-uniform `f_out` | Binary-search ranges in `fd_bin_ranges`. |

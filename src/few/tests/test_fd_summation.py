@@ -94,6 +94,31 @@ def test_one_sided_f_out_has_all_bins_unpaired(generator):
     assert module.grid.unpaired_inds.tolist() == [0, 1, 2]  # every negation lies off-grid
 
 
+def test_duplicate_f_out_matches_default_grid(generator, fd_default):
+    """A duplicated f_out value must not steal its mirror partner's plus-m term: mirror
+    matching by nearest-candidate search is not one-to-one, so with f_out = [f_j, f_i, f_i]
+    (f_j = -f_i) both copies of f_i can match to f_j, leaving f_j double-counted and the
+    second f_i with none. Compare each duplicate against the default grid's value there."""
+    fd, total, f = fd_default
+    zero = f.size // 2
+    i, j = zero + 37, zero - 37
+    assert np.isclose(f[j], -f[i], rtol=0, atol=1e-15)  # sanity: exact negation on default grid
+    f_out = np.array([f[j], f[i], f[i]])
+    out = fd(f_out=f_out, apply_harmonics=True)
+    expected = total[[j, i, i]]
+    assert np.allclose(out, expected, rtol=0, atol=1e-10 * np.abs(expected).max())
+
+
+def test_all_zero_f_out_is_finite_and_consistent(generator, fd_default):
+    fd, total, f = fd_default
+    zero_bin = total[f.size // 2]
+
+    out = fd(f_out=np.array([0.0, 0.0]), apply_harmonics=True)
+    assert np.all(np.isfinite(out))
+    assert np.allclose(out[0], out[1], rtol=0, atol=1e-10 * np.abs(zero_bin).max())
+    assert np.allclose(out, zero_bin, rtol=0, atol=1e-10 * np.abs(zero_bin).max())
+
+
 def test_grid_requires_dt_or_f_out(generator):
     module = _grid_only(generator)
     with pytest.raises(ValueError, match="dt or f_out"):
@@ -289,6 +314,41 @@ def test_low_frequency_mode_sum_matches_fft_of_td(generator):
     assert mismatch < 1e-3
 
 
+def test_low_frequency_mode_sum_matches_fft_of_td_early_edge_mask(generator):
+    """Companion to the xfailed test above, using the same fixture, mode selection and windowed
+    FFT, but excluding only the early edge band (0, FLAT[0]) rather than both edges -- the late
+    edge band covers every flat band on this plunging fixture, which is why the stricter mask
+    above is empty. legacy FDInterpolatedModeSum and this module give the same mismatch
+    (1.169e-3) with the early-edge-only mask at polish_steps=0; measured at the current default
+    (polish_steps=1) this mask gives 1.169e-3 as well (SPA/fixture accuracy, not polish-limited)."""
+    fd = _fd_module(generator)
+    trajectory = generator.trajectory_result
+    modes = np.asarray(fd.mode_result.modes_arr)
+    t = np.linspace(trajectory.t[0], trajectory.t[-1], 4001)
+    nyquist = 0.5 / DT
+    chosen = [j for j, mode in enumerate(modes) if np.abs(_mode_frequency(trajectory, mode, t)).max() < 0.4 * nyquist]
+    assert len(chosen) >= 5
+    groups = _selection(fd, chosen)
+    td_rows = np.asarray(generator.get_modes(dt=DT, group_modes_by=groups, apply_harmonics=True))
+    out = fd(dt=DT, group_modes_by=groups, apply_harmonics=True)
+    fft = _windowed_fft(td_rows.sum(axis=0))
+    total = out.sum(axis=0)
+    f = fd.frequencies
+    flat = np.zeros(f.size, bool)
+    edge = np.zeros(f.size, bool)
+    for j in chosen:
+        for sign in (1.0, -1.0):
+            lo, hi = _band(trajectory, modes[j], FLAT, sign)
+            flat |= (f >= lo) & (f <= hi)
+            lo, hi = _band(trajectory, modes[j], (0.0, FLAT[0]), sign)  # early edge only
+            edge |= (f >= lo) & (f <= hi)
+    mask = flat & ~edge
+    assert mask.sum() > 100
+    mismatch = _mismatch(total[mask], fft[mask])
+    print(f"sum of {len(chosen)} modes (early-edge mask): mismatch {mismatch:.3e} over {mask.sum()} bins")
+    assert mismatch < 2e-3
+
+
 def test_plus_and_conjugate_rows_are_mirror_images(generator):
     fd = _fd_module(generator)
     j = _mode_index(fd, (2, 2, 0, 0))
@@ -324,6 +384,29 @@ def test_backwards_trajectory_raises(generator, monkeypatch):
     monkeypatch.setattr(fd, "t_knots", fd.t_knots[::-1].copy())
     with pytest.raises(NotImplementedError, match="decreasing"):
         fd(dt=DT)
+
+
+def test_short_duration_triggers_fd_windowing_warning(generator, caplog):
+    """t0/duration only size the default frequency grid for the FD sum (I2): the SPA sum always
+    covers the whole trajectory, so a duration shorter than the trajectory span should warn
+    that it does not window the output."""
+    fd = _fd_module(generator)
+    trajectory = generator.trajectory_result
+    short_duration = 0.5 * (trajectory.t[-1] - trajectory.t[0])
+    with caplog.at_level(logging.WARNING, logger="few"):
+        fd(dt=DT, duration=short_duration)
+    assert "whole trajectory" in caplog.text
+
+
+def test_zero_modes_returns_zero_without_kernel_launch(generator, monkeypatch):
+    """M3: sum() must return early (output left at zero) when there are no modes, without
+    launching the bin-ranges / waveform kernels."""
+    fd = _fd_module(generator)
+    empty = np.zeros((0, 4), dtype=fd.mode_result.modes_arr.dtype)
+    monkeypatch.setattr(fd.mode_result, "modes_arr", empty)
+    out = fd(dt=DT)
+    assert np.all(out == 0)
+    assert fd.frequencies is not None  # grid is still set up
 
 
 def test_degenerate_modes_are_flagged(caplog):
@@ -412,6 +495,12 @@ def test_synthetic_chirp_matches_analytic_spa(beta, rtol):
 def test_negative_polish_steps_raise(generator):
     with pytest.raises(ValueError, match="polish_steps"):
         _fd_module(generator)(dt=DT, polish_steps=-1)
+
+
+@pytest.mark.parametrize("bad", [1.5, True])
+def test_non_integer_polish_steps_raise(generator, bad):
+    with pytest.raises(ValueError, match="polish_steps"):
+        _fd_module(generator)(dt=DT, polish_steps=bad)
 
 
 @pytest.fixture(scope="module")

@@ -131,6 +131,9 @@ class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSumma
             domain will be filled with zeroes.
             **kwargs: For flexibility, not used in this module.
         """
+        if len(self.t_knots) < 2:
+            # Too few knots to form a segment; leave `self.out` at its zero-initialised value.
+            return
 
         (
             t0,
@@ -183,10 +186,18 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
     `h = h_plus - i h_cross` produced by `LMKNInterpolatedTDModeSum`, with the same shapes,
     mode grouping and weighting options. Mode frequencies are derived from the trajectory's
     phase splines. The output frequencies of the last call are stored in `frequencies`.
+
+    `t0`, `duration` and `pad_output` only size the default frequency grid (via the shared
+    `_set_number_of_input_points` logic); they do not window or truncate the summation itself.
+    The stationary-phase sum always runs over the whole trajectory, so a `duration` shorter
+    than the trajectory, or a `t0` after its start, changes only which frequencies are sampled
+    by the default grid, not which part of the trajectory contributes to each frequency's
+    value. See `sum` for details and the accompanying warning.
     """
 
     frequencies: "xp_ndarray | None" = None
-    """Sorted output frequencies (Hz) of the most recent call."""
+    """Output frequencies (Hz) of the most recent call, in the caller's order (sorted for the
+    default grid; a custom `f_out` is returned in the order it was given)."""
 
     @property
     def get_fd_bin_ranges(self) -> Callable:
@@ -215,8 +226,12 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         `(num_modes, n_knots - 1)`; an empty range has `end < start`."""
         num_modes = self.mode_result.modes_arr.shape[0]
         n_knots = len(self.t_knots)
-        start = self.xp.zeros((num_modes, n_knots - 1), dtype=np.int32)
-        end = self.xp.zeros((num_modes, n_knots - 1), dtype=np.int32)
+        start = self.xp.zeros((num_modes, max(n_knots - 1, 0)), dtype=np.int32)
+        end = self.xp.zeros((num_modes, max(n_knots - 1, 0)), dtype=np.int32)
+        if num_modes == 0 or n_knots < 2:
+            # Nothing to sweep: no modes, or too few knots to form a segment. Skip the kernel
+            # launch rather than calling it with an empty/degenerate grid.
+            return start, end
         f = self.xp.ascontiguousarray(self.xp.asarray(f, dtype=np.float64))
         self.get_fd_bin_ranges(
             start,
@@ -247,6 +262,7 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
     def sum(
         self,
         /,
+        t0: float | None = None,
         dt: float | None = None,
         f_out: "xp_ndarray | None" = None,
         polish_steps: int = 1,
@@ -255,6 +271,11 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         r"""Construct the frequency-domain waveform with the stationary-phase approximation.
 
         Arguments:
+            t0: Reference observing time. Only used, together with `dt`, to size the default
+                frequency grid (see `_set_number_of_input_points`); it does not shift or window
+                the summation, which always runs over the whole trajectory (see class
+                docstring). A warning is emitted if this differs enough from the trajectory
+                bounds to suggest the caller expected windowing.
             dt: Time cadence in seconds, fixing the default FFT frequency grid. Ignored if f_out is provided.
             f_out: Custom output frequencies in Hz, any spacing. Frequencies swept by no mode are
                 filled with zeroes.
@@ -263,9 +284,17 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
                 stationary times from the Hermite frequency model's ~1e-3 relative accuracy to
                 ~1e-6, for about 15% more runtime (measured on a representative fixture: 0.15 s vs.
                 0.13 s summing all 153 modes). 0 skips the polish and reproduces the legacy
-                (Hermite-only) accuracy.
-            **kwargs: For flexibility, not used in this module.
+                (Hermite-only) accuracy. Must be a non-negative Python or numpy integer.
+            **kwargs: For flexibility, not used in this module. `duration` is consumed by the
+                base `__call__` before `sum` is invoked (it only affects the default grid size)
+                and so is not visible here directly.
         """
+        if isinstance(polish_steps, bool) or not isinstance(
+            polish_steps, (int, np.integer)
+        ):
+            raise ValueError(
+                f"polish_steps must be a non-negative integer; got {polish_steps!r}."
+            )
         if polish_steps < 0:
             raise ValueError(f"polish_steps must be non-negative; got {polish_steps}.")
         if bool(self.t_knots[-1] < self.t_knots[0]):
@@ -276,6 +305,31 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         grid = self._setup_frequency_grid(dt=dt, f_out=f_out)
         self.frequencies = grid.f
 
+        # t0/duration only size the default grid (above); they never window the SPA sum, which
+        # always covers the whole trajectory. duration is not forwarded here by
+        # SummationBase.__call__ (only t0, dt, t_out, f_out are), so rather than plumb it
+        # through, compare the resulting default-grid span against the trajectory span -- the
+        # least invasive proxy for "the caller asked for a shorter/later window than the
+        # trajectory covers".
+        if f_out is None and dt is not None:
+            t_nodes = self.t_knots
+            t0_eff = t_nodes[0] if t0 is None else t0
+            grid_end = t0_eff + (self.num_pts - 1) * dt
+            if (t0_eff > t_nodes[0]) or (grid_end < t_nodes[-1] - dt):
+                get_logger().warning(
+                    "t0/duration only size the default frequency-domain grid; the "
+                    "frequency-domain output still sums stationary points over the whole "
+                    "trajectory, not just the requested [t0, t0 + duration] window."
+                )
+
+        num_modes = self.mode_result.modes_arr.shape[0]
+        if num_modes == 0 or len(self.t_knots) < 2:
+            # Nothing to sum: no modes, or too few knots to form a segment. Leave `self.out`
+            # at its zero-initialised value and skip the kernel launches entirely.
+            if grid.inverse_sort_order is not None:
+                self.frequencies = grid.f[grid.inverse_sort_order]
+            return
+
         if bool(self.xp.any(self._degenerate_modes(self.xp.asarray(self.mode_result.modes_arr)))):
             get_logger().warning(
                 "Skipping modes with m = k = n = 0: their frequency is identically zero, so the stationary-phase approximation does not apply."
@@ -284,7 +338,6 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         group_modes, num_groups, group_inds = self._kernel_grouping_args()
 
         n_knots = len(self.t_knots)
-        num_modes = self.mode_result.modes_arr.shape[0]
         phase = self.xp.ascontiguousarray(self.phase_interp_array)
         weights = self.xp.ascontiguousarray(self.xp.asarray(self.summation_weights, dtype=np.complex128))
         mode_inds = self._mode_inds
