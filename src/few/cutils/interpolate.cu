@@ -1552,6 +1552,9 @@ void make_waveform_fd(cmplx *waveform, const double *t_knots, const double *inte
       // direction the frequency is moving there. Both intervals evaluate the knot state with
       // identical arguments, so they agree bit for bit. The ends of the trajectory have no
       // competing interval and are closed.
+      // Known limitation: a frequency turnover lying within the window (~1e-8 h) of an interior
+      // knot has both of its stationary points near the knot, and this rule assigns them to the
+      // same side, so one of the two is dropped for bins just inside the turnover frequency.
       const double window = FD_KNOT_EPS * h;
       const FDModeState knot_lo = fd_mode_state(phase_interp_array, n_knots, seg, h, 0.0, m, k, n);
       FDModeState knot_hi = knot_lo;

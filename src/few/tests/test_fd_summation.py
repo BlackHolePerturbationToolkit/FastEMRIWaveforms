@@ -339,15 +339,24 @@ def test_plus_and_conjugate_rows_are_mirror_images(generator):
 
 
 def test_even_grid_nyquist_bin_gets_its_plus_term(generator):
+    """-Nyquist has no on-grid +Nyquist partner to mirror from, so its plus-m term comes from
+    the direct pass alone; check it against the independent stationary-phase reference."""
     fd = _fd_module(generator)
+    trajectory = generator.trajectory_result
     n = 2 * 4001
     f = np.fft.fftshift(np.fft.fftfreq(n, DT))
+    nyquist = -f[0]
+    modes = np.asarray(fd.mode_result.modes_arr)
+    t = np.linspace(trajectory.t[0], trajectory.t[-1], 4001)
+    sweeps = [j for j, mode in enumerate(modes) if _mode_frequency(trajectory, mode, t).min() < nyquist < _mode_frequency(trajectory, mode, t).max()]
+    assert sweeps, "fixture has no mode sweeping through +Nyquist"
+    j = sweeps[0]
     out = fd(f_out=f, group_modes_by="mode", apply_harmonics=False)
-    # -Nyquist has no on-grid +Nyquist partner to mirror from, so it is filled by pass B alone;
-    # a single-bin grid containing just that frequency runs pass B only, on the same bin.
-    single = fd(f_out=f[:1], group_modes_by="mode", apply_harmonics=False)
-    assert np.allclose(out[:, 0], single[:, 0], rtol=1e-12, atol=0)
     assert np.all(np.isfinite(out))
+    S = _spa_reference(fd, j, nyquist)  # the plus-m term at -f is W+ S(+f)
+    w_plus = np.asarray(fd.summation_weights)[j]
+    assert abs(S) > 0
+    assert np.isclose(out[j, 0], w_plus * S, rtol=1e-5, atol=0), (modes[j], out[j, 0], w_plus * S)
 
 
 def test_backwards_trajectory_raises(generator, monkeypatch):
@@ -737,3 +746,40 @@ def test_gpu_matches_cpu(generator):
     gpu = gpu_module(dt=DT, group_modes_by="multipole", apply_harmonics=True)
     gpu = gpu.get() if hasattr(gpu, "get") else np.asarray(gpu)
     assert np.allclose(gpu, cpu, rtol=1e-10, atol=1e-10 * np.abs(cpu).max())
+
+
+def test_degenerate_mode_warning_fires_once_and_only_for_summed_modes(generator, monkeypatch, caplog):
+    fd = _fd_module(generator)
+    modes = np.array(fd.mode_result.modes_arr).copy()
+    modes[0, 1:] = 0  # make the first stored mode degenerate (m = k = n = 0)
+    monkeypatch.setattr(fd.mode_result, "modes_arr", modes)
+    excluded = _selection(fd, range(1, modes.shape[0]))  # every mode except the degenerate one
+    with caplog.at_level(logging.WARNING, logger="few"):
+        fd(dt=DT, group_modes_by=excluded)
+    assert "m = k = n = 0" not in caplog.text
+    with caplog.at_level(logging.WARNING, logger="few"):
+        fd(dt=DT)
+        fd(dt=DT)
+    assert caplog.text.count("m = k = n = 0") == 1
+
+
+def test_default_grid_setup_is_reused_between_calls(generator, monkeypatch):
+    from few.summation.lmkn import LMKNInterpolatedFDModeSum
+
+    fd = _fd_module(generator)
+    first = fd(dt=DT, apply_harmonics=True).copy()
+    calls = []
+    original = fd.backend.get_fd_bin_ranges_wrap
+
+    def counting(*args):
+        calls.append(args[9])  # sign
+        return original(*args)
+
+    monkeypatch.setattr(LMKNInterpolatedFDModeSum, "get_fd_bin_ranges", property(lambda self: counting))
+    second = fd(dt=DT, group_modes_by="mode", apply_harmonics=False)  # same grid and window
+    assert calls == []
+    third = fd(dt=DT, apply_harmonics=True)
+    assert calls == [] and np.array_equal(first, third)
+    fd(dt=DT, duration=0.5 * generator.trajectory_result.t[-1])  # new window: recomputed
+    assert calls
+    assert second.shape[0] == 2 * fd.mode_result.modes_arr.shape[0]
