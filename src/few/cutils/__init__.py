@@ -694,8 +694,13 @@ def _without_tracebacks(exc: BaseException) -> BaseException:
     A backend's load failure is stored for the life of the process. Its tracebacks reference
     the frames of the failed attempt, which link back through their callers to whatever object
     first requested a backend, keeping that object (for an amplitude model, ~10 GB) alive.
-    The exception types and messages are kept for re-raising.
+    The exception types and messages are kept for re-raising, and on Python 3.11+ the formatted
+    traceback is attached as a note, so the failure can still be diagnosed.
     """
+    if hasattr(exc, "add_note"):
+        import traceback
+
+        exc.add_note("".join(traceback.format_exception(exc)))
     seen = set()
     current = exc
     while current is not None and id(current) not in seen:
