@@ -187,12 +187,11 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
     mode grouping and weighting options. Mode frequencies are derived from the trajectory's
     phase splines. The output frequencies of the last call are stored in `frequencies`.
 
-    `t0`, `duration` and `pad_output` only size the default frequency grid (via the shared
-    `_set_number_of_input_points` logic); they do not window or truncate the summation itself.
-    The stationary-phase sum always runs over the whole trajectory, so a `duration` shorter
-    than the trajectory, or a `t0` after its start, changes only which frequencies are sampled
-    by the default grid, not which part of the trajectory contributes to each frequency's
-    value. See `sum` for details and the accompanying warning.
+    `t0` and `duration` select the time window of the signal being transformed, exactly as they
+    do for `LMKNInterpolatedTDModeSum`: only stationary points inside the window contribute, so
+    frequencies the source sweeps through before `t0` or after the window's end are absent.
+    Times stay on the trajectory's own clock (the Fourier phase is referenced to its `t = 0`,
+    not to `t0`), and no edge terms are added for a window that cuts the signal abruptly.
     """
 
     frequencies: "xp_ndarray | None" = None
@@ -220,10 +219,17 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
             self.xp.asarray(self.mode_result.modes_arr.T).flatten().astype(np.int32)
         )
 
-    def bin_ranges(self, f: "xp_ndarray", sign: float) -> "tuple[xp_ndarray, xp_ndarray]":
+    def bin_ranges(
+        self,
+        f: "xp_ndarray",
+        sign: float,
+        t_lo: float | None = None,
+        t_hi: float | None = None,
+    ) -> "tuple[xp_ndarray, xp_ndarray]":
         """Inclusive ranges of indices into the sorted frequencies `f` whose values `sign * f` each
-        mode sweeps through within each knot interval. Returns `(start, end)` int32 arrays of shape
-        `(num_modes, n_knots - 1)`; an empty range has `end < start`."""
+        mode sweeps through within each knot interval, restricted to the time window
+        `[t_lo, t_hi]` (default: the whole trajectory). Returns `(start, end)` int32 arrays of
+        shape `(num_modes, n_knots - 1)`; an empty range has `end < start`."""
         num_modes = self.mode_result.modes_arr.shape[0]
         n_knots = len(self.t_knots)
         start = self.xp.zeros((num_modes, max(n_knots - 1, 0)), dtype=np.int32)
@@ -233,6 +239,8 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
             # launch rather than calling it with an empty/degenerate grid.
             return start, end
         f = self.xp.ascontiguousarray(self.xp.asarray(f, dtype=np.float64))
+        t_lo = float(self.t_knots[0]) if t_lo is None else float(t_lo)
+        t_hi = float(self.t_knots[-1]) if t_hi is None else float(t_hi)
         self.get_fd_bin_ranges(
             start,
             end,
@@ -244,6 +252,8 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
             f,
             len(f),
             float(sign),
+            t_lo,
+            t_hi,
             self._device,
         )
         return start, end
@@ -266,16 +276,15 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         dt: float | None = None,
         f_out: "xp_ndarray | None" = None,
         polish_steps: int = 1,
+        duration: float | None = None,
         **kwargs,
     ):
         r"""Construct the frequency-domain waveform with the stationary-phase approximation.
 
         Arguments:
-            t0: Reference observing time. Only used, together with `dt`, to size the default
-                frequency grid (see `_set_number_of_input_points`); it does not shift or window
-                the summation, which always runs over the whole trajectory (see class
-                docstring). A warning is emitted if this differs enough from the trajectory
-                bounds to suggest the caller expected windowing.
+            t0: Start of the time window, on the trajectory's clock. Defaults to the start of the
+                trajectory. Stationary points before it do not contribute. It does not shift the
+                Fourier phase reference.
             dt: Time cadence in seconds, fixing the default FFT frequency grid. Ignored if f_out is provided.
             f_out: Custom output frequencies in Hz, any spacing. Frequencies swept by no mode are
                 filled with zeroes.
@@ -285,9 +294,10 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
                 ~1e-6, for about 15% more runtime (measured on a representative fixture: 0.15 s vs.
                 0.13 s summing all 153 modes). 0 skips the polish and reproduces the legacy
                 (Hermite-only) accuracy. Must be a non-negative Python or numpy integer.
-            **kwargs: For flexibility, not used in this module. `duration` is consumed by the
-                base `__call__` before `sum` is invoked (it only affects the default grid size)
-                and so is not visible here directly.
+            duration: End time of the window on the trajectory's clock (as for the time-domain
+                sum, which samples up to the last multiple of `dt` before it). The window ends at
+                `min(duration, end of trajectory)`; defaults to the end of the trajectory.
+            **kwargs: For flexibility, not used in this module.
         """
         if isinstance(polish_steps, bool) or not isinstance(
             polish_steps, (int, np.integer)
@@ -305,27 +315,22 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         grid = self._setup_frequency_grid(dt=dt, f_out=f_out)
         self.frequencies = grid.f
 
-        # t0/duration only size the default grid (above); they never window the SPA sum, which
-        # always covers the whole trajectory. duration is not forwarded here by
-        # SummationBase.__call__ (only t0, dt, t_out, f_out are), so rather than plumb it
-        # through, compare the resulting default-grid span against the trajectory span -- the
-        # least invasive proxy for "the caller asked for a shorter/later window than the
-        # trajectory covers".
-        if f_out is None and dt is not None:
-            t_nodes = self.t_knots
-            t0_eff = t_nodes[0] if t0 is None else t0
-            grid_end = t0_eff + (self.num_pts - 1) * dt
-            if (t0_eff > t_nodes[0]) or (grid_end < t_nodes[-1] - dt):
-                get_logger().warning(
-                    "t0/duration only size the default frequency-domain grid; the "
-                    "frequency-domain output still sums stationary points over the whole "
-                    "trajectory, not just the requested [t0, t0 + duration] window."
-                )
+        # time window [t_lo, t_hi], on the trajectory's clock, matching the time-domain samples
+        t_start, t_end = float(self.t_knots[0]), float(self.t_knots[-1])
+        t_lo = t_start if t0 is None else float(t0)
+        if not (t_start <= t_lo <= t_end):
+            raise ValueError(
+                f"t0={t0} is outside the trajectory's time span [{t_start}, {t_end}]."
+            )
+        # The window ends at `duration` itself rather than at the last time-domain sample, so the
+        # default grid and a custom f_out give the same values; the two differ only by the part
+        # of the final dt interval that time-domain sampling cannot resolve.
+        t_hi = t_end if duration is None else min(float(duration), t_end)
 
         num_modes = self.mode_result.modes_arr.shape[0]
-        if num_modes == 0 or len(self.t_knots) < 2:
-            # Nothing to sum: no modes, or too few knots to form a segment. Leave `self.out`
-            # at its zero-initialised value and skip the kernel launches entirely.
+        if num_modes == 0 or len(self.t_knots) < 2 or t_hi < t_lo:
+            # Nothing to sum: no modes, too few knots to form a segment, or an empty time
+            # window. Leave `self.out` at its zero-initialised value and skip the kernels.
             if grid.inverse_sort_order is not None:
                 self.frequencies = grid.f[grid.inverse_sort_order]
             return
@@ -348,7 +353,7 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         # is not always a grid value -- e.g. the unpaired -Nyquist bin of an even-length default
         # grid, or every bin of a one-sided f_out -- so those bins never get their plus-m term
         # from pass A and need a direct evaluation at F = -f (pass B, below).
-        bin_start, bin_end = self.bin_ranges(grid.f, 1.0)
+        bin_start, bin_end = self.bin_ranges(grid.f, 1.0, t_lo, t_hi)
         self.get_waveform_fd(
             self.out.reshape(-1),  # self.out is already C-contiguous (see _allocate_output_memory)
             self.t_knots,
@@ -370,6 +375,8 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
             num_groups,
             group_inds,
             int(polish_steps),
+            t_lo,
+            t_hi,
             self._device,
         )
 
@@ -379,7 +386,7 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         # test_mixed_f_out_matches_default_grid, test_positive_f_out_with_zero_matches_default_grid.
         if grid.unpaired_inds.size > 0:
             f_sub = grid.f[grid.unpaired_inds]
-            bin_start_sub, bin_end_sub = self.bin_ranges(f_sub, -1.0)
+            bin_start_sub, bin_end_sub = self.bin_ranges(f_sub, -1.0, t_lo, t_hi)
             buffer = self.xp.zeros(
                 self.out.shape[:-1] + (f_sub.size,), dtype=np.complex128
             )
@@ -404,6 +411,8 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
                 num_groups,
                 group_inds,
                 int(polish_steps),
+                t_lo,
+                t_hi,
                 self._device,
             )
             self.out[..., grid.unpaired_inds] += buffer

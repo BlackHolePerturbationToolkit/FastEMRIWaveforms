@@ -46,6 +46,14 @@ built from the phase spline, stationary times are found with a closed-form cubic
 ``polish_steps`` Newton steps (default 1) refine them on the exact phase-spline frequency.
 The kernel runs on CPU and GPU backends.
 
+``t0`` and ``duration`` select the time window being transformed, as they do for the
+time-domain sum: only stationary points with :math:`t_0 \le t_* \le \min(\text{duration},
+t_\text{end})` contribute, so frequencies the source sweeps through outside the window are
+absent. Times stay on the trajectory's clock, so for :math:`t_0 \ne 0` the output equals
+``dt * fftshift(fft(h_td))`` times :math:`e^{-2\pi i f t_0}`. The stationary-phase sum adds no
+edge terms where the window cuts the signal abruptly, so bins swept close to the window edges
+(as at the start of the trajectory and at plunge) differ from an FFT of the truncated signal.
+
 .. autoclass:: few.summation.lmkn.LMKNInterpolatedFDModeSum
     :members:
     :show-inheritance:

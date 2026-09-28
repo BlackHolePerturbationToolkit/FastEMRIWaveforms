@@ -374,7 +374,7 @@ class SummationBase(ParallelModuleBase):
             self.num_mode_groups = None
 
         self._allocate_output_memory(out=out)
-        self.sum(*args, t0=t0, dt=dt, t_out=t_out, f_out=f_out, **kwargs)
+        self.sum(*args, t0=t0, dt=dt, t_out=t_out, f_out=f_out, duration=duration, **kwargs)
         return self.out
 
 

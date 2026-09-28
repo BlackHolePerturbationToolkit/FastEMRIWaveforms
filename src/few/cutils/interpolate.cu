@@ -1244,12 +1244,23 @@ inline int fd_upper_bound(const double *f, int n_f, double v)
   return lo;
 }
 
+// Part [xa, xb] of knot interval seg, in x = t - t_knots[seg], that lies inside the time window
+// [t_lo, t_hi]. Empty when xa > xb. Computed as differences from the knot time, so a window equal
+// to the trajectory span reproduces [0, h] exactly.
+CUDA_CALLABLE_MEMBER
+inline void fd_segment_window(const double *t_knots, int seg, double h, double t_lo, double t_hi, double *xa, double *xb)
+{
+  *xa = fmax(0.0, t_lo - t_knots[seg]);
+  *xb = fmin(h, t_hi - t_knots[seg]);
+}
+
 // For every (mode, knot interval), the inclusive index range [bin_start, bin_end] of sorted grid
-// frequencies f with sign * f inside the range of the mode's Hermite frequency model on that
-// interval. Output arrays have shape (num_modes, n_knots - 1); an empty range has end < start.
+// frequencies f with sign * f inside the range of the mode's Hermite frequency model on the part
+// of that interval inside the time window [t_lo, t_hi]. Output arrays have shape
+// (num_modes, n_knots - 1); an empty range has end < start.
 CUDA_KERNEL
 void fd_bin_ranges(int *bin_start, int *bin_end, const double *t_knots, const double *phase_interp_array, const int *mode_inds,
-                   int n_knots, int num_modes, const double *f_grid, int n_f, double sign)
+                   int n_knots, int num_modes, const double *f_grid, int n_f, double sign, double t_lo, double t_hi)
 {
   const int n_seg = n_knots - 1;
   const int total = num_modes * n_seg;
@@ -1274,14 +1285,23 @@ void fd_bin_ranges(int *bin_start, int *bin_end, const double *t_knots, const do
       continue;
     }
 
-    double c[4], h;
+    double c[4], h, xa, xb;
     fd_segment_hermite(phase_interp_array, t_knots, n_knots, seg, m, k, n, c, &h);
-    double Fmin = fmin(c[0], fd_cubic(c, h));
-    double Fmax = fmax(c[0], fd_cubic(c, h));
+    fd_segment_window(t_knots, seg, h, t_lo, t_hi, &xa, &xb);
+    if (!(xa <= xb))
+    {
+      bin_start[idx] = 0;
+      bin_end[idx] = -1;
+      continue;
+    }
+    double Fmin = fmin(fd_cubic(c, xa), fd_cubic(c, xb));
+    double Fmax = fmax(fd_cubic(c, xa), fd_cubic(c, xb));
     double xc[2];
     const int nc = fd_cubic_critical_points(c, h, xc);
     for (int i = 0; i < nc; i++)
     {
+      if (xc[i] <= xa || xc[i] >= xb)
+        continue;
       const double v = fd_cubic(c, xc[i]);
       Fmin = fmin(Fmin, v);
       Fmax = fmax(Fmax, v);
@@ -1300,7 +1320,7 @@ void fd_bin_ranges(int *bin_start, int *bin_end, const double *t_knots, const do
 }
 
 void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
-                       int n_knots, int num_modes, double *f_grid, int n_f, double sign, int dev)
+                       int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev)
 {
 #ifdef __CUDACC__
   cudaSetDevice(dev);
@@ -1309,11 +1329,11 @@ void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *ph
   if (num_blocks < 1)
     num_blocks = 1;
   fd_bin_ranges<<<num_blocks, FD_NUM_THREADS>>>(bin_start, bin_end, t_knots, phase_interp_array, mode_inds,
-                                                n_knots, num_modes, f_grid, n_f, sign);
+                                                n_knots, num_modes, f_grid, n_f, sign, t_lo, t_hi);
   cudaDeviceSynchronize();
   gpuErrchk(cudaGetLastError());
 #else
-  fd_bin_ranges(bin_start, bin_end, t_knots, phase_interp_array, mode_inds, n_knots, num_modes, f_grid, n_f, sign);
+  fd_bin_ranges(bin_start, bin_end, t_knots, phase_interp_array, mode_inds, n_knots, num_modes, f_grid, n_f, sign, t_lo, t_hi);
 #endif
 }
 
@@ -1473,7 +1493,7 @@ void make_waveform_fd(cmplx *waveform, const double *t_knots, const double *inte
                       const cmplx *weights, const int *mode_inds, const int *bin_start, const int *bin_end,
                       int n_knots, int num_modes, int n_out_array, const double *f_grid, const int *mirror_inds,
                       double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, const int *group_inds,
-                      int polish_steps)
+                      int polish_steps, double t_lo, double t_hi)
 {
   const int n_seg = n_knots - 1;
   const int num_base = n_knots * (2 * num_modes);
@@ -1519,6 +1539,12 @@ void make_waveform_fd(cmplx *waveform, const double *t_knots, const double *inte
       fd_segment_hermite(phase_interp_array, t_knots, n_knots, seg, m, k, n, hc, &h);
       const FDCubicSolver solver = fd_cubic_prepare(hc, h);
       const bool last_seg = (seg == n_seg - 1);
+
+      // only stationary points inside the time window [t_lo, t_hi] contribute
+      double win_a, win_b;
+      fd_segment_window(t_knots, seg, h, t_lo, t_hi, &win_a, &win_b);
+      if (!(win_a <= win_b))
+        continue;
 
       // A stationary point at an interior knot is found by both neighbouring intervals, with
       // root times perturbed by round-off. Inside the knot windows it is assigned by frequency
@@ -1577,7 +1603,7 @@ void make_waveform_fd(cmplx *waveform, const double *t_knots, const double *inte
             x = fmin(fmax(x, 0.0), h);
             st = fd_mode_state(phase_interp_array, n_knots, seg, h, x, m, k, n);
           }
-          if (!keep || st.Fdot == 0.0)
+          if (!keep || st.Fdot == 0.0 || x < win_a || x > win_b)
             continue;
 
           const double amp_re = re0 + x * (re1 + x * (re2 + x * re3));
@@ -1631,7 +1657,8 @@ void make_waveform_fd(cmplx *waveform, const double *t_knots, const double *inte
 void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                      cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
                      int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
-                     double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps, int dev)
+                     double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps,
+                     double t_lo, double t_hi, int dev)
 {
 #ifdef __CUDACC__
   cudaSetDevice(dev);
@@ -1639,12 +1666,12 @@ void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, dou
   dim3 grid(n_knots - 1, mode_blocks);
   make_waveform_fd<<<grid, FD_NUM_THREADS>>>(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
                                              bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,
-                                             sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps);
+                                             sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps, t_lo, t_hi);
   cudaDeviceSynchronize();
   gpuErrchk(cudaGetLastError());
 #else
   make_waveform_fd(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
                    bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,
-                   sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps);
+                   sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps, t_lo, t_hi);
 #endif
 }

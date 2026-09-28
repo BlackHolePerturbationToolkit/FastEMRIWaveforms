@@ -15,12 +15,12 @@ cdef extern from "interpolate.hh":
                     bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds, int dev);
 
     void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
-                           int n_knots, int num_modes, double *f_grid, int n_f, double sign, int dev);
+                           int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev);
 
     void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                          cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
                          int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
-                         double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps, int dev);
+                         double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps, double t_lo, double t_hi, int dev);
 
 
 def interpolate_arrays_wrap(*args, **kwargs):
@@ -111,6 +111,8 @@ def get_fd_bin_ranges_wrap(*args, **kwargs):
         f_grid,
         n_f,
         sign,
+        t_lo,
+        t_hi,
         device
     ) = targs
 
@@ -132,6 +134,8 @@ def get_fd_bin_ranges_wrap(*args, **kwargs):
         <double *>f_grid_in,
         n_f,
         sign,
+        t_lo,
+        t_hi,
         device
     )
 
@@ -161,6 +165,8 @@ def get_waveform_fd_wrap(*args, **kwargs):
         num_groups,
         group_inds,
         polish_steps,
+        t_lo,
+        t_hi,
         device
     ) = targs
 
@@ -197,5 +203,7 @@ def get_waveform_fd_wrap(*args, **kwargs):
         num_groups,
         <int *>group_inds_in,
         polish_steps,
+        t_lo,
+        t_hi,
         device
     )

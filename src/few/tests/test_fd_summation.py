@@ -194,7 +194,7 @@ def _call_bin_ranges(phase, t_knots, mode_rows, f, sign=1.0):
     end = np.zeros((num_modes, n_seg), dtype=np.int32)
     backend.get_fd_bin_ranges_wrap(
         start, end, np.ascontiguousarray(t_knots, dtype=np.float64), np.ascontiguousarray(phase),
-        mode_inds, len(t_knots), num_modes, np.ascontiguousarray(f), len(f), float(sign), -1,
+        mode_inds, len(t_knots), num_modes, np.ascontiguousarray(f), len(f), float(sign), float(t_knots[0]), float(t_knots[-1]), -1,
     )
     return start, end
 
@@ -398,16 +398,80 @@ def test_backwards_trajectory_raises(generator, monkeypatch):
         fd(dt=DT)
 
 
-def test_short_duration_triggers_fd_windowing_warning(generator, caplog):
-    """t0/duration only size the default frequency grid for the FD sum (I2): the SPA sum always
-    covers the whole trajectory, so a duration shorter than the trajectory span should warn
-    that it does not window the output."""
+def _frequency_mask(f, trajectory, mode, t_a, t_b, sign):
+    """Bins whose value comes from stationary times of `mode` in [t_a, t_b] (conjugate term at
+    +F for sign +1, plus-m term at -F for sign -1)."""
+    F = _mode_frequency(trajectory, mode, np.linspace(t_a, t_b, 2001))
+    lo, hi = (F.min(), F.max()) if sign > 0 else (-F.max(), -F.min())
+    return (f >= lo) & (f <= hi)
+
+
+def test_duration_window_matches_fft_of_truncated_td(generator):
+    """A duration shorter than the trajectory truncates the TD waveform; the FD output must be the
+    transform of that truncated signal, so frequencies swept only after the cut are absent."""
     fd = _fd_module(generator)
     trajectory = generator.trajectory_result
-    short_duration = 0.5 * (trajectory.t[-1] - trajectory.t[0])
-    with caplog.at_level(logging.WARNING, logger="few"):
-        fd(dt=DT, duration=short_duration)
-    assert "whole trajectory" in caplog.text
+    mode = (2, 2, 0, 0)
+    groups = _selection(fd, [_mode_index(fd, mode)])
+    D = 0.5 * trajectory.t[-1]
+    td = np.asarray(generator.get_modes(dt=DT, duration=D, group_modes_by=groups))
+    out = fd(dt=DT, duration=D, group_modes_by=groups, apply_harmonics=False)
+    assert out.shape == td.shape
+    fft = _windowed_fft(td)
+    f = fd.frequencies
+    for row, sign in ((0, -1.0), (1, 1.0)):
+        band = _frequency_mask(f, trajectory, mode, FLAT[0] * D, FLAT[1] * D, sign)
+        assert band.sum() > 50
+        mismatch = _mismatch(out[row, band], fft[row, band])
+        print(f"row {row}: mismatch {mismatch:.3e} over {band.sum()} bins")
+        assert mismatch < 1e-3
+        after_cut = _frequency_mask(f, trajectory, mode, 1.05 * D, trajectory.t[-1], sign)
+        assert after_cut.sum() > 50
+        assert np.all(out[row, after_cut] == 0)
+
+
+def test_window_keeps_only_stationary_points_inside_it(generator):
+    fd = _fd_module(generator)
+    trajectory = generator.trajectory_result
+    T = trajectory.t[-1]
+    mode = (2, 2, 0, 0)
+    groups = _selection(fd, [_mode_index(fd, mode)])
+    full = fd(dt=DT, group_modes_by=groups, apply_harmonics=False).copy()
+    f = fd.frequencies.copy()
+    t_lo, t_hi = 0.3 * T, 0.7 * T  # duration is the end time of the window, as in TD
+    windowed = fd(f_out=f, t0=t_lo, duration=t_hi, group_modes_by=groups, apply_harmonics=False)
+    margin = 0.05 * T
+    for row, sign in ((0, -1.0), (1, 1.0)):
+        inside = _frequency_mask(f, trajectory, mode, t_lo + margin, t_hi - margin, sign)
+        outside = _frequency_mask(f, trajectory, mode, 0.0, t_lo - margin, sign) | _frequency_mask(
+            f, trajectory, mode, t_hi + margin, T, sign
+        )
+        assert inside.sum() > 50 and outside.sum() > 50
+        assert np.allclose(windowed[row, inside], full[row, inside], rtol=1e-13, atol=0)
+        assert np.all(windowed[row, outside] == 0)
+
+
+def test_window_covering_the_trajectory_is_bit_identical_to_the_default(generator):
+    fd = _fd_module(generator)
+    trajectory = generator.trajectory_result
+    default = fd(dt=DT, apply_harmonics=True).copy()
+    explicit = fd(dt=DT, t0=trajectory.t[0], duration=trajectory.t_max, apply_harmonics=True)
+    assert np.array_equal(default, explicit)
+
+
+def test_empty_window_gives_zeros(generator):
+    fd = _fd_module(generator)
+    T = generator.trajectory_result.t[-1]
+    f = np.linspace(-0.05, 0.05, 101)
+    out = fd(f_out=f, t0=0.6 * T, duration=0.5 * T, apply_harmonics=True)
+    assert np.all(out == 0)
+
+
+def test_window_start_outside_the_trajectory_raises(generator):
+    fd = _fd_module(generator)
+    T = generator.trajectory_result.t[-1]
+    with pytest.raises(ValueError, match="t0"):
+        fd(f_out=np.linspace(-0.05, 0.05, 11), t0=2 * T)
 
 
 def test_zero_modes_returns_zero_without_kernel_launch(generator, monkeypatch):
@@ -446,7 +510,7 @@ def test_zero_frequency_mode_contributes_nothing():
         out, t_knots, amp, phase, np.ones(2, dtype=np.complex128),
         np.ascontiguousarray(np.asarray(rows, np.int32).T.flatten()), start, end,
         len(t_knots), 1, f.size, f, np.full(f.size, -1, np.int32), 1.0, True, False,
-        False, 1, np.zeros(1, np.int32), 0, -1,
+        False, 1, np.zeros(1, np.int32), 0, float(t_knots[0]), float(t_knots[-1]), -1,
     )
     assert np.all(out == 0)
 
@@ -478,7 +542,7 @@ def test_synthetic_chirp_matches_analytic_spa(beta, rtol):
         out, t_knots, amp, phase, np.ones(2, dtype=np.complex128),
         np.ascontiguousarray(np.asarray(rows, np.int32).T.flatten()), start, end,
         n_knots, 1, f.size, f, np.full(f.size, -1, np.int32), 1.0, True, False,
-        False, 1, np.zeros(1, np.int32), 0, -1,
+        False, 1, np.zeros(1, np.int32), 0, float(t_knots[0]), float(t_knots[-1]), -1,
     )
     for i, F in enumerate(f):
         # stationary times: omega + alpha t + beta t^2 / 2 = 2 pi F
