@@ -490,6 +490,10 @@ void interp_time_for_fd_wrap(double* output, double *t_arr, double *tstar, int* 
 #ifdef __CUDACC__
 __device__ double atomicAddDouble(double *address, double val)
 {
+#if __CUDA_ARCH__ >= 600
+  // compute capability 6.0+ has a native double-precision atomicAdd
+  return atomicAdd(address, val);
+#else
   unsigned long long *address_as_ull =
       (unsigned long long *)address;
   unsigned long long old = *address_as_ull, assumed;
@@ -505,6 +509,7 @@ __device__ double atomicAddDouble(double *address, double val)
   } while (assumed != old);
 
   return __longlong_as_double(old);
+#endif
 }
 
 // Add functionality for proper summation in the kernel
