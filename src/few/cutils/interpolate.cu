@@ -709,9 +709,10 @@ void make_waveform(cmplx *waveform,
           trans_minus_m = 0.0 + 0.0 * complexI;
 
         if (group_modes) {
-          waveform[group_idx * n_out_array + i] += trans_plus_m;
+          // 64-bit offsets: row * n_out_array exceeds INT_MAX for large grouped outputs
+          waveform[(size_t)group_idx * n_out_array + i] += trans_plus_m;
           if (m != 0) {
-          waveform[(group_idx + num_groups) * n_out_array + i] += trans_minus_m;
+          waveform[(size_t)(group_idx + num_groups) * n_out_array + i] += trans_minus_m;
         }
         }
         else {
@@ -1501,8 +1502,9 @@ void make_waveform_fd(cmplx *waveform, const double *t_knots, const double *inte
       if (group_idx < 0)
         continue;
     }
-    const int plus_row = group_modes ? group_idx : 0;
-    const int conj_row = group_modes ? group_idx + num_groups : 0;
+    // 64-bit row offsets: row * n_out_array exceeds INT_MAX for large grouped outputs
+    const size_t plus_offset = (size_t)(group_modes ? group_idx : 0) * n_out_array;
+    const size_t conj_offset = (size_t)(group_modes ? group_idx + num_groups : 0) * n_out_array;
     const cmplx w_plus = weights[mode];
     const cmplx w_conj = weights[num_modes + mode] * (((l + k) & 1) ? -1.0 : 1.0); // conjugate mode symmetry factor
 
@@ -1618,9 +1620,9 @@ void make_waveform_fd(cmplx *waveform, const double *t_knots, const double *inte
           plus_bin = i;
         }
         if (plus_bin >= 0)
-          fd_accumulate(&waveform[plus_row * n_out_array + plus_bin], w_plus * S);
+          fd_accumulate(&waveform[plus_offset + plus_bin], w_plus * S);
         if (conj_bin >= 0)
-          fd_accumulate(&waveform[conj_row * n_out_array + conj_bin], w_conj * gcmplx::conj(S));
+          fd_accumulate(&waveform[conj_offset + conj_bin], w_conj * gcmplx::conj(S));
       }
     }
   }

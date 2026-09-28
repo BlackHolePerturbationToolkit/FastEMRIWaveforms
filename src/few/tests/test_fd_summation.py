@@ -80,6 +80,18 @@ def test_unsorted_f_out_is_sorted_and_warns(generator, caplog):
     assert np.array_equal(module.grid.f[module.grid.inverse_sort_order], f)
 
 
+def test_sorted_f_out_with_repeats_is_not_flagged_unsorted(generator, caplog):
+    """An unstable argsort permutes equal values, so sortedness must not be judged by
+    comparing argsort(f) with arange."""
+    module = _grid_only(generator)
+    f = np.repeat(np.linspace(-1e-2, 1e-2, 50), 3)
+    with caplog.at_level(logging.WARNING, logger="few"):
+        module(f_out=f)
+    assert "unsorted" not in caplog.text
+    assert module.grid.inverse_sort_order is None
+    assert np.array_equal(module.grid.f, f)
+
+
 def test_unpaired_bins_are_listed(generator):
     module = _grid_only(generator)
     module(f_out=np.array([-2e-3, -1e-3, 0.0, 1.5e-3, 2e-3]))

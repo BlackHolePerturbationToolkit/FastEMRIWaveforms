@@ -515,11 +515,13 @@ class InterpolatedFDSummationBase(SummationBase):
             f = self.xp.asarray(f_out, dtype=np.float64)
             if f.size == 0:
                 raise ValueError("f_out must contain at least one frequency.")
-            order = self.xp.argsort(f)
-            if not bool(self.xp.all(order == self.xp.arange(f.size))):
+            # judge sortedness directly: an unstable argsort permutes repeated values, so
+            # comparing argsort(f) with arange would flag a sorted f_out with repeats
+            if not bool(self.xp.all(f[1:] >= f[:-1])):
                 get_logger().warning(
                     "f_out is unsorted. The output waveform will require additional sorting operations after summation, which may increase memory costs and runtime."
                 )
+                order = self.xp.argsort(f, kind="stable")
                 inverse_sort_order = self.xp.argsort(order)
                 f = f[order]
         f = self.xp.ascontiguousarray(f)
