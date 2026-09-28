@@ -11,6 +11,17 @@ from ..utils.baseclasses import (
     xp_ndarray,
 )
 
+
+def _contiguous_with_flat_view(xp, coeff: xp_ndarray) -> "tuple[xp_ndarray, xp_ndarray]":
+    """Return `coeff` as a C-contiguous array together with a flat view of it.
+
+    The kernels read the coefficients as one flat array. Taking a view instead of
+    `coeff.flatten()` avoids holding a second full copy, which for the amplitude models is
+    several GB.
+    """
+    coeff = xp.ascontiguousarray(coeff)
+    return coeff, coeff.reshape(-1)
+
 class StackedCubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of cubic B-splines coefficients to interpolate many complex functions sampled on the same 1D grids.
 
@@ -74,7 +85,7 @@ class StackedCubicBSplineEvaluator(ParallelModuleBase):
 
         """np.ndarray: Array holding all spline coefficient information."""
 
-        self.coeff_flatten = self.coeff.flatten()
+        self.coeff, self.coeff_flatten = _contiguous_with_flat_view(self.xp, self.coeff)
         self.len_indiv_c = nc
 
     @property
@@ -240,7 +251,7 @@ class StackedUniformCubicBSplineEvaluator(ParallelModuleBase):
 
         """np.ndarray: Array holding all spline coefficient information."""
 
-        self.coeff_flatten = self.coeff.flatten()
+        self.coeff, self.coeff_flatten = _contiguous_with_flat_view(self.xp, self.coeff)
         self.len_indiv_c = nc1
 
     @property
@@ -393,7 +404,7 @@ class StackedBicubicBSplineEvaluator(ParallelModuleBase):
 
         """np.ndarray: Array holding all spline coefficient information."""
 
-        self.coeff_flatten = self.coeff.flatten()
+        self.coeff, self.coeff_flatten = _contiguous_with_flat_view(self.xp, self.coeff)
 
         self.len_indiv_c = nc
 
@@ -582,7 +593,7 @@ class StackedUniformBicubicBSplineEvaluator(ParallelModuleBase):
 
         """np.ndarray: Array holding all spline coefficient information."""
 
-        self.coeff_flatten = self.coeff.flatten()
+        self.coeff, self.coeff_flatten = _contiguous_with_flat_view(self.xp, self.coeff)
 
         self.len_indiv_c = nc
 
@@ -978,7 +989,7 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
 
         """np.ndarray: Array holding all spline coefficient information."""
 
-        self.coeff_flatten = self.coeff.flatten()
+        self.coeff, self.coeff_flatten = _contiguous_with_flat_view(self.xp, self.coeff)
         """Flattened array holding all spline coefficient information."""
 
     @property
@@ -1193,7 +1204,7 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
 
         """np.ndarray: Array holding all spline coefficient information."""
 
-        self.coeff_flatten = self.coeff.flatten()
+        self.coeff, self.coeff_flatten = _contiguous_with_flat_view(self.xp, self.coeff)
         """Flattened array holding all spline coefficient information."""
 
         self.len_indiv_c = nc
