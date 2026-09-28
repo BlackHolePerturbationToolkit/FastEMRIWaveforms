@@ -65,3 +65,23 @@ def test_unavailable_backend_reasons_hold_no_tracebacks():
         """
     )
     assert out == "[]"
+
+
+def test_unavailable_backend_reasons_keep_their_traceback_as_text():
+    if sys.version_info < (3, 11):
+        import pytest
+
+        pytest.skip("exception notes need Python 3.11+")
+    out = _run(
+        """
+        from few.cutils import BackendStatusUnavailable
+        from few.utils.globals import Globals, get_first_backend
+        from few.utils.baseclasses import ParallelModuleBase
+
+        get_first_backend(ParallelModuleBase.GPU_RECOMMENDED())
+        registry = Globals().backends_manager._registry
+        reasons = [s.reason for s in registry.values() if isinstance(s, BackendStatusUnavailable)]
+        print(all(any("Traceback" in note for note in getattr(r, "__notes__", ())) for r in reasons) and bool(reasons))
+        """
+    )
+    assert out == "True"
