@@ -2,9 +2,9 @@ from dataclasses import dataclass
 from typing import Optional, Union
 from cmath import exp
 
-from ..core.baseclasses import ParallelResultBase
+from ..core.modules import ParallelResultBase
 from ..core.globals import get_backend
-from ..core.baseclasses import xp_ndarray
+from ..core.modules import xp_ndarray
 
 @dataclass
 class AmplitudeResultBase:

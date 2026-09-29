@@ -13,7 +13,7 @@ from ..core.globals import get_logger
 from ..numerics.arrays import unique_rows
 
 if TYPE_CHECKING:
-    from ..core.baseclasses import xp_ndarray
+    from ..core.modules import xp_ndarray
 
 
 class LMKNInterpolatedModeSumBase(SummationBase):

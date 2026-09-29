@@ -8,7 +8,7 @@ from typing import Callable, Optional, Union
 import numpy as np
 
 from ...odeint.base import ODEBase
-from ...core.baseclasses import PicklesByReconstruction
+from ...core.modules import PicklesByReconstruction
 from ...parameters.masses import populate_dict_with_mass_parameters
 from ...core.exceptions import (
     InterpolantOutOfBoundsException,
@@ -302,7 +302,7 @@ class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
     They also implement safeguards against out-of-bounds interpolation, and can be provided with a callable
     fall-back for when accessing the interpolant out of bounds (e.g. Post-Newtonian information).
 
-    Instances pickle by reconstruction (:class:`~few.core.baseclasses.PicklesByReconstruction`),
+    Instances pickle by reconstruction (:class:`~few.core.modules.PicklesByReconstruction`),
     reloading the data, as the compiled splines themselves cannot be pickled.
     """
 

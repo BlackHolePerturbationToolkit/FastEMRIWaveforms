@@ -10,7 +10,7 @@ from ...parameters.models import SchwarzEccModelParameters
 from ...interpolate.bsplines import (
     StackedBicubicBSplineEvaluator,
 )
-from ...core.baseclasses import (
+from ...core.modules import (
     BackendLike,
     xp_ndarray,
 )
@@ -32,8 +32,8 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNPEXBase):
     args:
         filename: The coefficients filename.
         **kwargs: Optional keyword arguments for the base classes:
-            :class:`few.core.baseclasses.AmplitudeBase`,
-            :class:`few.core.baseclasses.SchwarzschildEccentric`.
+            :class:`few.core.modules.AmplitudeBase`,
+            :class:`few.core.modules.SchwarzschildEccentric`.
     """
 
     filename: str

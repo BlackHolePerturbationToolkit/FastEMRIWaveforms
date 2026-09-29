@@ -1,7 +1,7 @@
 # Collection of base classes for FastEMRIWaveforms Packages
 
 """
-The :code:`few.core.baseclasses` module contains abstract base classes for the
+The :code:`few.core.modules` module contains abstract base classes for the
 various modules. When creating new modules, these classes should be used to maintain
 a common interface and pass information related to each model.
 """

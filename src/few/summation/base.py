@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Tuple
 
 import numpy as np
 
-from ..core.baseclasses import BackendLike, ParallelModuleBase, xp_ndarray
+from ..core.modules import BackendLike, ParallelModuleBase, xp_ndarray
 from ..core.globals import get_logger
 
 if TYPE_CHECKING:

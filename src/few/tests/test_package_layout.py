@@ -59,7 +59,7 @@ MOVED_MODULES = {
     "few.utils.globals": "few.core.globals",
     "few.utils.exceptions": "few.core.exceptions",
     "few.utils.citations": "few.core.citations",
-    "few.utils.baseclasses": "few.core.baseclasses",
+    "few.utils.baseclasses": "few.core.modules",
     "few.utils.numba": "few.core.jit",
     "few.utils.constants": "few.constants",
     "few.utils.elliptic": "few.numerics.elliptic",

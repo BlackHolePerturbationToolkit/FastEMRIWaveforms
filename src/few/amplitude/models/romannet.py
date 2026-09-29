@@ -6,7 +6,7 @@ import numpy as np
 from ..base import AmplitudeLMKNPEXBase
 from ...parameters.mappings.schwarzecc import schwarzecc_p_to_y
 from ...parameters.models import SchwarzEccModelParameters
-from ...core.baseclasses import (
+from ...core.modules import (
     BackendLike,
     xp_ndarray,
 )
@@ -19,7 +19,7 @@ class RomanAmplitude(AmplitudeLMKNPEXBase):
 
     ROMAN stands for reduced-order models with artificial neurons. Please see
     the documentations for
-    :class:`few.core.baseclasses.SchwarzschildEccentric`
+    :class:`few.core.modules.SchwarzschildEccentric`
     for overall aspects of these models.
 
     A reduced order model is computed for :math:`A_{lmn}`. The data sets that
@@ -42,9 +42,9 @@ class RomanAmplitude(AmplitudeLMKNPEXBase):
             buffer_length will be increased accordingly and arrays reallocated.
             Default is 1000.
         **kwargs (dict, optional): Keyword arguments for the base classes:
-            :class:`few.core.baseclasses.SchwarzschildEccentric`,
-            :class:`few.core.baseclasses.AmplitudeBase`,
-            :class:`few.core.baseclasses.ParallelModuleBase`.
+            :class:`few.core.modules.SchwarzschildEccentric`,
+            :class:`few.core.modules.AmplitudeBase`,
+            :class:`few.core.modules.ParallelModuleBase`.
             Default is {}.
 
     """

@@ -4,7 +4,7 @@ import numpy as np
 from ..core.jit import jit
 from typing import Union
 
-from ..core.baseclasses import xp_ndarray
+from ..core.modules import xp_ndarray
 
 I = 1j
 

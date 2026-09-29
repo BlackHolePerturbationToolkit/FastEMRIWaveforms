@@ -1,7 +1,7 @@
 import h5py
 from typing import Optional, Union
 
-from ...core.baseclasses import (
+from ...core.modules import (
     xp_ndarray,
 )
 from ...parameters.models import KerrSphericalModelParameters
@@ -40,8 +40,8 @@ class AmpInterpKerrSpherical(GridRegionAmplitudeBase):
     args:
         fp: The coefficients file name in `file_directory`.
         **kwargs: Optional keyword arguments for the base classes:
-            :class:`few.core.baseclasses.AmplitudeBase`,
-            :class:`few.core.baseclasses.KerrEccentricEquatorial`.
+            :class:`few.core.modules.AmplitudeBase`,
+            :class:`few.core.modules.KerrEccentricEquatorial`.
     """
 
     interp_A: StackedLinearBicubicBSplineEvaluator

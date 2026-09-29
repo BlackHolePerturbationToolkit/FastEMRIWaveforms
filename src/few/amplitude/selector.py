@@ -4,8 +4,8 @@ from typing import Optional
 
 from ..amplitude.result import AmplitudeResult, ModeHarmonicResult
 from ..amplitude.library import ModeLibrary
-from ..core.baseclasses import ParallelModuleBase
-from ..core.baseclasses import BackendLike, xp_ndarray
+from ..core.modules import ParallelModuleBase
+from ..core.modules import BackendLike, xp_ndarray
 from .result import ModeResult
 
 
@@ -45,7 +45,7 @@ class ModeSelector(ParallelModuleBase):
             acceptable loss). Default that gives good mismatch qualities is
             1e-5. If None, then all modes are kept.
         **kwargs: Optional keyword arguments for the base class:
-            :class:`few.core.baseclasses.ParallelModuleBase`.
+            :class:`few.core.modules.ParallelModuleBase`.
 
     """
 

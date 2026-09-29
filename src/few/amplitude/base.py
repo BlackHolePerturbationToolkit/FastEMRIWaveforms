@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..core.baseclasses import ParallelModuleBase, PicklesByReconstruction, xp_ndarray, BackendLike
+from ..core.modules import ParallelModuleBase, PicklesByReconstruction, xp_ndarray, BackendLike
 from ..constants import MRSUN_SI, GPC_SI
 from ..parameters.base import ModelParameters
 from ..parameters.definitions import COMMON_DEFINITIONS

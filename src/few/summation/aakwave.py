@@ -3,7 +3,7 @@
 import numpy as np
 
 # Python imports
-from ..core.baseclasses import BackendLike
+from ..core.modules import BackendLike
 from .base import InterpolatedTDSummationBase, SummationBase
 
 
