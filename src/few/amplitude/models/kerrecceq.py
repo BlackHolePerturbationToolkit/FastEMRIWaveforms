@@ -25,8 +25,7 @@ class AmpInterpKerrEccEq(GridRegionAmplitudeBase):
     args:
         fp: The coefficients file name in `file_directory`.
         **kwargs: Optional keyword arguments for the base classes:
-            :class:`few.core.modules.AmplitudeBase`,
-            :class:`few.core.modules.KerrEccentricEquatorial`.
+            :class:`few.amplitude.base.GridRegionAmplitudeBase`.
     """
 
     interp_dict: dict[str, StackedLinearBicubicBSplineEvaluator]

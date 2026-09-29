@@ -9,10 +9,10 @@ Amplitude Models
     :show-inheritance:
     :inherited-members:
 
-Spline Interpolation
+Amplitude Base Classes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. automodule:: few.amplitude.ampinterp
+.. automodule:: few.amplitude.base
     :members:
     :show-inheritance:
     :inherited-members:

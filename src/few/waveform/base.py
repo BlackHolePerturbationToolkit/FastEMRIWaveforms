@@ -34,13 +34,13 @@ class WaveformModelBase(ParallelModuleBase):
     The following optional properties can also be implemented if further customisation is required:
     - `summation_options`: A dictionary mapping output domains (e.g. "td", "fd") to the mode summation class that should be
         used to construct the waveform in that domain. By default, time-domain summation uses
-        `few.summation.LMKNInterpolatedTDModeSum` and frequency-domain summation uses
+        `few.summation.lmkn.LMKNInterpolatedTDModeSum` and frequency-domain summation uses
         `few.summation.lmkn.LMKNInterpolatedFDModeSum`, for use with interpolated self-force models.
         Users will typically not need to modify this unless either implementing a new summation method
         or building a model that uses the AAK waveform generation scheme.
     - `mode_generator_class`: The mode generator class associated with this waveform model.
         This selects the modes that contribute to the waveform and pairs them with their respective spin-weighted spherical harmonics.
-        By default, the `few.amplitude.modeselector.ModeGenerator` class is used, which is designed to work with the in-built
+        By default, the `few.amplitude.generator.ModeGenerator` class is used, which is designed to work with the in-built
         amplitude models.
     - `harmonic_generator_class`: The class used to generate the harmonics paired with each mode. By default, this is
         `few.amplitude.ylm.ModeHarmonicGenerator`, which evaluates spin-weighted spherical harmonics. Override it for
@@ -79,7 +79,7 @@ class WaveformModelBase(ParallelModuleBase):
     def mode_generator_class(self):
         """
         The mode generator class associated with this waveform model.
-        By default, this is the `few.amplitude.modeselector.ModeGenerator` class, which is designed to
+        By default, this is the `few.amplitude.generator.ModeGenerator` class, which is designed to
         work with all in-built mode amplitude models. Note that the mode generator will not
         be used if `amplitude_model` is set to `None`.
         """

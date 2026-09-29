@@ -46,7 +46,7 @@ than the abbreviation used in the [CITATION.cff](../CITATION) file.
 The citations related to your class can then be queried by running in a terminal:
 
 ```bash
-$ few_citations few.amplitude.ampinterp2d.AmpInterp2D  # replace by your class module and name
+$ few_citations few.amplitude.models.AmpInterpKerrEccEq  # replace by your class module and name
 @article{Chua:2018woh,
   author        = "Chua, Alvin J. K. and Galley, Chad R. and Vallisneri, Michele",
   title         = "{Reduced-Order Modeling with Artificial Neurons for Gravitational-Wave Inference}",

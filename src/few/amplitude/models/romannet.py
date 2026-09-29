@@ -19,7 +19,7 @@ class RomanAmplitude(AmplitudeLMKNPEXBase):
 
     ROMAN stands for reduced-order models with artificial neurons. Please see
     the documentations for
-    :class:`few.core.modules.SchwarzschildEccentric`
+    :class:`few.amplitude.base.AmplitudeLMKNPEXBase`
     for overall aspects of these models.
 
     A reduced order model is computed for :math:`A_{lmn}`. The data sets that
@@ -42,8 +42,7 @@ class RomanAmplitude(AmplitudeLMKNPEXBase):
             buffer_length will be increased accordingly and arrays reallocated.
             Default is 1000.
         **kwargs (dict, optional): Keyword arguments for the base classes:
-            :class:`few.core.modules.SchwarzschildEccentric`,
-            :class:`few.core.modules.AmplitudeBase`,
+            :class:`few.amplitude.base.AmplitudeLMKNPEXBase`,
             :class:`few.core.modules.ParallelModuleBase`.
             Default is {}.
 

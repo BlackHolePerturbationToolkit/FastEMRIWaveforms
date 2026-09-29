@@ -34,12 +34,12 @@ class ModeGenerator(ParallelModuleBase):
             :code:`__call__` method that takes the parameters :math:`(a, p, e, x)`
             and returns the teukolsky amplitudes for the modes.
             It should also have mode-related attributes obtained from subclassing
-            `few.core.modules.SphericalHarmonic`.
+            :class:`few.amplitude.base.AmplitudeBase`.
         harmonic_generator: Object that generates the spherical harmonics values for the modes.
             This should be an instance of a class that has a
             :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
             and returns the spherical harmonics values for the modes.
-            Default is :class:`few.utils.ylm.ModeHarmonicGenerator`, which generates Ylm values
+            Default is :class:`few.amplitude.ylm.ModeHarmonicGenerator`, which generates Ylm values
             for the modes based on the l and m indices.
         specific_modes: If None (default), modes are filtered by power contribution via
             :code:`mode_selector`. If a 2D array of mode-index tuples
@@ -275,12 +275,12 @@ class CachedModeGenerator(ModeGenerator):
             :code:`__call__` method that takes the parameters :math:`(a, p, e, x)`
             and returns the teukolsky amplitudes for the modes.
             It should also have mode-related attributes obtained from subclassing
-            `few.core.modules.SphericalHarmonic`.
+            :class:`few.amplitude.base.AmplitudeBase`.
         harmonic_generator: Object that generates the harmonic values for the modes.
             This should be an instance of a class that has a
             :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
             and returns the harmonic values for the modes.
-            Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates Ylm values
+            Default is :class:`few.amplitude.ylm.ModeHarmonicGenerator`, which generates Ylm values
             for the modes based on the l and m indices.
         specific_modes: If None (default), modes are filtered by power contribution via
             :code:`mode_selector`. If a 2D array of mode-index tuples

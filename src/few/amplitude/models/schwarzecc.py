@@ -32,8 +32,7 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNPEXBase):
     args:
         filename: The coefficients filename.
         **kwargs: Optional keyword arguments for the base classes:
-            :class:`few.core.modules.AmplitudeBase`,
-            :class:`few.core.modules.SchwarzschildEccentric`.
+            :class:`few.amplitude.base.AmplitudeLMKNPEXBase`.
     """
 
     filename: str
