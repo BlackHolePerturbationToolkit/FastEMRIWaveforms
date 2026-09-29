@@ -1,6 +1,6 @@
-from ..amplitude.models import AmpInterpKerrEccEq, AmpInterpKerrSpherical
+from ..amplitude.models import KerrEccentricInterpAmplitude, KerrSphericalInterpAmplitude
 from ..summation.aakwave import AAKSummation
-from ..trajectory.models import KerrEccEqFluxPEX, KerrSphericalFluxPEX, PN5
+from ..trajectory.models import KerrEccentric0PAFluxPEX, KerrSpherical0PAFluxPEX, PN5
 from .base import WaveformModelBase
 
 
@@ -49,15 +49,13 @@ DEFAULT_MODEL_SPECIFICATION = {
             "spin_spin": None,
         },
         "non_precessing": {
-            "no_spin_spin": construct_model(KerrEccEqFluxPEX, AmpInterpKerrEccEq),
+            "no_spin_spin": construct_model(KerrEccentric0PAFluxPEX, KerrEccentricInterpAmplitude),
             "spin_spin": None,
         },
     },
     "non_eccentric": {
         "precessing": {
-            "no_spin_spin": construct_model(
-                KerrSphericalFluxPEX, AmpInterpKerrSpherical
-            ),
+            "no_spin_spin": construct_model(KerrSpherical0PAFluxPEX, KerrSphericalInterpAmplitude),
             "spin_spin": None,
         },
         "non_precessing": {"no_spin_spin": None, "spin_spin": None},
@@ -83,21 +81,21 @@ def get_model(specification: dict):
 class GSFEccentricWaveform(WaveformModelBase):
     @property
     def trajectory_model(self):
-        return KerrEccEqFluxPEX
+        return KerrEccentric0PAFluxPEX
 
     @property
     def amplitude_model(self):
-        return AmpInterpKerrEccEq
+        return KerrEccentricInterpAmplitude
 
 
 class GSFSphericalWaveform(WaveformModelBase):
     @property
     def trajectory_model(self):
-        return KerrSphericalFluxPEX
+        return KerrSpherical0PAFluxPEX
 
     @property
     def amplitude_model(self):
-        return AmpInterpKerrSpherical
+        return KerrSphericalInterpAmplitude
 
 
 class Pn5AAKWaveform(WaveformModelBase):

@@ -26,7 +26,7 @@ def load_region_amplitude_data_spherical(
 
     return u_knots, y_knots, z_knots, coeffs
 
-class AmpInterpKerrSpherical(GridRegionAmplitudeBase):
+class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
     """Calculate Teukolsky amplitudes in the Kerr spherical regime with a bicubic spline + linear
     interpolation scheme.
 

@@ -213,7 +213,7 @@ automatically at a latter stage:
     few.get_config_setter().set_log_level("debug")
 
     # Build a FEW object
-    amp = few.amplitude.models.RomanAmplitude()
+    amp = few.amplitude.models.SchwarzEccentricRomanAmplitude()
 
 .. testoutput:: cfg-implicit-finalized
 

@@ -39,7 +39,7 @@ def _Ldot_PN_scaling(p):
     return p ** (-7 / 2)
 
 
-class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
+class KerrSpherical0PAFluxInterpolant(InterpolantWithOptionalFallback):
     def __init__(
         self,
         downsample: Optional[list[tuple[int, int, int]]] = None,
@@ -51,7 +51,7 @@ class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
         self._domain = self.model_parameters.domain
         if self._domain is None:
             raise ValueError(
-                "KerrSphericalFluxInterpolant requires model parameters with a grid domain "
+                "KerrSpherical0PAFluxInterpolant requires model parameters with a grid domain "
                 "(construct the model with bounded=True)."
             )
 
@@ -246,7 +246,7 @@ def _kerrspherical_flux_core(a, p, x, p_sep, pdotA, xdotA, pdotB, xdotB):
     return status, pdot, xdot
 
 
-class _KerrSphericalFluxBase(InspiralPEXBase):
+class _KerrSpherical0PAFluxBase(InspiralPEXBase):
     """
     Kerr spherical flux ODE class.
 
@@ -272,7 +272,7 @@ class _KerrSphericalFluxBase(InspiralPEXBase):
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
-        self.flux_interpolant = KerrSphericalFluxInterpolant(
+        self.flux_interpolant = KerrSpherical0PAFluxInterpolant(
             downsample=downsample,
             model_parameters=self.model_parameters,
             **kwargs,
@@ -332,7 +332,7 @@ class _KerrSphericalFluxBase(InspiralPEXBase):
         ydot[3] = Omega_theta
 
 
-class KerrSphericalFluxPEX(_KerrSphericalFluxBase):
+class KerrSpherical0PAFluxPEX(_KerrSpherical0PAFluxBase):
     state_vector_coordinates = "pex"
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:

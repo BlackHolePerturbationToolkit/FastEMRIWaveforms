@@ -55,9 +55,9 @@ def test_harmonic_generator_kwargs_reach_the_harmonic_generator_class():
 
 
 def test_an_explicit_harmonic_generator_takes_precedence():
-    from few.amplitude.models.kerrecceq import AmpInterpKerrEccEq
+    from few.amplitude.models.kerreccentric import KerrEccentricInterpAmplitude
 
-    library = AmpInterpKerrEccEq().mode_library
+    library = KerrEccentricInterpAmplitude().mode_library
     explicit = _MarkedHarmonics(mode_library=library)
     model = _eccentric_model(mode_generator_kwargs=dict(harmonic_generator=explicit))
     assert model.mode_generator.harmonic_generator is explicit

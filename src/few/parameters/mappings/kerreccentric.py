@@ -92,7 +92,7 @@ def _kerrecceq_flux_forward_map(
         ), False
 
 
-def kerrecceq_forward_map(
+def kerreccentric_forward_map(
     a: Union[float, np.ndarray],
     p: Union[float, np.ndarray],
     e: Union[float, np.ndarray],
@@ -102,13 +102,13 @@ def kerrecceq_forward_map(
     kind: str = "flux",
 ):
     """
-    Map from apex coordinates to interpolation coordinates for the KerrEccEq model.
+    Map from apex coordinates to interpolation coordinates for the KerrEccentric model.
     This mapping returns the interpolation coordinates (u, w, y, z) corresponding to the apex coordinates (p, e, x, a).
 
     The interpolation coordinates are defined on the range [0, 1] and refer to either a "close" region A or a "far" region B.
     To also output an array indicating whether each point is in region A or B, set return_mask=True.
 
-    For either flux or amplitude interpolation with the KerrEccEq model, the same formulae are applied with different tunable
+    For either flux or amplitude interpolation with the KerrEccentric model, the same formulae are applied with different tunable
     parameters. The default is flux interpolation, but amplitude interpolation can be selected by setting kind="amplitude".
 
     Arguments:
@@ -183,7 +183,7 @@ def kerrecceq_forward_map(
         return u, w, y, z
 
 
-def kerrecceq_backward_map(
+def kerreccentric_backward_map(
     u: Union[float, np.ndarray],
     w: Union[float, np.ndarray],
     y: Union[float, np.ndarray],
@@ -192,13 +192,13 @@ def kerrecceq_backward_map(
     kind: str = "flux",
 ):
     """
-    Map from interpolation coordinates to apex coordinates for the KerrEccEq model.
+    Map from interpolation coordinates to apex coordinates for the KerrEccentric model.
     This mapping returns the apex coordinates (a, p, e, x) corresponding to the interpolation coordinates (u, w, y, z).
 
     There are two sets of interpolation coordinates. Both are defined on the range [0, 1], with one valid in a "close" region A
     and the other in a "far" region B.
 
-    For either flux or amplitude interpolation with the KerrEccEq model, the same formulae are applied with different tunable
+    For either flux or amplitude interpolation with the KerrEccentric model, the same formulae are applied with different tunable
     parameters. The default is flux interpolation, but amplitude interpolation can be selected by setting kind="amplitude".
 
     Arguments:
@@ -537,12 +537,12 @@ def apex_of_UWYZ(
     return a, p, e, x
 
 
-forward_map = kerrecceq_forward_map
+forward_map = kerreccentric_forward_map
 """
 Uniform name for this family's forward map, so that a
 :class:`~few.parameters.base.ModelParameters` can reach it without knowing which
-family it belongs to. See :func:`kerrecceq_forward_map`.
+family it belongs to. See :func:`kerreccentric_forward_map`.
 """
 
-backward_map = kerrecceq_backward_map
-"""Uniform name for this family's backward map. See :func:`kerrecceq_backward_map`."""
+backward_map = kerreccentric_backward_map
+"""Uniform name for this family's backward map. See :func:`kerreccentric_backward_map`."""

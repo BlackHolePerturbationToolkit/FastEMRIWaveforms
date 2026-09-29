@@ -29,7 +29,7 @@ def main():
 
     if not few_class.startswith("few."):
         raise ValueError(
-            "The requested class must be part of the 'few' package (e.g. 'few.amplitude.models.AmpInterpKerrEccEq')."
+            "The requested class must be part of the 'few' package (e.g. 'few.amplitude.models.KerrEccentricInterpAmplitude')."
         )
 
     module_path, class_name = few_class.rsplit(".", 1)

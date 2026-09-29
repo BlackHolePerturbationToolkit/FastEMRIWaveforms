@@ -7,8 +7,8 @@ import numpy as np
 from multispline.spline import TricubicSpline
 
 from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian
-from ...parameters.mappings.kerrecceq import _kerrecceq_flux_forward_map
-from ...parameters.models import KerrEccEqModelParameters
+from ...parameters.mappings.kerreccentric import _kerrecceq_flux_forward_map
+from ...parameters.models import KerrEccentricModelParameters
 from ...numerics.splines import pack_tricubic_spline, tricubic_eval
 from ...core.jit import jit, jit_no_cache
 from ..geodesic import (
@@ -35,8 +35,8 @@ from .kernels import (
     _fill_nan,
     _flux_kernel_supported,
 )
-class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
-    """Flux interpolant over the KerrEccEq grid, which covers prograde orbits of signed spin.
+class KerrEccentric0PAFluxInterpolant(InterpolantWithOptionalFallback):
+    """Flux interpolant over the KerrEccentric grid, which covers prograde orbits of signed spin.
 
     Retrograde orbits are recovered with the domain's
     :class:`~few.parameters.symmetries.RetrogradeSpinFlip`: points are reduced before the grid
@@ -58,7 +58,7 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
         self._domain = self.model_parameters.domain
         if self._domain is None:
             raise ValueError(
-                "KerrEccEqFluxInterpolant requires model parameters with a grid domain "
+                "KerrEccentric0PAFluxInterpolant requires model parameters with a grid domain "
                 "(construct the model with bounded=True)."
             )
 
@@ -97,10 +97,10 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
         # rhs_kernel: the (t, y, ydot, args) RHS used by the integrator.
         # _flux_core: the (status, y1dot, y2dot)-returning numba core used by `interpolate`.
         if convention == "pe":
-            self.rhs_kernel = kerr_ecc_eq_flux_pex_rhs
+            self.rhs_kernel = kerr_eccentric_0pa_flux_pex_rhs
             self._flux_core = _kerr_flux_pe_core
         elif convention == "EL":
-            self.rhs_kernel = kerr_ecc_eq_flux_elq_rhs
+            self.rhs_kernel = kerr_eccentric_0pa_flux_elq_rhs
             self._flux_core = _kerr_flux_el_core
         else:
             raise ValueError(
@@ -257,7 +257,7 @@ def _kerr_flux_bounds_status(u, w, z):
 
 @jit_no_cache
 def _kerr_flux_pe_core(a, p, e, p_sep, risco, pdotA, edotA, pdotB, edotB):
-    """The KerrEccEq flux algorithm in the ``pe`` convention, written once for both the Python
+    """The KerrEccentric flux algorithm in the ``pe`` convention, written once for both the Python
     interpolant and the jitted RHS kernel: forward-map -> grid-bounds -> PN-scaled spline eval.
 
     ``risco`` (the separatrix at zero eccentricity, a function of the spin alone) is supplied by
@@ -279,7 +279,7 @@ def _kerr_flux_pe_core(a, p, e, p_sep, risco, pdotA, edotA, pdotB, edotB):
 
 @jit_no_cache
 def _kerr_flux_el_core(a, p, e, p_sep, risco, EdotA, LdotA, EdotB, LdotB):
-    """The KerrEccEq flux algorithm in the ``EL`` convention (scaled by ``_PN_alt``), shared by
+    """The KerrEccentric flux algorithm in the ``EL`` convention (scaled by ``_PN_alt``), shared by
     the Python interpolant and the jitted RHS kernel. See :func:`_kerr_flux_pe_core`; returns
     ``(status, Edot, Ldot)``."""
     u, w, _, z, in_region_A = _kerrecceq_flux_forward_map(a, p, e, 1.0, p_sep)
@@ -312,8 +312,8 @@ def _restore(value, s, parity):
 # dynamic globals). Requesting caching here would only emit a NumbaWarning on every compile, so
 # these kernels are compiled without it.
 @jit_no_cache
-def kerr_ecc_eq_flux_pex_rhs(t, y, ydot, args):
-    """RHS kernel for :class:`few.trajectory.models.KerrEccEqFluxPEX`.
+def kerr_eccentric_0pa_flux_pex_rhs(t, y, ydot, args):
+    """RHS kernel for :class:`few.trajectory.models.KerrEccentric0PAFluxPEX`.
 
     State vector: ``(p, e, Phi_phi, Phi_r)``.
 
@@ -351,12 +351,12 @@ def kerr_ecc_eq_flux_pex_rhs(t, y, ydot, args):
 
 
 @jit_no_cache
-def kerr_ecc_eq_flux_elq_rhs(t, y, ydot, args):
-    """RHS kernel for :class:`few.trajectory.models.KerrEccEqFluxELQ`.
+def kerr_eccentric_0pa_flux_elq_rhs(t, y, ydot, args):
+    """RHS kernel for :class:`few.trajectory.models.KerrEccentric0PAFluxELQ`.
 
     State vector: ``(E, L, Phi_phi, Phi_r)``.
 
-    Args tuple: as for `kerr_ecc_eq_flux_pex_rhs`, so that both models share one argument
+    Args tuple: as for `kerr_eccentric_0pa_flux_pex_rhs`, so that both models share one argument
     builder. Here the orientation comes from the sign of ``L`` (the args ``x`` is unused), and
     `risco` is unused: the `EL` convention scales by `_PN_alt`, which does not involve it. The
     flux comes from `_kerr_flux_el_core`, shared with the Python interpolant.
@@ -383,7 +383,7 @@ def kerr_ecc_eq_flux_elq_rhs(t, y, ydot, args):
     return RHS_KERNEL_SUCCESS
 
 
-class _KerrEccEqFluxBase(InspiralPEXBase):
+class _KerrEccentric0PAFluxBase(InspiralPEXBase):
     """
     Kerr eccentric equatorial flux ODE class.
 
@@ -394,7 +394,7 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
 
     """
 
-    model_parameters_class = KerrEccEqModelParameters
+    model_parameters_class = KerrEccentricModelParameters
     """The model parameters class describing this family of models."""
 
     flux_convention: str = "pe"
@@ -417,7 +417,7 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
-        self.flux_interpolant = KerrEccEqFluxInterpolant(
+        self.flux_interpolant = KerrEccentric0PAFluxInterpolant(
             downsample=downsample,
             flux_convention=self.flux_convention,
             model_parameters=self.model_parameters,
@@ -489,7 +489,7 @@ class _KerrEccEqFluxBase(InspiralPEXBase):
         ydot[3] = Omega_r
 
 
-class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
+class KerrEccentric0PAFluxPEX(_KerrEccentric0PAFluxBase):
     state_vector_coordinates = "pex"
     flux_convention = "pe"
     _fallback_convention = "peY"
@@ -498,7 +498,7 @@ class KerrEccEqFluxPEX(_KerrEccEqFluxBase):
         return y[0], y[1], self.parameters.get("x", 1.0)
 
 
-class KerrEccEqFluxELQ(_KerrEccEqFluxBase):
+class KerrEccentric0PAFluxELQ(_KerrEccentric0PAFluxBase):
     """
     Evolves ``(E, L)``. Bounds are checked on the equivalent ``(p, e, x)`` point, which the
     model parameters' ELQ state adapter supplies to the domain.

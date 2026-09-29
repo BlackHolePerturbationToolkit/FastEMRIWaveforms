@@ -4,8 +4,8 @@ from scipy.interpolate import RectBivariateSpline
 import numpy as np
 
 from ..base import AmplitudeLMKNPEXBase
-from ...parameters.mappings.schwarzecc import schwarzecc_p_to_y
-from ...parameters.models import SchwarzEccModelParameters
+from ...parameters.mappings.schwarzeccentric import schwarzecc_p_to_y
+from ...parameters.models import SchwarzEccentricModelParameters
 from ...core.modules import (
     BackendLike,
     xp_ndarray,
@@ -14,7 +14,7 @@ from ...core.globals import get_file_manager, get_logger
 from ..library import ModeBuilder
 from ...core.citations import REFERENCE
 
-class RomanAmplitude(AmplitudeLMKNPEXBase):
+class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
     """Calculate waveform mode amplitudes with a ROMAN.
 
     ROMAN stands for reduced-order models with artificial neurons. Please see
@@ -90,7 +90,7 @@ class RomanAmplitude(AmplitudeLMKNPEXBase):
         mode_numbers = mode_builder(lmax=10, nmax=30)
         AmplitudeLMKNPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
-            model_parameters=SchwarzEccModelParameters(kind="amplitude"),
+            model_parameters=SchwarzEccentricModelParameters(kind="amplitude"),
             force_backend=force_backend
         )
         # check if user has the necessary data

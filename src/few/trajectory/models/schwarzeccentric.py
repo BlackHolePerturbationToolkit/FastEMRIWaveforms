@@ -1,10 +1,10 @@
 import numpy as np
 from multispline.spline import BicubicSpline
 
-from ...parameters.models.schwarzecc import (
-    SchwarzEccModelParameters,
+from ...parameters.models.schwarzeccentric import (
+    SchwarzEccentricModelParameters,
 )
-from ...parameters.mappings.schwarzecc import DPMIN_SCHW, EMAX_SCHW, PMAX_SCHW
+from ...parameters.mappings.schwarzeccentric import DPMIN_SCHW, EMAX_SCHW, PMAX_SCHW
 from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian_inner
 
 from .base import InspiralPEXBase, InterpolantWithOptionalFallback
@@ -26,7 +26,7 @@ from ..geodesic import (
     _KerrGeoCoordinateFrequencies_kernel_inner,
 )
 
-class SchwarzEccFluxInterpolant(InterpolantWithOptionalFallback):
+class SchwarzEccentric0PAFluxInterpolant(InterpolantWithOptionalFallback):
     def __init__(
         self,
         **kwargs,
@@ -97,8 +97,8 @@ def _schwarz_flux_interpolate(p, e, Omega_phi, Edot_spl, Ldot_spl):
 
 
 @jit
-def schwarz_ecc_flux_pex_rhs(t, y, ydot, args):
-    """RHS kernel for :class:`few.trajectory.models.SchwarzEccFluxPEX`.
+def schwarz_eccentric_0pa_flux_pex_rhs(t, y, ydot, args):
+    """RHS kernel for :class:`few.trajectory.models.SchwarzEccentric0PAFluxPEX`.
 
     State vector: ``(p, e, Phi_phi, Phi_r)``.
 
@@ -126,8 +126,8 @@ def schwarz_ecc_flux_pex_rhs(t, y, ydot, args):
 
 
 @jit
-def schwarz_ecc_flux_elq_rhs(t, y, ydot, args):
-    """RHS kernel for :class:`few.trajectory.models.SchwarzEccFluxELQ`.
+def schwarz_eccentric_0pa_flux_elq_rhs(t, y, ydot, args):
+    """RHS kernel for :class:`few.trajectory.models.SchwarzEccentric0PAFluxELQ`.
 
     State vector: ``(E, L, Phi_phi, Phi_r)``.
 
@@ -151,12 +151,12 @@ def schwarz_ecc_flux_elq_rhs(t, y, ydot, args):
     ydot[3] = Omega_r
     return RHS_KERNEL_SUCCESS
 
-class _SchwarzEccFluxBase(InspiralPEXBase):
+class _SchwarzEccentric0PAFluxBase(InspiralPEXBase):
     """
     Schwarzschild eccentric flux ODE base class.
     """
 
-    model_parameters_class = SchwarzEccModelParameters
+    model_parameters_class = SchwarzEccentricModelParameters
     """The model parameters class describing this family of models."""
 
     flux_convention: str = "pe"
@@ -169,7 +169,7 @@ class _SchwarzEccFluxBase(InspiralPEXBase):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # construct the BicubicSpline object from the expected file
-        self.flux_interpolant = SchwarzEccFluxInterpolant(
+        self.flux_interpolant = SchwarzEccentric0PAFluxInterpolant(
             model_parameters=self.model_parameters, **kwargs
         )
 
@@ -194,8 +194,8 @@ class _SchwarzEccFluxBase(InspiralPEXBase):
         if not _flux_kernel_supported(self):
             return None
         if self.flux_convention == "EL":
-            return schwarz_ecc_flux_elq_rhs
-        return schwarz_ecc_flux_pex_rhs
+            return schwarz_eccentric_0pa_flux_elq_rhs
+        return schwarz_eccentric_0pa_flux_pex_rhs
 
     def get_rhs_kernel_args(self) -> tuple:
         splines = self.flux_interpolant.get_kernel_data()
@@ -217,7 +217,7 @@ class _SchwarzEccFluxBase(InspiralPEXBase):
         ydot[2] = Omega_phi
         ydot[3] = Omega_r
 
-class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
+class SchwarzEccentric0PAFluxPEX(_SchwarzEccentric0PAFluxBase):
     state_vector_coordinates = "pex"
     flux_convention = "pe"
     _fallback_convention = "peY"
@@ -226,7 +226,7 @@ class SchwarzEccFluxPEX(_SchwarzEccFluxBase):
         return y[0], y[1], 1.0
 
 
-class SchwarzEccFluxELQ(_SchwarzEccFluxBase):
+class SchwarzEccentric0PAFluxELQ(_SchwarzEccentric0PAFluxBase):
     """
     Evolves ``(E, L)``. Bounds are checked on the equivalent ``(p, e, x)`` point, which the
     model parameters' ELQ state adapter supplies to the domain.

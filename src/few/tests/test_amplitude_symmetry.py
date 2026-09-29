@@ -18,22 +18,22 @@ def _to_host(arr):
 
 
 @pytest.fixture(scope="module")
-def kerrecceq():
-    from few.amplitude.models.kerrecceq import AmpInterpKerrEccEq
+def kerreccentric():
+    from few.amplitude.models.kerreccentric import KerrEccentricInterpAmplitude
 
-    return AmpInterpKerrEccEq()
+    return KerrEccentricInterpAmplitude()
 
 
-def test_retrograde_amplitudes_are_conjugated_flipped_spin_modes(kerrecceq):
+def test_retrograde_amplitudes_are_conjugated_flipped_spin_modes(kerreccentric):
     """A_lmkn(a, x = -1) = conj(A_{l,m,-k,-n}(-a, x = +1)), for every stored mode."""
-    modes = _to_host(kerrecceq.mode_library.mode_arr_no_mask)
+    modes = _to_host(kerreccentric.mode_library.mode_arr_no_mask)
     flipped = modes.copy()
     flipped[:, 2:] *= -1
     n = POINTS["p"].size
-    retro = kerrecceq.get_amplitudes_from_model_parameters(
+    retro = kerreccentric.get_amplitudes_from_model_parameters(
         dict(POINTS, chi1=0.5, x=-np.ones(n)), specific_modes=modes, **KWARGS
     ).amplitudes
-    pro = kerrecceq.get_amplitudes_from_model_parameters(
+    pro = kerreccentric.get_amplitudes_from_model_parameters(
         dict(POINTS, chi1=-0.5, x=np.ones(n)), specific_modes=flipped, **KWARGS
     ).amplitudes
     assert np.allclose(_to_host(retro), np.conj(_to_host(pro)), rtol=1e-12, atol=0)
@@ -44,9 +44,9 @@ def test_spin_flip_transform_refuses_a_family_with_polar_modes():
     modes (for spherical orbits it moves k -> -k - 2m, even for k = 0), so the transform must
     refuse retrograde input for such a mode library rather than apply the wrong relation."""
     from few.amplitude.base import PositiveInclinationModeTransform
-    from few.amplitude.models.kerrspherical import AmpInterpKerrSpherical
+    from few.amplitude.models.kerrspherical import KerrSphericalInterpAmplitude
 
-    library = AmpInterpKerrSpherical().mode_library
+    library = KerrSphericalInterpAmplitude().mode_library
     transform = PositiveInclinationModeTransform()
     p = np.linspace(6.0, 9.0, 4)
     e = np.zeros(4)
@@ -60,9 +60,9 @@ def test_spin_flip_transform_refuses_a_family_with_polar_modes():
 def test_kerrspherical_needs_no_spin_flip():
     """KerrSpherical restricts a >= 0 and covers retrograde orbits with x < 0 instead."""
     from few.amplitude.base import SignedInclinationModeTransform
-    from few.amplitude.models.kerrspherical import AmpInterpKerrSpherical
+    from few.amplitude.models.kerrspherical import KerrSphericalInterpAmplitude
 
-    model = AmpInterpKerrSpherical()
+    model = KerrSphericalInterpAmplitude()
     assert isinstance(model.mode_transform, SignedInclinationModeTransform)
     assert model.model_parameters["chi1"].bounds[0] == 0
     with pytest.raises(ValueError, match="chi1"):

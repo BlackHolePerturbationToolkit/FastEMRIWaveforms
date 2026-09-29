@@ -20,11 +20,15 @@ from .base import (
 from .definitions import COMMON_DEFINITIONS
 from .models import (
     STOCK_MODEL_PARAMETERS,
-    KerrEccEqModelParameters,
+    KerrEccentricModelParameters,
     KerrSphericalModelParameters,
     PN5ModelParameters,
-    SchwarzEccModelParameters,
+    SchwarzEccentricModelParameters,
 )
+from .models import _RENAMED as _RENAMED_MODELS
+from ..core.deprecation import renamed_attributes
+
+__getattr__ = renamed_attributes(__name__, globals(), _RENAMED_MODELS)
 
 __all__ = [
     "AngleParameters",
@@ -32,13 +36,13 @@ __all__ = [
     "Frame",
     "STOCK_ANGLE_PARAMETERS",
     "STOCK_MODEL_PARAMETERS",
-    "KerrEccEqModelParameters",
+    "KerrEccentricModelParameters",
     "KerrSphericalModelParameters",
     "PN5ModelParameters",
     "Parameter",
     "ParameterRole",
     "ModelParameters",
-    "SchwarzEccModelParameters",
+    "SchwarzEccentricModelParameters",
     "VacuumGRModelParameters",
     "check_array_in_bounds",
     "check_value_in_bounds",

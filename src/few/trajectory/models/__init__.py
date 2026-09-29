@@ -15,23 +15,34 @@ from .base import (
     MultiscaleBinaryODEBase,
 )
 from .common import PN5Fallback
-from .kerrecceq import KerrEccEqFluxELQ, KerrEccEqFluxPEX
-from .kerrspherical import KerrSphericalFluxPEX
+from .kerreccentric import KerrEccentric0PAFluxELQ, KerrEccentric0PAFluxPEX
+from .kerrspherical import KerrSpherical0PAFluxPEX
 from .pn5 import PN5
-from .schwarzecc import SchwarzEccFluxELQ, SchwarzEccFluxPEX
+from .schwarzeccentric import SchwarzEccentric0PAFluxELQ, SchwarzEccentric0PAFluxPEX
+
+from ...core.deprecation import RenamedKeyDict, renamed_attributes
 
 if TYPE_CHECKING:
     from ...odeint.base import ODEBase
 
-STOCK_TRAJECTORY_OPTIONS: dict[str, Type["ODEBase"]] = {
-    "SchwarzEccFluxPEX": SchwarzEccFluxPEX,
-    "SchwarzEccFluxELQ": SchwarzEccFluxELQ,
-    "KerrEccEqFluxPEX": KerrEccEqFluxPEX,
-    "KerrEccEqFluxELQ": KerrEccEqFluxELQ,
-    "KerrSphericalFluxPEX": KerrSphericalFluxPEX,
-    # "KerrSphericalFluxELQ": KerrSphericalFluxELQ,
-    "PN5": PN5,
+_RENAMED = {
+    "SchwarzEccFluxPEX": "SchwarzEccentric0PAFluxPEX",
+    "SchwarzEccFluxELQ": "SchwarzEccentric0PAFluxELQ",
+    "KerrEccEqFluxPEX": "KerrEccentric0PAFluxPEX",
+    "KerrEccEqFluxELQ": "KerrEccentric0PAFluxELQ",
+    "KerrSphericalFluxPEX": "KerrSpherical0PAFluxPEX",
 }
+__getattr__ = renamed_attributes(__name__, globals(), _RENAMED)
+
+STOCK_TRAJECTORY_OPTIONS: dict[str, Type["ODEBase"]] = RenamedKeyDict({
+    "SchwarzEccentric0PAFluxPEX": SchwarzEccentric0PAFluxPEX,
+    "SchwarzEccentric0PAFluxELQ": SchwarzEccentric0PAFluxELQ,
+    "KerrEccentric0PAFluxPEX": KerrEccentric0PAFluxPEX,
+    "KerrEccentric0PAFluxELQ": KerrEccentric0PAFluxELQ,
+    "KerrSpherical0PAFluxPEX": KerrSpherical0PAFluxPEX,
+    # "KerrSpherical0PAFluxELQ": KerrSpherical0PAFluxELQ,
+    "PN5": PN5,
+}, _RENAMED)
 
 __all__ = [
     "STOCK_TRAJECTORY_OPTIONS",
@@ -40,9 +51,9 @@ __all__ = [
     "MultiscaleBinaryODEBase",
     "PN5",
     "PN5Fallback",
-    "SchwarzEccFluxPEX",
-    "SchwarzEccFluxELQ",
-    "KerrEccEqFluxPEX",
-    "KerrEccEqFluxELQ",
-    "KerrSphericalFluxPEX",
+    "SchwarzEccentric0PAFluxPEX",
+    "SchwarzEccentric0PAFluxELQ",
+    "KerrEccentric0PAFluxPEX",
+    "KerrEccentric0PAFluxELQ",
+    "KerrSpherical0PAFluxPEX",
 ]

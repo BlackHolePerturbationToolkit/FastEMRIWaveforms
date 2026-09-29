@@ -119,3 +119,54 @@ def test_few_files_attribute_warns():
     with pytest.warns(DeprecationWarning, match="few.files"):
         files = few.files
     assert files is importlib.import_module("few.core.files")
+
+
+@pytest.mark.parametrize(
+    "module, old, new",
+    [
+        ("few.amplitude.models", "AmpInterpKerrEccEq", "KerrEccentricInterpAmplitude"),
+        ("few.amplitude.models", "AmpInterpKerrSpherical", "KerrSphericalInterpAmplitude"),
+        ("few.amplitude.models", "AmpInterpSchwarzEcc", "SchwarzEccentricInterpAmplitude"),
+        ("few.amplitude.models", "RomanAmplitude", "SchwarzEccentricRomanAmplitude"),
+        ("few.trajectory.models", "KerrEccEqFluxPEX", "KerrEccentric0PAFluxPEX"),
+        ("few.trajectory.models", "KerrEccEqFluxELQ", "KerrEccentric0PAFluxELQ"),
+        ("few.trajectory.models", "SchwarzEccFluxPEX", "SchwarzEccentric0PAFluxPEX"),
+        ("few.trajectory.models", "SchwarzEccFluxELQ", "SchwarzEccentric0PAFluxELQ"),
+        ("few.trajectory.models", "KerrSphericalFluxPEX", "KerrSpherical0PAFluxPEX"),
+        ("few.parameters.models", "KerrEccEqModelParameters", "KerrEccentricModelParameters"),
+        ("few.parameters.models", "SchwarzEccModelParameters", "SchwarzEccentricModelParameters"),
+        ("few.parameters", "KerrEccEqModelParameters", "KerrEccentricModelParameters"),
+    ],
+)
+def test_renamed_model_class_alias(module, old, new):
+    mod = importlib.import_module(module)
+    with pytest.warns(DeprecationWarning, match=old):
+        cls = getattr(mod, old)
+    assert cls is getattr(mod, new)
+
+
+@pytest.mark.parametrize(
+    "registry, old, new",
+    [
+        ("few.amplitude.models.STOCK_AMPLITUDE_OPTIONS", "AmpInterpKerrEccEq", "KerrEccentricInterpAmplitude"),
+        ("few.trajectory.models.STOCK_TRAJECTORY_OPTIONS", "KerrEccEqFluxPEX", "KerrEccentric0PAFluxPEX"),
+        ("few.parameters.models.STOCK_MODEL_PARAMETERS", "KerrEccEq", "KerrEccentric"),
+        ("few.parameters.models.STOCK_MODEL_PARAMETERS", "SchwarzEcc", "SchwarzEccentric"),
+    ],
+)
+def test_renamed_registry_key(registry, old, new):
+    module_name, attr = registry.rsplit(".", 1)
+    options = getattr(importlib.import_module(module_name), attr)
+    assert old in options and old not in list(options)
+    with pytest.warns(DeprecationWarning, match=old):
+        value = options[old]
+    assert value is options[new]
+
+
+def test_trajectory_model_lookup_accepts_renamed_key():
+    from few.trajectory.interface import digest_model
+    from few.trajectory.models import KerrEccentric0PAFluxPEX
+
+    with pytest.warns(DeprecationWarning, match="KerrEccEqFluxPEX"):
+        model = digest_model("KerrEccEqFluxPEX")
+    assert model is KerrEccentric0PAFluxPEX
