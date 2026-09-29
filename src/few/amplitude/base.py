@@ -10,7 +10,7 @@ from ..parameters.base import ModelParameters
 from ..parameters.definitions import COMMON_DEFINITIONS
 from ..parameters.symmetries import RetrogradeSpinFlip
 from ..parameters.containers import parameter_getter
-from .library import ModeLibrary
+from .library import ModeBuilder, ModeLibrary
 from .result import AmplitudeResult
 from ..trajectory.result import TrajectoryResult
 
@@ -728,7 +728,6 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
         force_backend: BackendLike = None,
         **kwargs,
     ):
-        from .models.common import ModeBuilder
         from ..core.globals import get_file_manager
 
         mode_numbers = ModeBuilder(force_backend=force_backend)(**self.mode_builder_kwargs)

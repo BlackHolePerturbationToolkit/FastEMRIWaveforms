@@ -16,17 +16,15 @@ from .selector import ModeSelector
 from .result import AmplitudeResult, ModeHarmonicResult, ModeResult
 
 class ModeGenerator(ParallelModuleBase):
-    r"""Filter teukolsky amplitudes based on power contribution.
+    r"""Generate the waveform modes along a trajectory.
 
-    This module generates teukolsky modes and their associated ylms given an input
-    trajectory, then filters these modes according to either a list of requested modes or the
-    the power contribution from each mode. Mode filtering is performed to (roughly) achieve the
-    requested mismatch with the minimum number of modes. If a sensitivity curve is provided, mode filtering
-    is weighted according to this sensitivity curve.
-
-    The mode filtering is a major contributing factor to the speed of FEW
-    waveforms, as it removes large numbers of useless modes from the final
-    summation calculation.
+    This module combines three components into a single :class:`~few.amplitude.result.ModeResult`:
+    the amplitude model (:code:`amplitude_generator`), which evaluates the mode amplitudes along
+    the input trajectory; the harmonic generator (:code:`harmonic_generator`), which evaluates the
+    harmonics (by default spin-weighted spherical harmonics) paired with each mode; and the mode
+    selector (:code:`mode_selector`, a :class:`~few.amplitude.selector.ModeSelector`), which
+    decides which modes to keep, either from a list of requested modes or from each mode's power
+    contribution.
 
     args:
         amplitude_generator: Object that generates the teukolsky amplitudes

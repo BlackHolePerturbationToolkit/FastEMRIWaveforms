@@ -11,7 +11,7 @@ from ...core.modules import (
     xp_ndarray,
 )
 from ...core.globals import get_file_manager, get_logger
-from .common import ModeBuilder
+from ..library import ModeBuilder
 from ...core.citations import REFERENCE
 
 class RomanAmplitude(AmplitudeLMKNPEXBase):

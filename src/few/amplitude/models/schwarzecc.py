@@ -15,7 +15,7 @@ from ...core.modules import (
     xp_ndarray,
 )
 from ...core.globals import get_file_manager
-from .common import ModeBuilder
+from ..library import ModeBuilder
 
 class AmpInterpSchwarzEcc(AmplitudeLMKNPEXBase):
     """Calculate waveform mode amplitudes in the Schwarzschild eccentric regime with a bicubic spline interpolation.
