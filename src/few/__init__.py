@@ -57,3 +57,17 @@ __all__ = [
     "get_file_manager",
     "has_backend",
 ]
+
+
+def __getattr__(name):
+    if name == "files":
+        import warnings
+
+        warnings.warn(
+            "few.files is deprecated and will be removed in a future release; "
+            "use few.core.files instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return core.files
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
