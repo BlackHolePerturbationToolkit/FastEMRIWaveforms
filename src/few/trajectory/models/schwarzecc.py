@@ -9,8 +9,8 @@ from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian_inner
 
 from .base import InspiralPEXBase, InterpolantWithOptionalFallback
 
-from ...utils.numba import jit
-from ...utils.multispline_wrappers import pack_bicubic_spline, bicubic_eval
+from ...core.jit import jit
+from ...numerics.splines import pack_bicubic_spline, bicubic_eval
 
 from .kernels import (
     BOUNDS_OK, BOUNDS_OUT_FALLBACK, BOUNDS_OUT_NO_FALLBACK,
@@ -32,7 +32,7 @@ class SchwarzEccFluxInterpolant(InterpolantWithOptionalFallback):
         **kwargs,
     ):
         super().__init__(**kwargs)  # call parent constructor to set up fallback
-        from ...utils.globals import get_file_manager
+        from ...core.globals import get_file_manager
 
         fp = "FluxNewMinusPNScaled_fixed_y_order.dat"
         data = np.loadtxt(get_file_manager().get_file(fp))

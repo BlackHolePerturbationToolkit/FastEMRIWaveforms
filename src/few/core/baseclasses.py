@@ -1,7 +1,7 @@
 # Collection of base classes for FastEMRIWaveforms Packages
 
 """
-The :code:`few.utils.baseclasses` module contains abstract base classes for the
+The :code:`few.core.baseclasses` module contains abstract base classes for the
 various modules. When creating new modules, these classes should be used to maintain
 a common interface and pass information related to each model.
 """
@@ -16,8 +16,8 @@ import numpy as np
 
 # Python imports
 from ..cutils import CUDA_BACKENDS, Backend
-from ..utils.citations import Citable
-from ..utils.globals import get_backend, get_first_backend
+from .citations import Citable
+from .globals import get_backend, get_first_backend
 
 xp_ndarray = TypeVar("xp_ndarray")
 """Generic alias for backend ndarray"""

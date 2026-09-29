@@ -1,7 +1,7 @@
 from typing import Optional, Union
 import numpy as np
 
-from .numba import jit
+from ..core.jit import jit
 
 import quaternionic
 import spherical

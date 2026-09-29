@@ -11,7 +11,7 @@ from ..odeint.dopr853 import (
     evaluate_dense_output_given_coefficients,
     extend_spline_coefficients_to_final_interval,
 )
-from ..utils.citations import REFERENCE
+from ..core.citations import REFERENCE
 from .conversions import (
     PolarQuasiKeplerianSol,
     RadialQuasiKeplerianSol,

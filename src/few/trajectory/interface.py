@@ -8,9 +8,9 @@ from scipy.optimize import brentq
 # Python imports
 from ..odeint.base import EventGroupBase, ODEBase
 from ..odeint.integrate import Integrate
-from ..utils.citations import REFERENCE
-from ..utils.constants import MTSUN_SI
-from ..utils.inputs import populate_dict_with_mass_parameters
+from ..core.citations import REFERENCE
+from ..constants import MTSUN_SI
+from ..parameters.masses import populate_dict_with_mass_parameters
 from .base import TrajectoryBase
 from .events import BoundaryStoppingCondition
 from .geodesic import get_fundamental_frequencies

@@ -73,7 +73,7 @@ jobs:
         id: restore_cache
         with:
           path: local_cache
-          key: ${{ hashFiles('src/few/files/registry.yml') }}
+          key: ${{ hashFiles('src/few/core/files/registry.yml') }}
       - name: Export configuration options to force using prefetched cache of files
         if: steps.restore_cache.outputs.cache-hit == 'true'
         run: |

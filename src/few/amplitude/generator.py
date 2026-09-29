@@ -6,11 +6,11 @@ import numpy as np
 
 from .base import AmplitudeBase
 from ..trajectory.result import TrajectoryResult
-from ..utils.baseclasses import ParallelModuleBase
-from ..utils.baseclasses import BackendLike, xp_ndarray
-from ..utils.globals import get_logger
-from ..utils.utility import unique_rows
-from ..utils.constants import MRSUN_SI, GPC_SI
+from ..core.baseclasses import ParallelModuleBase
+from ..core.baseclasses import BackendLike, xp_ndarray
+from ..core.globals import get_logger
+from ..numerics.arrays import unique_rows
+from ..constants import MRSUN_SI, GPC_SI
 from .ylm import ModeHarmonicGenerator, UniformModeHarmonicGenerator
 from .selector import ModeSelector
 from .result import AmplitudeResult, ModeHarmonicResult, ModeResult
@@ -34,7 +34,7 @@ class ModeGenerator(ParallelModuleBase):
             :code:`__call__` method that takes the parameters :math:`(a, p, e, x)`
             and returns the teukolsky amplitudes for the modes.
             It should also have mode-related attributes obtained from subclassing
-            `few.utils.baseclasses.SphericalHarmonic`.
+            `few.core.baseclasses.SphericalHarmonic`.
         harmonic_generator: Object that generates the spherical harmonics values for the modes.
             This should be an instance of a class that has a
             :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
@@ -59,7 +59,7 @@ class ModeGenerator(ParallelModuleBase):
         force_backend: Optional argument to force the backend to be used.
 
         **kwargs: Optional keyword arguments for the base class:
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.baseclasses.ParallelModuleBase`.
 
     """
 
@@ -275,7 +275,7 @@ class CachedModeGenerator(ModeGenerator):
             :code:`__call__` method that takes the parameters :math:`(a, p, e, x)`
             and returns the teukolsky amplitudes for the modes.
             It should also have mode-related attributes obtained from subclassing
-            `few.utils.baseclasses.SphericalHarmonic`.
+            `few.core.baseclasses.SphericalHarmonic`.
         harmonic_generator: Object that generates the harmonic values for the modes.
             This should be an instance of a class that has a
             :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
@@ -293,7 +293,7 @@ class CachedModeGenerator(ModeGenerator):
             and GPUs are used, then this function must accept CuPy arrays as input.
 
         **kwargs: Optional keyword arguments for the base class:
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.baseclasses.ParallelModuleBase`.
     """
     _cached_amplitude_result: Optional[AmplitudeResult] = None
     _cached_harmonic_result: Optional[ModeHarmonicResult] = None

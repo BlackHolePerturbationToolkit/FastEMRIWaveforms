@@ -9,8 +9,8 @@ from multispline.spline import TricubicSpline
 from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian
 from ...parameters.mappings.kerrecceq import _kerrecceq_flux_forward_map
 from ...parameters.models import KerrEccEqModelParameters
-from ...utils.multispline_wrappers import pack_tricubic_spline, tricubic_eval
-from ...utils.numba import jit, jit_no_cache
+from ...numerics.splines import pack_tricubic_spline, tricubic_eval
+from ...core.jit import jit, jit_no_cache
 from ..geodesic import (
     ELQ_to_pex,
     _ELQ_to_pex_kernel_inner,
@@ -62,7 +62,7 @@ class KerrEccEqFluxInterpolant(InterpolantWithOptionalFallback):
                 "(construct the model with bounded=True)."
             )
 
-        from ...utils.globals import get_file_manager
+        from ...core.globals import get_file_manager
 
         fp = "KerrEccEqFluxData.h5"
 

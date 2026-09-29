@@ -9,7 +9,7 @@ import numpy as np
 
 from ..parameters.base import ParameterRole, ModelParameters
 from ..parameters.definitions import COMMON_DEFINITIONS
-from ..utils.citations import Citable
+from ..core.citations import Citable
 
 RHS_KERNEL_SUCCESS = 1
 """Status code returned by a jitted RHS kernel for a successful step."""

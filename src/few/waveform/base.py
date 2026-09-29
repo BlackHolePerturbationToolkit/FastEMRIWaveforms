@@ -5,13 +5,10 @@ from ..amplitude.generator import ModeGenerator
 from ..amplitude.ylm import ModeHarmonicGenerator
 from ..summation.lmkn import LMKNInterpolatedFDModeSum, LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
-from ..utils.baseclasses import BackendLike, ParallelModuleBase
-from ..utils.constants import MRSUN_SI
-from ..parameters.angles import populate_dict_with_angular_parameters
-from ..utils.inputs import (
-    populate_dict_with_mass_parameters,
-    to_SSB_frame,
-)
+from ..core.baseclasses import BackendLike, ParallelModuleBase
+from ..constants import MRSUN_SI
+from ..parameters.angles import populate_dict_with_angular_parameters, to_SSB_frame
+from ..parameters.masses import populate_dict_with_mass_parameters
 
 if TYPE_CHECKING:
     from ..amplitude.base import AmplitudeBase
@@ -20,7 +17,7 @@ if TYPE_CHECKING:
     from ..trajectory.base import TrajectoryBase
     from ..trajectory.models.base import MultiscaleBinaryODEBase
     from ..trajectory.result import TrajectoryResult
-    from ..utils.baseclasses import xp_ndarray
+    from ..core.baseclasses import xp_ndarray
 
 
 class WaveformModelBase(ParallelModuleBase):

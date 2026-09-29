@@ -1,7 +1,7 @@
 # Collection of citations for modules in FastEMRIWaveforms package
 
 """
-:code:`few.utils.citations`:
+:code:`few.core.citations`:
 
 This module is used to collect citations for all modules in the package. This
 module is then imported to add citations to module classes using their :code:`citation`
@@ -14,7 +14,7 @@ from typing import Iterable, List, Optional, Union
 
 from pydantic import BaseModel
 
-from few.utils.exceptions import InvalidInputFile
+from few.core.exceptions import InvalidInputFile
 
 
 def _hyphen_replace(field: str) -> str:

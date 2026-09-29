@@ -3,7 +3,7 @@
 import numpy as np
 from multispline.numba import bicubic_eval_d, cubic_eval_d, tricubic_eval_d
 
-from .numba import jit
+from ..core.jit import jit
 
 __all__ = [
     "pack_cubic_spline",

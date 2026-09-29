@@ -1,10 +1,10 @@
 from cmath import exp
 from math import cos, sin
 import numpy as np
-from .numba import jit
+from ..core.jit import jit
 from typing import Union
 
-from .baseclasses import xp_ndarray
+from ..core.baseclasses import xp_ndarray
 
 I = 1j
 

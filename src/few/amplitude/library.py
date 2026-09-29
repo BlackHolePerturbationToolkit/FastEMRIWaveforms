@@ -4,7 +4,7 @@ from typing import Optional, Union
 
 import numpy as np
 
-from ..utils.baseclasses import ParallelModuleBase, xp_ndarray, BackendLike
+from ..core.baseclasses import ParallelModuleBase, xp_ndarray, BackendLike
 
 
 class ModeLibrary(ParallelModuleBase):

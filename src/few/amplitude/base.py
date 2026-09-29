@@ -4,12 +4,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..utils.baseclasses import ParallelModuleBase, PicklesByReconstruction, xp_ndarray, BackendLike
-from ..utils.constants import MRSUN_SI, GPC_SI
+from ..core.baseclasses import ParallelModuleBase, PicklesByReconstruction, xp_ndarray, BackendLike
+from ..constants import MRSUN_SI, GPC_SI
 from ..parameters.base import ModelParameters
 from ..parameters.definitions import COMMON_DEFINITIONS
 from ..parameters.symmetries import RetrogradeSpinFlip
-from ..utils.utility import parameter_getter
+from ..parameters.containers import parameter_getter
 from .library import ModeLibrary
 from .result import AmplitudeResult
 from ..trajectory.result import TrajectoryResult
@@ -729,7 +729,7 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
         **kwargs,
     ):
         from .models.common import ModeBuilder
-        from ..utils.globals import get_file_manager
+        from ..core.globals import get_file_manager
 
         mode_numbers = ModeBuilder(force_backend=force_backend)(**self.mode_builder_kwargs)
         self.num_modes = len(mode_numbers)

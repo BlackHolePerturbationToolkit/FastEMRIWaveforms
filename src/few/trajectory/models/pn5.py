@@ -5,7 +5,7 @@ import numpy as np
 from ...odeint.base import RHS_KERNEL_SUCCESS
 from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian_inner
 from ...parameters.models import PN5ModelParameters
-from ...utils.numba import jit
+from ...core.jit import jit
 from ..geodesic import (
     _KerrGeoCoordinateFrequencies_kernel_inner,
     _Y_to_x_kernel_inner,

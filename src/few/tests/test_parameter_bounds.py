@@ -97,7 +97,7 @@ def test_domain_edge_is_grid_edge_plus_buffer(factory, args):
 def test_kerrecceq_terminates_at_domain_edge():
     from few.trajectory.interface import EvolveTrajectory
     from few.trajectory.models import KerrEccEqFluxPEX
-    from few.utils.constants import YRSID_SI
+    from few.constants import YRSID_SI
 
     chi1 = 0.9
     out = EvolveTrajectory(model=KerrEccEqFluxPEX)(
@@ -143,7 +143,7 @@ def test_kerrecceq_retrograde_trajectory_is_flipped_spin(use_rhs_kernel):
     """Retrograde evolves as the flipped-spin prograde orbit, with Phi_phi (odd) negated."""
     from few.trajectory.interface import EvolveTrajectory
     from few.trajectory.models import KerrEccEqFluxPEX
-    from few.utils.constants import YRSID_SI
+    from few.constants import YRSID_SI
 
     traj = EvolveTrajectory(model=KerrEccEqFluxPEX, use_rhs_kernel=use_rhs_kernel)
     base = dict(m1=1e6, m2=10.0, p=10.0, e=0.3)
@@ -161,7 +161,7 @@ def test_kerrecceq_elq_retrograde_restores_ldot(use_rhs_kernel):
     from few.trajectory.geodesic import get_kerr_geo_constants_of_motion
     from few.trajectory.interface import EvolveTrajectory
     from few.trajectory.models import KerrEccEqFluxELQ
-    from few.utils.constants import YRSID_SI
+    from few.constants import YRSID_SI
 
     traj = EvolveTrajectory(model=KerrEccEqFluxELQ, use_rhs_kernel=use_rhs_kernel)
     E_r, L_r, _ = get_kerr_geo_constants_of_motion(0.5, 10.0, 0.3, -1.0)
@@ -193,7 +193,7 @@ def test_restricted_and_implicit_parameters_raise():
 def _evolve(model, fallback, params, duration, direction="forwards", **kwargs):
     from few.trajectory.interface import EvolveTrajectory
     from few.trajectory.models import PN5Fallback
-    from few.utils.constants import YRSID_SI
+    from few.constants import YRSID_SI
 
     if fallback:
         kwargs["fallback"] = PN5Fallback

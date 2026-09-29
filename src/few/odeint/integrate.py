@@ -6,7 +6,7 @@ import numpy as np
 from scipy.optimize import brentq
 
 # Python imports
-from ..utils.globals import get_logger
+from ..core.globals import get_logger
 from .base import ODEBase
 from .dopr853 import (
     DOPR853,

@@ -1,6 +1,6 @@
 import h5py
 
-from ...utils.baseclasses import ParallelModuleBase
+from ...core.baseclasses import ParallelModuleBase
 
 class ModeBuilder(ParallelModuleBase):
     """Class for building mode indices arrays and providing related utilities."""

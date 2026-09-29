@@ -5,10 +5,10 @@ from ...parameters.models import KerrEccEqModelParameters
 from ...interpolate.bsplines import (
     StackedLinearBicubicBSplineEvaluator,
 )
-from ...utils.baseclasses import (
+from ...core.baseclasses import (
     xp_ndarray,
 )
-from ...utils.citations import REFERENCE
+from ...core.citations import REFERENCE
 from .common import load_region_amplitude_data
 
 class AmpInterpKerrEccEq(GridRegionAmplitudeBase):
@@ -25,8 +25,8 @@ class AmpInterpKerrEccEq(GridRegionAmplitudeBase):
     args:
         fp: The coefficients file name in `file_directory`.
         **kwargs: Optional keyword arguments for the base classes:
-            :class:`few.utils.baseclasses.AmplitudeBase`,
-            :class:`few.utils.baseclasses.KerrEccentricEquatorial`.
+            :class:`few.core.baseclasses.AmplitudeBase`,
+            :class:`few.core.baseclasses.KerrEccentricEquatorial`.
     """
 
     interp_dict: dict[str, StackedLinearBicubicBSplineEvaluator]

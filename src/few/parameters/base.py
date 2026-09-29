@@ -13,7 +13,7 @@ from typing import Iterable, Mapping, Optional, Union
 
 import numpy as np
 
-from ..utils.citations import Citable
+from ..core.citations import Citable
 from .definitions import COMMON_DEFINITIONS
 
 

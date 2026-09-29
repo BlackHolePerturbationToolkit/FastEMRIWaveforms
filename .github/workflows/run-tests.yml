@@ -15,7 +15,7 @@ jobs:
         id: file_cache
         with:
           path: local_cache
-          key: ${{ hashFiles('src/few/files/registry.yml') }}
+          key: ${{ hashFiles('src/few/core/files/registry.yml') }}
           lookup-only: true
       - name: Install Python 3.12
         if: steps.file_cache.outputs.cache-hit != 'true'
@@ -36,7 +36,7 @@ jobs:
         if: steps.file_cache.outputs.cache-hit != 'true'
         with:
           path: local_cache
-          key: ${{ hashFiles('src/few/files/registry.yml') }}
+          key: ${{ hashFiles('src/few/core/files/registry.yml') }}
   select_matrix:
     runs-on: ubuntu-latest
     # Skip all CI in repositories that opt out (e.g. private mirrors with
@@ -68,7 +68,7 @@ jobs:
         id: restore_cache
         with:
           path: local_cache
-          key: ${{ hashFiles('src/few/files/registry.yml') }}
+          key: ${{ hashFiles('src/few/core/files/registry.yml') }}
       - name: List artifacts
         if: steps.restore_cache.outputs.cache-hit == 'true'
         run: |

@@ -10,7 +10,7 @@ the grid tuning of the shared domain and in which parameters they declare.
 from typing import Optional
 
 from ...trajectory.geodesic import _get_separatrix_kernel_inner
-from ...utils.numba import jit_no_cache
+from ...core.jit import jit_no_cache
 from ..base import ParameterRole, VacuumGRModelParameters
 from ..coordinates import ELQ, PEX
 from ..domains import TwoRegionGridDomain
@@ -80,7 +80,7 @@ class KerrEccEqDomain(TwoRegionGridDomain):
 
     def max_e(self, p, x, chi1, p_sep=None, *, error_bounds=False):
         from ...trajectory.geodesic import get_separatrix
-        from ...utils.utility import _brentq_jit
+        from ...numerics.roots import _brentq_jit
 
         sep_buffer = self.mapping.DELTAPMIN
         if error_bounds:

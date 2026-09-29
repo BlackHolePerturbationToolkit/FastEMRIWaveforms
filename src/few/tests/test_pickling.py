@@ -10,7 +10,7 @@ import pickle
 import numpy as np
 import pytest
 
-from few.utils.constants import YRSID_SI
+from few.constants import YRSID_SI
 
 BASE = dict(m1=1e6, m2=10.0)
 
@@ -111,7 +111,7 @@ def test_amplitude_model_keeps_its_forced_backend_and_options():
     """A forced backend is recorded by name (Backend objects cannot be pickled), so the model
     comes back on it; an unforced model records none, and resolves afresh when unpickled."""
     from few.amplitude.models.kerrecceq import AmpInterpKerrEccEq
-    from few.utils.globals import get_backend
+    from few.core.globals import get_backend
 
     forced = AmpInterpKerrEccEq(force_backend=get_backend("cpu"), downsample_Z=2)
     _, (_, args, kwargs) = forced.__reduce__()

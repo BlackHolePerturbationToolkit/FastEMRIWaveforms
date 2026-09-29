@@ -28,8 +28,8 @@ try:
 except (ModuleNotFoundError, ImportError):
     _is_editable = False
 
-from . import amplitude, cutils, files, summation, trajectory, utils, waveform
-from .utils.globals import (
+from . import amplitude, core, cutils, numerics, summation, trajectory, utils, waveform
+from .core.globals import (
     get_backend,
     get_config,
     get_config_setter,
@@ -43,8 +43,9 @@ __all__ = [
     "__version_tuple__",
     "_is_editable",
     "amplitude",
+    "core",
     "cutils",
-    "files",
+    "numerics",
     "summation",
     "trajectory",
     "utils",

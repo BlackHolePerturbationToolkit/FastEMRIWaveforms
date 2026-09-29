@@ -4,7 +4,7 @@ from typing import Optional, Union
 import numpy as np
 
 from ...trajectory.geodesic import get_separatrix
-from ...utils.numba import jit
+from ...core.jit import jit
 
 XMIN = 0.05
 AMAX = 0.999

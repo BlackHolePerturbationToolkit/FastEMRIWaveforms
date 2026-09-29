@@ -5,7 +5,7 @@ import numpy as np
 
 # Cython/C++ imports
 # Python imports
-from ..utils.baseclasses import (
+from ..core.baseclasses import (
     BackendLike,
     ParallelModuleBase,
     xp_ndarray,
@@ -41,7 +41,7 @@ class StackedCubicBSplineEvaluator(ParallelModuleBase):
         x1_knots: The knots in the x1 direction.
         coefficients: The stacked grid of cubic spline coefficients to be interpolated.
         **kwargs: Optional keyword arguments for the base class:
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.baseclasses.ParallelModuleBase`.
     """
 
     num_grids: int
@@ -190,7 +190,7 @@ class StackedUniformCubicBSplineEvaluator(ParallelModuleBase):
             If ``False`` *(default)*, out-of-domain points are clamped to the
             nearest boundary value. Ignored when ``bc='mirror'``.
         force_backend: Optional backend override passed to
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.baseclasses.ParallelModuleBase`.
     """
 
     num_grids: int
@@ -355,7 +355,7 @@ class StackedBicubicBSplineEvaluator(ParallelModuleBase):
         x2_knots: The knots in the x2 direction.
         coefficients: The stacked grid of bicubic spline coefficients to be interpolated.
         **kwargs: Optional keyword arguments for the base class:
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.baseclasses.ParallelModuleBase`.
     """
 
     num_grids: int
@@ -524,7 +524,7 @@ class StackedUniformBicubicBSplineEvaluator(ParallelModuleBase):
             each dimension. If ``False`` *(default)*, out-of-domain points are
             clamped to the nearest boundary value. Ignored when ``bc='mirror'``.
         force_backend: Optional backend override passed to
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.baseclasses.ParallelModuleBase`.
     """
 
     num_grids: int
@@ -716,7 +716,7 @@ class StackedLinearBicubicBSplineEvaluatorLegacy(ParallelModuleBase):
         coefficients: The stacked grid of bicubic spline coefficients to be interpolated. The dimension of size 0 should 
         correspond to the x3 direction, and the dimension of size 1 should correspond to the different mode amplitude grids.
         **kwargs: Optional keyword arguments for the base class:
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.baseclasses.ParallelModuleBase`.
     """
 
     bicubic_interpolators: list[StackedBicubicBSplineEvaluator]
@@ -932,7 +932,7 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
         coefficients: The stacked grid of bicubic spline coefficients to be interpolated. The dimension of size 0 should 
         correspond to the x3 direction, and the dimension of size 1 should correspond to the different mode amplitude grids.
         **kwargs: Optional keyword arguments for the base class:
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.baseclasses.ParallelModuleBase`.
     """
     num_grids: int
     """Total number of mode amplitude grids this interpolant stores."""
@@ -1123,7 +1123,7 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
             each dimension. If ``False`` *(default)*, out-of-domain points are
             clamped to the nearest boundary value. Ignored when ``bc='mirror'``.
         force_backend: Optional backend override passed to
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.baseclasses.ParallelModuleBase`.
     """
 
     num_grids: int

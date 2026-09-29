@@ -26,7 +26,7 @@ def test_first_object_to_select_a_backend_is_freed():
     out = _run(
         """
         import gc, weakref
-        from few.utils.baseclasses import ParallelModuleBase
+        from few.core.baseclasses import ParallelModuleBase
 
         class Probe(ParallelModuleBase):
             @classmethod
@@ -48,8 +48,8 @@ def test_unavailable_backend_reasons_hold_no_tracebacks():
     out = _run(
         """
         from few.cutils import BackendStatusUnavailable
-        from few.utils.globals import Globals, get_first_backend
-        from few.utils.baseclasses import ParallelModuleBase
+        from few.core.globals import Globals, get_first_backend
+        from few.core.baseclasses import ParallelModuleBase
 
         get_first_backend(ParallelModuleBase.GPU_RECOMMENDED())
         registry = Globals().backends_manager._registry
@@ -75,8 +75,8 @@ def test_unavailable_backend_reasons_keep_their_traceback_as_text():
     out = _run(
         """
         from few.cutils import BackendStatusUnavailable
-        from few.utils.globals import Globals, get_first_backend
-        from few.utils.baseclasses import ParallelModuleBase
+        from few.core.globals import Globals, get_first_backend
+        from few.core.baseclasses import ParallelModuleBase
 
         get_first_backend(ParallelModuleBase.GPU_RECOMMENDED())
         registry = Globals().backends_manager._registry

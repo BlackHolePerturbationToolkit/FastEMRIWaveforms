@@ -2,12 +2,12 @@
 
 # Cython/C++ imports
 # Python imports
-from ..utils.baseclasses import (
+from ..core.baseclasses import (
     ParallelModuleBase,
     xp_ndarray,
 )
 
-from ..utils.globals import get_logger
+from ..core.globals import get_logger
 
 class StackedCubicSplineInterpolant(ParallelModuleBase):
     """Interpolant class for multiple stacked cubic splines on a GPU or CPU.
@@ -29,7 +29,7 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
         t: t values as input for the spline. If 2D, must have shape (ninterps, length).
         y_all: y values for the spline; shape is (length,) or (ninterps, length).
         **kwargs: Optional keyword arguments for the base class:
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.baseclasses.ParallelModuleBase`.
     """
 
     def __init__(self, t: "xp_ndarray", y_all: "xp_ndarray", **kwargs):

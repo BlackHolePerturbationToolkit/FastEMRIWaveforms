@@ -4,7 +4,7 @@ import argparse
 import importlib
 import sys
 
-from few.utils.citations import Citable
+from few.core.citations import Citable
 
 
 def main():

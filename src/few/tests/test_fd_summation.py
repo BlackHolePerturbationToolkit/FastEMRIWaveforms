@@ -185,7 +185,7 @@ def test_bin_ranges_cover_the_bins_each_segment_sweeps(generator):
 
 
 def _call_bin_ranges(phase, t_knots, mode_rows, f, sign=1.0):
-    from few.utils.globals import get_backend
+    from few.core.globals import get_backend
 
     backend = get_backend("cpu")
     mode_inds = np.ascontiguousarray(np.asarray(mode_rows, dtype=np.int32).T.flatten())
@@ -461,7 +461,7 @@ def test_degenerate_modes_are_flagged(caplog):
 
 
 def test_zero_frequency_mode_contributes_nothing():
-    from few.utils.globals import get_backend
+    from few.core.globals import get_backend
 
     t_knots = np.array([0.0, 128.0, 384.0])
     phase = _polynomial_phase_array(t_knots, 1.0)
@@ -493,7 +493,7 @@ def test_zero_frequency_mode_contributes_nothing():
 def test_synthetic_chirp_matches_analytic_spa(beta, rtol):
     """Unit-amplitude chirp Phi_phi = omega t + alpha t^2 / 2 + beta t^3 / 6 in mode (2, 1, 0, 0),
     whose stationary times are known in closed form."""
-    from few.utils.globals import get_backend
+    from few.core.globals import get_backend
 
     two_pi = 2 * np.pi
     t_knots = np.array([0.0, 1000.0, 2500.0, 4000.0])
@@ -726,21 +726,21 @@ def test_waveform_model_fd_output_uses_the_new_mode_sum():
 def test_legacy_fd_code_is_gone():
     import importlib.util
 
-    from few.utils.globals import get_backend
+    from few.core.globals import get_backend
 
     assert importlib.util.find_spec("few.summation.fdinterp") is None
     assert not hasattr(get_backend("cpu"), "get_waveform_generic_fd_wrap")
 
 
 @pytest.mark.skipif(
-    not __import__("few.utils.globals", fromlist=["has_backend"]).has_backend("gpu"),
+    not __import__("few.core.globals", fromlist=["has_backend"]).has_backend("gpu"),
     reason="no GPU backend available",
 )
 def test_gpu_matches_cpu(generator):
     import dataclasses
 
     from few.summation.lmkn import LMKNInterpolatedFDModeSum
-    from few.utils.globals import get_backend
+    from few.core.globals import get_backend
 
     cpu = _fd_module(generator)(dt=DT, group_modes_by="multipole", apply_harmonics=True)
     # sum the same (host-built) mode result on the GPU: copy its arrays to the device; the

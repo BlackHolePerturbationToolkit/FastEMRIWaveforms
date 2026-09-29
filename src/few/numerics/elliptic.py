@@ -13,7 +13,7 @@ from math import acos, acosh, asin, atan, atanh, cos, exp, floor, pi, sin, sqrt
 
 import numpy as np
 
-from .numba import jit
+from ..core.jit import jit
 
 
 @jit

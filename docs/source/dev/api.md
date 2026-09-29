@@ -3,7 +3,7 @@
 ## Citations
 
 ```{eval-rst}
-.. automodule:: few.utils.citations
+.. automodule:: few.core.citations
     :members:
     :show-inheritance:
 ```
@@ -11,7 +11,7 @@
 ## File manager
 
 ```{eval-rst}
-.. automodule:: few.files
+.. automodule:: few.core.files
     :members:
     :show-inheritance:
 ```
@@ -19,7 +19,7 @@
 ## Configuration
 
 ```{eval-rst}
-.. automodule:: few.utils.config
+.. automodule:: few.core.config
     :members:
     :show-inheritance:
     :inherited-members:
@@ -28,7 +28,7 @@
 ## Global state
 
 ```{eval-rst}
-.. automodule:: few.utils.globals
+.. automodule:: few.core.globals
     :members:
     :show-inheritance:
     :inherited-members:

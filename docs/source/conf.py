@@ -95,7 +95,7 @@ doctest_global_setup = """
 import few
 """
 doctest_global_cleanup = """
-few.utils.globals.reset(True)
+few.core.globals.reset(True)
 """
 
 intersphinx_mapping = {

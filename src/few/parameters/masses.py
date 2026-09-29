@@ -1,17 +1,8 @@
-from typing import TYPE_CHECKING
+"""Mass parameters: completing a set of component / total / reduced / chirp masses and mass ratios."""
 
 import numpy as np
 
-from ..parameters.mappings.common import m1m2_to_muM, muM_to_m1m2
-from ..parameters.angles import (  # re-exported; defined in few.parameters.angles (deprecated SSB angle helpers)
-    polarisation_angle,
-    get_source_frame_viewing_angles,
-    populate_dict_with_angular_parameters,
-)
-from .globals import get_logger
-
-if TYPE_CHECKING:
-    from ..utils.baseclasses import xp_ndarray
+from .mappings.common import m1m2_to_muM, muM_to_m1m2
 
 MASS_RATIO_LABELS = ("q", "nu", "epsilon")
 MASS_PARAMETERS_LABELS = ("m1", "m2", "mu", "M", "Mc")
@@ -162,42 +153,3 @@ def populate_dict_with_mass_parameters(params: dict) -> dict:
         params["nu"] = params["q"] / ((1.0 + params["q"]) ** 2)
 
     return params
-
-
-def to_SSB_frame(
-    complex_strain: "xp_ndarray",
-    qS: float,
-    phiS: float,
-    qK: float,
-    phiK: float,
-) -> None:
-    # TODO this probably shouldn't be in "utils/inputs.py"
-    """Transform strain information from the source frame to the SSB frame.
-
-       The strain information is assumed to be complex, of form `h = h_plus + i * h_cross`,
-       and can be in either time or frequency domain. It can be in the form of mode amplitudes,
-       modes / multipoles or the full (i.e., mode-summed) strain.
-       Returns `h_SSB = h * exp(-2j * psi)`, where `psi` is the polarisation angle calculated
-       from the source location and black hole spin orientation as in the `polarisation_angle` utility.
-
-    Parameters:
-
-    complex_strain: xp_ndarray
-        The complex strain information in the source frame, of the form `h = h_plus + i * h_cross`.
-        This can be in either time or frequency domain, and can be in the form of mode amplitudes,
-        modes / multipoles or the full (i.e., mode-summed) strain. Will be modified in place
-        to produce the complex strain in the SSB frame.
-    qS: float
-        The polar angle of the source in the SSB frame.
-    phiS: float
-        The azimuthal angle of the source in the SSB frame.
-    qK: float
-        The polar angle of the black hole spin in the SSB frame.
-    phiK: float
-        The azimuthal angle of the black hole spin in the SSB frame.
-    """
-    psi = polarisation_angle(qS, phiS, qK, phiK)
-    complex_strain *= np.exp(-2j * psi)
-
-
-    # TODO: take a combination of psi and an inclination parameter?

@@ -8,7 +8,7 @@ import os
 import typing
 
 from ..cutils import CUDA_BACKENDS, Backend, BackendsManager
-from ..files import FileManager
+from .files import FileManager
 from .config import (
     ConfigConsumer,
     ConfigEntry,

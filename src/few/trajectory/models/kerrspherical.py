@@ -12,8 +12,8 @@ from ...parameters.mappings.kerrspherical import (
 from ...parameters.mappings.kerrspherical import U_EDGE_BUFFER
 from ...parameters.mappings.kerrspherical import _kerrspherical_flux_forward_map
 from ...parameters.models import KerrSphericalModelParameters
-from ...utils.multispline_wrappers import pack_tricubic_spline, tricubic_eval
-from ...utils.numba import jit
+from ...numerics.splines import pack_tricubic_spline, tricubic_eval
+from ...core.jit import jit
 from ..geodesic import get_fundamental_frequencies, get_separatrix
 from .base import InspiralPEXBase, InterpolantWithOptionalFallback
 from .kernels import BOUNDS_OK, BOUNDS_OUT_FALLBACK, BOUNDS_OUT_NO_FALLBACK
@@ -55,7 +55,7 @@ class KerrSphericalFluxInterpolant(InterpolantWithOptionalFallback):
                 "(construct the model with bounded=True)."
             )
 
-        from ...utils.globals import get_file_manager
+        from ...core.globals import get_file_manager
 
         fp = "KerrSphericalFluxData_v2.h5"
 

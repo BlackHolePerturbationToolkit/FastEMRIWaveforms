@@ -77,7 +77,7 @@ def test_retrograde_waveform_equals_the_frame_rotated_prograde_waveform():
     theta -> pi - theta and phi -> -phi; with phi locked at -pi/2 the latter is an initial
     Phi_phi of -pi. The prograde side uses no mode transform, so this checks the retrograde
     map against the physics, not against itself."""
-    from few.utils.constants import YRSID_SI
+    from few.constants import YRSID_SI
     from few.waveform.models import GSFEccentricWaveform
 
     base = dict(m1=1e6, m2=10.0, p=10.0, e=0.3, distance=1.0, phi=-np.pi / 2)

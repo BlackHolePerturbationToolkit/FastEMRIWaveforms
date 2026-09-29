@@ -14,7 +14,7 @@ from math import cosh, log, pow, sinh, sqrt
 
 import numpy as np
 
-from ...utils.numba import jit
+from ...core.jit import jit
 
 
 @jit

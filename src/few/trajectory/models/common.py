@@ -5,7 +5,7 @@ from typing import Optional
 from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian_inner
 from ...parameters.symmetries import RetrogradeSpinFlip
 from ..geodesic import get_separatrix
-from ...utils.numba import jit
+from ...core.jit import jit
 from ._pn5_e10_series import (
     dCdt8H_5PNe10,
     dEdt8H_5PNe10,

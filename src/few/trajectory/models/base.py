@@ -8,9 +8,9 @@ from typing import Callable, Optional, Union
 import numpy as np
 
 from ...odeint.base import ODEBase
-from ...utils.baseclasses import PicklesByReconstruction
-from ...utils.inputs import populate_dict_with_mass_parameters
-from ...utils.exceptions import (
+from ...core.baseclasses import PicklesByReconstruction
+from ...parameters.masses import populate_dict_with_mass_parameters
+from ...core.exceptions import (
     InterpolantOutOfBoundsException,
     InterpolantOutOfBoundsNoFallbackException,
 )
@@ -302,7 +302,7 @@ class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
     They also implement safeguards against out-of-bounds interpolation, and can be provided with a callable
     fall-back for when accessing the interpolant out of bounds (e.g. Post-Newtonian information).
 
-    Instances pickle by reconstruction (:class:`~few.utils.baseclasses.PicklesByReconstruction`),
+    Instances pickle by reconstruction (:class:`~few.core.baseclasses.PicklesByReconstruction`),
     reloading the data, as the compiled splines themselves cannot be pickled.
     """
 
@@ -337,9 +337,9 @@ class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
         dictionary or other data structure.
 
         To implement bounds checking and fallback usage, raise
-        `few.utils.exceptions.InterpolantOutOfBoundsException` when the parameters lie beyond an
+        `few.core.exceptions.InterpolantOutOfBoundsException` when the parameters lie beyond an
         outer edge (the fallback may then take over), or
-        `few.utils.exceptions.InterpolantOutOfBoundsNoFallbackException` when they lie beyond an
+        `few.core.exceptions.InterpolantOutOfBoundsNoFallbackException` when they lie beyond an
         edge no fallback may cover. A numba flux core can return a directional status code
         instead, translated into these by `_raise_for_status`.
 
@@ -412,7 +412,7 @@ class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
         Build the packed spline data returned by `get_kernel_data`.
 
         Subclasses that support jitted evaluation should implement this method, returning the
-        spline data packed with the helpers in `few.utils.multispline_wrappers`. Returning None (the
+        spline data packed with the helpers in `few.numerics.splines`. Returning None (the
         default) indicates that this interpolant can only be evaluated from Python.
 
         Returns:
