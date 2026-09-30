@@ -71,9 +71,18 @@ class Domain(ABC):
         error_bounds: bool = False,
         xp=np,
     ) -> None:
-        """Raise :class:`ValueError` if any point lies outside the domain."""
-        inside = self.contains(canonical, error_bounds=error_bounds, xp=xp)
-        if not bool(xp.all(inside)):
+        """Raise :class:`ValueError` if any point lies outside the domain.
+
+        The domain geometry (separatrix, forward maps) is CPU-only, so device arrays are
+        copied to the host first; ``xp`` is accepted for signature compatibility.
+        TODO: relax this in future?
+        """
+        canonical = {
+            name: value.get() if hasattr(value, "get") else value
+            for name, value in canonical.items()
+        }
+        inside = self.contains(canonical, error_bounds=error_bounds, xp=np)
+        if not bool(np.all(inside)):
             raise ValueError(
                 f"Parameters lie outside the domain of {type(self).__name__}."
             )

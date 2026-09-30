@@ -737,11 +737,29 @@ def test_legacy_fd_code_is_gone():
     reason="no GPU backend available",
 )
 def test_gpu_matches_cpu(generator):
+    import dataclasses
+
     from few.summation.lmkn import LMKNInterpolatedFDModeSum
+    from few.utils.globals import get_backend
 
     cpu = _fd_module(generator)(dt=DT, group_modes_by="multipole", apply_harmonics=True)
+    # sum the same (host-built) mode result on the GPU: copy its arrays to the device; the
+    # trajectory result stays on the host, as in the waveform model
+    gpu_backend = get_backend("gpu")
+
+    def to_device(v):
+        if isinstance(v, np.ndarray):
+            return gpu_backend.xp.asarray(v)
+        if isinstance(v, dict):
+            return {k: to_device(x) for k, x in v.items()}
+        return v
+
+    mode_result = generator.mode_result
+    fields = {f.name: to_device(getattr(mode_result, f.name)) for f in dataclasses.fields(mode_result)}
+    fields["backend"] = gpu_backend
+    gpu_mode_result = dataclasses.replace(mode_result, **fields)
     gpu_module = LMKNInterpolatedFDModeSum(
-        generator.trajectory_result, generator.mode_result, "source", force_backend="gpu"
+        generator.trajectory_result, gpu_mode_result, "source", force_backend="gpu"
     )
     gpu = gpu_module(dt=DT, group_modes_by="multipole", apply_harmonics=True)
     gpu = gpu.get() if hasattr(gpu, "get") else np.asarray(gpu)
