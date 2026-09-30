@@ -2,14 +2,12 @@
 
 import numpy as np
 
-from few.utils.globals import get_logger
-
 # Python imports
 from ..utils.baseclasses import BackendLike
-from .base import SummationBase
+from .base import InterpolatedTDSummationBase, SummationBase
 
 
-class AAKSummation(SummationBase):
+class AAKSummation(InterpolatedTDSummationBase):
     """Calculate an AAK waveform from an input trajectory.
 
     Please see the documentations for
@@ -44,8 +42,7 @@ class AAKSummation(SummationBase):
             self, trajectory_result, mode_result, output_frame, **kwargs, force_backend=force_backend
         )
 
-        # the AAK kernel needs time-increasing knots; no-op for forwards / "both" results
-        self.trajectory_result = self.trajectory_result.to_forwards_result()
+        self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
 
     @property
     def waveform_generator(self):
@@ -56,52 +53,48 @@ class AAKSummation(SummationBase):
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
 
-    @property
-    def output_domain(self) -> str:
-        """AAK is a time-domain model."""
-        return "td"
-
     def sum(
         self,
         *args,
         t0=None,
         nmodes=None,
         mich=False,
-        dt=10.0,
+        dt=None,
+        t_out=None,
         **kwargs,
     ):
         # pull trajectory data off self.trajectory_result rather than taking it positionally
         res = self.trajectory_result
-        t = res.t
+        t = np.ascontiguousarray(res.t, dtype=np.float64)
         initial_params = res.initial_conditions
         interp_coeffs = np.asarray(res.spline_coeffs[: len(t) - 1]).copy()
 
         if nmodes is None:
-            # trajectory is always forward-in-time, so e[0] is the waveform's starting eccentricity
-            nmodes = max(4, int(30 * res.get("e")[0]))
+            # maximum eccentricity at any node
+            emax = max(res.get("e"))
+            nmodes = max(4, int(30 * emax))
 
-            # TODO : Ask Maintainers on how to implement the above for Backward integration
-            # e_ref = e[-1] if (p[0] - p[1]) < 0 else e[0] ?
-
-        # ---- body of the original AAKSummation.sum, writing to self.out ----
         fill_val = 1e-6
         qS = initial_params["qS"]
         qK = initial_params["qK"]
         qK = min(max(qK, fill_val), np.pi - fill_val)
         qS = min(max(qS, fill_val), np.pi - fill_val)
 
-        init_len = len(t)
-
-        t0 = t[0] if t0 is None else t0
-        if not (t[0] <= t0 < t[1]):
-            # knots before t0 would map to negative output indices inside the kernel
-            raise NotImplementedError(
-                "AAK summation requires t0 to lie within the first trajectory segment."
-            )
-
-        # kept on the host for every backend: get_waveform reads the knot times on the CPU
-        # to find spline windows and pass per-segment scalars to the kernel
-        interp_t = np.ascontiguousarray(np.asarray(t) - t0, dtype=np.float64)
+        (
+            t0,
+            delta_t,
+            knot_boundary_inds,
+            t_grid,
+            use_custom_t_grid,
+            unsorted,
+            inverse_sort_order,
+            _,
+        ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
+        # get_waveform reads the segment boundaries on the host to launch the kernels
+        knot_boundary_inds = np.asarray(
+            knot_boundary_inds.get() if hasattr(knot_boundary_inds, "get") else knot_boundary_inds,
+            dtype=np.int32,
+        )
 
         # if equatorial, set theta phase coefficients equal to phi counterparts
         # we check this by inspecting the first coefficient of Y
@@ -114,6 +107,8 @@ class AAKSummation(SummationBase):
             self.xp.asarray(interp_coeffs), [2, 0, 1]
         ).flatten()
 
+        # the knot times and segment boundaries stay on the host for every backend: get_waveform
+        # reads them on the CPU to launch one kernel per knot segment
         self.waveform_generator(
             self.out,
             interp_coeffs_in,
@@ -127,8 +122,14 @@ class AAKSummation(SummationBase):
             initial_params["dist"],
             nmodes,
             mich,
-            init_len,
-            self.num_pts,
-            dt,
-            interp_t,
+            len(t),
+            t,
+            knot_boundary_inds,
+            t0,
+            delta_t,
+            t_grid,
+            use_custom_t_grid,
         )
+
+        if unsorted:
+            self.out[:] = self.out[inverse_sort_order]

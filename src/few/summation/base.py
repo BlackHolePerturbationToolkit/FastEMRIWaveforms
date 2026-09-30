@@ -99,11 +99,12 @@ class SummationBase(ParallelModuleBase):
         Arguments:
             t_nodes: Time nodes of the input trajectory. When `pad_output=False`, the number of output points
             is determined by the input trajectory time nodes and the sample cadence `dt`.
-            duration: Observing duration in seconds. When `pad_output=True`, the number
-            of output points is determined by ::math::`floor(duration / dt) * dt + 1` if the last
-            time node of the input trajectory is less than duration, and by the input trajectory time nodes otherwise.
+            duration: Maximum observing duration in seconds, measured along the trajectory from its first time node.
+            When `pad_output=True`, the number of output points is determined by ::math::`floor(duration / dt) * dt + 1`
+            if the trajectory is shorter than duration, and by the input trajectory time nodes otherwise.
             If not provided, the maximum duration requested for the trajectory evaluation will be used.
             t0: Reference observing time. If not provided, the initial time of the input trajectory will be used.
+            For a backwards trajectory (decreasing time nodes) the output grid runs backwards in time from t0.
             dt: Time cadence of observations in seconds.
             pad_output: If True, pads the output waveform with zeroes according to the specified
             total observation time. Default is True.
@@ -124,20 +125,25 @@ class SummationBase(ParallelModuleBase):
             self.num_pts_pad = 0
             return
 
-        t0 = t_nodes[0] if t0 is None else t0
-        if not ((t0 >= t_nodes[0]) and (t0 <= t_nodes[-1])):
+        t_first, t_last = float(t_nodes[0]), float(t_nodes[-1])
+        t0 = t_first if t0 is None else t0
+        # time nodes decrease along a backwards trajectory, whose output runs backwards from t0:
+        # count samples in u = direction * t, which increases along the trajectory either way
+        direction = 1.0 if t_last >= t_first else -1.0
+        u0, u_first, u_last = direction * t0, direction * t_first, direction * t_last
+        if not (u_first <= u0 <= u_last):
             raise ValueError(
-                f"Reference time t0={t0} is out of bounds of the input trajectory time nodes [{t_nodes[0]}, {t_nodes[-1]}]."
+                f"Reference time t0={t0} is out of bounds of the input trajectory time nodes [{t_first}, {t_last}]."
             )
 
-        self.num_pts = int((t_nodes[-1] - t0) / dt) + 1
+        self.num_pts = int((u_last - u0) / dt) + 1
         self.num_pts_pad = 0
 
+        # the duration is a span measured along the trajectory from its first node, like t_max
         if duration is None:
             duration = self.trajectory_result.t_max
-
-        floored_duration = int((duration - t0) / dt) * dt
-        if floored_duration < t_nodes[-1].item():
+        floored_duration = int((u_first + duration - u0) / dt) * dt
+        if floored_duration < u_last - u0:
             self.num_pts = int(floored_duration / dt) + 1
         elif pad_output:
             self.num_pts_pad = int(floored_duration / dt) + 1 - self.num_pts
@@ -395,52 +401,69 @@ class InterpolatedTDSummationBase(SummationBase):
     ) -> tuple[
         float, float, xp_ndarray, xp_ndarray, bool, bool, xp_ndarray | None, int
     ]:
-        t0 = 0.0 if t0 is None else t0
+        # handle both forward and backward integration
+        direction = 1.0 if self.t_knots[-1] >= self.t_knots[0] else -1.0
+        u_knots = direction * self.t_knots
+
+        # default to that of the trajectory if epoch not specified
+        t0 = float(self.t_knots[0]) if t0 is None else t0
         dt = 0.0 if t_out is not None else dt
         if dt is None:
             raise ValueError("Must provide dt or t_out for interpolated summation.")
 
         unsorted = False
         inverse_sort_order = None
-        # Set up custom grid and knot boundary indices for interpolation in the kernel
+        
+        # Set up custom grid and knot boundary indices for interpolation in the kernel.
+        # dense_knot_boundary_inds[i] is the first output sample of knot segment i; samples
+        # before the first knot or after the last are skipped by the kernel and left as zero
         if t_out is None:
             custom_t_grid = self.xp.zeros(
                 1, dtype=np.float64
             )  # the kernel expects an array
             use_custom_t_grid = False
 
-            dense_knot_boundary_inds = self.xp.ceil((self.t_knots - t0) / dt).astype(
-                np.int32
-            )
-            if self.t_knots[-1] % dt == 0:
-                dense_knot_boundary_inds[-1] += 1
+            u0 = direction * t0
+            dense_knot_boundary_inds = self.xp.ceil((u_knots - u0) / dt)
+            # include a sample that falls exactly on the final knot
+            dense_knot_boundary_inds[-1] = self.xp.floor((u_knots[-1] - u0) / dt) + 1
             dense_knot_boundary_inds = self.xp.clip(
                 dense_knot_boundary_inds, 0, self.num_pts
-            )
+            ).astype(np.int32)
+            dt = direction * dt
 
         else:
             use_custom_t_grid = True
 
-            # check if t_out is unsorted: if so, sort and unsort after interpolation
+            # the kernel expects samples ordered along the trajectory: if t_out is not, sort it
+            # and unsort after interpolation
             # TODO: determine if we want to support this, as even just checking may increase runtime
             custom_t_grid = self.xp.asarray(t_out, dtype=np.float64)
-            t_out_order = self.xp.argsort(custom_t_grid)
+            t_out_order = self.xp.argsort(direction * custom_t_grid)
+            in_order = self.xp.arange(self.num_pts)
 
-            if not self.xp.all(t_out_order == self.xp.arange(self.num_pts)):
-                get_logger().warning(
-                    "t_out is unsorted. The output waveform will require additional sorting operations after summation, which may increase memory costs and runtime."
-                )
+            if not self.xp.all(t_out_order == in_order):
+                # a grid running against the trajectory (e.g. ascending times for a backwards
+                # trajectory) is an expected request and only needs reversing
+                if not self.xp.all(t_out_order == in_order[::-1]):
+                    get_logger().warning(
+                        "t_out is unsorted. The output waveform will require additional sorting operations after summation, which may increase memory costs and runtime."
+                    )
                 unsorted = True
                 inverse_sort_order = self.xp.argsort(t_out_order)
                 custom_t_grid = custom_t_grid[t_out_order]
 
+            u_grid = direction * custom_t_grid
             dense_knot_boundary_inds = self.xp.searchsorted(
-                custom_t_grid, self.t_knots, side="right"
-            ).astype(np.int32)
-            dense_knot_boundary_inds[0] = 0  # ensure first knot is included
+                u_grid, u_knots, side="right"
+            )
+            # samples exactly on the first knot belong to the first segment
+            dense_knot_boundary_inds[0] = self.xp.searchsorted(
+                u_grid, u_knots[:1], side="left"
+            )[0]
             dense_knot_boundary_inds = self.xp.clip(
                 dense_knot_boundary_inds, 0, self.num_pts
-            )
+            ).astype(np.int32)
 
         device = self.xp.cuda.Device().id if self.backend.uses_gpu else -1
 
