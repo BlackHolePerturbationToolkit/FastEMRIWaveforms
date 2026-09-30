@@ -21,6 +21,27 @@ def construct_model(traj, amp):
     return WaveformModel
 
 
+def construct_aak_model(traj):
+    """
+    Build an Augmented Analytic Kludge waveform model class from the given trajectory model.
+    """
+
+    class AAKWaveformModel(WaveformModelBase):
+        @property
+        def trajectory_model(self):
+            return traj
+
+        @property
+        def amplitude_model(self):
+            return None
+
+        @property
+        def summation_options(self) -> dict:
+            return {"td": AAKSummation}
+
+    return AAKWaveformModel
+
+
 DEFAULT_MODEL_SPECIFICATION = {
     "eccentric": {
         "precessing": {
