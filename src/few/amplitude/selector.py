@@ -128,11 +128,12 @@ class ModeSelector(ParallelModuleBase):
             include_minus_modes = self.include_minus_modes
 
         # duration of each trajectory segment, used to estimate the SNR per segment
+        # (time decreases along a backwards trajectory, so take the magnitude)
         if t is None:
             t = amplitude_result.t
             if t is None:
                 raise ValueError("Time samples 't' must be provided either in the amplitude result or as an argument to the call method.")
-        node_times = self.xp.diff(t)
+        node_times = self.xp.abs(self.xp.diff(t))
 
         # get amplitudes
         amplitudes = amplitude_result.amplitudes

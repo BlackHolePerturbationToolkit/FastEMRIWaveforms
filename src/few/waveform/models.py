@@ -1,5 +1,6 @@
 from ..amplitude.models import AmpInterpKerrEccEq, AmpInterpKerrSpherical
-from ..trajectory.models import KerrEccEqFluxPEX, KerrSphericalFluxPEX
+from ..summation.aakwave import AAKSummation
+from ..trajectory.models import KerrEccEqFluxPEX, KerrSphericalFluxPEX, PN5
 from .base import WaveformModelBase
 
 
@@ -20,6 +21,27 @@ def construct_model(traj, amp):
     return WaveformModel
 
 
+def construct_aak_model(traj):
+    """
+    Build an Augmented Analytic Kludge waveform model class from the given trajectory model.
+    """
+
+    class AAKWaveformModel(WaveformModelBase):
+        @property
+        def trajectory_model(self):
+            return traj
+
+        @property
+        def amplitude_model(self):
+            return None
+
+        @property
+        def summation_options(self) -> dict:
+            return {"td": AAKSummation}
+
+    return AAKWaveformModel
+
+
 DEFAULT_MODEL_SPECIFICATION = {
     "eccentric": {
         "precessing": {
@@ -33,7 +55,9 @@ DEFAULT_MODEL_SPECIFICATION = {
     },
     "non_eccentric": {
         "precessing": {
-            "no_spin_spin": construct_model(KerrSphericalFluxPEX, AmpInterpKerrSpherical),
+            "no_spin_spin": construct_model(
+                KerrSphericalFluxPEX, AmpInterpKerrSpherical
+            ),
             "spin_spin": None,
         },
         "non_precessing": {"no_spin_spin": None, "spin_spin": None},
@@ -65,6 +89,7 @@ class GSFEccentricWaveform(WaveformModelBase):
     def amplitude_model(self):
         return AmpInterpKerrEccEq
 
+
 class GSFSphericalWaveform(WaveformModelBase):
     @property
     def trajectory_model(self):
@@ -73,3 +98,54 @@ class GSFSphericalWaveform(WaveformModelBase):
     @property
     def amplitude_model(self):
         return AmpInterpKerrSpherical
+
+
+class Pn5AAKWaveform(WaveformModelBase):
+
+    r"""
+    Waveform model built on the Augmented Analytic Kludge (AAK).
+
+    This class generates waveforms based on the Augmented Analytic Kludge
+    given in the
+    `EMRI Kludge Suite <https://github.com/alvincjk/EMRI_Kludge_Suite/>`_.
+    The trajectory is chosen by user or by default in child classes.
+
+    The trajectory is calculated until the orbit reaches
+    within 0.1 of the separatrix, determined from
+    `arXiv:1912.07609 <https://arxiv.org/abs/1912.07609/>`_. The
+    fundamental frequencies along the trajectory at each point are then
+    calculated from the orbital parameters and the spin value given by (`Schmidt 2002 <https://arxiv.org/abs/gr-qc/0202090>`_).
+
+    These frequencies along the trajectory are then used to map to the
+    frequency basis of the `Analytic Kludge <https://arxiv.org/abs/gr-qc/0310125>`_. This mapping
+    takes the form of time evolving large mass and spin parameters, as
+    well as the use of phases and frequencies in
+    :math:`(alpha, \Phi, \gamma)`:
+
+    .. math:: \Phi = \Phi_\phi,
+
+    .. math:: \gamma = \Phi_\phi + \Phi_\Theta,
+
+    .. math:: alpha = \Phi_\phi + \Phi_\Theta + \Phi_r.
+
+    The frequencies in that basis are found by taking the time derivatives
+    of each equation above.
+
+    This class has GPU capabilities and works from the sparse trajectory
+    methodoligy with cubic spine interpolation of the smoothly varying
+    waveform quantities.
+
+    """
+
+
+    @property
+    def trajectory_model(self):
+        return PN5
+
+    @property
+    def amplitude_model(self):
+        return None
+
+    @property
+    def summation_options(self) -> dict:
+        return {"td": AAKSummation}

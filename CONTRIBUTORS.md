@@ -3,6 +3,10 @@
 
 Below is a list of those who have contributed code or data to the releases of FEW. Note this is not an exhaustive list of those who have contributed to FEW development for each version, as often people are also involved via extensive discussion and paper writing.
 
+- FEW v3.0 (Refactoring)
+	* [Abhishek Tiwari](https://github.com/Abhi210) </br>
+		Port of AAK code during refactor.
+
 - FEW v2.0 (Kerr eccentric equatorial waveforms added)
 	* [Ollie Burke](https://github.com/OllieBurke)
 	* [Christian Chapman-Bird](https://github.com/cchapmanbird) </br>

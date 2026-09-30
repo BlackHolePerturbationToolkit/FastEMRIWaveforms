@@ -1,7 +1,7 @@
-# """
-# The waveform package houses the waveform generation classes, as well as the generic waveform
-# generation interface `GenerateEMRIWaveform`.
-# """
+"""
+The waveform package houses the waveform generation classes, as well as the generic waveform
+generation interface `GenerateEMRIWaveform`.
+"""
 
 # from .waveform import (
 #     FastKerrEccentricEquatorialFlux,
@@ -20,3 +20,11 @@
 #     "SlowSchwarzschildEccentricFlux",
 #     "Pn5AAKWaveform",
 # ]
+
+from .models import GSFEccentricWaveform, GSFSphericalWaveform, Pn5AAKWaveform
+
+__all__ = [
+    "GSFEccentricWaveform",
+    "GSFSphericalWaveform",
+    "Pn5AAKWaveform",
+]
