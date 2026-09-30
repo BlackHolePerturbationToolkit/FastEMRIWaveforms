@@ -99,7 +99,9 @@ class AAKSummation(SummationBase):
                 "AAK summation requires t0 to lie within the first trajectory segment."
             )
 
-        interp_t = self.xp.asarray(t - t0)
+        # kept on the host for every backend: get_waveform reads the knot times on the CPU
+        # to find spline windows and pass per-segment scalars to the kernel
+        interp_t = np.ascontiguousarray(np.asarray(t) - t0, dtype=np.float64)
 
         # if equatorial, set theta phase coefficients equal to phi counterparts
         # we check this by inspecting the first coefficient of Y
