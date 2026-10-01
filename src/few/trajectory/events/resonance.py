@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 import numpy as np
 
-from ...odeint.dopr853 import evaluate_single_dense_output_given_coefficients
 from ...odeint.base import EventGroupBase
+from ...odeint.dopr853 import evaluate_single_dense_output_given_coefficients
 from ...parameters.coordinates import PEX, StateCoordinates, get_state_coordinates
 
 if TYPE_CHECKING:
@@ -53,10 +53,10 @@ class ResonanceCrossing:
     A resonance at the moment it is crossed.
 
     Near the resonance, the resonant phase is ``chi(t) = phase + Gamma (t - t_res)^2 / 2``
-    with ``Gamma = frequency_derivative``. A forcing term ``G_kappa exp(i chi)`` in the rate
-    of change of an orbital element then integrates, by stationary phase, to a jump
-    ``G_kappa * prefactor()`` across the resonance, as in e.g. Eq. (7) of Bonga, Yang & Hughes
-    (arXiv:1905.00030).
+    with ``Gamma = frequency_derivative``. A forcing term ``G_{s kappa} exp(i s chi)`` (of
+    harmonic ``s``) in the rate of change of an orbital element then integrates, by stationary
+    phase, to a jump ``G_{s kappa} * prefactor(s)`` across the resonance, as in e.g. Eq. (7) of
+    Bonga, Yang & Hughes (arXiv:1905.00030).
     """
 
     index: int
@@ -80,27 +80,31 @@ class ResonanceCrossing:
         """The characteristic duration of the resonance, ``sqrt(2 pi / |Gamma|)``."""
         return np.sqrt(2 * np.pi / abs(self.frequency_derivative))
 
-    def prefactor(self, harmonic: int = 1) -> complex:
+    def prefactor(
+        self, harmonics: int | np.ndarray = 1
+    ) -> complex | np.ndarray[Any, np.dtype[np.complex128]]:
         """
-        The stationary-phase prefactor of a resonant forcing term,
+        The stationary-phase prefactors of resonant forcing terms,
 
         ``sqrt(2 pi / |s Gamma|) exp(i [sgn(s Gamma) pi / 4 + s chi])``,
 
-        for the harmonic ``s`` of this resonance (i.e. the forcing term with indices
+        for the harmonics ``s`` of this resonance (i.e. the forcing terms with indices
         ``s * kappa``).
 
         Arguments:
-            harmonic: The (non-zero) harmonic ``s``.
+            harmonics: The (non-zero) harmonic ``s``, or an array of them.
 
         Returns:
-            The complex prefactor.
+            The complex prefactor, or an array of the prefactors of each harmonic.
         """
-        if harmonic == 0:
-            raise ValueError("The harmonic of a resonance must be non-zero.")
-        gamma = harmonic * self.frequency_derivative
-        return np.sqrt(2 * np.pi / abs(gamma)) * np.exp(
-            1j * (np.sign(gamma) * np.pi / 4 + harmonic * self.phase)
+        harmonics = np.asarray(harmonics)
+        if np.any(harmonics == 0):
+            raise ValueError("The harmonics of a resonance must be non-zero.")
+        gamma = harmonics * self.frequency_derivative
+        prefactors = np.sqrt(2 * np.pi / np.abs(gamma)) * np.exp(
+            1j * (np.sign(gamma) * np.pi / 4 + harmonics * self.phase)
         )
+        return prefactors[()] if prefactors.ndim == 0 else prefactors
 
 
 class ResonanceBase(EventGroupBase, ABC):
@@ -122,6 +126,14 @@ class ResonanceBase(EventGroupBase, ABC):
 
     num_frequencies: int = 3
     """The number of frequencies (and hence indices) specifying a resonance."""
+
+    @property
+    def harmonics(self) -> tuple[int, ...]:
+        """The (positive) harmonics ``s`` of each resonance whose forcing terms contribute to the
+        jumps, i.e. the terms with indices ``s * kappa``; each also stands for the conjugate term
+        with indices ``-s * kappa``. :meth:`resonance_jumps` sums over these unless given others.
+        By default only the leading harmonic, ``s = 1``."""
+        return (1,)
 
     @property
     @abstractmethod
@@ -167,7 +179,10 @@ class ResonanceBase(EventGroupBase, ABC):
         resonance_indices = np.atleast_2d(np.asarray(resonance_indices))
         if not np.issubdtype(resonance_indices.dtype, np.integer):
             raise TypeError("resonance_indices must be an array of integers.")
-        if resonance_indices.ndim != 2 or resonance_indices.shape[1] != self.num_frequencies:
+        if (
+            resonance_indices.ndim != 2
+            or resonance_indices.shape[1] != self.num_frequencies
+        ):
             raise ValueError(
                 f"resonance_indices should have shape (num_resonances, {self.num_frequencies}), "
                 f"with one column per frequency returned by {type(self).__name__}.get_frequencies; "
@@ -275,7 +290,9 @@ class ResonanceBase(EventGroupBase, ABC):
         labels = integrator.model.state_vector_labels
         return np.array(
             [
-                derivative[labels.index(phase)] / (2 * np.pi) if phase in labels else 0.0
+                derivative[labels.index(phase)] / (2 * np.pi)
+                if phase in labels
+                else 0.0
                 for phase in ("Phi_phi", "Phi_theta", "Phi_r")
             ]
         )
@@ -404,7 +421,9 @@ class ResonanceBase(EventGroupBase, ABC):
             for i, label in enumerate(integrator.model.state_vector_labels)
             if label not in phase_labels
         ]
-        rate = np.max(np.abs(ydot[slow]) / np.maximum(np.abs(y[slow]), 1.0), initial=0.0)
+        rate = np.max(
+            np.abs(ydot[slow]) / np.maximum(np.abs(y[slow]), 1.0), initial=0.0
+        )
         if rate == 0.0:
             raise ValueError(
                 "Cannot compute the frequency derivative at a resonance of a state that does "
@@ -413,7 +432,9 @@ class ResonanceBase(EventGroupBase, ABC):
         h = FREQUENCY_DERIVATIVE_STEP / rate
 
         def resonant_frequency(k):
-            return kappa @ self.get_frequencies(t + k * h, y + k * h * ydot, None, integrator)
+            return kappa @ self.get_frequencies(
+                t + k * h, y + k * h * ydot, None, integrator
+            )
 
         derivative = (
             8 * (resonant_frequency(1) - resonant_frequency(-1))
@@ -427,17 +448,18 @@ class ResonanceBase(EventGroupBase, ABC):
         crossing: ResonanceCrossing,
         values: Mapping[str, float],
         integrator: "Integrate",
-    ) -> Mapping[str, complex]:
+        harmonics: np.ndarray[tuple[int], np.dtype[np.int64]],
+    ) -> Mapping[str, np.ndarray[tuple[int], np.dtype[np.complex128]]]:
         """
         The amplitudes of the resonant forcing, from which :meth:`resonance_jumps` computes the
         jumps. Subclasses must implement this method.
 
         The rate of change of each orbital element `J` in :attr:`jump_coordinates` contains
-        resonant terms `G_kappa exp(i chi) + G_{-kappa} exp(-i chi)`, with
-        `G_{-kappa} = conj(G_kappa)` as the rate is real; `G_kappa` is the amplitude returned
-        here, in units of `J` per unit integrator time (so including any mass-ratio scaling of
-        the forcing). The jump across the resonance is then
-        `2 Re[G_kappa * crossing.prefactor()]`.
+        resonant terms `G_{s kappa} exp(i s chi) + G_{-s kappa} exp(-i s chi)` for each harmonic
+        `s > 0`, with `G_{-s kappa} = conj(G_{s kappa})` as the rate is real. `G_{s kappa}` is
+        the amplitude returned here, in units of `J` per unit integrator time (so including any
+        mass-ratio scaling of the forcing). The jump across the resonance is then
+        `2 Re[sum_s G_{s kappa} * crossing.prefactor(s)]`.
 
         Arguments:
             crossing: The resonance being crossed.
@@ -446,10 +468,12 @@ class ResonanceBase(EventGroupBase, ABC):
                 coordinates `(chi1, p, e, x)`, and the orbital elements in
                 :attr:`jump_coordinates`.
             integrator: The integrator object.
+            harmonics: The (positive) harmonics `s` to return the amplitudes of.
 
         Returns:
             A mapping from the names of orbital elements in :attr:`jump_coordinates` to their
-            (complex) amplitudes. Elements that are omitted do not jump.
+            (complex) amplitudes, as arrays with one entry per harmonic in `harmonics`. Elements
+            that are omitted do not jump.
         """
         raise NotImplementedError
 
@@ -458,28 +482,48 @@ class ResonanceBase(EventGroupBase, ABC):
         crossing: ResonanceCrossing,
         values: Mapping[str, float],
         integrator: "Integrate",
+        harmonics: np.ndarray | None = None,
     ) -> Mapping[str, float]:
         """
-        The jumps in the orbital elements across the resonance, forwards in time, from the
-        amplitudes of :meth:`resonance_jump_amplitudes`. Override this to include higher
-        harmonics (see :meth:`ResonanceCrossing.prefactor`) or to compute the jumps in some
-        other way.
+        The jumps in the orbital elements across the resonance, forwards in time, summed over
+        the contributions of each harmonic from :meth:`resonance_jump_amplitudes`. Override this
+        to compute the jumps in some other way.
 
         Arguments:
             crossing: The resonance being crossed.
             values: The state at the resonance, as for :meth:`resonance_jump_amplitudes`.
             integrator: The integrator object.
+            harmonics: The (positive) harmonics `s` to sum over. Defaults to :attr:`harmonics`.
 
         Returns:
             A mapping from the names of orbital elements in :attr:`jump_coordinates` to their
             jumps. Elements that are omitted do not jump.
         """
-        prefactor = crossing.prefactor()
-        amplitudes = self.resonance_jump_amplitudes(crossing, values, integrator)
-        return {
-            name: 2 * np.real(amplitude * prefactor)
-            for name, amplitude in amplitudes.items()
-        }
+        s_values = np.atleast_1d(self.harmonics if harmonics is None else harmonics)
+        if (
+            s_values.ndim != 1
+            or not np.issubdtype(s_values.dtype, np.integer)
+            or np.any(s_values <= 0)
+        ):
+            raise ValueError(
+                f"The harmonics of a resonance must be positive integers, got {s_values}."
+            )
+
+        prefactors = crossing.prefactor(s_values)
+        amplitudes = self.resonance_jump_amplitudes(
+            crossing, values, integrator, s_values
+        )
+
+        jumps = {}
+        for name, amplitude in amplitudes.items():
+            amplitude = np.asarray(amplitude)
+            if amplitude.shape != s_values.shape:
+                raise ValueError(
+                    f"The resonance jump amplitudes of {self.name} for {name} have shape "
+                    f"{amplitude.shape}, but there are {len(s_values)} harmonics {s_values}."
+                )
+            jumps[name] = 2 * np.real(np.sum(amplitude * prefactors))
+        return jumps
 
     def model_coordinates(self, integrator: "Integrate") -> StateCoordinates:
         """The coordinate system of the trajectory model's orbital elements."""
@@ -612,7 +656,8 @@ class TidalResonanceBase(ResonanceBase):
         resonance_indices: np.ndarray[tuple[int, int], np.dtype[np.int64]],
         tidal_perturber_frequency: int | float | TIDAL_PERTURBER_CALL_SIGNATURE,
         tidal_perturber_phase: int | float | TIDAL_PERTURBER_PHASE_CALL_SIGNATURE = 0.0,
-        tidal_perturber_frequency_derivative: TIDAL_PERTURBER_CALL_SIGNATURE | None = None,
+        tidal_perturber_frequency_derivative: TIDAL_PERTURBER_CALL_SIGNATURE
+        | None = None,
         **kwargs,
     ):
         """
@@ -691,4 +736,6 @@ class TidalResonanceBase(ResonanceBase):
 
     def get_frequency_derivatives(self, t, y, spline_info, integrator) -> np.ndarray:
         orbital = super().get_frequency_derivatives(t, y, spline_info, integrator)
-        return np.append(orbital, self.tidal_perturber_frequency_derivative(y, integrator))
+        return np.append(
+            orbital, self.tidal_perturber_frequency_derivative(y, integrator)
+        )
