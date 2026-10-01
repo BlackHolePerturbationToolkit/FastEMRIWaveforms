@@ -11,7 +11,7 @@ from typing import TypeAlias
 import numpy as np
 from scipy.optimize import root
 
-from ..utils.elliptic import (
+from ..numerics.elliptic import (
     EllipE,
     EllipEinc,
     EllipF,
@@ -23,7 +23,7 @@ from ..utils.elliptic import (
     Jacobi_am,
     Jacobi_sn,
 )
-from ..utils.numba import jit
+from ..core.jit import jit
 from .geodesic import (
     _KerrGeoConstantsOfMotion_kernel_inner,
     _KerrGeoCoordinateFrequencies_kernel_inner,

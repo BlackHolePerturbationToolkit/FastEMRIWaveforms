@@ -5,7 +5,7 @@ The `few` package can be tuned through the use of optional configuration options
 - A `few.ini` configuration file
 - Environment variables
 - Command-line arguments when using a compatible command-line utility
-- A Python object named the [`ConfigurationSetter`](few.utils.globals.ConfigurationSetter) which can be used right after importing the `few` module for the first time
+- A Python object named the [`ConfigurationSetter`](few.core.globals.ConfigurationSetter) which can be used right after importing the `few` module for the first time
 
 The `few.ini` file is searched, in priority order:
 
@@ -164,7 +164,7 @@ Unless stated otherwise, command-line arguments take precedence over environment
 ## Configuration setter
 
 If you need to update configuration settings in a given script, or in an interactive Python context (terminal, notebook),
-this can be done using the [*configuration setter*](few.utils.globals.ConfigurationSetter).
+this can be done using the [*configuration setter*](few.core.globals.ConfigurationSetter).
 
 ```{important}
 The Configuration Setter can only be used right after importing `few`.
@@ -191,7 +191,7 @@ customize configuration options. Note that these methods can be chained directly
     ).add_file_extra_paths("/tmp/few_data")
 ```
 
-Options defined in the [*configuration setter*](few.utils.globals.ConfigurationSetter) can be applied
+Options defined in the [*configuration setter*](few.core.globals.ConfigurationSetter) can be applied
 immediately by calling the `finalize()` method like:
 
 ```{eval-rst}
@@ -213,7 +213,7 @@ automatically at a latter stage:
     few.get_config_setter().set_log_level("debug")
 
     # Build a FEW object
-    amp = few.amplitude.romannet.RomanAmplitude()
+    amp = few.amplitude.models.SchwarzEccentricRomanAmplitude()
 
 .. testoutput:: cfg-implicit-finalized
 

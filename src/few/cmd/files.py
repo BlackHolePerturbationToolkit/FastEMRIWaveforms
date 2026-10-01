@@ -5,7 +5,7 @@ import logging
 import sys
 import typing
 
-from few.utils.globals import Globals, get_file_manager, get_logger
+from few.core.globals import Globals, get_file_manager, get_logger
 
 
 def few_files_fetch(args: argparse.Namespace):

@@ -58,7 +58,7 @@ def wrapper(*args, **kwargs):
 def pointer_adjust(func):
     """Decorator function for cupy/numpy agnostic cython
 
-    This decorator applies :func:`few.utils.utility.wrapper` to functions
+    This decorator applies :func:`few.cutils.wrappers.wrapper` to functions
     via the decorator construction.
 
     If you use this decorator, you must convert input arrays to size_t data type in Cython and

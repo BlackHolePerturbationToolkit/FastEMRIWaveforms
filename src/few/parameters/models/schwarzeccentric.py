@@ -10,16 +10,16 @@ separatrix ``6 + 2e``.
 from ..base import VacuumGRModelParameters, ParameterRole
 from ..coordinates import ELQ, PEX
 from ..domains import PEXDomain
-from ..mappings import schwarzecc as schwarzecc_map
+from ..mappings import schwarzeccentric as schwarzeccentric_map
 
 STATE = ParameterRole.STATE
 
 
-class SchwarzEccDomain(PEXDomain):
+class SchwarzEccentricDomain(PEXDomain):
     """Schwarzschild eccentric domain. ``p`` and ``e`` are constrained; both edges depend on
     ``e`` (inner via the separatrix ``6 + 2e``, outer via the grid extent)."""
 
-    mapping = schwarzecc_map
+    mapping = schwarzeccentric_map
     constrains = ("p", "e")
 
     def __init__(self, validity_buffer: float = 0.1):
@@ -39,7 +39,7 @@ class SchwarzEccDomain(PEXDomain):
         return self.mapping.EMAX_SCHW
 
 
-class SchwarzEccModelParameters(VacuumGRModelParameters):
+class SchwarzEccentricModelParameters(VacuumGRModelParameters):
     """Schwarzschild eccentric model parameters (trajectory or amplitude)."""
 
     def __init__(
@@ -50,7 +50,7 @@ class SchwarzEccModelParameters(VacuumGRModelParameters):
         domain_buffer: float = 0.1,
     ):
         self.state = PEX if state_vector_coordinates == "pex" else ELQ
-        self.domain = SchwarzEccDomain(validity_buffer=domain_buffer) if bounded else None
+        self.domain = SchwarzEccentricDomain(validity_buffer=domain_buffer) if bounded else None
         super().__init__(self._declare(kind, state_vector_coordinates))
 
     def _declare(self, kind, coordinates):

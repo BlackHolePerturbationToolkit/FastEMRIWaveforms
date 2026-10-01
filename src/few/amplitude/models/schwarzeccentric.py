@@ -5,19 +5,19 @@ import numpy as np
 from copy import deepcopy
 
 from ..base import AmplitudeLMKNPEXBase
-from ...parameters.mappings.schwarzecc import schwarzecc_p_to_y
-from ...parameters.models import SchwarzEccModelParameters
+from ...parameters.mappings.schwarzeccentric import schwarzecc_p_to_y
+from ...parameters.models import SchwarzEccentricModelParameters
 from ...interpolate.bsplines import (
     StackedBicubicBSplineEvaluator,
 )
-from ...utils.baseclasses import (
+from ...core.modules import (
     BackendLike,
     xp_ndarray,
 )
-from ...utils.globals import get_file_manager
-from .common import ModeBuilder
+from ...core.globals import get_file_manager
+from ..library import ModeBuilder
 
-class AmpInterpSchwarzEcc(AmplitudeLMKNPEXBase):
+class SchwarzEccentricInterpAmplitude(AmplitudeLMKNPEXBase):
     """Calculate waveform mode amplitudes in the Schwarzschild eccentric regime with a bicubic spline interpolation.
 
     When called with arguments :math:`(a, p, e, x)`, these parameters are transformed into a set of
@@ -25,15 +25,14 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNPEXBase):
     all sets of coefficients.
 
     This class is retained for legacy compatibility with the original Schwarzschild eccentric models. It is
-    recommended to use `AmpInterpKerrEccEq` instead of this class.
+    recommended to use `KerrEccentricInterpAmplitude` instead of this class.
 
     This module is available for GPU and CPU.
 
     args:
         filename: The coefficients filename.
         **kwargs: Optional keyword arguments for the base classes:
-            :class:`few.utils.baseclasses.AmplitudeBase`,
-            :class:`few.utils.baseclasses.SchwarzschildEccentric`.
+            :class:`few.amplitude.base.AmplitudeLMKNPEXBase`.
     """
 
     filename: str
@@ -51,7 +50,7 @@ class AmpInterpSchwarzEcc(AmplitudeLMKNPEXBase):
         mode_numbers = mode_builder(lmax=10, nmax=30)
         AmplitudeLMKNPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
-            model_parameters=SchwarzEccModelParameters(kind="amplitude"),
+            model_parameters=SchwarzEccentricModelParameters(kind="amplitude"),
             force_backend=force_backend,
             **kwargs
         )

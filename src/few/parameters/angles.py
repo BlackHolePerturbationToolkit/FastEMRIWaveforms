@@ -8,8 +8,8 @@ from enum import Enum
 
 import numpy as np
 
-from ..utils.globals import get_logger
-from ..utils.utility import parameter_getter
+from ..core.globals import get_logger
+from .containers import parameter_getter
 from .base import Parameter
 
 _MISSING = object()
@@ -110,7 +110,7 @@ STOCK_ANGLE_PARAMETERS = AngleParameters(locked={"phi": -np.pi / 2})
 # angles (alpha, delta, thetazS, phizS), related by ``delta = pi/2 - qS``, ``alpha = phiS`` and
 # ``(thetazS, phizS) = (qK, phiK)``. They (and the polarisation / source-frame-angle formulas
 # built on them) are slated for removal: the amplitude and waveform modules should take the
-# canonical observer angles and use the frame functions in :mod:`few.utils.frame`
+# canonical observer angles and use the frame functions in :mod:`few.parameters.frame`
 # (``_observer_angles_to_source_angles_kernel`` /
 # ``_polarization_angle_between_source_and_observer_frames_kernel``) instead. They are collected
 # here, unchanged, so they are easy to delete together once every caller has migrated.
@@ -127,7 +127,7 @@ def polarisation_angle(
 
     .. deprecated::
         Uses the deprecated SSB angles ``(qS, phiS, qK, phiK)``; use the canonical observer
-        angles and :func:`few.utils.frame._polarization_angle_between_source_and_observer_frames_kernel`.
+        angles and :func:`few.parameters.frame._polarization_angle_between_source_and_observer_frames_kernel`.
 
     For the FEW conventions, the polarisation angle is defined as `-atan2(up, down)`, where
     `up = cos(qS) * sin(qK) * cos(phiS - phiK) - cos(qK) * sin(qS)` and `down = sin(qK) * sin(phiS - phiK)`.
@@ -171,7 +171,7 @@ def get_source_frame_viewing_angles(
 
     .. deprecated::
         Uses the deprecated SSB angles ``(qS, phiS, qK, phiK)``; use the canonical observer
-        angles and :func:`few.utils.frame._observer_angles_to_source_angles_kernel`.
+        angles and :func:`few.parameters.frame._observer_angles_to_source_angles_kernel`.
 
     Parameters
     ----------
@@ -254,3 +254,38 @@ def populate_dict_with_angular_parameters(params: dict) -> None:
         )
 
     # TODO: take a combination of psi and an inclination parameter?
+
+
+def to_SSB_frame(
+    complex_strain: "xp_ndarray",
+    qS: float,
+    phiS: float,
+    qK: float,
+    phiK: float,
+) -> None:
+    """Transform strain information from the source frame to the SSB frame.
+
+       The strain information is assumed to be complex, of form `h = h_plus + i * h_cross`,
+       and can be in either time or frequency domain. It can be in the form of mode amplitudes,
+       modes / multipoles or the full (i.e., mode-summed) strain.
+       Returns `h_SSB = h * exp(-2j * psi)`, where `psi` is the polarisation angle calculated
+       from the source location and black hole spin orientation as in the `polarisation_angle` utility.
+
+    Parameters:
+
+    complex_strain: xp_ndarray
+        The complex strain information in the source frame, of the form `h = h_plus + i * h_cross`.
+        This can be in either time or frequency domain, and can be in the form of mode amplitudes,
+        modes / multipoles or the full (i.e., mode-summed) strain. Will be modified in place
+        to produce the complex strain in the SSB frame.
+    qS: float
+        The polar angle of the source in the SSB frame.
+    phiS: float
+        The azimuthal angle of the source in the SSB frame.
+    qK: float
+        The polar angle of the black hole spin in the SSB frame.
+    phiK: float
+        The azimuthal angle of the black hole spin in the SSB frame.
+    """
+    psi = polarisation_angle(qS, phiS, qK, phiK)
+    complex_strain *= np.exp(-2j * psi)

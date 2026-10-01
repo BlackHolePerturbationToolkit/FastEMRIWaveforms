@@ -4,8 +4,8 @@ from typing import TYPE_CHECKING, Tuple
 
 import numpy as np
 
-from ..utils.baseclasses import BackendLike, ParallelModuleBase, xp_ndarray
-from ..utils.globals import get_logger
+from ..core.modules import BackendLike, ParallelModuleBase, xp_ndarray
+from ..core.globals import get_logger
 
 if TYPE_CHECKING:
     from ..amplitude.generator import ModeResult

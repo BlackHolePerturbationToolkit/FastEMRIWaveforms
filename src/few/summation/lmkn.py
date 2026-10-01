@@ -8,12 +8,12 @@ from .base import (
     SummationBase,
 )
 from ..interpolate.piecewise import StackedCubicSplineInterpolant
-from ..utils.citations import REFERENCE
-from ..utils.globals import get_logger
-from ..utils.utility import unique_rows
+from ..core.citations import REFERENCE
+from ..core.globals import get_logger
+from ..numerics.arrays import unique_rows
 
 if TYPE_CHECKING:
-    from ..utils.baseclasses import xp_ndarray
+    from ..core.modules import xp_ndarray
 
 
 class LMKNInterpolatedModeSumBase(SummationBase):

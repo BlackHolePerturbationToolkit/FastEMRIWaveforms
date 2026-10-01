@@ -24,13 +24,13 @@ The FastEMRIWaveforms package offers a *citation* framework so that you can spec
 be cited by a user of a class you implemented.
 
 The first step is to declare your article in [CITATION.cff](../CITATION) in the `references:` section.
-You can then implement your class as deriving from [Citable](few.utils.citations.Citable) and implement the
+You can then implement your class as deriving from [Citable](few.core.citations.Citable) and implement the
 class method `module_references()`. To handle the case where one parent class also derivates from
-[Citable](few.utils.citations.Citable), it is best practice to always add your references to the parent classes
+[Citable](few.core.citations.Citable), it is best practice to always add your references to the parent classes
 references:
 
 ```py3
-from few.utils.citations import Citable, REFERENCE
+from few.core.citations import Citable, REFERENCE
 
 MyOwnClass(Citable):
 
@@ -39,14 +39,14 @@ MyOwnClass(Citable):
         return ["my_ref_abbreviation"] + super().module_references()
 ```
 
-You may also add your reference abbreviation in the [REFERENCE](few.utils.citations.REFERENCE) enum and then
+You may also add your reference abbreviation in the [REFERENCE](few.core.citations.REFERENCE) enum and then
 return `[REFERENCE.REF_NAME] + super().module_references()` to alias your article with shortcut easier to remember
 than the abbreviation used in the [CITATION.cff](../CITATION) file.
 
 The citations related to your class can then be queried by running in a terminal:
 
 ```bash
-$ few_citations few.amplitude.ampinterp2d.AmpInterp2D  # replace by your class module and name
+$ few_citations few.amplitude.models.KerrEccentricInterpAmplitude  # replace by your class module and name
 @article{Chua:2018woh,
   author        = "Chua, Alvin J. K. and Galley, Chad R. and Vallisneri, Michele",
   title         = "{Reduced-Order Modeling with Artificial Neurons for Gravitational-Wave Inference}",
@@ -91,7 +91,7 @@ You may also query the citations directly on an instance of your class:
 
 ## Implement access to a file
 
-The FastEMRIWaveforms contain a [File Manager](few.files.FileManager) utility to simplify access to
+The FastEMRIWaveforms contain a [File Manager](few.core.files.FileManager) utility to simplify access to
 files in a way configurable through [configuration options](../user/cfg.md#file-manager).
 
 This file manager should be used to:
@@ -104,7 +104,7 @@ This file manager should be used to:
 If you implement a class which requires access to a large file, the recommended approach is to
 
 1. Upload that file to a publicly available storage repository
-2. Declare the file in the [FileRegistry](few.files.FileRegistry) by editing `src/few/files/registry.yml``
+2. Declare the file in the [FileRegistry](few.core.files.FileRegistry) by editing `src/few/core/files/registry.yml``
   - If the public repository you are using is not declared yet, add it to the `repositories` section
   - Declare your file in the `files` section by defining:
     - its name (will be used to build the file URL from the `url_pattern` declared with the repository, and to access the file from the file manager)
@@ -164,7 +164,7 @@ with few.get_file_manager().open("filename", "w") as fp:
 FEW offers a [centralized configuration management](../user/cfg.md#configuration-options) which is meant to be highly customizable.
 
 To add a new configuration option, one simply needs to declare it by adding
-a new [Entry](few.utils.config.ConfigEntry) in the [`config_entries`](few.utils.config.Configuration.config_entries) method of the [Configuration](few.utils.config.Configuration) class in `src/few/utils/config.py`.
+a new [Entry](few.core.config.ConfigEntry) in the [`config_entries`](few.core.config.Configuration.config_entries) method of the [Configuration](few.core.config.Configuration) class in `src/few/core/config.py`.
 
 Each configuration entry is defined by:
 
@@ -180,17 +180,17 @@ Each configuration entry is defined by:
 - `validate` (optional): function that can take a value of type `type` and return `True` if the value if a valid one for this entry, and `False` otherwise
 
 It is also strongly advised to declare the entry as a class attribute
-in the header of the [Configuration](few.utils.config.Configuration) class.
+in the header of the [Configuration](few.core.config.Configuration) class.
 
-Finally, configuration options can be modified via the [ConfigurationSetter](few.utils.globals.ConfigurationSetter) as [detailed here](../user/cfg.md#configuration-setter).
-It is therefore advised to also add a new method to that class (defined in `src/few/utils/globals.py`) to make your configuration option
+Finally, configuration options can be modified via the [ConfigurationSetter](few.core.globals.ConfigurationSetter) as [detailed here](../user/cfg.md#configuration-setter).
+It is therefore advised to also add a new method to that class (defined in `src/few/core/globals.py`) to make your configuration option
 tunable via this method.
 
 The list of action to take to add a new configuration option is thus:
 
-- [ ] Add the new entry to the [`config_entries`](few.utils.config.Configuration.config_entries) method of the [Configuration](few.utils.config.Configuration) class in `src/few/utils/config.py`.
-- [ ] Add the new option as a class attribute in the header of the [Configuration](few.utils.config.Configuration) class
-- [ ] Add a method to tune the option to the [ConfigurationSetter](few.utils.globals.ConfigurationSetter)
+- [ ] Add the new entry to the [`config_entries`](few.core.config.Configuration.config_entries) method of the [Configuration](few.core.config.Configuration) class in `src/few/core/config.py`.
+- [ ] Add the new option as a class attribute in the header of the [Configuration](few.core.config.Configuration) class
+- [ ] Add a method to tune the option to the [ConfigurationSetter](few.core.globals.ConfigurationSetter)
 - [ ] Add documentation for that option in `docs/source/user/cfg.md`
 
 

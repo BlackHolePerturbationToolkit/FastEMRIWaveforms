@@ -3,7 +3,7 @@ from typing import Optional
 import numpy as np
 from scipy.integrate._ivp import dop853_coefficients
 
-from ..utils.numba import jit, jit_no_cache
+from ..core.jit import jit, jit_no_cache
 from .base import RHS_KERNEL_FAILURE, RHS_KERNEL_SUCCESS
 
 # Multiply steps computed from asymptotic behaviour of errors by this.

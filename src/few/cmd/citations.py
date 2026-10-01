@@ -4,7 +4,7 @@ import argparse
 import importlib
 import sys
 
-from few.utils.citations import Citable
+from few.core.citations import Citable
 
 
 def main():
@@ -29,7 +29,7 @@ def main():
 
     if not few_class.startswith("few."):
         raise ValueError(
-            "The requested class must be part of the 'few' package (e.g. 'few.amplitude.ampinterp.AmpInterp2D')."
+            "The requested class must be part of the 'few' package (e.g. 'few.amplitude.models.KerrEccentricInterpAmplitude')."
         )
 
     module_path, class_name = few_class.rsplit(".", 1)

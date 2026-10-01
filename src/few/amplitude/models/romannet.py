@@ -4,22 +4,22 @@ from scipy.interpolate import RectBivariateSpline
 import numpy as np
 
 from ..base import AmplitudeLMKNPEXBase
-from ...parameters.mappings.schwarzecc import schwarzecc_p_to_y
-from ...parameters.models import SchwarzEccModelParameters
-from ...utils.baseclasses import (
+from ...parameters.mappings.schwarzeccentric import schwarzecc_p_to_y
+from ...parameters.models import SchwarzEccentricModelParameters
+from ...core.modules import (
     BackendLike,
     xp_ndarray,
 )
-from ...utils.globals import get_file_manager, get_logger
-from .common import ModeBuilder
-from ...utils.citations import REFERENCE
+from ...core.globals import get_file_manager, get_logger
+from ..library import ModeBuilder
+from ...core.citations import REFERENCE
 
-class RomanAmplitude(AmplitudeLMKNPEXBase):
+class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
     """Calculate waveform mode amplitudes with a ROMAN.
 
     ROMAN stands for reduced-order models with artificial neurons. Please see
     the documentations for
-    :class:`few.utils.baseclasses.SchwarzschildEccentric`
+    :class:`few.amplitude.base.AmplitudeLMKNPEXBase`
     for overall aspects of these models.
 
     A reduced order model is computed for :math:`A_{lmn}`. The data sets that
@@ -42,9 +42,8 @@ class RomanAmplitude(AmplitudeLMKNPEXBase):
             buffer_length will be increased accordingly and arrays reallocated.
             Default is 1000.
         **kwargs (dict, optional): Keyword arguments for the base classes:
-            :class:`few.utils.baseclasses.SchwarzschildEccentric`,
-            :class:`few.utils.baseclasses.AmplitudeBase`,
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.amplitude.base.AmplitudeLMKNPEXBase`,
+            :class:`few.core.modules.ParallelModuleBase`.
             Default is {}.
 
     """
@@ -91,7 +90,7 @@ class RomanAmplitude(AmplitudeLMKNPEXBase):
         mode_numbers = mode_builder(lmax=10, nmax=30)
         AmplitudeLMKNPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
-            model_parameters=SchwarzEccModelParameters(kind="amplitude"),
+            model_parameters=SchwarzEccentricModelParameters(kind="amplitude"),
             force_backend=force_backend
         )
         # check if user has the necessary data

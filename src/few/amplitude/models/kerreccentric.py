@@ -1,17 +1,17 @@
 from typing import Optional, Union
 
 from ..base import GridRegionAmplitudeBase
-from ...parameters.models import KerrEccEqModelParameters
+from ...parameters.models import KerrEccentricModelParameters
 from ...interpolate.bsplines import (
     StackedLinearBicubicBSplineEvaluator,
 )
-from ...utils.baseclasses import (
+from ...core.modules import (
     xp_ndarray,
 )
-from ...utils.citations import REFERENCE
+from ...core.citations import REFERENCE
 from .common import load_region_amplitude_data
 
-class AmpInterpKerrEccEq(GridRegionAmplitudeBase):
+class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
     """Calculate waveform mode amplitudes in the Kerr eccentric equatorial regime with a bicubic spline + linear
     interpolation scheme.
 
@@ -25,14 +25,13 @@ class AmpInterpKerrEccEq(GridRegionAmplitudeBase):
     args:
         fp: The coefficients file name in `file_directory`.
         **kwargs: Optional keyword arguments for the base classes:
-            :class:`few.utils.baseclasses.AmplitudeBase`,
-            :class:`few.utils.baseclasses.KerrEccentricEquatorial`.
+            :class:`few.amplitude.base.GridRegionAmplitudeBase`.
     """
 
     interp_dict: dict[str, StackedLinearBicubicBSplineEvaluator]
     z_values: xp_ndarray
 
-    model_parameters_class = KerrEccEqModelParameters
+    model_parameters_class = KerrEccentricModelParameters
     default_filename = "ZNAmps_l10_m10_n55_DS2Outer.h5"
     mode_builder_kwargs = dict(lmax=10, nmax=55)
 

@@ -10,8 +10,8 @@ import typing
 import pydantic
 import rich.progress
 
-from ..utils import exceptions
-from ..utils.config import Configuration
+from .. import exceptions
+from ..config import Configuration
 from .registry import File, FileRegistry
 
 
@@ -173,12 +173,12 @@ class FileManager:
         self, file_name: str
     ) -> typing.Optional[FileCacheEntry]:
         """Try to locate file locally and add it to cache if success"""
-        from ..utils.globals import get_logger
+        from ..globals import get_logger
 
         logger = get_logger()
 
         logger.debug(f"Trying to locate file '{file_name}' locally.")
-        from ..utils.exceptions import FileNotInRegistry
+        from ..exceptions import FileNotInRegistry
 
         if (file_entry := self._registry.file_mapping.get(file_name, None)) is None:
             raise FileNotInRegistry(

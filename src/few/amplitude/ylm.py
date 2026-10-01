@@ -6,13 +6,13 @@ from dataclasses import dataclass
 import numpy as np
 
 from few.amplitude.library import ModeLibrary
-from ..utils.harmonic import Wigner
+from ..numerics.harmonics import Wigner
 
 # base classes
-from ..utils.baseclasses import ParallelModuleBase, xp_ndarray
-from ..utils.numba import jit
+from ..core.modules import ParallelModuleBase, xp_ndarray
+from ..core.jit import jit
 from .result import ModeHarmonicResult
-from ..utils.frame import (
+from ..parameters.frame import (
     _observer_angles_to_source_angles_kernel,
     _polarization_angle_between_source_and_observer_frames_kernel
 )
@@ -34,7 +34,7 @@ class SpinWeightedSphericalHarmonics(ParallelModuleBase):
             the :math:`m=0` modes. Default is False.
         lmax: The maximum :math:`l` value to support. Default is 30. Note that the number of modes scales as :math:`\ell_\mathrm{max}^2`, so setting this too high may lead to long runtimes and large memory usage.
         **kwargs: Optional keyword arguments for the base class:
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.modules.ParallelModuleBase`.
     """
 
     def __init__(self, 

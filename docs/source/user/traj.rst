@@ -37,14 +37,14 @@ In-built ODE Models
 ODE Integrators
 ~~~~~~~~~~~~~~~~~
 
-.. automodule:: few.trajectory.integrate
+.. automodule:: few.odeint.integrate
     :members:
     :show-inheritance:
     :inherited-members:
 
 ODE Base Classes
 ~~~~~~~~~~~~~~~~~~
-.. automodule:: few.trajectory.ode.base
+.. automodule:: few.odeint.base
     :members:
     :show-inheritance:
     :inherited-members:

@@ -9,9 +9,9 @@ PARAMS = dict(m1=1e6, m2=10.0, chi1=0.5, p=10.0, e=0.3)
 
 
 def _model(**params):
-    from few.trajectory.models import KerrEccEqFluxPEX
+    from few.trajectory.models import KerrEccentric0PAFluxPEX
 
-    model = KerrEccEqFluxPEX()
+    model = KerrEccentric0PAFluxPEX()
     model.set_parameters(dict(PARAMS, **params))
     return model
 
@@ -56,7 +56,7 @@ def test_r_isco_is_shared_by_the_kernel_and_python_paths():
 
 
 def test_using_a_model_before_setting_its_parameters_says_what_to_do():
-    from few.trajectory.models import KerrEccEqFluxPEX
+    from few.trajectory.models import KerrEccentric0PAFluxPEX
 
     state = np.array([10.0, 0.3, 0.0, 0.0])
     for call in (
@@ -65,9 +65,9 @@ def test_using_a_model_before_setting_its_parameters_says_what_to_do():
         lambda model: model.get_rhs_kernel_args(),
     ):
         with pytest.raises(AttributeError, match="call set_parameters"):
-            call(KerrEccEqFluxPEX())
+            call(KerrEccentric0PAFluxPEX())
     # getattr with a default still works, as bounds checking relies on it
-    assert getattr(KerrEccEqFluxPEX(), "parameters", {}) == {}
+    assert getattr(KerrEccentric0PAFluxPEX(), "parameters", {}) == {}
 
 
 def test_setting_parameters_resets_the_separatrix_cache():

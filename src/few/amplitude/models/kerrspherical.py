@@ -1,13 +1,13 @@
 import h5py
 from typing import Optional, Union
 
-from ...utils.baseclasses import (
+from ...core.modules import (
     xp_ndarray,
 )
 from ...parameters.models import KerrSphericalModelParameters
 from ..base import GridRegionAmplitudeBase, SignedInclinationModeTransform
 from ...interpolate.bsplines import StackedLinearBicubicBSplineEvaluator
-from ...utils.citations import REFERENCE
+from ...core.citations import REFERENCE
 
 def load_region_amplitude_data_spherical(
         file_path: str,
@@ -26,7 +26,7 @@ def load_region_amplitude_data_spherical(
 
     return u_knots, y_knots, z_knots, coeffs
 
-class AmpInterpKerrSpherical(GridRegionAmplitudeBase):
+class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
     """Calculate Teukolsky amplitudes in the Kerr spherical regime with a bicubic spline + linear
     interpolation scheme.
 
@@ -40,8 +40,7 @@ class AmpInterpKerrSpherical(GridRegionAmplitudeBase):
     args:
         fp: The coefficients file name in `file_directory`.
         **kwargs: Optional keyword arguments for the base classes:
-            :class:`few.utils.baseclasses.AmplitudeBase`,
-            :class:`few.utils.baseclasses.KerrEccentricEquatorial`.
+            :class:`few.amplitude.base.GridRegionAmplitudeBase`.
     """
 
     interp_A: StackedLinearBicubicBSplineEvaluator

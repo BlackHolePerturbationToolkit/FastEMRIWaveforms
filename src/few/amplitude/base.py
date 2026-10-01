@@ -4,13 +4,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..utils.baseclasses import ParallelModuleBase, PicklesByReconstruction, xp_ndarray, BackendLike
-from ..utils.constants import MRSUN_SI, GPC_SI
+from ..core.modules import ParallelModuleBase, PicklesByReconstruction, xp_ndarray, BackendLike
+from ..constants import MRSUN_SI, GPC_SI
 from ..parameters.base import ModelParameters
 from ..parameters.definitions import COMMON_DEFINITIONS
 from ..parameters.symmetries import RetrogradeSpinFlip
-from ..utils.utility import parameter_getter
-from .library import ModeLibrary
+from ..parameters.containers import parameter_getter
+from .library import ModeBuilder, ModeLibrary
 from .result import AmplitudeResult
 from ..trajectory.result import TrajectoryResult
 
@@ -389,7 +389,7 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
             **kwargs: Additional keyword arguments to be passed to the amplitude module.
 
         Returns:
-            An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
+            An :class:`few.amplitude.result.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
         """
         require_mass_distance_amplitude_scaling = self._set_require_mass_distance_amplitude_scaling(require_mass_distance_amplitude_scaling)
         return self.get_amplitudes_from_model_parameters(
@@ -411,7 +411,7 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
 
         This function takes a series of orbital parameters stored in a dict or TrajectoryResult object
         and returns the complex amplitude of all modes in the model at
-        each step of that trajectory, stored in an :class:`few.amplitude.AmplitudeResult` object
+        each step of that trajectory, stored in an :class:`few.amplitude.result.AmplitudeResult` object
 
         Args:
             parameters: Dictionary or TrajectoryResult object containing the orbital parameters, e.g., 'a', 'p', 'e', and 'x'.
@@ -424,7 +424,7 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
                 amplitude modules.
 
         Returns:
-            An :class:`few.amplitude.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
+            An :class:`few.amplitude.result.AmplitudeResult` object holding the calculated mode amplitudes and metadata.
 
         """
         return self.get_amplitudes(
@@ -728,8 +728,7 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
         force_backend: BackendLike = None,
         **kwargs,
     ):
-        from .models.common import ModeBuilder
-        from ..utils.globals import get_file_manager
+        from ..core.globals import get_file_manager
 
         mode_numbers = ModeBuilder(force_backend=force_backend)(**self.mode_builder_kwargs)
         self.num_modes = len(mode_numbers)

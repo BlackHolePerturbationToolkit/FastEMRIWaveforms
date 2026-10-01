@@ -4,10 +4,10 @@ from typing import Union
 import numpy as np
 from numba import cuda
 
-from ..utils.constants import PI
-from ..utils.elliptic import EllipE, EllipK, EllipPi, EllipPiSqrt1MinusN
-from ..utils.numba import cuda_jit, cuda_jit_no_cache, jit, jit_no_cache
-from ..utils.utility import _brentq_jit, _solveCubic
+from ..constants import PI
+from ..numerics.elliptic import EllipE, EllipK, EllipPi, EllipPiSqrt1MinusN
+from ..core.jit import cuda_jit, cuda_jit_no_cache, jit, jit_no_cache
+from ..numerics.roots import _brentq_jit, _solveCubic
 
 
 @jit

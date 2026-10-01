@@ -8,9 +8,9 @@ from scipy.optimize import brentq
 # Python imports
 from ..odeint.base import EventGroupBase, ODEBase
 from ..odeint.integrate import Integrate
-from ..utils.citations import REFERENCE
-from ..utils.constants import MTSUN_SI
-from ..utils.inputs import populate_dict_with_mass_parameters
+from ..core.citations import REFERENCE
+from ..constants import MTSUN_SI
+from ..parameters.masses import populate_dict_with_mass_parameters
 from .base import TrajectoryBase
 from .events import BoundaryStoppingCondition
 from .geodesic import get_fundamental_frequencies
@@ -36,7 +36,7 @@ class EvolveTrajectory(TrajectoryBase):
     """Trajectory module.
 
     This module implements generic trajectories by integrating with a
-    DOP853 Runge-Kutta integrator (see :mod:`few.trajectory.integrate`).
+    DOP853 Runge-Kutta integrator (see :mod:`few.odeint.integrate`).
     Both adaptive (default) and fixed timesteps are supported. For an adaptive
     integration, a continuous solution is generated that can be evaluated
     at any point in time.
@@ -51,7 +51,7 @@ class EvolveTrajectory(TrajectoryBase):
             This must be given as a keyword argument, even though it is required. To get inbuilt
             stock options for this argument, check :const:`few.trajectory.models.STOCK_TRAJECTORY_OPTIONS`.
         events: A list of event group classes (subclassed from
-            :class:`few.trajectory.events.EventGroupBase`) to use as stopping
+            :class:`few.odeint.base.EventGroupBase`) to use as stopping
             conditions during the integration. Default is ``None``.
         include_default_stopping_condition: If ``True``, include the default
             stopping condition for inspirals, which stops the integration when the
@@ -71,7 +71,7 @@ class EvolveTrajectory(TrajectoryBase):
         *args: Any arguments for parent
             class :class:`few.trajectory.base.TrajectoryBase`
         **kwargs: Any keyword arguments for the integrator and ODE classes in
-            :class:`few.trajectory.integrate` and
+            :class:`few.odeint.integrate.Integrate` and
             :mod:`few.trajectory.models`.
     """
 
@@ -242,7 +242,7 @@ class EvolveTrajectory(TrajectoryBase):
             output_forwards_result: If True, when `integrate_backwards` is True,
             the returned `TrajectoryResult` will be converted to a forward-integration result.
             **kwargs: Any keyword arguments for the integrator class in
-                :class:`few.trajectory.integrate.Integrate`.
+                :class:`few.odeint.integrate.Integrate`.
         Returns:
             Tuple of (t, y) output by integrator.
 

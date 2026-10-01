@@ -146,11 +146,11 @@ few = "src/few"       #@SKIP_PLUGIN@
 extend-include = [
   "!*.py",
   # Enable Ruff on a white-list approach for now
-  "!src/few/files/manager.py",
-  "!src/few/files/registry.py",
-  "!src/few/utils/config.py",
-  "!src/few/utils/exceptions.py",
-  "!src/few/utils/globals.py",
+  "!src/few/core/files/manager.py",
+  "!src/few/core/files/registry.py",
+  "!src/few/core/config.py",
+  "!src/few/core/exceptions.py",
+  "!src/few/core/globals.py",
 ]
 
 lint.extend-select = [

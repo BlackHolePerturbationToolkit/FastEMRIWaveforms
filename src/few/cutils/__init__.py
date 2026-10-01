@@ -3,7 +3,7 @@ import enum
 import types
 import typing
 
-from ..utils.exceptions import FewException
+from ..core.exceptions import FewException
 
 
 class BackendUnavailableException(FewException):
@@ -364,7 +364,7 @@ class _CudaBackend(Backend):
         import importlib
         import pathlib
 
-        from ..utils.exceptions import ExceptionGroup
+        from ..core.exceptions import ExceptionGroup
 
         try:
             nvidia_root = pathlib.Path(
@@ -822,7 +822,7 @@ class BackendsManager:
                     )
                 )
 
-        from ..utils.exceptions import ExceptionGroup
+        from ..core.exceptions import ExceptionGroup
 
         raise BackendAccessException(
             "Could not access any of the following backends which are either disabled or unavailable: {}".format(

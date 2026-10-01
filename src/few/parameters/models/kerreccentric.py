@@ -10,13 +10,13 @@ the grid tuning of the shared domain and in which parameters they declare.
 from typing import Optional
 
 from ...trajectory.geodesic import _get_separatrix_kernel_inner
-from ...utils.numba import jit_no_cache
+from ...core.jit import jit_no_cache
 from ..base import ParameterRole, VacuumGRModelParameters
 from ..coordinates import ELQ, PEX
 from ..domains import TwoRegionGridDomain
-from ..mappings import kerrecceq as kerrecceq_map
-from ..mappings.kerrecceq import u_of_p as _u_of_p_ecceq
-from ..mappings.kerrecceq import w_of_euz as _w_of_euz_ecceq
+from ..mappings import kerreccentric as kerreccentric_map
+from ..mappings.kerreccentric import u_of_p as _u_of_p_ecceq
+from ..mappings.kerreccentric import w_of_euz as _w_of_euz_ecceq
 from ..symmetries import RetrogradeSpinFlip
 
 STATE = ParameterRole.STATE
@@ -42,8 +42,8 @@ def _emax_sep(e, args):
     return p - psep
 
 
-class KerrEccEqDomain(TwoRegionGridDomain):
-    """The Kerr eccentric-equatorial domain of validity, backed by the KerrEccEq grid map.
+class KerrEccentricDomain(TwoRegionGridDomain):
+    """The Kerr eccentric-equatorial domain of validity, backed by the KerrEccentric grid map.
 
     ``contains`` is the exact unit-cube forward-map test (inherited from
     ``TwoRegionGridDomain``); ``min_p`` / ``max_p`` / ``max_e`` are the scalar edges obtained by
@@ -55,7 +55,7 @@ class KerrEccEqDomain(TwoRegionGridDomain):
     ``x = 1``.
     """
 
-    mapping = kerrecceq_map
+    mapping = kerreccentric_map
     coordinate_constraints = {"u": "p", "w": "e", "z": "chi1"}
     symmetry = RetrogradeSpinFlip()
 
@@ -80,7 +80,7 @@ class KerrEccEqDomain(TwoRegionGridDomain):
 
     def max_e(self, p, x, chi1, p_sep=None, *, error_bounds=False):
         from ...trajectory.geodesic import get_separatrix
-        from ...utils.utility import _brentq_jit
+        from ...numerics.roots import _brentq_jit
 
         sep_buffer = self.mapping.DELTAPMIN
         if error_bounds:
@@ -105,10 +105,10 @@ class KerrEccEqDomain(TwoRegionGridDomain):
         return emax
 
 
-class KerrEccEqModelParameters(VacuumGRModelParameters):
+class KerrEccentricModelParameters(VacuumGRModelParameters):
     """Kerr eccentric equatorial model parameters (trajectory or amplitude).
 
-    Declares its parameters and composes a :class:`KerrEccEqDomain`. Constructed uniformly as
+    Declares its parameters and composes a :class:`KerrEccentricDomain`. Constructed uniformly as
     ``(kind, state_vector_coordinates, bounded)`` by both the trajectory ODE model and the
     amplitude model.
     """
@@ -121,19 +121,19 @@ class KerrEccEqModelParameters(VacuumGRModelParameters):
         domain_buffer: Optional[float] = None,
     ):
         if domain_buffer is None:
-            domain_buffer = kerrecceq_map.DELTAPMIN
+            domain_buffer = kerreccentric_map.DELTAPMIN
 
         tuning = "amplitude" if kind == "amplitude" else "flux"
         self.state = PEX if state_vector_coordinates == "pex" else ELQ
         # bounded=False (out-of-grid fallback in place) -> no domain, no state bounds enforced
         self.domain = (
-            KerrEccEqDomain(tuning=tuning, validity_buffer=domain_buffer) if bounded else None
+            KerrEccentricDomain(tuning=tuning, validity_buffer=domain_buffer) if bounded else None
         )
 
         super().__init__(self._declare(kind, state_vector_coordinates))
 
     def _declare(self, kind, coordinates):
-        amax = kerrecceq_map.AMAX
+        amax = kerreccentric_map.AMAX
         spin = self.from_template("chi1", bounds=(-amax, amax))
 
         if coordinates == "pex":

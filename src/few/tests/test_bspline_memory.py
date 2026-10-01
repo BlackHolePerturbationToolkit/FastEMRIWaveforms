@@ -1,6 +1,6 @@
 """The B-spline evaluators hand their coefficients to the kernels as a flat array. That array
 must be a view of `coeff`, not a copy: for the amplitude models the coefficients are several GB
-(a copy doubles AmpInterpKerrEccEq from ~4.9 GB to ~9.6 GB)."""
+(a copy doubles KerrEccentricInterpAmplitude from ~4.9 GB to ~9.6 GB)."""
 
 import numpy as np
 

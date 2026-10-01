@@ -57,7 +57,7 @@ The Fast EMRI Waveform (few) package provides multiple complete models/waveforms
 .. Spherical Harmonic (Flux-based) Waveforms
 .. ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. .. autoclass:: few.utils.baseclasses.SphericalHarmonic
+.. .. autoclass:: few.core.modules.SphericalHarmonic
 ..     :members:
 ..     :show-inheritance:
 ..     :inherited-members:
@@ -70,7 +70,7 @@ The Fast EMRI Waveform (few) package provides multiple complete models/waveforms
 .. Schwarzschild Eccentric
 .. ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. .. autoclass:: few.utils.baseclasses.SchwarzschildEccentric
+.. .. autoclass:: few.core.modules.SchwarzschildEccentric
 ..     :members:
 ..     :show-inheritance:
 ..     :inherited-members:
@@ -78,7 +78,7 @@ The Fast EMRI Waveform (few) package provides multiple complete models/waveforms
 .. Kerr Eccentric Equatorial
 .. ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. .. autoclass:: few.utils.baseclasses.KerrEccentricEquatorial
+.. .. autoclass:: few.core.modules.KerrEccentricEquatorial
 ..     :members:
 ..     :show-inheritance:
 ..     :inherited-members:
@@ -86,7 +86,7 @@ The Fast EMRI Waveform (few) package provides multiple complete models/waveforms
 .. 5PN + AAK Waveform for Generic Kerr
 .. ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. .. autoclass:: few.utils.baseclasses.Pn5AAK
+.. .. autoclass:: few.core.modules.Pn5AAK
 ..     :members:
 ..     :show-inheritance:
 ..     :inherited-members:
@@ -99,7 +99,7 @@ The Fast EMRI Waveform (few) package provides multiple complete models/waveforms
 .. GPU Module Base Class
 .. ^^^^^^^^^^^^^^^^^^^^^^^
 
-.. .. autoclass:: few.utils.baseclasses.ParallelModuleBase
+.. .. autoclass:: few.core.modules.ParallelModuleBase
 ..     :members:
 ..     :show-inheritance:
 ..     :inherited-members:

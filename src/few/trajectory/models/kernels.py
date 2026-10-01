@@ -10,14 +10,14 @@ Every kernel takes the arguments ``(t, y, ydot, args)`` and returns ``RHS_KERNEL
 for a successful step or ``RHS_KERNEL_FAILURE`` (zero) for a failed step; see that method's
 documentation for the full contract. The ``args`` tuples are built by the corresponding models and are documented
 alongside each kernel below. Interpolated fluxes enter those tuples as the packed spline data
-built by :mod:`few.utils.multispline_wrappers`, and are evaluated with that module's wrappers around
+built by :mod:`few.numerics.splines`, and are evaluated with that module's wrappers around
 :mod:`multispline`'s numba kernels.
 """
 
 import numpy as np
 
 from ...odeint.base import RHS_KERNEL_FAILURE, RHS_KERNEL_SUCCESS
-from ...utils.numba import jit
+from ...core.jit import jit
 
 SEPARATRIX_TOL = 1e-13
 """Root-finding tolerance used for separatrix evaluations, matching `get_separatrix`."""

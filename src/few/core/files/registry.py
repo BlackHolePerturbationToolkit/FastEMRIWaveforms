@@ -8,7 +8,7 @@ from typing import Dict, Iterator, List, Optional
 
 import pydantic
 
-from ..utils.exceptions import ExceptionGroup, FileInvalidChecksum, InvalidInputFile
+from ..exceptions import ExceptionGroup, FileInvalidChecksum, InvalidInputFile
 
 
 class Repository(pydantic.BaseModel):

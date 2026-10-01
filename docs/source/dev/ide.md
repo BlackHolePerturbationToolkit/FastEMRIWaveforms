@@ -113,7 +113,7 @@ You can make the recompilation verbose by setting the environment variable `SKBU
 (few-venv) FastEMRIWaveforms$ export SKBUILD_EDITABLE_VERBOSE=1
 (few-venv) FastEMRIWaveforms$ python
 >>> import few
->>> few.utils.globals.get_backend("cpu")  # Force loading the CPU backend
+>>> few.core.globals.get_backend("cpu")  # Force loading the CPU backend
 ...
 Running cmake --build & --install in /workspaces/FastEMRIWaveforms/build/editable
 Change Dir: '/workspaces/FastEMRIWaveforms/build/editable'

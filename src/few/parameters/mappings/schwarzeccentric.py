@@ -1,5 +1,5 @@
 import numpy as np
-from ...utils.numba import jit
+from ...core.jit import jit
 from math import log
 
 PMAX_SCHW = 47.6

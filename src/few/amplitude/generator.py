@@ -6,27 +6,25 @@ import numpy as np
 
 from .base import AmplitudeBase
 from ..trajectory.result import TrajectoryResult
-from ..utils.baseclasses import ParallelModuleBase
-from ..utils.baseclasses import BackendLike, xp_ndarray
-from ..utils.globals import get_logger
-from ..utils.utility import unique_rows
-from ..utils.constants import MRSUN_SI, GPC_SI
+from ..core.modules import ParallelModuleBase
+from ..core.modules import BackendLike, xp_ndarray
+from ..core.globals import get_logger
+from ..numerics.arrays import unique_rows
+from ..constants import MRSUN_SI, GPC_SI
 from .ylm import ModeHarmonicGenerator, UniformModeHarmonicGenerator
 from .selector import ModeSelector
 from .result import AmplitudeResult, ModeHarmonicResult, ModeResult
 
 class ModeGenerator(ParallelModuleBase):
-    r"""Filter teukolsky amplitudes based on power contribution.
+    r"""Generate the waveform modes along a trajectory.
 
-    This module generates teukolsky modes and their associated ylms given an input
-    trajectory, then filters these modes according to either a list of requested modes or the
-    the power contribution from each mode. Mode filtering is performed to (roughly) achieve the
-    requested mismatch with the minimum number of modes. If a sensitivity curve is provided, mode filtering
-    is weighted according to this sensitivity curve.
-
-    The mode filtering is a major contributing factor to the speed of FEW
-    waveforms, as it removes large numbers of useless modes from the final
-    summation calculation.
+    This module combines three components into a single :class:`~few.amplitude.result.ModeResult`:
+    the amplitude model (:code:`amplitude_generator`), which evaluates the mode amplitudes along
+    the input trajectory; the harmonic generator (:code:`harmonic_generator`), which evaluates the
+    harmonics (by default spin-weighted spherical harmonics) paired with each mode; and the mode
+    selector (:code:`mode_selector`, a :class:`~few.amplitude.selector.ModeSelector`), which
+    decides which modes to keep, either from a list of requested modes or from each mode's power
+    contribution.
 
     args:
         amplitude_generator: Object that generates the teukolsky amplitudes
@@ -34,12 +32,12 @@ class ModeGenerator(ParallelModuleBase):
             :code:`__call__` method that takes the parameters :math:`(a, p, e, x)`
             and returns the teukolsky amplitudes for the modes.
             It should also have mode-related attributes obtained from subclassing
-            `few.utils.baseclasses.SphericalHarmonic`.
+            :class:`few.amplitude.base.AmplitudeBase`.
         harmonic_generator: Object that generates the spherical harmonics values for the modes.
             This should be an instance of a class that has a
             :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
             and returns the spherical harmonics values for the modes.
-            Default is :class:`few.utils.ylm.ModeHarmonicGenerator`, which generates Ylm values
+            Default is :class:`few.amplitude.ylm.ModeHarmonicGenerator`, which generates Ylm values
             for the modes based on the l and m indices.
         specific_modes: If None (default), modes are filtered by power contribution via
             :code:`mode_selector`. If a 2D array of mode-index tuples
@@ -59,7 +57,7 @@ class ModeGenerator(ParallelModuleBase):
         force_backend: Optional argument to force the backend to be used.
 
         **kwargs: Optional keyword arguments for the base class:
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.modules.ParallelModuleBase`.
 
     """
 
@@ -275,12 +273,12 @@ class CachedModeGenerator(ModeGenerator):
             :code:`__call__` method that takes the parameters :math:`(a, p, e, x)`
             and returns the teukolsky amplitudes for the modes.
             It should also have mode-related attributes obtained from subclassing
-            `few.utils.baseclasses.SphericalHarmonic`.
+            :class:`few.amplitude.base.AmplitudeBase`.
         harmonic_generator: Object that generates the harmonic values for the modes.
             This should be an instance of a class that has a
             :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
             and returns the harmonic values for the modes.
-            Default is :class:`few.utils.ylm.SpinWeightedSphericalHarmonics`, which generates Ylm values
+            Default is :class:`few.amplitude.ylm.ModeHarmonicGenerator`, which generates Ylm values
             for the modes based on the l and m indices.
         specific_modes: If None (default), modes are filtered by power contribution via
             :code:`mode_selector`. If a 2D array of mode-index tuples
@@ -293,7 +291,7 @@ class CachedModeGenerator(ModeGenerator):
             and GPUs are used, then this function must accept CuPy arrays as input.
 
         **kwargs: Optional keyword arguments for the base class:
-            :class:`few.utils.baseclasses.ParallelModuleBase`.
+            :class:`few.core.modules.ParallelModuleBase`.
     """
     _cached_amplitude_result: Optional[AmplitudeResult] = None
     _cached_harmonic_result: Optional[ModeHarmonicResult] = None

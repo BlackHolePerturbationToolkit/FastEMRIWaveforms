@@ -33,15 +33,46 @@ Frequency Domain Utilities
 Analysis and Other Tools
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. automodule:: few.utils.utility
+.. automodule:: few.utils.analysis
     :members:
     :show-inheritance:
     :inherited-members:
+
+Numerical Tools
+----------------
+
+.. automodule:: few.numerics
 
 Elliptic integrals (Legendre and Carlson symmetric forms)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. automodule:: few.utils.elliptic
+.. automodule:: few.numerics.elliptic
     :members:
     :show-inheritance:
     :inherited-members:
+
+Spin-weighted spherical harmonics
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: few.numerics.harmonics
+    :members:
+    :show-inheritance:
+
+Root finders
+~~~~~~~~~~~~~
+
+.. automodule:: few.numerics.roots
+    :members:
+    :private-members: _solveCubic, _brentq_jit
+
+Array helpers
+~~~~~~~~~~~~~~
+
+.. automodule:: few.numerics.arrays
+    :members:
+
+Spline evaluation kernels
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: few.numerics.splines
+    :members:
