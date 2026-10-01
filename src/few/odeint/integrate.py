@@ -369,16 +369,18 @@ class Integrate:
         current position of the integrator, or to update some internal state
         corresponding to a step-wise discontinuous function.
 
-        The integrator will root-find to the event location to within the integrator
-        tolerance, and then call the event's action method. A new time, state and (if adaptive stepping)
-        modified spline coefficients are returned, along with a flag indicating whether the event
-        requests termination of the ODE integration.
+        With adaptive stepping, the integrator will root-find to the event location to within
+        the integrator tolerance, and then call the event's action method. With fixed stepping,
+        events are discrete: they act at the end of the step in which they occur (see `handle_discrete_events`).
+        A new time, state and (if adaptive stepping) modified spline coefficients are returned,
+        along with a flag indicating whether the event requests termination of the ODE
+        integration.
 
         Args:
             t: Integration time.
             y: Current system state.
             spline_info: Spline coefficients corresponding to the taken step. Can be None in the case of
-                dense stepping.
+                fixed stepping.
 
         Returns:
             (new time, new state, new spline coefficients, stop flag)
@@ -391,6 +393,10 @@ class Integrate:
         last = self.integrator_step - 1
         t_prev = self.t_cache[last]
         y_prev = self.spline_cache[last, :, 0]
+
+        if self.fix_step_size:
+            return self.handle_discrete_events(t, y, t_prev, y_prev)
+
         dT = t - t_prev
 
         # go one event group at a time, checking for crossings, tracking the earliest crossing
@@ -495,6 +501,75 @@ class Integrate:
         self.recompute_event_distances = True
 
         return t_surf, y_act, spline_info, 0
+
+    def handle_discrete_events(
+        self,
+        t: float,
+        y: np.ndarray,
+        t_prev: float,
+        y_prev: np.ndarray,
+    ) -> Tuple[float, np.ndarray, None, int]:
+        """
+        Handle events for fixed stepping, where there is no dense output to locate them with.
+
+        Args:
+            t: Integration time at the end of the step.
+            y: System state at the end of the step.
+            t_prev: Integration time at the start of the step.
+            y_prev: System state at the start of the step.
+
+        Returns:
+            (new time, new state, None, stop flag)
+
+        Raises:
+            ValueError: If more than one event is triggered in the same step, as their order
+                cannot be determined without locating them within it.
+        """
+        triggered = []
+        for event_idx, event_group in enumerate(self.events):
+            if self.recompute_event_distances:
+                event_group.get_distances_to_events(
+                    t_prev, y_prev, None, self, update_previous=True
+                )
+            event_group.get_distances_to_events(t, y, None, self, update_previous=True)
+            triggered.extend(
+                (event_idx, int(ii)) for ii in event_group.get_sign_changes()
+            )
+
+        if not triggered:
+            self.recompute_event_distances = False
+            return t, y, None, 0
+
+        if len(triggered) > 1:
+            raise ValueError(
+                f"Events {[(self.events[i].name, ii) for i, ii in triggered]} were triggered in "
+                f"the same fixed step, ending at t = {t}. Simultaneous events are not supported "
+                f"with fixed stepping; reduce the step size dt."
+            )
+
+        ((event_idx, group_idx),) = triggered
+        event_to_call = self.events[event_idx]
+
+        get_logger().debug(
+            "Event %s triggered in fixed step ending at t = %.2g, y = %s",
+            event_to_call.name,
+            t,
+            y,
+        )
+
+        # `apply_action` copies the time, so it must be an array scalar
+        t = np.float64(t)
+
+        if event_to_call.is_terminal:
+            event_to_call.apply_action(t, y, None, self, group_idx)
+            return t, y, None, 1
+
+        y_act = event_to_call.apply_action(t, y, None, self, group_idx)
+
+        self.refresh_rhs_kernel_args()
+        self.recompute_event_distances = True
+
+        return t, y_act, None, 0
 
     def initialize_integrator(
         self,
