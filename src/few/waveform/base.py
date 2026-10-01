@@ -1,13 +1,14 @@
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Any, Literal, Tuple, Type, overload
 
+import numpy as np
+
 from ..amplitude.generator import ModeGenerator
 from ..amplitude.ylm import ModeHarmonicGenerator
 from ..summation.lmkn import LMKNInterpolatedFDModeSum, LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
 from ..core.modules import BackendLike, ParallelModuleBase
 from ..constants import MRSUN_SI
-from ..parameters.angles import populate_dict_with_angular_parameters, to_SSB_frame
 from ..parameters.masses import populate_dict_with_mass_parameters
 
 if TYPE_CHECKING:
@@ -211,10 +212,9 @@ class WaveformModelBase(ParallelModuleBase):
             amplitude_kwargs: A dictionary of keyword arguments to be passed to the amplitude generator.
             **kwargs: Additional keyword arguments to be passed to the `WaveformGenerator` constructor.
         """
-        # work on a copy: the derived masses and angles are added to it, not to the caller's dict
+        # work on a copy: the derived masses are added to it, not to the caller's dict
         input_parameters = dict(input_parameters)
         populate_dict_with_mass_parameters(input_parameters)
-        populate_dict_with_angular_parameters(input_parameters)
 
         trajectory_result = self.trajectory_generator(
             input_parameters, **(trajectory_kwargs or {})
@@ -327,13 +327,17 @@ class WaveformGenerator(ParallelModuleBase):
             return complex_strain
 
         if frame == "detector" and module_frame == "source":
-            to_SSB_frame(
-                complex_strain,
-                self.input_parameters["qS"],
-                self.input_parameters["phiS"],
-                self.input_parameters["qK"],
-                self.input_parameters["phiK"],
-            )
+            # apply polarisation rotation and mass/distance scaling
+            if self.mode_result is None:
+                raise NotImplementedError(
+                    "Detector frame output requires a mode result to take the polarization angle from."
+                )
+            if self.rescaling_factor is None:
+                raise ValueError(
+                    "Detector frame output requires 'm1', 'm2' and 'distance' in the input parameters."
+                )
+            psi = self.polarization_angle or 0.0
+            complex_strain *= self.rescaling_factor * np.exp(-2j * psi)
             return complex_strain
 
         # frame == "source" and module_frame == "detector": the detector-frame polarization

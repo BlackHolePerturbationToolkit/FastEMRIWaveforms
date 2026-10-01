@@ -74,9 +74,14 @@ class AAKSummation(InterpolatedTDSummationBase):
             emax = max(res.get("e"))
             nmodes = max(4, int(30 * emax))
 
+        # the kernel takes the sky location as a polar angle rather than a declination
+        # TODO: verify this is consistent with the GSF model choices?
+        qS = np.pi / 2 - initial_params["delta"]
+        phiS = initial_params["alpha"]
+        qK = initial_params["thetazS"]
+        phiK = initial_params["phizS"]
+
         fill_val = 1e-6
-        qS = initial_params["qS"]
-        qK = initial_params["qK"]
         qK = min(max(qK, fill_val), np.pi - fill_val)
         qS = min(max(qS, fill_val), np.pi - fill_val)
 
@@ -116,10 +121,10 @@ class AAKSummation(InterpolatedTDSummationBase):
             initial_params["chi1"],
             initial_params["mu"],
             qS,
-            initial_params["phiS"],
+            phiS,
             qK,
-            initial_params["phiK"],
-            initial_params["dist"],
+            phiK,
+            initial_params["distance"],
             nmodes,
             mich,
             len(t),
