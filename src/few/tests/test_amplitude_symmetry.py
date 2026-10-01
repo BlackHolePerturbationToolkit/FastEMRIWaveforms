@@ -12,6 +12,11 @@ KWARGS = dict(require_mass_distance_amplitude_scaling=False)
 POINTS = dict(p=np.linspace(9.0, 12.0, 6), e=np.full(6, 0.2))
 
 
+def _to_host(arr):
+    """Bring a backend array (NumPy or CuPy) to the host as a NumPy array."""
+    return arr.get() if hasattr(arr, "get") else np.asarray(arr)
+
+
 @pytest.fixture(scope="module")
 def kerrecceq():
     from few.amplitude.models.kerrecceq import AmpInterpKerrEccEq
@@ -21,7 +26,7 @@ def kerrecceq():
 
 def test_retrograde_amplitudes_are_conjugated_flipped_spin_modes(kerrecceq):
     """A_lmkn(a, x = -1) = conj(A_{l,m,-k,-n}(-a, x = +1)), for every stored mode."""
-    modes = np.asarray(kerrecceq.mode_library.mode_arr_no_mask)
+    modes = _to_host(kerrecceq.mode_library.mode_arr_no_mask)
     flipped = modes.copy()
     flipped[:, 2:] *= -1
     n = POINTS["p"].size
@@ -31,7 +36,7 @@ def test_retrograde_amplitudes_are_conjugated_flipped_spin_modes(kerrecceq):
     pro = kerrecceq.get_amplitudes_from_model_parameters(
         dict(POINTS, chi1=-0.5, x=np.ones(n)), specific_modes=flipped, **KWARGS
     ).amplitudes
-    assert np.allclose(np.asarray(retro), np.conj(np.asarray(pro)), rtol=1e-12, atol=0)
+    assert np.allclose(_to_host(retro), np.conj(_to_host(pro)), rtol=1e-12, atol=0)
 
 
 def test_spin_flip_transform_refuses_a_family_with_polar_modes():
@@ -84,7 +89,7 @@ def test_retrograde_waveform_equals_the_frame_rotated_prograde_waveform():
             output_frame="source",
             trajectory_kwargs=dict(duration=0.005 * YRSID_SI),
         )
-        return np.asarray(generator.get_polarisations(dt=10.0, output_frame="source"))
+        return _to_host(generator.get_polarisations(dt=10.0, output_frame="source"))
 
     theta = 0.7
     retro = polarisations(dict(base, chi1=0.5, x=-1.0, theta=theta))
