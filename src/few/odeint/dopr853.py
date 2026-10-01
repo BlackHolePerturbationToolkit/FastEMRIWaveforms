@@ -91,6 +91,62 @@ def dense_output_at_indices(
         return derivative
 
 
+@jit
+def _evaluate_single_dense_output(s, s2, s3, s4, s5, s6, y, spline_coeffs, order, scale):
+    """JIT kernel of `evaluate_single_dense_output_given_coefficients`, for coefficients of
+    shape ``(7, nparams)``, given the powers ``s2, ..., s6`` of ``s`` and the scale
+    ``scale = dt**order`` of the derivative."""
+    num_elements = y.shape[0]
+    y_out = np.empty(num_elements)
+
+    if order == 0:
+        for j in range(num_elements):
+            value = 0.0
+            for i in range(7):
+                value += spline_coeffs[6 - i, j]
+                if i % 2 == 0:
+                    value *= s
+                else:
+                    value *= 1 - s
+            y_out[j] = value + y[j]
+        return y_out
+
+    # the weights of rcont2, ..., rcont8 in the derivative with respect to s
+    weights = np.zeros(7)
+    if order == 1:
+        weights[0] = 1.0
+        weights[1] = 1 - 2 * s
+        weights[2] = 2 * s - 3 * s2
+        weights[3] = 2 * s - 6 * s2 + 4 * s3
+        weights[4] = 3 * s2 - 8 * s3 + 5 * s4
+        weights[5] = 3 * s2 - 12 * s3 + 15 * s4 - 6 * s5
+        weights[6] = 4 * s3 - 15 * s4 + 18 * s5 - 7 * s6
+        first = 0
+    elif order == 2:
+        weights[1] = -2.0
+        weights[2] = 2 - 6 * s
+        weights[3] = 2 - 12 * s + 12 * s2
+        weights[4] = 6 * s - 24 * s2 + 20 * s3
+        weights[5] = 6 * s - 36 * s2 + 60 * s3 - 30 * s4
+        weights[6] = 12 * s2 - 60 * s3 + 90 * s4 - 42 * s5
+        first = 1
+    else:
+        weights[2] = -6.0
+        weights[3] = -12 + 24 * s
+        weights[4] = 6 - 48 * s + 60 * s2
+        weights[5] = 6 - 72 * s + 180 * s2 - 120 * s3
+        weights[6] = 24 * s - 180 * s2 + 360 * s3 - 210 * s4
+        first = 2
+
+    # scale by dt/ds to get the derivative with respect to t
+    for j in range(num_elements):
+        d_by_ds = spline_coeffs[first, j] * weights[first]
+        for i in range(first + 1, 7):
+            d_by_ds += spline_coeffs[i, j] * weights[i]
+        y_out[j] = d_by_ds / scale
+    return y_out
+
+
 def evaluate_single_dense_output_given_coefficients(
     s: float,
     y: np.ndarray,
@@ -104,75 +160,31 @@ def evaluate_single_dense_output_given_coefficients(
     Args:
         s (float): The normalised time during the segment (between 0 and 1).
         y (np.ndarray): The initial value at the start of the segment.
-        spline_coeffs (np.ndarray): The spline coefficients, of shape (nparams, 7).
+        spline_coeffs (np.ndarray): The spline coefficients, of shape (7, nparams).
         order (int): The order of the derivative to compute. Defaults to 0.
+        dt (float): The length of the segment in time, required for derivatives.
     """
+    assert spline_coeffs.ndim == 2 and spline_coeffs.shape[0] == 7
+    if order not in (0, 1, 2, 3):
+        raise ValueError(
+            f"Order {order} is not supported. Supported orders are 0, 1, 2, and 3."
+        )
+    if order > 0 and dt is None:
+        raise ValueError("dt must be provided for derivative evaluation.")
 
-    spline_coeffs = spline_coeffs.T
-
-    assert spline_coeffs.ndim == 2 and spline_coeffs.shape[-1] == 7
-    y_out = np.zeros_like(y)
-    if order == 0:
-        for i, f in enumerate(reversed(spline_coeffs.T)):
-            y_out += f.T
-            if i % 2 == 0:
-                y_out *= s
-            else:
-                y_out *= 1 - s
-        y_out += y
-        return y_out
-
-    else:
-        rcont2 = spline_coeffs[:, 0]
-        rcont3 = spline_coeffs[:, 1]
-        rcont4 = spline_coeffs[:, 2]
-        rcont5 = spline_coeffs[:, 3]
-        rcont6 = spline_coeffs[:, 4]
-        rcont7 = spline_coeffs[:, 5]
-        rcont8 = spline_coeffs[:, 6]
-
-        s2 = s**2
-        s3 = s**3
-        s4 = s**4
-        s5 = s**5
-        s6 = s**6
-
-        if order == 1:
-            d_by_ds = (
-                rcont2
-                + rcont3 * (1 - 2 * s)
-                + rcont4 * (2 * s - 3 * s2)
-                + rcont5 * (2 * s - 6 * s2 + 4 * s3)
-                + rcont6 * (3 * s2 - 8 * s3 + 5 * s4)
-                + rcont7 * (3 * s2 - 12 * s3 + 15 * s4 - 6 * s5)
-                + rcont8 * (4 * s3 - 15 * s4 + 18 * s5 - 7 * s6)
-            )
-        elif order == 2:
-            d_by_ds = (
-                -2 * rcont3
-                + rcont4 * (2 - 6 * s)
-                + rcont5 * (2 - 12 * s + 12 * s2)
-                + rcont6 * (6 * s - 24 * s2 + 20 * s3)
-                + rcont7 * (6 * s - 36 * s2 + 60 * s3 - 30 * s4)
-                + rcont8 * (12 * s2 - 60 * s3 + 90 * s4 - 42 * s5)
-            )
-        elif order == 3:
-            d_by_ds = (
-                -6 * rcont4
-                + rcont5 * (-12 + 24 * s)
-                + rcont6 * (6 - 48 * s + 60 * s2)
-                + rcont7 * (6 - 72 * s + 180 * s2 - 120 * s3)
-                + rcont8 * (24 * s - 180 * s2 + 360 * s3 - 210 * s4)
-            )
-        else:
-            raise ValueError(
-                f"Order {order} is not supported. Supported orders are 0, 1, 2, and 3."
-            )
-        # Scale by dt/ds = diffs (x) to get derivative with respect to t
-        if dt is None:
-            raise ValueError("dt must be provided for derivative evaluation.")
-        derivative = d_by_ds / dt**order
-        return derivative
+    s = float(s)
+    return _evaluate_single_dense_output(
+        s,
+        s**2,
+        s**3,
+        s**4,
+        s**5,
+        s**6,
+        np.asarray(y, dtype=np.float64),
+        spline_coeffs,
+        order,
+        1.0 if order == 0 else dt**order,
+    )
 
 
 def evaluate_dense_output_given_coefficients(

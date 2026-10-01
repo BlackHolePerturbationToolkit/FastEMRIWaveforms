@@ -537,7 +537,8 @@ class EventGroupBase(Citable):
         Args:
             t: Current time of integrator.
             y: Current position of integrator.
-            spline_info: Tuple of information for dense output evaluation.
+            spline_info: Tuple of information for dense output evaluation, or None where no dense
+                output is available (with fixed stepping, and at initialisation).
             integrator: The integrator object, providing access to additional state variables.
 
         spline_info (s, dT, y_prev, spline_coeffs):
@@ -566,7 +567,8 @@ class EventGroupBase(Citable):
         Args:
             t: Current time of integrator.
             y: Current position of integrator.
-            spline_info: Tuple of information for dense output evaluation.
+            spline_info: Tuple of information for dense output evaluation, or None where no dense
+                output is available (with fixed stepping, and at initialisation).
             integrator: The integrator object, providing access to additional state variables.
             update_previous: If True, update the cached previous distances. Disabled when root-finding.
             indices: Optional array of event indices to compute distances for. If None, computes for all events.
@@ -619,7 +621,8 @@ class EventGroupBase(Citable):
         Args:
             t: Time.
             y: Integrator state at event trigger.
-            spline_info: Tuple of information for dense output evaluation.
+            spline_info: Tuple of information for dense output evaluation, or None where no dense
+                output is available (with fixed stepping, and at initialisation).
             integrator: The integrator object, providing access to additional state variables.
             idx: Index of the event in the group to apply. If None, uses the first event.
 
@@ -649,7 +652,8 @@ class EventGroupBase(Citable):
         Args:
             t: Time.
             y: Integrator state at event trigger.
-            spline_info: Tuple of information for dense output evaluation.
+            spline_info: Tuple of information for dense output evaluation, or None where no dense
+                output is available (with fixed stepping, and at initialisation).
             integrator: The integrator object, providing access to additional state variables.
             **kwargs: Additional keyword arguments for the action method, for flexibility.
 
