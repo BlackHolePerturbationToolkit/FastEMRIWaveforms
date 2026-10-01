@@ -470,6 +470,8 @@ class AmplitudeLMKNBase(AmplitudeBase):
         """
         mode_frequencies = self.xp.zeros((len(frequencies[0]), len(modes[0])), dtype=self.xp.float64)
         for f_i, mode_i in zip(frequencies, modes):
+            # trajectory frequencies live on the host; bring them to the backend's device
+            f_i, mode_i = self.xp.asarray(f_i), self.xp.asarray(mode_i)
             mode_frequencies += f_i[:, None] * mode_i[None, :]
 
         return mode_frequencies

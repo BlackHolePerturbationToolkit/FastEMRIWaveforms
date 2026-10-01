@@ -9,6 +9,11 @@ PARAMS = dict(m1=1e6, m2=10.0, chi1=0.5, p=10.0, e=0.3, x=1.0, distance=1.0, the
 CALL = dict(output_domain="td", output_frame="source", trajectory_kwargs=dict(duration=1e4))
 
 
+def _to_host(arr):
+    """Bring a backend array (NumPy or CuPy) to the host as a NumPy array."""
+    return arr.get() if hasattr(arr, "get") else np.asarray(arr)
+
+
 class _MarkedHarmonics(ModeHarmonicGenerator):
     """A harmonic generator distinguishable from the default, for checking which one is used."""
 
@@ -63,8 +68,8 @@ def test_default_harmonics_give_the_same_waveform_as_explicit_ones():
     default = _eccentric_model()
     harmonics = ModeHarmonicGenerator(mode_library=default.amplitude_generator.mode_library)
     explicit = _eccentric_model(mode_generator_kwargs=dict(harmonic_generator=harmonics))
-    h_default = np.asarray(default(dict(PARAMS), **CALL).get_polarisations(dt=10.0, output_frame="source"))
-    h_explicit = np.asarray(explicit(dict(PARAMS), **CALL).get_polarisations(dt=10.0, output_frame="source"))
+    h_default = _to_host(default(dict(PARAMS), **CALL).get_polarisations(dt=10.0, output_frame="source"))
+    h_explicit = _to_host(explicit(dict(PARAMS), **CALL).get_polarisations(dt=10.0, output_frame="source"))
     assert np.array_equal(h_default, h_explicit)
 
 

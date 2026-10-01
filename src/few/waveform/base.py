@@ -3,8 +3,7 @@ from typing import TYPE_CHECKING, Any, Literal, Tuple, Type, overload
 
 from ..amplitude.generator import ModeGenerator
 from ..amplitude.ylm import ModeHarmonicGenerator
-from ..summation.fdinterp import FDInterpolatedModeSum
-from ..summation.lmkn import LMKNInterpolatedTDModeSum
+from ..summation.lmkn import LMKNInterpolatedFDModeSum, LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
 from ..utils.baseclasses import BackendLike, ParallelModuleBase
 from ..utils.constants import MRSUN_SI
@@ -39,7 +38,7 @@ class WaveformModelBase(ParallelModuleBase):
     - `summation_options`: A dictionary mapping output domains (e.g. "td", "fd") to the mode summation class that should be
         used to construct the waveform in that domain. By default, time-domain summation uses
         `few.summation.LMKNInterpolatedTDModeSum` and frequency-domain summation uses
-        `few.summation.FDInterpolatedModeSum`, for use with interpolated self-force models.
+        `few.summation.lmkn.LMKNInterpolatedFDModeSum`, for use with interpolated self-force models.
         Users will typically not need to modify this unless either implementing a new summation method
         or building a model that uses the AAK waveform generation scheme.
     - `mode_generator_class`: The mode generator class associated with this waveform model.
@@ -127,9 +126,9 @@ class WaveformModelBase(ParallelModuleBase):
         A dictionary mapping output domains (e.g. "td", "fd") to the mode summation class that should be
         used to construct the waveform in that domain. By default, time-domain summation uses
         `LMKNInterpolatedTDModeSum` and frequency-domain summation uses
-        `FDInterpolatedModeSum`, both for use with interpolated self-force models.
+        `LMKNInterpolatedFDModeSum`, both for use with interpolated self-force models.
         """
-        return {"td": LMKNInterpolatedTDModeSum, "fd": FDInterpolatedModeSum}
+        return {"td": LMKNInterpolatedTDModeSum, "fd": LMKNInterpolatedFDModeSum}
 
     def __init__(
         self,

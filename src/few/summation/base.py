@@ -1,3 +1,4 @@
+import dataclasses
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Tuple
 
@@ -379,7 +380,7 @@ class SummationBase(ParallelModuleBase):
             self.num_mode_groups = None
 
         self._allocate_output_memory(out=out)
-        self.sum(*args, t0=t0, dt=dt, t_out=t_out, f_out=f_out, **kwargs)
+        self.sum(*args, t0=t0, dt=dt, t_out=t_out, f_out=f_out, duration=duration, **kwargs)
         return self.out
 
 
@@ -476,4 +477,102 @@ class InterpolatedTDSummationBase(SummationBase):
             unsorted,
             inverse_sort_order,
             device,
+        )
+
+
+@dataclasses.dataclass
+class FrequencyGrid:
+    """Sorted output frequencies for frequency-domain summation, with the index of each
+    frequency's negation."""
+
+    f: xp_ndarray
+    """Output frequencies in Hz, sorted ascending."""
+
+    mirror_inds: xp_ndarray
+    """Index of `-f[i]` in `f`, or -1 when `-f[i]` is not a grid value."""
+
+    unpaired_inds: xp_ndarray
+    """Indices `i` with `mirror_inds[i] < 0`: bins whose negation is not itself a grid value, so
+    the plus-m term cannot be written there by mirroring the conjugate-term computation at its
+    partner bin and instead needs a direct evaluation at those bins. Empty when every bin is
+    paired."""
+
+    inverse_sort_order: xp_ndarray | None
+    """Permutation restoring the caller's order of a custom `f_out`, or None if already sorted."""
+
+
+class InterpolatedFDSummationBase(SummationBase):
+    """
+    Base class for summation modules which build frequency-domain output from interpolated
+    input quantities, defining a helper method for setting up the output frequency grid.
+    """
+
+    @property
+    def output_domain(self) -> str:
+        return "fd"
+
+    def _setup_frequency_grid(
+        self,
+        dt: float | None = None,
+        f_out: xp_ndarray | None = None,
+    ) -> FrequencyGrid:
+        """Build the output frequency grid.
+
+        Arguments:
+            dt: Time cadence in seconds. With no `f_out`, the grid is the `fftshift`-ordered
+                FFT grid of `num_pts + num_pts_pad` samples at this cadence.
+            f_out: Custom output frequencies in Hz, any spacing. Sorted internally if unsorted.
+        """
+        inverse_sort_order = None
+        if f_out is None:
+            if dt is None:
+                raise ValueError(
+                    "Must provide dt or f_out for interpolated frequency-domain summation."
+                )
+            n = self.num_pts + self.num_pts_pad
+            # built by hand rather than with fftfreq, as numpy and cupy differ slightly
+            f = self.xp.concatenate(
+                (self.xp.arange(-(n // 2), 0), self.xp.arange(0, (n - 1) // 2 + 1))
+            ).astype(np.float64) / (n * dt)
+        else:
+            f = self.xp.asarray(f_out, dtype=np.float64)
+            if f.size == 0:
+                raise ValueError("f_out must contain at least one frequency.")
+            # judge sortedness directly: an unstable argsort permutes repeated values, so
+            # comparing argsort(f) with arange would flag a sorted f_out with repeats
+            if not bool(self.xp.all(f[1:] >= f[:-1])):
+                get_logger().warning(
+                    "f_out is unsorted. The output waveform will require additional sorting operations after summation, which may increase memory costs and runtime."
+                )
+                order = self.xp.argsort(f, kind="stable")
+                inverse_sort_order = self.xp.argsort(order)
+                f = f[order]
+        f = self.xp.ascontiguousarray(f)
+
+        candidates = self.xp.clip(self.xp.searchsorted(f, -f), 0, f.size - 1)
+        tolerance = 1e-12 * float(self.xp.max(self.xp.abs(f)))
+        matched = self.xp.abs(f[candidates] + f) <= tolerance
+        mirror_inds = self.xp.where(matched, candidates, -1).astype(np.int32)
+
+        # Matching by nearest-candidate search is not one-to-one: with duplicate f_out values,
+        # several bins can each find the same negation candidate (e.g. f_out = [f_j, f_i, f_i]
+        # with f_j = -f_i both match f_i to f_j, and both f_i copies match f_j to the *same*
+        # index). Keep a mirror only when it points back: mirror_inds[mirror_inds[i]] == i.
+        # A bin whose reciprocal fails is left unpaired, so it gets its plus-m term from the
+        # direct pass-B evaluation instead of a duplicated / missing mirror write.
+        safe_mirror = self.xp.clip(mirror_inds, 0, f.size - 1)
+        reciprocal = mirror_inds[safe_mirror] == self.xp.arange(f.size)
+        mirror_inds = self.xp.where(
+            (mirror_inds >= 0) & reciprocal, mirror_inds, -1
+        ).astype(np.int32)
+
+        unpaired_inds = self.xp.ascontiguousarray(
+            self.xp.where(mirror_inds < 0)[0].astype(np.int32)
+        )
+
+        return FrequencyGrid(
+            f=f,
+            mirror_inds=self.xp.ascontiguousarray(mirror_inds),
+            unpaired_inds=unpaired_inds,
+            inverse_sort_order=inverse_sort_order,
         )

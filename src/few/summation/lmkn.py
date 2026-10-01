@@ -2,22 +2,27 @@ from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
-from .base import InterpolatedTDSummationBase, SummationBase
+from .base import (
+    InterpolatedFDSummationBase,
+    InterpolatedTDSummationBase,
+    SummationBase,
+)
 from ..interpolate.piecewise import StackedCubicSplineInterpolant
+from ..utils.citations import REFERENCE
+from ..utils.globals import get_logger
 from ..utils.utility import unique_rows
 
 if TYPE_CHECKING:
     from ..utils.baseclasses import xp_ndarray
 
 
-class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
-    """Create waveform by interpolating mode amplitudes and phases and summing them together.
-    Assumes input mode amplitudes are Fourier modes specified according to the `(l, m, k, n)` convention.
+class LMKNInterpolatedModeSumBase(SummationBase):
+    """Shared set-up for summing interpolated mode amplitudes specified according to the
+    `(l, m, k, n)` convention, in either the time or the frequency domain.
 
-    On initialisation, this class creates cubic spline interpolants for the mode amplitudes.
-    Then, when called, these interpolants are evaluated at the requested time nodes and summed
-    together with the appropriate ylm values to create the final waveform.
-
+    On initialisation, this class builds cubic spline interpolants of the mode amplitudes and
+    collects the 8-coefficient phase splines of the trajectory. Subclasses supply the output
+    domain and the `sum` method.
     """
 
     def __init__(self, *args, **kwargs):
@@ -41,11 +46,6 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
         self.spline = self.build_with_same_backend(
             StackedCubicSplineInterpolant, args=[self.t_knots, y_all]
         )
-
-    @property
-    def get_waveform(self) -> Callable:
-        """GPU or CPU waveform generation."""
-        return self.backend.get_waveform_wrap
 
     @classmethod
     def supported_backends(cls):
@@ -89,6 +89,38 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
 
         self.mode_group_labels = self.xp.concatenate([labels, conjugate_labels])
 
+    def _kernel_grouping_args(self) -> "tuple[bool, int, xp_ndarray]":
+        """Mode-grouping arguments for the summation kernels: `(group_modes, num_groups,
+        group_inds)`. `num_groups` counts the plus-m groups (half the output rows); the kernels
+        ignore it and the dummy `group_inds` when `group_modes` is False."""
+        if self.mode_groups is not None and self.num_mode_groups is not None:
+            group_inds = self.xp.asarray(self.mode_groups).flatten().astype(np.int32)
+            return True, self.num_mode_groups // 2, group_inds
+        return False, 0, self.xp.zeros(1, dtype=np.int32)
+
+    @property
+    def _mode_inds(self) -> "xp_ndarray":
+        """Mode indices flattened as `[l..., m..., k..., n...]`, as the kernels expect."""
+        return self.xp.ascontiguousarray(
+            self.xp.asarray(self.mode_result.modes_arr.T).flatten().astype(np.int32)
+        )
+
+
+class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSummationBase):
+    """Create waveform by interpolating mode amplitudes and phases and summing them together.
+    Assumes input mode amplitudes are Fourier modes specified according to the `(l, m, k, n)` convention.
+
+    On initialisation, this class creates cubic spline interpolants for the mode amplitudes.
+    Then, when called, these interpolants are evaluated at the requested time nodes and summed
+    together with the appropriate ylm values to create the final waveform.
+
+    """
+
+    @property
+    def get_waveform(self) -> Callable:
+        """GPU or CPU waveform generation."""
+        return self.backend.get_waveform_wrap
+
     def sum(
         self,
         /,
@@ -106,6 +138,9 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
             domain will be filled with zeroes.
             **kwargs: For flexibility, not used in this module.
         """
+        if len(self.t_knots) < 2:
+            # Too few knots to form a segment; leave `self.out` at its zero-initialised value.
+            return
 
         (
             t0,
@@ -118,16 +153,7 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
             device,
         ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
 
-        if self.mode_groups is not None and self.num_mode_groups is not None:
-            group_modes = True
-            num_mode_groups = self.num_mode_groups
-            group_inds = self.xp.asarray(self.mode_groups).flatten().astype(np.int32)
-        else:
-            group_modes = False
-            num_mode_groups = 1
-            group_inds = self.xp.zeros(
-                1, dtype=np.int32
-            )  # dummy group_inds since not grouping modes
+        group_modes, num_groups, group_inds = self._kernel_grouping_args()
 
         self.get_waveform(
             self.out.reshape(-1),  # self.out is already C-contiguous (see _allocate_output_memory)
@@ -135,7 +161,7 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
             self.spline.interp_array,
             self.xp.asarray(self.phase_interp_array),
             self.xp.asarray(self.summation_weights),
-            self.xp.asarray(self.mode_result.modes_arr.T).flatten().astype(np.int32),
+            self._mode_inds,
             dense_knot_boundary_inds,
             len(self.trajectory_result),
             self.spline.ninterps
@@ -146,7 +172,7 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
             t0,
             dt,
             group_modes,
-            num_mode_groups // 2,
+            num_groups,
             group_inds,
             device,
         )
@@ -156,6 +182,287 @@ class LMKNInterpolatedTDModeSum(InterpolatedTDSummationBase):
                 self.out[:] = self.out[:, inverse_sort_order]
             else:
                 self.out[:] = self.out[inverse_sort_order]
+
+
+class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSummationBase):
+    """Create a frequency-domain waveform from interpolated mode amplitudes and phases using the
+    stationary-phase approximation. Assumes input mode amplitudes are Fourier modes specified
+    according to the `(l, m, k, n)` convention.
+
+    The output is the Fourier transform `h(f) = ∫ h(t) exp(-2πift) dt` of the complex strain
+    `h = h_plus - i h_cross` produced by `LMKNInterpolatedTDModeSum`, with the same shapes,
+    mode grouping and weighting options. Mode frequencies are derived from the trajectory's
+    phase splines. The output frequencies of the last call are stored in `frequencies`.
+
+    `t0` and `duration` select the time window of the signal being transformed, exactly as they
+    do for `LMKNInterpolatedTDModeSum`: only stationary points inside the window contribute, so
+    frequencies the source sweeps through before `t0` or after the window's end are absent.
+    Times stay on the trajectory's own clock (the Fourier phase is referenced to its `t = 0`,
+    not to `t0`), and no edge terms are added for a window that cuts the signal abruptly.
+    """
+
+    frequencies: "xp_ndarray | None" = None
+    """Output frequencies (Hz) of the most recent call, in the caller's order (sorted for the
+    default grid; a custom `f_out` is returned in the order it was given)."""
+
+    _frequency_setup_cache: "tuple | None" = None
+    """`(key, (grid, pass A bin ranges, pass B bin ranges))` of the last default-grid call."""
+
+    _warned_degenerate: bool = False
+    """Whether the degenerate-mode warning has been emitted by this module."""
+
+    @property
+    def get_fd_bin_ranges(self) -> Callable:
+        """GPU or CPU per-(mode, segment) output bin ranges."""
+        return self.backend.get_fd_bin_ranges_wrap
+
+    @classmethod
+    def module_references(cls) -> list[REFERENCE]:
+        """Return citations related to this module"""
+        return [REFERENCE.FD] + super().module_references()
+
+    @property
+    def _device(self) -> int:
+        return self.xp.cuda.Device().id if self.backend.uses_gpu else -1
+
+    def bin_ranges(
+        self,
+        f: "xp_ndarray",
+        sign: float,
+        t_lo: float | None = None,
+        t_hi: float | None = None,
+    ) -> "tuple[xp_ndarray, xp_ndarray]":
+        """Inclusive ranges of indices into the sorted frequencies `f` whose values `sign * f` each
+        mode sweeps through within each knot interval, restricted to the time window
+        `[t_lo, t_hi]` (default: the whole trajectory). Returns `(start, end)` int32 arrays of
+        shape `(num_modes, n_knots - 1)`; an empty range has `end < start`."""
+        num_modes = self.mode_result.modes_arr.shape[0]
+        n_knots = len(self.t_knots)
+        start = self.xp.zeros((num_modes, max(n_knots - 1, 0)), dtype=np.int32)
+        end = self.xp.zeros((num_modes, max(n_knots - 1, 0)), dtype=np.int32)
+        if num_modes == 0 or n_knots < 2:
+            # Nothing to sweep: no modes, or too few knots to form a segment. Skip the kernel
+            # launch rather than calling it with an empty/degenerate grid.
+            return start, end
+        f = self.xp.ascontiguousarray(self.xp.asarray(f, dtype=np.float64))
+        t_lo = float(self.t_knots[0]) if t_lo is None else float(t_lo)
+        t_hi = float(self.t_knots[-1]) if t_hi is None else float(t_hi)
+        self.get_fd_bin_ranges(
+            start,
+            end,
+            self.t_knots,
+            self.xp.ascontiguousarray(self.phase_interp_array),
+            self._mode_inds,
+            n_knots,
+            num_modes,
+            f,
+            len(f),
+            float(sign),
+            t_lo,
+            t_hi,
+            self._device,
+        )
+        return start, end
+
+    def _frequency_setup(self, dt, f_out, t_lo: float, t_hi: float) -> tuple:
+        """Frequency grid and per-(mode, segment) bin ranges for pass A and, when the grid has
+        unpaired bins, pass B. The trajectory and modes are fixed at construction, so a default
+        grid's setup depends only on its length, `dt` and the time window, and is reused
+        between calls that share them (e.g. grouped and ungrouped calls)."""
+        key = None
+        if f_out is None and dt is not None:
+            key = (
+                self.num_pts + self.num_pts_pad,
+                float(dt),
+                t_lo,
+                t_hi,
+                self.mode_result.modes_arr.shape[0],
+            )
+            if self._frequency_setup_cache is not None and self._frequency_setup_cache[0] == key:
+                return self._frequency_setup_cache[1]
+
+        grid = self._setup_frequency_grid(dt=dt, f_out=f_out)
+        ranges_a = self.bin_ranges(grid.f, 1.0, t_lo, t_hi)
+        ranges_b = None
+        if grid.unpaired_inds.size > 0:
+            ranges_b = self.bin_ranges(grid.f[grid.unpaired_inds], -1.0, t_lo, t_hi)
+        setup = (grid, ranges_a, ranges_b)
+        if key is not None:
+            self._frequency_setup_cache = (key, setup)
+        return setup
+
+    @property
+    def get_waveform_fd(self) -> Callable:
+        """GPU or CPU frequency-domain waveform generation."""
+        return self.backend.get_waveform_fd_wrap
+
+    @staticmethod
+    def _degenerate_modes(modes_arr) -> "xp_ndarray":
+        """Mask of modes with `m = k = n = 0`, whose frequency is identically zero, so the
+        stationary-phase approximation does not apply."""
+        return (modes_arr[:, 1:] == 0).all(axis=1)
+
+    def sum(
+        self,
+        /,
+        t0: float | None = None,
+        dt: float | None = None,
+        f_out: "xp_ndarray | None" = None,
+        polish_steps: int = 1,
+        duration: float | None = None,
+        **kwargs,
+    ):
+        r"""Construct the frequency-domain waveform with the stationary-phase approximation.
+
+        Arguments:
+            t0: Start of the time window, on the trajectory's clock. Defaults to the start of the
+                trajectory. Stationary points before it do not contribute. It does not shift the
+                Fourier phase reference.
+            dt: Time cadence in seconds, fixing the default FFT frequency grid. Ignored if f_out is provided.
+            f_out: Custom output frequencies in Hz, any spacing. Frequencies swept by no mode are
+                filled with zeroes.
+            polish_steps: Newton steps refining each stationary time on the exact phase-spline
+                frequency after the closed-form cubic solve. Default 1: one Newton step takes the
+                stationary times from the Hermite frequency model's ~1e-3 relative accuracy to
+                ~1e-6, for about 15% more runtime (measured on a representative fixture: 0.15 s vs.
+                0.13 s summing all 153 modes). 0 skips the polish and reproduces the legacy
+                (Hermite-only) accuracy. Must be a non-negative Python or numpy integer.
+            duration: End time of the window on the trajectory's clock (as for the time-domain
+                sum, which samples up to the last multiple of `dt` before it). The window ends at
+                `min(duration, end of trajectory)`; defaults to the end of the trajectory.
+            **kwargs: For flexibility, not used in this module.
+        """
+        if isinstance(polish_steps, bool) or not isinstance(
+            polish_steps, (int, np.integer)
+        ):
+            raise ValueError(
+                f"polish_steps must be a non-negative integer; got {polish_steps!r}."
+            )
+        if polish_steps < 0:
+            raise ValueError(f"polish_steps must be non-negative; got {polish_steps}.")
+        if bool(self.t_knots[-1] < self.t_knots[0]):
+            raise NotImplementedError(
+                "Frequency-domain summation does not support trajectories with decreasing time."
+            )
+
+        # time window [t_lo, t_hi], on the trajectory's clock, matching the time-domain samples
+        t_start, t_end = float(self.t_knots[0]), float(self.t_knots[-1])
+        t_lo = t_start if t0 is None else float(t0)
+        if not (t_start <= t_lo <= t_end):
+            raise ValueError(
+                f"t0={t0} is outside the trajectory's time span [{t_start}, {t_end}]."
+            )
+        # The window ends at `duration` itself rather than at the last time-domain sample, so the
+        # default grid and a custom f_out give the same values; the two differ only by the part
+        # of the final dt interval that time-domain sampling cannot resolve.
+        t_hi = t_end if duration is None else min(float(duration), t_end)
+
+        num_modes = self.mode_result.modes_arr.shape[0]
+        if num_modes == 0 or len(self.t_knots) < 2 or t_hi < t_lo:
+            # Nothing to sum: no modes, too few knots to form a segment, or an empty time
+            # window. Leave `self.out` at its zero-initialised value and skip the kernels.
+            grid = self._setup_frequency_grid(dt=dt, f_out=f_out)
+            self.frequencies = (
+                grid.f if grid.inverse_sort_order is None else grid.f[grid.inverse_sort_order]
+            )
+            return
+
+        grid, (bin_start, bin_end), ranges_b = self._frequency_setup(dt, f_out, t_lo, t_hi)
+        self.frequencies = grid.f
+
+        group_modes, num_groups, group_inds = self._kernel_grouping_args()
+
+        # warn once per module, and only about degenerate modes this call actually sums
+        degenerate = self._degenerate_modes(self.xp.asarray(self.mode_result.modes_arr))
+        if group_modes:
+            degenerate = degenerate & (group_inds >= 0)
+        if not self._warned_degenerate and bool(self.xp.any(degenerate)):
+            self._warned_degenerate = True
+            get_logger().warning(
+                "Skipping modes with m = k = n = 0: their frequency is identically zero, so the stationary-phase approximation does not apply."
+            )
+
+        n_knots = len(self.t_knots)
+        phase = self.xp.ascontiguousarray(self.phase_interp_array)
+        weights = self.xp.ascontiguousarray(self.xp.asarray(self.summation_weights, dtype=np.complex128))
+        mode_inds = self._mode_inds
+
+        # Pass A (sign +1) always mirrors: it writes the conjugate term directly to bin i, and
+        # the plus-m term to the mirror bin mirror_inds[i] whenever that bin is itself present in
+        # the grid (the kernel's write is a no-op wherever mirror_inds[i] < 0). A bin's negation
+        # is not always a grid value -- e.g. the unpaired -Nyquist bin of an even-length default
+        # grid, or every bin of a one-sided f_out -- so those bins never get their plus-m term
+        # from pass A and need a direct evaluation at F = -f (pass B, below).
+        self.get_waveform_fd(
+            self.out.reshape(-1),  # self.out is already C-contiguous (see _allocate_output_memory)
+            self.t_knots,
+            self.spline.interp_array,
+            phase,
+            weights,
+            mode_inds,
+            bin_start,
+            bin_end,
+            n_knots,
+            num_modes,
+            self.out.shape[-1],
+            grid.f,
+            grid.mirror_inds,
+            1.0,
+            True,
+            True,
+            group_modes,
+            num_groups,
+            group_inds,
+            int(polish_steps),
+            t_lo,
+            t_hi,
+            self._device,
+        )
+
+        # Pass B fills in the plus-m term at the bins pass A's mirror write could not reach
+        # (grid.unpaired_inds), evaluated directly on that sub-grid with sign -1, then added
+        # into out at those same columns. Fixes test_positive_only_f_out_matches_default_grid,
+        # test_mixed_f_out_matches_default_grid, test_positive_f_out_with_zero_matches_default_grid.
+        if grid.unpaired_inds.size > 0:
+            f_sub = grid.f[grid.unpaired_inds]
+            bin_start_sub, bin_end_sub = ranges_b
+            buffer = self.xp.zeros(
+                self.out.shape[:-1] + (f_sub.size,), dtype=np.complex128
+            )
+            self.get_waveform_fd(
+                buffer.reshape(-1),
+                self.t_knots,
+                self.spline.interp_array,
+                phase,
+                weights,
+                mode_inds,
+                bin_start_sub,
+                bin_end_sub,
+                n_knots,
+                num_modes,
+                f_sub.size,
+                f_sub,
+                grid.mirror_inds[grid.unpaired_inds],
+                -1.0,
+                False,
+                False,
+                group_modes,
+                num_groups,
+                group_inds,
+                int(polish_steps),
+                t_lo,
+                t_hi,
+                self._device,
+            )
+            self.out[..., grid.unpaired_inds] += buffer
+
+        if grid.inverse_sort_order is not None:
+            n_f = grid.f.size
+            if self.mode_groups is not None:
+                self.out[:, :n_f] = self.out[:, :n_f][:, grid.inverse_sort_order]
+            else:
+                self.out[:n_f] = self.out[:n_f][grid.inverse_sort_order]
+            self.frequencies = grid.f[grid.inverse_sort_order]
 
 
 class LMKNDirectTDModeSum(SummationBase):

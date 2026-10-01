@@ -6,6 +6,7 @@
 
 // adjust imports based on CUDA or not
 #include <vector>
+#include <cfloat>
 
 #ifdef __CUDACC__
 #include "cusparse.h"
@@ -406,80 +407,6 @@ void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int l
 #endif
 }
 
-CUDA_KERNEL
-void interp_time_for_fd(double* output, double *t_arr, double *tstar, int* ind_tstar, double *interp_array, int ninterps, int length, bool* run)
-{
-
-    int num_modes = int((ninterps - 4) / 2.);
-    #ifdef __CUDACC__
-    int start1 = blockIdx.x*blockDim.x + threadIdx.x;
-    int end1 = num_modes;
-    int diff1 = blockDim.x * gridDim.x;
-    #else
-
-    int start1 = 0;
-    int end1 = num_modes;
-    int diff1 = 1;
-
-
-    #endif
-
-    for (int interp_i= start1;
-         interp_i<end1; // 2 for re and im
-         interp_i+= diff1)
-    {
-             bool run_here = run[interp_i];
-             if (!run_here) continue;
-
-             int ind = ind_tstar[interp_i];
-            double t_segment = t_arr[ind];
-            double t = tstar[interp_i];
-            double x = t - t_segment;
-            double x2 = x * x;
-            double x3 = x * x2;
-
-
-             #ifdef __CUDACC__
-             #else
-
-             #endif
-             for (int i = 0; i < 2; i += 1)
-             {
-
-                 int num_base = length * ninterps;
-                // fill phase values. These will be same for all modes
-                 int ind_f = ind * ninterps + (ninterps - 3 - i);
-
-                 // access the frequencies
-                double y0 = interp_array[0 * num_base + ind_f];
-                double c1 = interp_array[1 * num_base + ind_f];
-                double c2 = interp_array[2 * num_base + ind_f];
-                double c3 = interp_array[3 * num_base + ind_f];
-
-                double temp = y0 + c1 * x + c2 * x2 + c3 * x3;
-
-                output[(1 - i) * num_modes + interp_i] = temp;
-
-            }
-    }
-}
-
-void interp_time_for_fd_wrap(double* output, double *t_arr, double *tstar, int* ind_tstar, double *interp_array, int ninterps, int length, bool* run)
-{
-    int num_modes = int((ninterps - 4) / 2.);
-    #ifdef __CUDACC__
-    int NUM_THREADS = 64;
-    int num_blocks = std::ceil((num_modes + NUM_THREADS -1)/NUM_THREADS);
-    interp_time_for_fd<<<num_blocks, NUM_THREADS>>>(output, t_arr, tstar, ind_tstar, interp_array, ninterps, length,run);
-    cudaDeviceSynchronize();
-    gpuErrchk(cudaGetLastError());
-
-    #else
-    interp_time_for_fd(output, t_arr, tstar, ind_tstar, interp_array, ninterps, length,run);
-
-    #endif
-}
-
 /////////////////////////////////
 /////////
 /////////  MODE SUMMATION
@@ -782,9 +709,10 @@ void make_waveform(cmplx *waveform,
           trans_minus_m = 0.0 + 0.0 * complexI;
 
         if (group_modes) {
-          waveform[group_idx * n_out_array + i] += trans_plus_m;
+          // 64-bit offsets: row * n_out_array exceeds INT_MAX for large grouped outputs
+          waveform[(size_t)group_idx * n_out_array + i] += trans_plus_m;
           if (m != 0) {
-          waveform[(group_idx + num_groups) * n_out_array + i] += trans_minus_m;
+          waveform[(size_t)(group_idx + num_groups) * n_out_array + i] += trans_minus_m;
         }
         }
         else {
@@ -1104,7 +1032,9 @@ CUDA_CALLABLE_MEMBER
 cmplx SPAFunc(const double x)
 {
 
-    //$x = (2\pi/3)\dot f^3/\ddot f^2$ and spafunc is $i \sqrt{x} e^{-i x} K_{1/3}(-i x)$.
+    // $x = (2\pi/3)\dot f^3/\ddot f^2$. Returns $-(i \sqrt{x} e^{-i x} K_{1/3}(-i x))$, the negative
+    // of the usual SPA function (checked against scipy's kv in both branches below). Callers
+    // account for the sign: make_waveform_fd omits the leading minus of the uniform approximation.
   cmplx II(0.0, 1.0);
   cmplx ans;
   const double Gamp13 = 2.67893853470774763;  // Gamma(1/3)
@@ -1153,474 +1083,598 @@ cmplx SPAFunc(const double x)
 }
 
 
-// build mode value with specific phase and amplitude values; mode indexes; and spherical harmonics
-// CUDA_CALLABLE_MEMBER
-// cmplx get_mode_value_fd(double t, double f, double fdot, double fddot, cmplx amp_term1, double phase_term, cmplx Ylm){
-//     cmplx I(0.0, 1.0);
+/////////////////////////////////
+/////////
+/////////  FREQUENCY-DOMAIN (STATIONARY-PHASE) SUMMATION
+/////////
+/////////////////////////////////
 
-//     // Waveform Amplitudes
-//     // $x = (2\pi/3)\dot f^3/\ddot f^2$ and spafunc is $i \sqrt{x} e^{-i x} K_{1/3}(-i x)$.
-//     double arg = 2.* PI * pow(fdot, 3) / (3.* pow(fddot, 2));
-//     cmplx amp_term2 = -1.0 * fdot/abs(fddot) * 2./sqrt(3.) * SPAFunc(arg) / gcmplx::sqrt(cmplx(arg, 0.0));
-//     //cmplx amp_term2 = 0.0;
-//     cmplx out = amp_term1 * Ylm * amp_term2
-//                 * gcmplx::exp(
-//                     I* (2. * PI * f * t - phase_term)
-//                 );
+#define FD_NUM_THREADS 256
+// Newton polishing on the exact phase-spline frequency is skipped when |Fdot| is below this
+// fraction of |Fddot| * (segment width), i.e. close to a frequency turnover.
+#define FD_TURNOVER_EPS 1e-8
+// Relative width (in units of the segment width, or of its frequency span) of the window around
+// a knot inside which a stationary point is assigned to a segment by comparing frequencies with
+// the knot frequency, instead of comparing its round-off-affected root time with the knot time.
+#define FD_KNOT_EPS 1.4901161193847656e-08 // sqrt(DBL_EPSILON)
 
-//     return out;
-// }
+// Phase and mode-frequency derivatives of one (m, k, n) mode at x = t - t_knot.
+// F = d(phase)/dt / 2 pi, Fdot = dF/dt, Fddot = d^2F/dt^2.
+typedef struct
+{
+  double phase;
+  double F;
+  double Fdot;
+  double Fddot;
+} FDModeState;
 
+// Evaluates the 8-coefficient phase splines (layout shared with make_waveform:
+// phase_interp_array[c * 3 * n_knots + 3 * knot + phase]) and their first three
+// derivatives, and combines them into the (m, k, n) mode.
+CUDA_CALLABLE_MEMBER
+FDModeState fd_mode_state(const double *phase_interp_array, int n_knots, int knot, double h, double x, int m, int k, int n)
+{
+  const int stride = 3 * n_knots;
+  const int mkn[3] = {m, k, n};
+  const double s = x / h;
+  const double s1 = 1.0 - s;
+  const double s2 = s * s, s3 = s2 * s, s4 = s3 * s, s5 = s4 * s, s6 = s5 * s;
+
+  FDModeState out = {0.0, 0.0, 0.0, 0.0};
+  for (int p = 0; p < 3; p++)
+  {
+    if (mkn[p] == 0)
+      continue;
+    const double *c = phase_interp_array + 3 * knot + p;
+    const double c0 = c[0], c1 = c[stride], c2 = c[2 * stride], c3 = c[3 * stride];
+    const double c4 = c[4 * stride], c5 = c[5 * stride], c6 = c[6 * stride], c7 = c[7 * stride];
+
+    const double val = c0 + s * (c1 + s1 * (c2 + s * (c3 + s1 * (c4 + s * (c5 + s1 * (c6 + s * c7))))));
+    const double d1 = c1 + c2 * (1. - 2. * s) + c3 * (2. * s - 3. * s2) + c4 * (2. * s - 6. * s2 + 4. * s3) + c5 * (3. * s2 - 8. * s3 + 5. * s4) + c6 * (3. * s2 - 12. * s3 + 15. * s4 - 6. * s5) + c7 * (4. * s3 - 15. * s4 + 18. * s5 - 7. * s6);
+    const double d2 = -2. * c2 + c3 * (2. - 6. * s) + c4 * (2. - 12. * s + 12. * s2) + c5 * (6. * s - 24. * s2 + 20. * s3) + c6 * (6. * s - 36. * s2 + 60. * s3 - 30. * s4) + c7 * (12. * s2 - 60. * s3 + 90. * s4 - 42. * s5);
+    const double d3 = -6. * c3 + c4 * (-12. + 24. * s) + c5 * (6. - 48. * s + 60. * s2) + c6 * (6. - 72. * s + 180. * s2 - 120. * s3) + c7 * (24. * s - 180. * s2 + 360. * s3 - 210. * s4);
+
+    out.phase += mkn[p] * val;
+    out.F += mkn[p] * d1;
+    out.Fdot += mkn[p] * d2;
+    out.Fddot += mkn[p] * d3;
+  }
+  out.F /= (2. * M_PI * h);
+  out.Fdot /= (2. * M_PI * h * h);
+  out.Fddot /= (2. * M_PI * h * h * h);
+  return out;
+}
 
 CUDA_CALLABLE_MEMBER
-void cube_roots(cmplx *r1o, cmplx *r2o, cmplx *r3o, double a, double b, double c, double d, bool check)
+inline double fd_cubic(const double *c, double x)
 {
-    double b2 = b * b;
-    double b3 = b2 * b;
-    double a2 = a * a;
-
-    double Delta_0 = (b2 - 3 * a * c);
-    double Delta_1 = (2 * b3 - 9 * a * b * c + 27 * a2 * d);
-
-    cmplx C = pow((Delta_1 +  sqrt(cmplx(Delta_1 * Delta_1  - 4 * ( Delta_0 * Delta_0 * Delta_0), 0.0)))/ 2. ,1./3.);
-
-    cmplx xi = (-1. + sqrt(cmplx(-3., 0.0))) / 2.;
-
-    cmplx r1 = - (1. / (3 * a)) * (b + C + Delta_0 / (C));
-    cmplx r2 = - (1. / (3 * a)) * (b + xi * C + Delta_0 / (xi * C));
-    cmplx r3 = - (1. / (3 * a)) * (b + xi * xi * C + Delta_0 / (xi * xi * C));
-
-    *r1o = r1;
-    *r2o = r2;
-    *r3o = r3;
-
+  return c[0] + x * (c[1] + x * (c[2] + x * c[3]));
 }
 
-#define NUM_THREADS_FD 256
-// make a waveform in parallel
-// this uses an efficient summation by loading mode information into shared memory
-// shared memory is leveraged heavily
-#define MAX_SPLINE_POINTS 210
-CUDA_KERNEL
-void make_generic_kerr_waveform_fd(cmplx *waveform,
-             double *interp_array,  double *phase_interp_coeffs, double *phase_interp_t,
-              int *m_arr_in, int *k_arr_in, int *n_arr_in, int num_teuk_modes,
-              double delta_t, double *old_time_arr, int init_length, int data_length,
-              double *frequencies, int *seg_start_inds, int *seg_end_inds, int num_segments,
-              cmplx *Ylm_all, int zero_index, bool include_minus_m, bool separate_modes)
+// Cubic Hermite model of the mode frequency on knot interval seg, in x = t - t_knots[seg],
+// matching the exact frequency and its derivative at both ends. c[0..3] are the monomial
+// coefficients; *h_out is the interval width.
+CUDA_CALLABLE_MEMBER
+void fd_segment_hermite(const double *phase_interp_array, const double *t_knots, int n_knots, int seg, int m, int k, int n, double *c, double *h_out)
 {
+  const double h = t_knots[seg + 1] - t_knots[seg];
+  const FDModeState a = fd_mode_state(phase_interp_array, n_knots, seg, h, 0.0, m, k, n);
+  const FDModeState b = fd_mode_state(phase_interp_array, n_knots, seg, h, h, m, k, n);
+  const double slope = (b.F - a.F) / h;
+  c[0] = a.F;
+  c[1] = a.Fdot;
+  c[2] = (3. * slope - 2. * a.Fdot - b.Fdot) / h;
+  c[3] = (a.Fdot + b.Fdot - 2. * slope) / (h * h);
+  *h_out = h;
+}
 
-    int num_pars = 3;
-
-    const cmplx complexI(0.0, 1.0);
-
-    // declare all the shared memory
-    // MAX_MODES_BLOCK is fixed based on shared memory
-    double old_time_start, old_time_end;
-
-    double R_mode_re_y;
-    double R_mode_re_c1;
-    double R_mode_re_c2;
-    double R_mode_re_c3;
-
-    double R_mode_im_y;
-    double R_mode_im_c1;
-    double R_mode_im_c2;
-    double R_mode_im_c3;
-
-    double Phi_phi_y;
-    double Phi_phi_c1;
-    double Phi_phi_c2;
-    double Phi_phi_c3;
-    double Phi_phi_c4;
-    double Phi_phi_c5;
-    double Phi_phi_c6;
-    double Phi_phi_c7;
-
-    double Phi_theta_y;
-    double Phi_theta_c1;
-    double Phi_theta_c2;
-    double Phi_theta_c3;
-    double Phi_theta_c4;
-    double Phi_theta_c5;
-    double Phi_theta_c6;
-    double Phi_theta_c7;
-
-    double Phi_r_y;
-    double Phi_r_c1;
-    double Phi_r_c2;
-    double Phi_r_c3;
-    double Phi_r_c4;
-    double Phi_r_c5;
-    double Phi_r_c6;
-    double Phi_r_c7;
-
-    double f_phi_y;
-    double f_phi_c1;
-    double f_phi_c2;
-    double f_phi_c3;
-
-    double f_theta_y;
-    double f_theta_c1;
-    double f_theta_c2;
-    double f_theta_c3;
-
-    double f_r_y;
-    double f_r_c1;
-    double f_r_c2;
-    double f_r_c3;
-
-    double roots[3];
-
-    // number of splines
-    int num_base = (2 * num_teuk_modes + num_pars) * init_length;
-    int num_phase_spline = (init_length - 1) * 3;
-
-    #ifdef __CUDACC__
-
-    int start2 = blockIdx.y;
-    int diff2 = gridDim.y;
-
-    #else
-
-    int start2 = 0;
-    int diff2 = 1;
-    #endif
-    for (int mode_i = start2; mode_i < num_teuk_modes; mode_i += diff2)
+// Critical points of the cubic strictly inside (0, h), sorted ascending; returns how many (0-2).
+// Uses the cancellation-free form of the quadratic formula, so a vanishing leading
+// coefficient is harmless.
+CUDA_CALLABLE_MEMBER
+int fd_cubic_critical_points(const double *c, double h, double *xc)
+{
+  const double a = 3. * c[3], b = 2. * c[2], cc = c[1];
+  double r[2];
+  int nr = 0;
+  if (a == 0.0)
+  {
+    if (b != 0.0)
+      r[nr++] = -cc / b;
+  }
+  else
+  {
+    const double disc = b * b - 4. * a * cc;
+    if (disc >= 0.0)
     {
-
-        int m = m_arr_in[mode_i];
-        int k = k_arr_in[mode_i];
-        int n = n_arr_in[mode_i];
-        cmplx Ylm_plus_m = Ylm_all[mode_i];
-        cmplx Ylm_minus_m = Ylm_all[num_teuk_modes + mode_i];
-
-        #ifdef __CUDACC__
-
-        int start3 = blockIdx.x;
-        int diff3 = gridDim.x;
-
-        #else
-
-        int start3 = 0;
-        int diff3 = 1;
-        #endif
-        for (int seg_i = start3; seg_i < num_segments; seg_i += diff3)
-        {
-
-            int seg_start_ind_here = seg_start_inds[mode_i * num_segments + seg_i];
-            int seg_end_ind_here = seg_end_inds[mode_i * num_segments + seg_i];
-
-            old_time_start = old_time_arr[seg_i];
-            old_time_end = old_time_arr[seg_i + 1];
-
-            int y_ind = 0 * num_base + mode_i * init_length + seg_i;
-            int c1_ind = 1 * num_base + mode_i * init_length + seg_i;
-            int c2_ind = 2 * num_base + mode_i * init_length + seg_i;
-            int c3_ind = 3 * num_base + mode_i * init_length + seg_i;
-
-            R_mode_re_y = interp_array[y_ind];
-            R_mode_re_c1 = interp_array[c1_ind];
-            R_mode_re_c2 = interp_array[c2_ind];
-            R_mode_re_c3 = interp_array[c3_ind];
-
-            y_ind = 0 * num_base + (num_teuk_modes + mode_i) * init_length + seg_i;
-            c1_ind = 1 * num_base + (num_teuk_modes + mode_i) * init_length + seg_i;
-            c2_ind = 2 * num_base + (num_teuk_modes + mode_i) * init_length + seg_i;
-            c3_ind = 3 * num_base + (num_teuk_modes + mode_i) * init_length + seg_i;
-
-            R_mode_im_y = interp_array[y_ind];
-            R_mode_im_c1 = interp_array[c1_ind];
-            R_mode_im_c2 = interp_array[c2_ind];
-            R_mode_im_c3 = interp_array[c3_ind];
-
-            Phi_phi_y = phase_interp_coeffs[0 * num_phase_spline + seg_i];
-            Phi_phi_c1 = phase_interp_coeffs[1 * num_phase_spline + seg_i];
-            Phi_phi_c2 = phase_interp_coeffs[2 * num_phase_spline + seg_i];
-            Phi_phi_c3 = phase_interp_coeffs[3 * num_phase_spline + seg_i];
-            Phi_phi_c4 = phase_interp_coeffs[4 * num_phase_spline + seg_i];
-            Phi_phi_c5 = phase_interp_coeffs[5 * num_phase_spline + seg_i];
-            Phi_phi_c6 = phase_interp_coeffs[6 * num_phase_spline + seg_i];
-            Phi_phi_c7 = phase_interp_coeffs[7 * num_phase_spline + seg_i];
-
-            Phi_theta_y = phase_interp_coeffs[0 * num_phase_spline + init_length - 1 + seg_i];
-            Phi_theta_c1 = phase_interp_coeffs[1 * num_phase_spline + init_length - 1 + seg_i];
-            Phi_theta_c2 = phase_interp_coeffs[2 * num_phase_spline + init_length - 1 + seg_i];
-            Phi_theta_c3 = phase_interp_coeffs[3 * num_phase_spline + init_length - 1 + seg_i];
-            Phi_theta_c4 = phase_interp_coeffs[4 * num_phase_spline + init_length - 1 + seg_i];
-            Phi_theta_c5 = phase_interp_coeffs[5 * num_phase_spline + init_length - 1 + seg_i];
-            Phi_theta_c6 = phase_interp_coeffs[6 * num_phase_spline + init_length - 1 + seg_i];
-            Phi_theta_c7 = phase_interp_coeffs[7 * num_phase_spline + init_length - 1 + seg_i];
-
-            Phi_r_y = phase_interp_coeffs[0 * num_phase_spline + 2*init_length - 2 + seg_i];
-            Phi_r_c1 = phase_interp_coeffs[1 * num_phase_spline + 2*init_length - 2  + seg_i];
-            Phi_r_c2 = phase_interp_coeffs[2 * num_phase_spline + 2*init_length - 2 + seg_i];
-            Phi_r_c3 = phase_interp_coeffs[3 * num_phase_spline + 2*init_length - 2 + seg_i];
-            Phi_r_c4 = phase_interp_coeffs[4 * num_phase_spline + 2*init_length - 2 + seg_i];
-            Phi_r_c5 = phase_interp_coeffs[5 * num_phase_spline + 2*init_length - 2 + seg_i];
-            Phi_r_c6 = phase_interp_coeffs[6 * num_phase_spline + 2*init_length - 2 + seg_i];
-            Phi_r_c7 = phase_interp_coeffs[7 * num_phase_spline + 2*init_length - 2 + seg_i];
-
-            double seg_width_here = phase_interp_t[seg_i + 1] - phase_interp_t[seg_i];
-
-            y_ind = 0 * num_base + (0 + 2 * num_teuk_modes) * init_length + seg_i;
-            c1_ind = 1 * num_base + (0 + 2 * num_teuk_modes) * init_length + seg_i;
-            c2_ind = 2 * num_base + (0 + 2 * num_teuk_modes) * init_length + seg_i;
-            c3_ind = 3 * num_base + (0 + 2 * num_teuk_modes) * init_length + seg_i;
-
-            //if ((m == 2) && (n == 0) && (seg_i == 80))
-            //    printf("seg_i: %d m: %d n: %d , %d %d %d %d %d \n", seg_i, m, n, y_ind, num_base, num_teuk_modes, mode_i, init_length);
-
-            f_phi_y = interp_array[y_ind];
-            double f_phi_y2 = interp_array[y_ind + 1];
-            f_phi_c1 = interp_array[c1_ind];
-            f_phi_c2 = interp_array[c2_ind];
-            f_phi_c3 = interp_array[c3_ind];
-
-            y_ind = 0 * num_base + (1 + 2 * num_teuk_modes) * init_length + seg_i;
-            c1_ind = 1 * num_base + (1 + 2 * num_teuk_modes) * init_length + seg_i;
-            c2_ind = 2 * num_base + (1 + 2 * num_teuk_modes) * init_length + seg_i;
-            c3_ind = 3 * num_base + (1 + 2 * num_teuk_modes) * init_length + seg_i;
-
-            f_theta_y = interp_array[y_ind];
-            double f_theta_y2 = interp_array[y_ind + 1];
-            f_theta_c1 = interp_array[c1_ind];
-            f_theta_c2 = interp_array[c2_ind];
-            f_theta_c3 = interp_array[c3_ind];
-
-            y_ind = 0 * num_base + (2 + 2 * num_teuk_modes) * init_length + seg_i;
-            c1_ind = 1 * num_base + (2 + 2 * num_teuk_modes) * init_length + seg_i;
-            c2_ind = 2 * num_base + (2 + 2 * num_teuk_modes) * init_length + seg_i;
-            c3_ind = 3 * num_base + (2 + 2 * num_teuk_modes) * init_length + seg_i;
-
-            f_r_y = interp_array[y_ind];
-            double f_r_y2 = interp_array[y_ind + 1];
-            f_r_c1 = interp_array[c1_ind];
-            f_r_c2 = interp_array[c2_ind];
-            f_r_c3 = interp_array[c3_ind];
-
-            CUDA_SYNC_THREADS;
-            // TODO: cleanup registers for CUDA without OMP
-            #ifdef __CUDACC__
-
-            int start = threadIdx.x;
-            int diff = blockDim.x;
-
-            #else
-
-            int start = 0;
-            int diff = 1;
-            #endif
-            for (int i = start + seg_start_ind_here; i <= seg_end_ind_here; i += diff)
-            {
-                int ind_f = i;
-                double f = frequencies[ind_f];
-
-                if ((i > data_length - 1) || (i < 0)) continue;
-
-                int minus_m_freq_index;
-                int diff = abs(zero_index - i);
-                if (i < zero_index)
-                {
-                    minus_m_freq_index = zero_index + diff;
-                }
-                else
-                {
-                    minus_m_freq_index = zero_index - diff;
-                }//= int((-f - start_freq) / df) + 1;
-
-                //double f_y2 = m * f_phi_y[ind_i + 1] + n * f_r_y[ind_i + 1];
-                double f_y = m * f_phi_y + k * f_theta_y + n * f_r_y;
-                double f_y2 = m * f_phi_y2 + k * f_theta_y2 + n * f_r_y2;
-                double f_c1 = m * f_phi_c1 + k * f_theta_c1 + n * f_r_c1;
-                double f_c2 = m * f_phi_c2 + k * f_theta_c2 + n * f_r_c2;
-                double f_c3 = m * f_phi_c3 + k * f_theta_c3 + n * f_r_c3;
-
-                cmplx root1 = -1e300;
-                cmplx root2 = -1e300;
-                cmplx root3 = -1e300;
-
-                bool check = false;
-                //if ((mode_i == 0) && ((i > 100) && (i < 150))) check = true;
-                double factor;
-
-                cube_roots(&root1, &root2, &root3, f_c3, f_c2, f_c1, (f_y - f), check);
-                roots[0] = root1.real();
-                roots[1] = root2.real();
-                roots[2] = root3.real();
-                //if ((f_y - f > 0.0)) printf("roots: %.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %d %d %d\n", root1, root2, root3, f_c3, f_c2, f_c1, f_y - f, f_y, f_y2, f, start_t, end_t, ind_i, m, n);
-                //if ((f_y - f > 0.0)) printf("roots: %d %d %d %d %.12e %.12e %.12e %d %d\n", ind_i, m, n, (mode_i * max_length + i) * 2 + which, f,f_y, f_y2, mode_start_ind_here, i);
-
-                // if ((m == 2) && (seg_i == 80) && (i == seg_start_ind_here + 10)) printf("roots: i: %d seg_i: %d m: %d n: %d root1: %.12e\n t_s= %.12e\nt_f= %.12e \nf= %.12e \nf_phi_y= %.12e \nf_r_y= %.12e \nf_phi_c1= %.12e \nf_r_c1= %.12e \nf_phi_c2= %.12e \nf_r_c2= %.12e \nf_phi_c3= %.12e \nf_r_c3= %.12e\n", i, seg_i, m, n, roots[0], old_time_start, old_time_end, f, f_phi_y, f_r_y, f_phi_c1, f_r_c1, f_phi_c2, f_r_c2, f_phi_c3, f_r_c3);
-                //if ((mode_i == 0) && (seg_i == 6)) printf("roots: %d %d %d %.12e %.12e %.12e\n", i, m, n, f_phi_y, f_r_y, f_y);
-
-                //if ((i < 10) && (mode_i < 3)) printf("root check: %d %d %.18e %.18e %.18e %.18e %.18e \n", mode_i, i, root1, root2, root3, start_t, end_t);
-                //if ((i < 10) && (mode_i < 3)) printf("root check: %d %d %.18e %.18e %.18e %.18e %.18e %.18e \n", mode_i, i, f_c3, f_c2, f_c1, (f_y - f), f_y, f);
-
-
-                double t;
-                double x, x2, x3;
-                double root_here;
-                for (int root_i = 0; root_i < 3; root_i += 1)
-                {
-                    // TODO: check imaginary part
-                    root_here = roots[root_i];
-                    // if (f_y - f < 0.0) root_here *= -1;
-                    t = old_time_start + root_here;
-
-                    if ((t < old_time_end) && (t >= old_time_start))
-                    {
-                        x = root_here;
-                        x2 = x*x;
-                        x3 = x*x2;
-
-                        // get mode values at this timestep
-                        double R_mode_re = R_mode_re_y + R_mode_re_c1 * x + R_mode_re_c2 * x2  + R_mode_re_c3 * x3;
-                        double R_mode_im = R_mode_im_y + R_mode_im_c1 * x + R_mode_im_c2 * x2  + R_mode_im_c3 * x3;
-                        //double L_mode_re = L_mode_re_y + L_mode_re_c1 * x + L_mode_re_c2 * x2  + L_mode_re_c3 * x3;
-                        //double L_mode_im = L_mode_im_y + L_mode_im_c1 * x + L_mode_im_c2 * x2  + L_mode_im_c3 * x3;
-
-                        // get phases at this timestep
-                        double s = (t - phase_interp_t[seg_i]) / seg_width_here;
-                        double s1 = 1.0 - s;
-                        double s2 = s*s;
-                        double s3 = s*s2;
-                        double s4 = s*s3;
-                        double s5 = s*s4;
-                        double segwidth2 = seg_width_here * seg_width_here;
-                        double segwidth3 = seg_width_here * segwidth2;
-
-                        // if ((m == 2) && (n == 0))
-                        //   printf("seg_i: %d %f \n", seg_i, s);
-
-                        // if ((m == 2) && (n == 0))
-                        //   printf("seg_i: %d %f \n", seg_i, s);
-
-                        double Phi_phi_i = Phi_phi_y + s * (Phi_phi_c1 + s1 * ( Phi_phi_c2 + s * (Phi_phi_c3 + s1 * (Phi_phi_c4 + s * (Phi_phi_c5 + s1 * (Phi_phi_c6 + s * Phi_phi_c7))))));
-                        double Phi_theta_i = Phi_theta_y + s * (Phi_theta_c1 + s1 * ( Phi_theta_c2 + s * (Phi_theta_c3 + s1 * (Phi_theta_c4 + s * (Phi_theta_c5 + s1 * (Phi_theta_c6 + s * Phi_theta_c7))))));
-                        double Phi_r_i = Phi_r_y + s * (Phi_r_c1 + s1 * ( Phi_r_c2 + s * (Phi_r_c3 + s1 * (Phi_r_c4 + s * (Phi_r_c5 + s1 * (Phi_r_c6 + s * Phi_r_c7))))));
-
-                        double fdot_phi_i = (-2. * Phi_phi_c2 + Phi_phi_c3 * (2. - 6.*s) + Phi_phi_c4 * (2. - 12.*s + 12.*s2) + Phi_phi_c5 * (6.*s - 24.*s2 + 20.*s3) + Phi_phi_c6*(6.*s - 36.*s2 + 60.*s3 - 30.*s4) + Phi_phi_c7 * (12.*s2 - 60.*s3 + 90.*s4 - 42.*s5)) / (2. * M_PI * segwidth2);
-                        double fdot_theta_i = (-2. * Phi_theta_c2 + Phi_theta_c3 * (2. - 6.*s) + Phi_theta_c4 * (2. - 12.*s + 12.*s2) + Phi_theta_c5 * (6.*s - 24.*s2 + 20.*s3) + Phi_theta_c6*(6.*s - 36.*s2 + 60.*s3 - 30.*s4) + Phi_theta_c7 * (12.*s2 - 60.*s3 + 90.*s4 - 42.*s5)) / (2. * M_PI * segwidth2);
-                        double fdot_r_i = (-2. * Phi_r_c2 + Phi_r_c3 * (2. - 6.*s) + Phi_r_c4 * (2. - 12.*s + 12.*s2) + Phi_r_c5 * (6.*s - 24.*s2 + 20.*s3) + Phi_r_c6*(6.*s - 36.*s2 + 60.*s3 - 30.*s4) + Phi_r_c7 * (12.*s2 - 60.*s3 + 90.*s4 - 42.*s5)) / (2. * M_PI * segwidth2);
-
-                        double fddot_phi_i = (-6. * Phi_phi_c3 +  Phi_phi_c4 * (-12. + 24.*s) + Phi_phi_c5 * (6. - 48.*s + 60.*s2) + Phi_phi_c6 * (6. - 72.*s + 180.*s2 - 120.*s3) + Phi_phi_c7 * (24.*s - 180.*s2 + 360.*s3 - 210.*s4)) / (2. * M_PI * segwidth3);
-                        double fddot_theta_i = (-6. * Phi_theta_c3 +  Phi_theta_c4 * (-12. + 24.*s) + Phi_theta_c5 * (6. - 48.*s + 60.*s2) + Phi_theta_c6 * (6. - 72.*s + 180.*s2 - 120.*s3) + Phi_theta_c7 * (24.*s - 180.*s2 + 360.*s3 - 210.*s4)) / (2. * M_PI * segwidth3);
-                        double fddot_r_i = (-6. * Phi_r_c3 +  Phi_r_c4 * (-12. + 24.*s) + Phi_r_c5 * (6. - 48.*s + 60.*s2) + Phi_r_c6 * (6. - 72.*s + 180.*s2 - 120.*s3) + Phi_r_c7 * (24.*s - 180.*s2 + 360.*s3 - 210.*s4)) / (2. * M_PI * segwidth3);
-
-                        double phase_term = m * Phi_phi_i + k * Phi_theta_i + n * Phi_r_i;
-                        double fdot = m * fdot_phi_i + k * fdot_theta_i + n * fdot_r_i;
-                        double fddot = m * fddot_phi_i + k * fddot_theta_i + n * fddot_r_i;
-
-                        cmplx R_amp(R_mode_re, R_mode_im);
-                        // if (i == 1653451) printf("%d %d %d %.12e %.12e %.12e %.12e %.12e %.12e %.12e %.12e %.12e\n", i, m, n, t, f, fdot, fddot, R_amp.real(), R_amp.imag(), phase_term, fddot_phi_i, fddot_r_i);
-                        // if (i == 1653451) printf("%d %d %d %.12e %.12e %.12e %.12e %.12e %.12e %.12e\n", i, m, n, t, f, fdot, fddot, R_amp.real(), R_amp.imag(), phase_term);
-
-                        // store some intermediate quantities to save some function evaluations
-
-                        // commutativity of the negative signs:
-                        // SPAFUNC
-                        // // bessel function: ix -> -ix is conjugate
-                        // // sqrt: sqrt(-x) = i sqrt(x)
-                        // // e^-ix: x -> -x is conjugate
-                        // then i\sqrt{-x} e^{-i -x} K_{1/3}(-i -x) -> conj(i * (-i) * \sqrt{x} e^{-i x} K_{1/3}(-i x))
-
-                        // 1 / sqrt(-x) -> 1 / i sqrt(x) under x -> -x, which cancels with the i from the first sqrt
-                        // so:
-                        // amp_term2(-x) = conj(-1.0 * -fdot/abs(fddot) * 2./sqrt(3.) * i\sqrt{x} e^{-i x} K_{1/3}(-i x)) / sqrt(-x)
-                        //               = conj(-1.0 * -fdot/abs(fddot) * 2./sqrt(3.) * i * (-i) * \sqrt{x} e^{-i x} K_{1/3}(-i x)) / (i sqrt(x))
-                        //               = conj(-1.0 * fdot/abs(fddot) * 2./sqrt(3.) * i\sqrt{x} e^{-i x} K_{1/3}(-i x) / sqrt(x))
-                        //               = conj(amp_term2(x))
-
-                        double temp_arg = 2.* M_PI * fdot * fdot * fdot / (3.* fddot * fddot);
-                        cmplx amp_term2 = -1.0 * fdot/abs(fddot) * 2./sqrt(3.) * SPAFunc(temp_arg) / gcmplx::sqrt(cmplx(temp_arg, 0.0));
-
-                        cmplx temp_exp = R_amp * amp_term2 * gcmplx::exp(complexI* (2. * M_PI * f * t - phase_term));
-
-                        cmplx R_tmp = Ylm_plus_m * temp_exp;  // combine with spherical harmonic
-
-                        // TODO: improve for generic
-                        cmplx L_tmp(0.0, 0.0);
-                        if ((m != 0.0) && (include_minus_m))
-                        {
-
-                            L_tmp = Ylm_minus_m * gcmplx::conj(temp_exp);  // as above, take the conjugate and we're done
-                        }
-
-                        //if (m + k + n != 0)
-                        //{
-                        //cmplx L_tmp = get_mode_value_generic(L_amp, Phi_phi_i, Phi_r_i, Phi_theta_i, -m, -k, -n);
-                        //}
-                        //cmplx wave_mode_out = R_tmp + L_tmp;
-                        if (!separate_modes)
-                        {
-                            // fill waveform
-                            #ifdef __CUDACC__
-                            atomicAddComplex(&waveform[i], R_tmp);
-                            #else
-                            waveform[i] += R_tmp;
-                            #endif
-
-                            if ((m != 0.0) && (include_minus_m))
-                            {
-                                #ifdef __CUDACC__
-                                atomicAddComplex(&waveform[minus_m_freq_index], L_tmp);
-                                #else
-                                waveform[minus_m_freq_index] += L_tmp;
-                                #endif
-                            }
-                        }
-                        else
-                        {
-                            waveform[mode_i * data_length + i] = R_tmp;
-                        }
-                        //cmplx L_amp(L_mode_re, L_mode_im);
-
-                        //cmplx R_tmp = get_mode_value_generic(R_amp, Phi_phi_i, Phi_r_i, Phi_theta_i, m, k, n);
-                    }
-                }
-            }
-        }
+      const double q = -0.5 * (b + copysign(sqrt(disc), b));
+      if (q != 0.0)
+      {
+        r[nr++] = q / a;
+        r[nr++] = cc / q;
+      }
+      else
+      {
+        r[nr++] = 0.0;
+      }
     }
+  }
+  int count = 0;
+  for (int i = 0; i < nr; i++)
+  {
+    if (r[i] > 0.0 && r[i] < h)
+      xc[count++] = r[i];
+  }
+  if (count == 2 && xc[0] > xc[1])
+  {
+    const double tmp = xc[0];
+    xc[0] = xc[1];
+    xc[1] = tmp;
+  }
+  return count;
 }
 
-
-// function for building interpolated EMRI waveform from python
-void get_waveform_generic_fd(cmplx *waveform,
-             double *interp_array, double *phase_interp_t, double *phase_interp_coeffs,
-              int *m_arr_in, int *k_arr_in, int *n_arr_in, int num_teuk_modes,
-              double delta_t, double *old_time_arr, int init_length, int data_length,
-              double *frequencies, int *seg_start_inds, int *seg_end_inds, int num_segments,
-              cmplx *Ylm_all, int zero_index, bool include_minus_m, bool separate_modes)
+CUDA_CALLABLE_MEMBER
+inline int fd_lower_bound(const double *f, int n_f, double v)
 {
+  int lo = 0, hi = n_f;
+  while (lo < hi)
+  {
+    const int mid = lo + (hi - lo) / 2;
+    if (f[mid] < v)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo;
+}
 
-     //int NUM_THREADS = 256;
-     #ifdef __CUDACC__
+CUDA_CALLABLE_MEMBER
+inline int fd_upper_bound(const double *f, int n_f, double v)
+{
+  int lo = 0, hi = n_f;
+  while (lo < hi)
+  {
+    const int mid = lo + (hi - lo) / 2;
+    if (f[mid] <= v)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo;
+}
 
-      //int num_blocks = num_segments;
+// Part [xa, xb] of knot interval seg, in x = t - t_knots[seg], that lies inside the time window
+// [t_lo, t_hi]. Empty when xa > xb. Computed as differences from the knot time, so a window equal
+// to the trajectory span reproduces [0, h] exactly.
+CUDA_CALLABLE_MEMBER
+inline void fd_segment_window(const double *t_knots, int seg, double h, double t_lo, double t_hi, double *xa, double *xb)
+{
+  *xa = fmax(0.0, t_lo - t_knots[seg]);
+  *xb = fmin(h, t_hi - t_knots[seg]);
+}
 
-      dim3 gridDim(num_segments, num_teuk_modes);
+// For every (mode, knot interval), the inclusive index range [bin_start, bin_end] of sorted grid
+// frequencies f with sign * f inside the range of the mode's Hermite frequency model on the part
+// of that interval inside the time window [t_lo, t_hi]. Output arrays have shape
+// (num_modes, n_knots - 1); an empty range has end < start.
+CUDA_KERNEL
+void fd_bin_ranges(int *bin_start, int *bin_end, const double *t_knots, const double *phase_interp_array, const int *mode_inds,
+                   int n_knots, int num_modes, const double *f_grid, int n_f, double sign, double t_lo, double t_hi)
+{
+  const int n_seg = n_knots - 1;
+  const int total = num_modes * n_seg;
+#ifdef __CUDACC__
+  const int start = blockIdx.x * blockDim.x + threadIdx.x;
+  const int diff = blockDim.x * gridDim.x;
+#else
+  const int start = 0;
+  const int diff = 1;
+#endif
+  for (int idx = start; idx < total; idx += diff)
+  {
+    const int mode = idx / n_seg;
+    const int seg = idx % n_seg;
+    const int m = mode_inds[num_modes + mode];
+    const int k = mode_inds[2 * num_modes + mode];
+    const int n = mode_inds[3 * num_modes + mode];
+    if (m == 0 && k == 0 && n == 0)
+    {
+      bin_start[idx] = 0;
+      bin_end[idx] = -1;
+      continue;
+    }
 
-      // launch one worker kernel per stream
-      make_generic_kerr_waveform_fd<<<gridDim, NUM_THREADS_FD>>>(waveform,
-             interp_array, phase_interp_coeffs, phase_interp_t,
-              m_arr_in, k_arr_in, n_arr_in, num_teuk_modes,
-              delta_t, old_time_arr, init_length, data_length,
-              frequencies, seg_start_inds, seg_end_inds, num_segments,
-              Ylm_all, zero_index, include_minus_m, separate_modes);
-      cudaDeviceSynchronize();
-      gpuErrchk(cudaGetLastError());
+    double c[4], h, xa, xb;
+    fd_segment_hermite(phase_interp_array, t_knots, n_knots, seg, m, k, n, c, &h);
+    fd_segment_window(t_knots, seg, h, t_lo, t_hi, &xa, &xb);
+    if (!(xa <= xb))
+    {
+      bin_start[idx] = 0;
+      bin_end[idx] = -1;
+      continue;
+    }
+    double Fmin = fmin(fd_cubic(c, xa), fd_cubic(c, xb));
+    double Fmax = fmax(fd_cubic(c, xa), fd_cubic(c, xb));
+    double xc[2];
+    const int nc = fd_cubic_critical_points(c, h, xc);
+    for (int i = 0; i < nc; i++)
+    {
+      if (xc[i] <= xa || xc[i] >= xb)
+        continue;
+      const double v = fd_cubic(c, xc[i]);
+      Fmin = fmin(Fmin, v);
+      Fmax = fmax(Fmax, v);
+    }
+    // widen by the knot window plus a few ulps, so bins whose stationary point sits at a knot are
+    // visited by both neighbouring segments whatever the round-off; make_waveform_fd then assigns
+    // each such stationary point to exactly one of them
+    const double pad = FD_KNOT_EPS * (Fmax - Fmin) + 4.0 * DBL_EPSILON * fmax(fabs(Fmin), fabs(Fmax));
+    Fmin -= pad;
+    Fmax += pad;
+    const double lo = (sign > 0.0) ? Fmin : -Fmax;
+    const double hi = (sign > 0.0) ? Fmax : -Fmin;
+    bin_start[idx] = fd_lower_bound(f_grid, n_f, lo);
+    bin_end[idx] = fd_upper_bound(f_grid, n_f, hi) - 1;
+  }
+}
 
-      #else
+void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
+                       int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev)
+{
+#ifdef __CUDACC__
+  cudaSetDevice(dev);
+  const int total = num_modes * (n_knots - 1);
+  int num_blocks = (total + FD_NUM_THREADS - 1) / FD_NUM_THREADS;
+  if (num_blocks < 1)
+    num_blocks = 1;
+  fd_bin_ranges<<<num_blocks, FD_NUM_THREADS>>>(bin_start, bin_end, t_knots, phase_interp_array, mode_inds,
+                                                n_knots, num_modes, f_grid, n_f, sign, t_lo, t_hi);
+  cudaDeviceSynchronize();
+  gpuErrchk(cudaGetLastError());
+#else
+  fd_bin_ranges(bin_start, bin_end, t_knots, phase_interp_array, mode_inds, n_knots, num_modes, f_grid, n_f, sign, t_lo, t_hi);
+#endif
+}
 
-         // CPU waveform generation
-         make_generic_kerr_waveform_fd(waveform,
-             interp_array, phase_interp_coeffs, phase_interp_t,
-              m_arr_in, k_arr_in, n_arr_in, num_teuk_modes,
-              delta_t, old_time_arr, init_length, data_length,
-              frequencies, seg_start_inds, seg_end_inds, num_segments,
-              Ylm_all, zero_index, include_minus_m, separate_modes);
+// Closed-form real roots of the Hermite frequency cubic F_H(x) = F on one knot interval. Written
+// in u = x / h. Everything independent of F is set up once per (mode, segment) by
+// fd_cubic_prepare; per bin only the constant term changes (fd_cubic_roots).
+//
+// This is the legacy closed-form cubic solve in real arithmetic. A leading coefficient below
+// sqrt(eps) of the largest coefficient switches to the stable quadratic (or linear) formula
+// (this balances the error of dropping the cubic term against the cancellation error of the
+// cubic formula), and the discriminant decides how many real roots exist, so complex roots
+// never leak in as spurious stationary points.
+#define FD_CUBIC_DEGENERATE_EPS 1.4901161193847656e-08 // sqrt(DBL_EPSILON)
 
-        #endif
+typedef struct
+{
+  int order;         // 3 cubic, 2 quadratic, 1 linear, 0 constant (no roots)
+  double h;          // interval width
+  double a, b, c, d; // F_H = a u^3 + b u^2 + c u + d
+  double shift;      // cubic: u = y + shift, y^3 + p y + q = 0
+  double p;
+  double q0;         // cubic: q = q0 - F / a
+  double inv_a;
+} FDCubicSolver;
 
+CUDA_CALLABLE_MEMBER
+FDCubicSolver fd_cubic_prepare(const double *hc, double h)
+{
+  FDCubicSolver sv;
+  sv.h = h;
+  sv.a = hc[3] * h * h * h;
+  sv.b = hc[2] * h * h;
+  sv.c = hc[1] * h;
+  sv.d = hc[0];
+  sv.shift = 0.0;
+  sv.p = 0.0;
+  sv.q0 = 0.0;
+  sv.inv_a = 0.0;
+
+  const double scale = fmax(fabs(sv.a), fmax(fabs(sv.b), fabs(sv.c)));
+  if (scale == 0.0)
+    sv.order = 0;
+  else if (fabs(sv.a) > FD_CUBIC_DEGENERATE_EPS * scale)
+  {
+    sv.order = 3;
+    sv.inv_a = 1.0 / sv.a;
+    const double B = sv.b * sv.inv_a, C = sv.c * sv.inv_a, D = sv.d * sv.inv_a;
+    sv.shift = -B / 3.0;
+    sv.p = C - B * B / 3.0;
+    sv.q0 = 2.0 * B * B * B / 27.0 - B * C / 3.0 + D;
+  }
+  else if (fabs(sv.b) > FD_CUBIC_DEGENERATE_EPS * scale)
+    sv.order = 2;
+  else
+    sv.order = 1;
+  return sv;
+}
+
+// Solutions x of F_H(x) = F in [-FD_KNOT_EPS h, (1 + FD_KNOT_EPS) h], clamped to [0, h]. Roots
+// within the knot windows are kept on both sides of a knot; make_waveform_fd decides which of the
+// two segments owns them. Exact duplicates (after clamping) count once. Returns how many (0-3).
+CUDA_CALLABLE_MEMBER
+int fd_cubic_roots(const FDCubicSolver *sv, double F, double *roots)
+{
+  double u[3];
+  int nu = 0;
+  const double e = sv->d - F;
+  if (sv->order == 3)
+  {
+    const double q = sv->q0 - F * sv->inv_a;
+    const double half_q = 0.5 * q;
+    const double third_p = sv->p / 3.0;
+    const double disc = half_q * half_q + third_p * third_p * third_p;
+    if (disc > 0.0)
+    {
+      // one real root (Cardano), arranged so the two cube-root terms never cancel
+      const double t = cbrt(fabs(half_q) + sqrt(disc));
+      u[nu++] = -copysign(1.0, q) * (t - third_p / t) + sv->shift;
+    }
+    else if (third_p == 0.0)
+    {
+      u[nu++] = sv->shift; // triple root, p = q = 0
+    }
+    else
+    {
+      // three real roots (trigonometric form)
+      const double r = sqrt(-third_p);
+      const double cos_theta = fmax(-1.0, fmin(1.0, -half_q / (r * r * r)));
+      const double theta = acos(cos_theta) / 3.0;
+      for (int j = 0; j < 3; j++)
+        u[nu++] = 2.0 * r * cos(theta - 2.0 * M_PI * j / 3.0) + sv->shift;
+    }
+  }
+  else if (sv->order == 2)
+  {
+    const double disc = sv->c * sv->c - 4.0 * sv->b * e;
+    if (disc >= 0.0)
+    {
+      const double qq = -0.5 * (sv->c + copysign(sqrt(disc), sv->c));
+      u[nu++] = qq / sv->b;
+      if (qq != 0.0)
+        u[nu++] = e / qq;
+    }
+  }
+  else if (sv->order == 1)
+  {
+    u[nu++] = -e / sv->c;
+  }
+
+  int count = 0;
+  const double window = FD_KNOT_EPS * sv->h;
+  for (int j = 0; j < nu; j++)
+  {
+    double x = u[j] * sv->h;
+    // !(x >= -window) also rejects NaN
+    if (!(x >= -window) || x > sv->h + window)
+      continue;
+    x = fmin(fmax(x, 0.0), sv->h);
+    bool duplicate = false;
+    for (int i = 0; i < count; i++)
+      duplicate = duplicate || (roots[i] == x);
+    if (!duplicate)
+      roots[count++] = x;
+  }
+  return count;
+}
+
+CUDA_CALLABLE_MEMBER
+inline void fd_accumulate(cmplx *target, cmplx value)
+{
+#ifdef __CUDA_ARCH__
+  atomicAddComplex(target, value);
+#else
+  *target += value;
+#endif
+}
+
+CUDA_CALLABLE_MEMBER
+inline bool fd_isfinite(double v)
+{
+  return (v == v) && (fabs(v) <= 1.7976931348623157e308);
+}
+
+// Stationary-phase frequency-domain mode sum.
+//
+// For each (mode, knot interval) and each output bin i in [bin_start, bin_end], the target mode
+// frequency is F = sign * f_grid[i]. S(F) = ∫ A e^{-iΦ} e^{2πiFt} dt is evaluated at every
+// stationary point of the interval, and scattered as:
+//   - sign > 0: conjugate term (-1)^(l+k) W- conj(S) to bin i (m != 0, write_conjugate), and the
+//     plus term W+ S to mirror_inds[i] when write_mirror (skipped when that index is -1);
+//   - sign < 0: plus term W+ S to bin i.
+// Stationary points come from the closed-form Hermite cubic solve, optionally refined by
+// polish_steps Newton steps on the exact phase-spline frequency (0 matches legacy).
+// Output layout and grouping follow make_waveform.
+CUDA_KERNEL
+void make_waveform_fd(cmplx *waveform, const double *t_knots, const double *interp_array, const double *phase_interp_array,
+                      const cmplx *weights, const int *mode_inds, const int *bin_start, const int *bin_end,
+                      int n_knots, int num_modes, int n_out_array, const double *f_grid, const int *mirror_inds,
+                      double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, const int *group_inds,
+                      int polish_steps, double t_lo, double t_hi)
+{
+  const int n_seg = n_knots - 1;
+  const int num_base = n_knots * (2 * num_modes);
+
+#ifdef __CUDACC__
+  const int seg_first = blockIdx.x, seg_diff = gridDim.x;
+  const int mode_first = blockIdx.y, mode_diff = gridDim.y;
+#else
+  const int seg_first = 0, seg_diff = 1;
+  const int mode_first = 0, mode_diff = 1;
+#endif
+
+  for (int mode = mode_first; mode < num_modes; mode += mode_diff)
+  {
+    const int l = mode_inds[mode];
+    const int m = mode_inds[num_modes + mode];
+    const int k = mode_inds[2 * num_modes + mode];
+    const int n = mode_inds[3 * num_modes + mode];
+    if (m == 0 && k == 0 && n == 0)
+      continue;
+
+    int group_idx = 0;
+    if (group_modes)
+    {
+      group_idx = group_inds[mode];
+      if (group_idx < 0)
+        continue;
+    }
+    // 64-bit row offsets: row * n_out_array exceeds INT_MAX for large grouped outputs
+    const size_t plus_offset = (size_t)(group_modes ? group_idx : 0) * n_out_array;
+    const size_t conj_offset = (size_t)(group_modes ? group_idx + num_groups : 0) * n_out_array;
+    const cmplx w_plus = weights[mode];
+    const cmplx w_conj = weights[num_modes + mode] * (((l + k) & 1) ? -1.0 : 1.0); // conjugate mode symmetry factor
+
+    for (int seg = seg_first; seg < n_seg; seg += seg_diff)
+    {
+      const int first_bin = bin_start[mode * n_seg + seg];
+      const int last_bin = bin_end[mode * n_seg + seg];
+      if (last_bin < first_bin)
+        continue;
+
+      double hc[4], h;
+      fd_segment_hermite(phase_interp_array, t_knots, n_knots, seg, m, k, n, hc, &h);
+      const FDCubicSolver solver = fd_cubic_prepare(hc, h);
+      const bool last_seg = (seg == n_seg - 1);
+
+      // only stationary points inside the time window [t_lo, t_hi] contribute
+      double win_a, win_b;
+      fd_segment_window(t_knots, seg, h, t_lo, t_hi, &win_a, &win_b);
+      if (!(win_a <= win_b))
+        continue;
+
+      // A stationary point at an interior knot is found by both neighbouring intervals, with
+      // root times perturbed by round-off. Inside the knot windows it is assigned by frequency
+      // instead: the interval after the knot owns F on or beyond the knot frequency, in the
+      // direction the frequency is moving there. Both intervals evaluate the knot state with
+      // identical arguments, so they agree bit for bit. The ends of the trajectory have no
+      // competing interval and are closed.
+      // Known limitation: a frequency turnover lying within the window (~1e-8 h) of an interior
+      // knot has both of its stationary points near the knot, and this rule assigns them to the
+      // same side, so one of the two is dropped for bins just inside the turnover frequency.
+      const double window = FD_KNOT_EPS * h;
+      const FDModeState knot_lo = fd_mode_state(phase_interp_array, n_knots, seg, h, 0.0, m, k, n);
+      FDModeState knot_hi = knot_lo;
+      if (!last_seg)
+        knot_hi = fd_mode_state(phase_interp_array, n_knots, seg + 1, t_knots[seg + 2] - t_knots[seg + 1], 0.0, m, k, n);
+
+      const int ind_re = seg * (2 * num_modes) + mode;
+      const int ind_im = ind_re + num_modes;
+      const double re0 = interp_array[ind_re], re1 = interp_array[num_base + ind_re];
+      const double re2 = interp_array[2 * num_base + ind_re], re3 = interp_array[3 * num_base + ind_re];
+      const double im0 = interp_array[ind_im], im1 = interp_array[num_base + ind_im];
+      const double im2 = interp_array[2 * num_base + ind_im], im3 = interp_array[3 * num_base + ind_im];
+
+#ifdef __CUDACC__
+      const int bin_first = first_bin + threadIdx.x, bin_diff = blockDim.x;
+#else
+      const int bin_first = first_bin, bin_diff = 1;
+#endif
+      for (int i = bin_first; i <= last_bin; i += bin_diff)
+      {
+        const double F = sign * f_grid[i];
+        double roots[3];
+        const int nroots = fd_cubic_roots(&solver, F, roots);
+        if (nroots == 0)
+          continue;
+
+        cmplx S(0.0, 0.0);
+        for (int r = 0; r < nroots; r++)
+        {
+          double x = roots[r];
+          if (seg > 0 && x <= window && (F - knot_lo.F) * knot_lo.Fdot < 0.0)
+            continue; // owned by the previous interval
+          if (!last_seg && x >= h - window && !((F - knot_hi.F) * knot_hi.Fdot < 0.0))
+            continue; // owned by the next interval
+          FDModeState st = fd_mode_state(phase_interp_array, n_knots, seg, h, x, m, k, n);
+
+          // optional polish on the exact phase-spline frequency; the neighbouring interval owns a root that leaves this one
+          bool keep = true;
+          for (int it = 0; it < polish_steps; it++)
+          {
+            if (fabs(st.Fdot) <= FD_TURNOVER_EPS * fabs(st.Fddot) * h)
+              break;
+            x -= (st.F - F) / st.Fdot;
+            if (!(x >= -window) || x > h + window)
+            {
+              keep = false;
+              break;
+            }
+            x = fmin(fmax(x, 0.0), h);
+            st = fd_mode_state(phase_interp_array, n_knots, seg, h, x, m, k, n);
+          }
+          if (!keep || st.Fdot == 0.0 || x < win_a || x > win_b)
+            continue;
+
+          const double amp_re = re0 + x * (re1 + x * (re2 + x * re3));
+          const double amp_im = im0 + x * (im1 + x * (im2 + x * im3));
+
+          cmplx amp_term2;
+          if (st.Fddot == 0.0)
+          {
+            // large-x limit of the uniform approximation below
+            amp_term2 = cmplx(cos(M_PI / 4.), -copysign(sin(M_PI / 4.), st.Fdot)) / sqrt(fabs(st.Fdot));
+          }
+          else
+          {
+            // x = (2 pi / 3) Fdot^3 / Fddot^2. SPAFunc(x) evaluates -i sqrt(x) e^{-ix} K_{1/3}(-ix)
+            // (note the sign, checked against scipy's kv in both of its branches), so the uniform
+            // approximation -(Fdot / |Fddot|) (2 / sqrt 3) [i sqrt(x) e^{-ix} K_{1/3}(-ix)] / sqrt(x)
+            // carries a plus sign here. Its large-x limit is the Fddot = 0 branch above.
+            const double arg = 2. * M_PI * st.Fdot * st.Fdot * st.Fdot / (3. * st.Fddot * st.Fddot);
+            amp_term2 = st.Fdot / fabs(st.Fddot) * 2. / sqrt(3.) * SPAFunc(arg) / gcmplx::sqrt(cmplx(arg, 0.0));
+          }
+
+          const double t = t_knots[seg] + x;
+          double sin_p, cos_p;
+          few_sincos(2. * M_PI * F * t - st.phase, &sin_p, &cos_p);
+          const cmplx contribution = cmplx(amp_re, amp_im) * amp_term2 * cmplx(cos_p, sin_p);
+          if (fd_isfinite(contribution.real()) && fd_isfinite(contribution.imag()))
+            S += contribution;
+        }
+
+        int plus_bin = -1, conj_bin = -1;
+        if (sign > 0.0)
+        {
+          if (write_mirror)
+            plus_bin = mirror_inds[i];
+          if (write_conjugate && m != 0)
+            conj_bin = i;
+        }
+        else
+        {
+          plus_bin = i;
+        }
+        if (plus_bin >= 0)
+          fd_accumulate(&waveform[plus_offset + plus_bin], w_plus * S);
+        if (conj_bin >= 0)
+          fd_accumulate(&waveform[conj_offset + conj_bin], w_conj * gcmplx::conj(S));
+      }
+    }
+  }
+}
+
+void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
+                     cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
+                     int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
+                     double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps,
+                     double t_lo, double t_hi, int dev)
+{
+#ifdef __CUDACC__
+  cudaSetDevice(dev);
+  const int mode_blocks = num_modes < 65535 ? num_modes : 65535;
+  dim3 grid(n_knots - 1, mode_blocks);
+  make_waveform_fd<<<grid, FD_NUM_THREADS>>>(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
+                                             bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,
+                                             sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps, t_lo, t_hi);
+  cudaDeviceSynchronize();
+  gpuErrchk(cudaGetLastError());
+#else
+  make_waveform_fd(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
+                   bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,
+                   sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps, t_lo, t_hi);
+#endif
 }
