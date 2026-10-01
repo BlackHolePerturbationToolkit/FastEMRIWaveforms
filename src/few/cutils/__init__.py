@@ -649,7 +649,7 @@ class Cuda13xBackend(_CudaMajorBackend):
 
 
 KNOWN_BACKENDS = {
-    "cuda13x": Cuda12xBackend,
+    "cuda13x": Cuda13xBackend,
     "cuda12x": Cuda12xBackend,
     "cpu": CpuBackend,
 }
