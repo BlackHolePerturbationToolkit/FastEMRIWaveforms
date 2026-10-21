@@ -48,7 +48,7 @@ class KerrEccentricDomain(TwoRegionGridDomain):
     ``contains`` is the exact unit-cube forward-map test (inherited from
     ``TwoRegionGridDomain``); ``min_p`` / ``max_p`` / ``max_e`` are the scalar edges obtained by
     inverting the same map. The grid edge is ``p_of_u`` (already a small distance above the
-    separatrix); the domain-of-validity edge floors that by ``validity_buffer``.
+    separatrix); the domain-of-validity edge floors that by ``edge_buffer``.
 
     The grid covers prograde orbits (``x = 1``) of signed spin; retrograde orbits are recovered
     by :class:`~few.parameters.symmetries.RetrogradeSpinFlip`, so the edges below only ever see
@@ -59,13 +59,13 @@ class KerrEccentricDomain(TwoRegionGridDomain):
     coordinate_constraints = {"u": "p", "w": "e", "z": "chi1"}
     symmetry = RetrogradeSpinFlip()
 
-    def max_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+    def max_p(self, e, x, chi1, p_sep=None, *, apply_edge_buffer=True):
         return self.mapping.PMAX_REGIONB
 
-    def min_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+    def min_p(self, e, x, chi1, p_sep=None, *, apply_edge_buffer=True):
         from ...trajectory.geodesic import get_separatrix
 
-        buffer = 0.0 if error_bounds else self.validity_buffer
+        buffer = self.edge_buffer if apply_edge_buffer else 0.0
         if p_sep is None:
             p_sep = get_separatrix(chi1, e, x)
 
@@ -78,13 +78,13 @@ class KerrEccentricDomain(TwoRegionGridDomain):
         edge = self.mapping.p_of_u(u_min, p_sep, self.alpha)
         return edge + buffer
 
-    def max_e(self, p, x, chi1, p_sep=None, *, error_bounds=False):
+    def max_e(self, p, x, chi1, p_sep=None, *, apply_edge_buffer=True):
         from ...trajectory.geodesic import get_separatrix
         from ...numerics.roots import _brentq_jit
 
         sep_buffer = self.mapping.DELTAPMIN
-        if error_bounds:
-            sep_buffer += self.validity_buffer
+        if not apply_edge_buffer:
+            sep_buffer += self.edge_buffer
 
         p_sep_min_buffer = get_separatrix(chi1, 0, x) + sep_buffer
         if p < p_sep_min_buffer:
@@ -118,16 +118,16 @@ class KerrEccentricModelParameters(VacuumGRModelParameters):
         kind: str = "trajectory",
         state_vector_coordinates: str = "pex",
         bounded: bool = True,
-        domain_buffer: Optional[float] = None,
+        edge_buffer: Optional[float] = None,
     ):
-        if domain_buffer is None:
-            domain_buffer = kerreccentric_map.DELTAPMIN
+        if edge_buffer is None:
+            edge_buffer = kerreccentric_map.DELTAPMIN
 
         tuning = "amplitude" if kind == "amplitude" else "flux"
         self.state = PEX if state_vector_coordinates == "pex" else ELQ
         # bounded=False (out-of-grid fallback in place) -> no domain, no state bounds enforced
         self.domain = (
-            KerrEccentricDomain(tuning=tuning, validity_buffer=domain_buffer) if bounded else None
+            KerrEccentricDomain(tuning=tuning, edge_buffer=edge_buffer) if bounded else None
         )
 
         super().__init__(self._declare(kind, state_vector_coordinates))

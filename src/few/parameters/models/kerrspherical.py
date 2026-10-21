@@ -24,19 +24,19 @@ class KerrSphericalDomain(TwoRegionGridDomain):
     coordinate_constraints = {"u": "p", "y": "x", "z": "chi1"}
     constrains = ("p",)
 
-    def max_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+    def max_p(self, e, x, chi1, p_sep=None, *, apply_edge_buffer=True):
         return self.mapping.PMAX_REGIONB
 
-    def min_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+    def min_p(self, e, x, chi1, p_sep=None, *, apply_edge_buffer=True):
         from ...trajectory.geodesic import get_separatrix
 
-        buffer = 0.0 if error_bounds else self.validity_buffer
+        buffer = self.edge_buffer if apply_edge_buffer else 0.0
         if p_sep is None:
             p_sep = get_separatrix(chi1, e, x)
         edge = self.mapping.p_of_u(0.0, p_sep, self.alpha)
         return edge + buffer
 
-    def max_e(self, p, x, chi1, p_sep=None, *, error_bounds=False):
+    def max_e(self, p, x, chi1, p_sep=None, *, apply_edge_buffer=True):
         return 0.0
 
 
@@ -48,15 +48,15 @@ class KerrSphericalModelParameters(VacuumGRModelParameters):
         kind: str = "trajectory",
         state_vector_coordinates: str = "pex",
         bounded: bool = True,
-        domain_buffer: Optional[float] = None,
+        edge_buffer: Optional[float] = None,
     ):
-        if domain_buffer is None:
-            domain_buffer = kerrspherical_map.DELTAPMIN
+        if edge_buffer is None:
+            edge_buffer = kerrspherical_map.DELTAPMIN
 
         tuning = "amplitude" if kind == "amplitude" else "flux"
         self.state = PEX
         self.domain = (
-            KerrSphericalDomain(tuning=tuning, validity_buffer=domain_buffer) if bounded else None
+            KerrSphericalDomain(tuning=tuning, edge_buffer=edge_buffer) if bounded else None
         )
         super().__init__(self._declare(kind))
 

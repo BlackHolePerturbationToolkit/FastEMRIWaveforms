@@ -44,9 +44,9 @@ def _flux_kernel_supported(model) -> bool:
     """Whether the flux model `model` can be evaluated by a JIT-compiled kernel.
 
     The kernels evaluate the interpolants alone: they implement neither the optional
-    out-of-bounds fallback nor the optional per-evaluation error-bound checks, so either of
+    out-of-bounds fallback nor the optional per-evaluation hard-edge checks, so either of
     those disables the jitted path.
     """
     if model.flux_interpolant.fallback is not None:
         return False
-    return not model.check_error_bounds
+    return not model.check_bounds_every_step

@@ -2,7 +2,7 @@
 Regression tests locking the current parameter/bounds behaviour of the stock model families.
 
 These pin the two-level ``min_p`` (grid edge vs domain-of-validity edge), the relationship
-between them (``domain`` = ``grid`` + the domain's ``validity_buffer``), and where trajectories terminate.
+between them (``domain`` = ``grid`` + the domain's ``edge_buffer``), and where trajectories terminate.
 They are the safety net for simplifying the parameter/bounds machinery: any refactor must keep
 these numbers identical.
 
@@ -32,12 +32,12 @@ def test_kerreccentric_min_p_levels():
     mp = KerrEccentricModelParameters(kind="trajectory", state_vector_coordinates="pex")
     chi1, e, x = 0.9, 0.3, 1.0
     p_sep = get_separatrix(chi1, e, x)
-    grid = mp.min_p(e, x, chi1, error_bounds=True)
-    domain = mp.min_p(e, x, chi1, error_bounds=False)
+    grid = mp.min_p(e, x, chi1, apply_edge_buffer=False)
+    domain = mp.min_p(e, x, chi1, apply_edge_buffer=True)
     # the map's p_of_u sits one DELTAPMIN above the separatrix (the grid edge)
     assert grid == pytest.approx(p_sep + DELTAPMIN_ECC, abs=1e-9)
-    # the domain-of-validity edge is the grid edge floored by the domain's validity_buffer
-    assert domain == pytest.approx(grid + mp.domain.validity_buffer, abs=1e-12)
+    # the domain-of-validity edge is the grid edge floored by the domain's edge_buffer
+    assert domain == pytest.approx(grid + mp.domain.edge_buffer, abs=1e-12)
     assert domain == pytest.approx(p_sep + 2 * DELTAPMIN_ECC, abs=1e-9)
 
 
@@ -45,20 +45,20 @@ def test_kerrspherical_min_p_levels():
     mp = KerrSphericalModelParameters(kind="trajectory", state_vector_coordinates="pex")
     chi1, e, x = 0.9, 0.0, 0.7
     p_sep = get_separatrix(chi1, e, x)
-    grid = mp.min_p(e, x, chi1, error_bounds=True)
-    domain = mp.min_p(e, x, chi1, error_bounds=False)
+    grid = mp.min_p(e, x, chi1, apply_edge_buffer=False)
+    domain = mp.min_p(e, x, chi1, apply_edge_buffer=True)
     assert grid == pytest.approx(p_sep + DELTAPMIN_SPH, abs=1e-9)
-    assert domain == pytest.approx(grid + mp.domain.validity_buffer, abs=1e-12)
+    assert domain == pytest.approx(grid + mp.domain.edge_buffer, abs=1e-12)
 
 
 def test_schwarzeccentric_min_p_levels():
     mp = SchwarzEccentricModelParameters(kind="trajectory", state_vector_coordinates="pex")
     e = 0.3
-    grid = mp.min_p(e, error_bounds=True)
-    domain = mp.min_p(e, error_bounds=False)
+    grid = mp.min_p(e, apply_edge_buffer=False)
+    domain = mp.min_p(e, apply_edge_buffer=True)
     # grid edge is defined relative to the Schwarzschild separatrix 6 + 2e via the map
     assert grid == pytest.approx(mp.domain.mapping._pmin_of_p_sep(6.0 + 2.0 * e), abs=1e-9)
-    assert domain == pytest.approx(grid + mp.domain.validity_buffer, abs=1e-12)
+    assert domain == pytest.approx(grid + mp.domain.edge_buffer, abs=1e-12)
     assert grid >= 6.0 + 2.0 * e
 
 
@@ -66,11 +66,11 @@ def test_pn5_min_p_levels():
     mp = PN5ModelParameters()
     chi1, e, x = 0.5, 0.3, 1.0
     p_sep = get_separatrix(chi1, e, x)
-    grid = mp.min_p(e, x, chi1, error_bounds=True)
-    domain = mp.min_p(e, x, chi1, error_bounds=False)
+    grid = mp.min_p(e, x, chi1, apply_edge_buffer=False)
+    domain = mp.min_p(e, x, chi1, apply_edge_buffer=True)
     # PN5 is grid-less: the error edge is the separatrix itself
     assert grid == pytest.approx(p_sep, abs=1e-9)
-    assert domain == pytest.approx(p_sep + mp.domain.validity_buffer, abs=1e-12)
+    assert domain == pytest.approx(p_sep + mp.domain.edge_buffer, abs=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -82,12 +82,13 @@ def test_pn5_min_p_levels():
     ],
 )
 def test_domain_edge_is_grid_edge_plus_buffer(factory, args):
-    """The invariant that must survive any refactor: domain edge - grid edge == validity_buffer."""
+    """The invariant that must survive any refactor: domain edge - grid edge == edge_buffer."""
     mp = factory(**args)
     e, x, chi1 = 0.2, 1.0, 0.5
-    grid = mp.min_p(e, x, chi1, error_bounds=True)
-    domain = mp.min_p(e, x, chi1, error_bounds=False)
-    assert domain - grid == pytest.approx(mp.domain.validity_buffer, abs=1e-12)
+    grid = mp.min_p(e, x, chi1, apply_edge_buffer=False)
+    domain = mp.min_p(e, x, chi1, apply_edge_buffer=True)
+    assert domain - grid == pytest.approx(mp.domain.edge_buffer, abs=1e-12)
+
 
 
 # ---------------------------------------------------------------------------------------
@@ -104,7 +105,7 @@ def test_kerreccentric_terminates_at_domain_edge():
         dict(m1=1e6, m2=10.0, chi1=chi1, p=8.0, e=0.3), duration=100 * YRSID_SI
     )
     p_sep_final = get_separatrix(chi1, out.e[-1], 1.0)
-    # terminates at p = p_sep + 2*DELTAPMIN (grid edge + validity_buffer)
+    # terminates at p = p_sep + 2*DELTAPMIN (grid edge + edge_buffer)
     assert out.p[-1] - p_sep_final == pytest.approx(2 * DELTAPMIN_ECC, abs=1e-4)
 
 

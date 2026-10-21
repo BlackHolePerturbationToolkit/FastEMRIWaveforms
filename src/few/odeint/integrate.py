@@ -633,7 +633,7 @@ class Integrate:
 
         # check the initial state against the domain before anything evaluates the model there
         # (tuning the step size does), so that an invalid start is reported as such
-        if self.model.check_domain_bounds:
+        if self.model.check_initial_bounds:
             self.model.check_state_element_domain_of_validity_bounds(y0)
 
         if not self.fix_step_size:

@@ -25,8 +25,8 @@ def test_traj():
     # set up the trajectory generator
     traj_gen = EvolveTrajectory(
         model="KerrEccEqFluxPEX",  
-        check_domain_bounds=True, 
-        check_error_bounds=False, 
+        check_initial_bounds=True, 
+        check_bounds_every_step=False, 
     )
 
     # generate a trajectoury results object

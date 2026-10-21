@@ -23,15 +23,15 @@ class PN5ModelParameters(VacuumGRModelParameters):
         kind: str = "trajectory",
         state_vector_coordinates: str = "pex",
         bounded: bool = True,
-        domain_buffer: Optional[float] = None,
+        edge_buffer: Optional[float] = None,
         pmax: float = 1e6,
     ):
-        if domain_buffer is None:
-            domain_buffer = 0.05
+        if edge_buffer is None:
+            edge_buffer = 0.05
 
         self.state = PEXY
         self.domain = (
-            SeparatrixDomain(validity_buffer=domain_buffer, p_max=pmax) if bounded else None
+            SeparatrixDomain(edge_buffer=edge_buffer, p_max=pmax) if bounded else None
         )
         super().__init__(self._declare())
 

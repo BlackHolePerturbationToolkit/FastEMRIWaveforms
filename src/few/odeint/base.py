@@ -38,22 +38,26 @@ class ODEBase(ABC):
     def __init__(
         self,
         *args,
-        check_domain_bounds=True,
-        check_error_bounds=False,
+        check_initial_bounds=True,
+        check_bounds_every_step=False,
         **kwargs,
     ):
         """
         Initializes the ODEBase class.
         Arguments:
-            check_domain_bounds: If True, the ODE will check if the initial conditions are within the
-                domain of validity of the model. This is done by passing `first_eval=True` to the call method
-                of the ODE class. Defaults to True.
-            check_error_bounds: If True, the ODE will check if the state vector is within error bounds, if any are defined.
-                    These wider bounds are used to determine whether the system is in a regime where the model should be evaluated.
-                    This is done at each evaluation of the ODE class. Defaults to False.
+            check_initial_bounds: If True (default), check the static parameters when they are
+                set, and the initial state on the first evaluation of an integration, against the
+                model's domain of validity (``apply_edge_buffer=True``).
+            check_bounds_every_step: If True, additionally check the state at every evaluation of
+                the right-hand side against the hard edges of the model's domain
+                (``apply_edge_buffer=False``), i.e. the region where the model can be evaluated
+                at all. The hard edges are used because an inspiral ends at the domain of
+                validity, and the integrator evaluates slightly beyond it on the step that
+                crosses it. This is expensive and disables the jitted right-hand side, so it is
+                intended for debugging. Defaults to False.
         """
-        self.check_domain_bounds = check_domain_bounds
-        self.check_error_bounds = check_error_bounds
+        self.check_initial_bounds = check_initial_bounds
+        self.check_bounds_every_step = check_bounds_every_step
 
     @property
     def state_vector_labels(self) -> list[str]:
@@ -112,7 +116,7 @@ class ODEBase(ABC):
         """
         This function checks that the static parameters are within the bounds declared by
         `model_parameters`. This is called whenever parameters are set, if the
-        `check_domain_bounds` attribute is set to True.
+        `check_initial_bounds` attribute is set to True.
 
         The initial state is not checked here (``parameters`` may carry it too): that is the
         job of `check_state_element_bounds`, on the first evaluation.
@@ -157,7 +161,7 @@ class ODEBase(ABC):
         self,
         state_vector: np.ndarray | dict[str, float],
         label: str,
-        error_bounds: bool = False,
+        apply_edge_buffer: bool = True,
     ) -> tuple[float, float] | None:
         """
         The bounds on a single state vector component, as declared by `model_parameters` and
@@ -170,7 +174,9 @@ class ODEBase(ABC):
         Arguments:
             state_vector: State vector as an array or dictionary.
             label: The label of the state vector component to get bounds for.
-            error_bounds: If True, return error bounds rather than domain-of-validity bounds.
+            apply_edge_buffer: If True (default), return the domain-of-validity bounds, which
+                sit the domain's edge buffer inside the hard edges. If False, return the hard
+                edges, where the model can still be evaluated.
 
         Returns:
             A tuple of (min, max) bounds, or None if no bounds are defined.
@@ -178,12 +184,12 @@ class ODEBase(ABC):
         return self.model_parameters.bounds(
             label,
             self.bounds_context(state_vector),
-            error_bounds=error_bounds,
+            apply_edge_buffer=apply_edge_buffer,
             outer_edges=not self.fallback_covers_outer_edges,
         )
 
     def check_state_element_bounds(
-        self, state_vector: np.ndarray | dict[str, float], error_bounds: bool = False
+        self, state_vector: np.ndarray | dict[str, float], apply_edge_buffer: bool = True
     ):
         """
         Check every state vector component against the bounds declared by `model_parameters`,
@@ -191,8 +197,8 @@ class ODEBase(ABC):
 
         Arguments:
             state_vector: State vector as an array or dictionary.
-            error_bounds: If True, check against error bounds rather than domain-of-validity
-                bounds.
+            apply_edge_buffer: If True (default), check against the domain of validity; if
+                False, against the hard edges.
         """
         if isinstance(state_vector, dict):
             state_vector = self.state_vector_dict_to_array(state_vector)
@@ -205,12 +211,12 @@ class ODEBase(ABC):
             context,
             names=self.state_vector_labels,
             parameter_values=context,
-            error_bounds=error_bounds,
+            apply_edge_buffer=apply_edge_buffer,
             domain=False,
         )
         self.model_parameters.check_domain_intervals(
             context,
-            error_bounds=error_bounds,
+            apply_edge_buffer=apply_edge_buffer,
             outer_edges=not self.fallback_covers_outer_edges,
         )
 
@@ -219,19 +225,19 @@ class ODEBase(ABC):
     ):
         """
         Check the state vector against the model's domain of validity. Called on the first
-        evaluation of an integration if `check_domain_bounds` is True.
+        evaluation of an integration if `check_initial_bounds` is True.
         """
-        self.check_state_element_bounds(state_vector, error_bounds=False)
+        self.check_state_element_bounds(state_vector, apply_edge_buffer=True)
 
-    def check_state_element_error_bounds(
+    def check_state_element_hard_edges(
         self, state_vector: np.ndarray | dict[str, float]
     ):
         """
-        Check the state vector against the model's error bounds. Called at each evaluation of
-        the ODE if `check_error_bounds` is True. Note that this can be computationally
-        expensive, so it is not recommended as part of intensive analyses.
+        Check the state vector against the hard edges of the model's domain (no edge buffer).
+        Called at each evaluation of the ODE if `check_bounds_every_step` is True. Note that this
+        can be computationally expensive, so it is not recommended as part of intensive analyses.
         """
-        self.check_state_element_bounds(state_vector, error_bounds=True)
+        self.check_state_element_bounds(state_vector, apply_edge_buffer=False)
 
     @property
     def parameters(self) -> dict:
@@ -263,7 +269,7 @@ class ODEBase(ABC):
         parameters.update(
             spec.resolve(parameters, check_implicit=False, role=ParameterRole.STATIC)
         )
-        if self.check_domain_bounds:
+        if self.check_initial_bounds:
             self.check_static_parameter_bounds(parameters)
         self.parameters = parameters
 
@@ -452,11 +458,11 @@ class ODEBase(ABC):
 
         self.cache(state_vector)
 
-        if first_eval and self.check_domain_bounds:
+        if first_eval and self.check_initial_bounds:
             self.check_state_element_domain_of_validity_bounds(state_vector)
 
-        if self.check_error_bounds:
-            self.check_state_element_error_bounds(state_vector)
+        if self.check_bounds_every_step:
+            self.check_state_element_hard_edges(state_vector)
 
         if rhs is None:
             rhs = np.zeros(self.num_state_elements, dtype=np.float64)

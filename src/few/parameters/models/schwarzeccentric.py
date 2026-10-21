@@ -22,20 +22,20 @@ class SchwarzEccentricDomain(PEXDomain):
     mapping = schwarzeccentric_map
     constrains = ("p", "e")
 
-    def __init__(self, validity_buffer: float = 0.1):
-        self.validity_buffer = validity_buffer
+    def __init__(self, edge_buffer: float = 0.1):
+        self.edge_buffer = edge_buffer
 
-    def min_p(self, e, x=1.0, chi1=0.0, p_sep=None, *, error_bounds=False):
+    def min_p(self, e, x=1.0, chi1=0.0, p_sep=None, *, apply_edge_buffer=True):
         if p_sep is None:
             p_sep = 6.0 + 2.0 * e
         edge = self.mapping._pmin_of_p_sep(p_sep)
-        return edge if error_bounds else edge + self.validity_buffer
+        return edge + self.edge_buffer if apply_edge_buffer else edge
 
-    def max_p(self, e, x=1.0, chi1=0.0, p_sep=None, *, error_bounds=False):
+    def max_p(self, e, x=1.0, chi1=0.0, p_sep=None, *, apply_edge_buffer=True):
         # outer grid edge grows with eccentricity
         return self.mapping.PMAX_SCHW + 2.0 * e
 
-    def max_e(self, p, x=1.0, chi1=0.0, p_sep=None, *, error_bounds=False):
+    def max_e(self, p, x=1.0, chi1=0.0, p_sep=None, *, apply_edge_buffer=True):
         return self.mapping.EMAX_SCHW
 
 
@@ -47,10 +47,10 @@ class SchwarzEccentricModelParameters(VacuumGRModelParameters):
         kind: str = "trajectory",
         state_vector_coordinates: str = "pex",
         bounded: bool = True,
-        domain_buffer: float = 0.1,
+        edge_buffer: float = 0.1,
     ):
         self.state = PEX if state_vector_coordinates == "pex" else ELQ
-        self.domain = SchwarzEccentricDomain(validity_buffer=domain_buffer) if bounded else None
+        self.domain = SchwarzEccentricDomain(edge_buffer=edge_buffer) if bounded else None
         super().__init__(self._declare(kind, state_vector_coordinates))
 
     def _declare(self, kind, coordinates):

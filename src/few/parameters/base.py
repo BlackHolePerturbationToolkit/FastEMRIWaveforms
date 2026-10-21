@@ -228,14 +228,14 @@ class ModelParameters(Citable):
     evolved state variables onto the domain's canonical coordinates. ``None`` means the
     declared names are already canonical."""
 
-    def _domain_edge(self, name, side, context, error_bounds):
+    def _domain_edge(self, name, side, context, apply_edge_buffer):
         """One edge (``side`` 0 = lower, 1 = upper) of coordinate ``name``, via
         :meth:`Domain.interval` so that the domain's symmetry is applied."""
         if self.domain is None:
             raise NotImplementedError(
                 f"{type(self).__name__} has no domain and does not define the edges of {name}."
             )
-        interval = self.domain.interval(name, context, error_bounds=error_bounds)
+        interval = self.domain.interval(name, context, apply_edge_buffer=apply_edge_buffer)
         if interval is None:
             raise NotImplementedError(
                 f"The domain of {type(self).__name__} ({type(self.domain).__name__}) does not "
@@ -243,25 +243,25 @@ class ModelParameters(Citable):
             )
         return interval[side]
 
-    def min_p(self, e, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
+    def min_p(self, e, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The innermost semi-latus rectum, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("p", 0, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), error_bounds)
+        return self._domain_edge("p", 0, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
 
-    def max_p(self, e, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
+    def max_p(self, e, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The outermost semi-latus rectum, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("p", 1, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), error_bounds)
+        return self._domain_edge("p", 1, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
 
-    def min_e(self, p, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
+    def min_e(self, p, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The smallest eccentricity, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("e", 0, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), error_bounds)
+        return self._domain_edge("e", 0, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
 
-    def max_e(self, p, x=1.0, chi1=0.0, p_sep=None, error_bounds=False) -> float:
+    def max_e(self, p, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The largest eccentricity, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("e", 1, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), error_bounds)
+        return self._domain_edge("e", 1, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
 
     def _to_canonical(self, values: Mapping[str, float]) -> dict:
         """Map values onto the domain's canonical coordinates via the state adapter."""
@@ -503,7 +503,7 @@ class ModelParameters(Citable):
         self,
         name: str,
         parameter_values: Optional[Mapping[str, float]] = None,
-        error_bounds: bool = False,
+        apply_edge_buffer: bool = True,
         outer_edges: bool = True,
     ) -> Optional[tuple[float, float]]:
         """
@@ -515,8 +515,8 @@ class ModelParameters(Citable):
             name: The parameter label to get bounds for.
             parameter_values: Mapping of currently-known parameter values, layered over this
                 model's implicit assumptions. Used to evaluate coupled (domain) bounds.
-            error_bounds: If True, return error bounds rather than domain-of-validity bounds
-                (coupled parameters only).
+            apply_edge_buffer: If True (default), return the domain-of-validity bounds; if False,
+                the hard edges, without the domain's edge buffer (coupled parameters only).
             outer_edges: If False, the domain's outer edges are replaced by the physical
                 ceilings (coupled parameters only), for a model with a fallback beyond them.
 
@@ -528,7 +528,7 @@ class ModelParameters(Citable):
             return self.domain.interval(
                 name,
                 self._to_canonical(merged),
-                error_bounds=error_bounds,
+                apply_edge_buffer=apply_edge_buffer,
                 outer_edges=outer_edges,
             )
         return self[name].resolve_bounds()
@@ -554,7 +554,7 @@ class ModelParameters(Citable):
         values: Mapping[str, float],
         names: Optional[Iterable[str]] = None,
         parameter_values: Optional[Mapping[str, float]] = None,
-        error_bounds: bool = False,
+        apply_edge_buffer: bool = True,
         domain: bool = True,
         xp=np,
     ) -> None:
@@ -573,8 +573,8 @@ class ModelParameters(Citable):
                 declared parameter present in ``values``.
             parameter_values: Mapping layered over the model's implicit assumptions to form the
                 canonical point for the coupled domain test. Defaults to ``values``.
-            error_bounds: If True, check against error bounds rather than domain-of-validity
-                bounds (coupled domain only).
+            apply_edge_buffer: If True (default), check against the domain of validity; if
+                False, against the hard edges (coupled domain only).
             domain: Whether to additionally run the coupled :attr:`domain` test.
             xp: Array namespace used for the array-valued path.
         """
@@ -593,12 +593,12 @@ class ModelParameters(Citable):
         if domain and self.domain is not None:
             canonical = self._to_canonical(merged)
             if all(canonical.get(name) is not None for name in self.domain.canonical_names):
-                self.domain.check(canonical, error_bounds=error_bounds, xp=xp)
+                self.domain.check(canonical, apply_edge_buffer=apply_edge_buffer, xp=xp)
 
     def check_domain_intervals(
         self,
         values: Mapping[str, float],
-        error_bounds: bool = False,
+        apply_edge_buffer: bool = True,
         outer_edges: bool = True,
     ) -> None:
         """
@@ -612,8 +612,8 @@ class ModelParameters(Citable):
         Args:
             values: Mapping of parameter and state names to (scalar) values; state
                 coordinates are mapped onto the domain's canonical ones.
-            error_bounds: If True, check against error bounds rather than domain-of-validity
-                bounds.
+            apply_edge_buffer: If True (default), check against the domain of validity; if
+                False, against the hard edges.
             outer_edges: If False, only the inner edges are enforced (the outer ones are
                 replaced by the physical ceilings), for a model with a fallback beyond them.
         """
@@ -624,7 +624,7 @@ class ModelParameters(Citable):
             return
         for name in self.domain.constrains:
             lo, hi = self.domain.interval(
-                name, canonical, error_bounds=error_bounds, outer_edges=outer_edges
+                name, canonical, apply_edge_buffer=apply_edge_buffer, outer_edges=outer_edges
             )
             value = canonical[name]
             if not (lo <= value <= hi):

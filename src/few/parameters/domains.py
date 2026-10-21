@@ -7,10 +7,11 @@ check (``contains``), ODE termination and amplitude gating all derive from ONE `
 model developer implements or configures one of these per family; they never write
 per-parameter bounds lambdas or a separate forward-map object.
 
-Two validity levels are distinguished by ``error_bounds``:
-  - ``error_bounds=False`` : domain of validity (where the model is trusted),
-  - ``error_bounds=True``  : the wider region where the model can be evaluated at all
-                             (the grid / error edge).
+Every edge comes in two versions, selected by ``apply_edge_buffer``:
+  - ``apply_edge_buffer=True``  : the domain of validity (where the model is trusted), which sits
+                                  the domain's ``edge_buffer`` inside the hard edge;
+  - ``apply_edge_buffer=False`` : the hard edge itself, i.e. the wider region where the model can
+                                  be evaluated at all (the grid edge, or the separatrix).
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ class Domain(ABC):
         self,
         canonical: Mapping[str, "float | np.ndarray"],
         *,
-        error_bounds: bool = False,
+        apply_edge_buffer: bool = True,
         xp=np,
     ) -> "bool | np.ndarray":
         """Whether the given canonical points lie inside the domain (elementwise for arrays)."""
@@ -55,7 +56,7 @@ class Domain(ABC):
         name: str,
         context: Mapping[str, float],
         *,
-        error_bounds: bool = False,
+        apply_edge_buffer: bool = True,
         outer_edges: bool = True,
     ) -> Optional[tuple[float, float]]:
         """The ``(lo, hi)`` bounds of canonical coordinate ``name`` given the others in
@@ -68,7 +69,7 @@ class Domain(ABC):
         self,
         canonical: Mapping[str, "float | np.ndarray"],
         *,
-        error_bounds: bool = False,
+        apply_edge_buffer: bool = True,
         xp=np,
     ) -> None:
         """Raise :class:`ValueError` if any point lies outside the domain.
@@ -81,7 +82,7 @@ class Domain(ABC):
             name: value.get() if hasattr(value, "get") else value
             for name, value in canonical.items()
         }
-        inside = self.contains(canonical, error_bounds=error_bounds, xp=np)
+        inside = self.contains(canonical, apply_edge_buffer=apply_edge_buffer, xp=np)
         if not bool(np.all(inside)):
             raise ValueError(
                 f"Parameters lie outside the domain of {type(self).__name__}."
@@ -106,30 +107,30 @@ class PEXDomain(Domain):
     symmetry: ParameterSymmetry = ParameterSymmetry()
     """Symmetry mapping physical points onto the region the edges/grid are expressed in."""
 
-    validity_buffer: float = 0.0
-    """Distance the domain of validity sits inside the grid edge (added when
-    ``error_bounds=False``)."""
+    edge_buffer: float = 0.0
+    """Distance the domain of validity sits inside the hard edge (the grid edge, or the
+    separatrix). Applied when ``apply_edge_buffer=True``, the default."""
 
     @abstractmethod
-    def min_p(self, e, x, chi1, p_sep=None, *, error_bounds=False) -> float:
+    def min_p(self, e, x, chi1, p_sep=None, *, apply_edge_buffer=True) -> float:
         """Innermost p for the given ``(e, x, chi1)``."""
 
-    def max_p(self, e, x, chi1, p_sep=None, *, error_bounds=False) -> float:
+    def max_p(self, e, x, chi1, p_sep=None, *, apply_edge_buffer=True) -> float:
         """Outermost p for the given ``(e, x, chi1)``. Default: no outer edge (``inf``).
         Families with a finite grid override this (constant, or e-dependent as for
         Schwarzschild)."""
         return np.inf
 
-    def min_e(self, p, x, chi1, p_sep=None, *, error_bounds=False) -> float:
+    def min_e(self, p, x, chi1, p_sep=None, *, apply_edge_buffer=True) -> float:
         """Smallest e for the given ``(p, x, chi1)``. Default: the physical floor of 0.0
         (circular). Families needing a nonzero eccentricity floor override this."""
         return 0.0
 
-    def max_e(self, p, x, chi1, p_sep=None, *, error_bounds=False) -> float:
+    def max_e(self, p, x, chi1, p_sep=None, *, apply_edge_buffer=True) -> float:
         """Largest e for the given ``(p, x, chi1)``. Default: the physical ceiling of 1.0."""
         return 1.0
 
-    def interval(self, name, context, *, error_bounds=False, outer_edges=True):
+    def interval(self, name, context, *, apply_edge_buffer=True, outer_edges=True):
         chi1, _, _, x, _ = self.symmetry.reduce(
             context.get("chi1", 0.0), None, None, context.get("x", 1.0)
         )
@@ -139,23 +140,23 @@ class PEXDomain(Domain):
         max_e = self.max_e if outer_edges else partial(PEXDomain.max_e, self)
         if name == "p":
             return (
-                self.min_p(context.get("e"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
-                max_p(context.get("e"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
+                self.min_p(context.get("e"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer),
+                max_p(context.get("e"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer),
             )
         if name == "e":
             return (
-                self.min_e(context.get("p"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
-                max_e(context.get("p"), x, chi1, p_sep=p_sep, error_bounds=error_bounds),
+                self.min_e(context.get("p"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer),
+                max_e(context.get("p"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer),
             )
         return None
 
-    def contains(self, canonical, *, error_bounds=False, xp=np):
+    def contains(self, canonical, *, apply_edge_buffer=True, xp=np):
         """Default: p within ``[min_p, max_p]`` and e within ``[0, max_e]``. Grid subclasses
         override with the exact vectorised unit-cube map test."""
         p = canonical["p"]
         e = canonical["e"]
-        p_lo, p_hi = self.interval("p", canonical, error_bounds=error_bounds)
-        e_lo, e_hi = self.interval("e", canonical, error_bounds=error_bounds)
+        p_lo, p_hi = self.interval("p", canonical, apply_edge_buffer=apply_edge_buffer)
+        e_lo, e_hi = self.interval("e", canonical, apply_edge_buffer=apply_edge_buffer)
         return (p >= p_lo) & (p <= p_hi) & (e >= e_lo) & (e <= e_hi)
 
 
@@ -187,9 +188,9 @@ class TwoRegionGridDomain(PEXDomain):
     """Grid coordinate -> parameter it constrains, for error messages
     (e.g. ``{'u': 'p', 'w': 'e', 'z': 'chi1'}``)."""
 
-    def __init__(self, tuning: str = "flux", validity_buffer: float = 0.0):
+    def __init__(self, tuning: str = "flux", edge_buffer: float = 0.0):
         self.tuning = tuning  # "flux" (trajectory) | "amplitude"
-        self.validity_buffer = validity_buffer
+        self.edge_buffer = edge_buffer
 
     _TUNING_SUFFIX = {"flux": "FLUX", "amplitude": "AMP"}
     """Suffix of the mapping module's ``ALPHA_*``/``BETA_*`` constants for each tuning."""
@@ -227,7 +228,7 @@ class TwoRegionGridDomain(PEXDomain):
         ``(a, p, e, x)``) at this domain's ``tuning``, for the given grid region."""
         return self.mapping.backward_map(u, w, y, z, regionA=regionA, kind=self.tuning)
 
-    def contains(self, canonical, *, error_bounds=False, xp=np):
+    def contains(self, canonical, *, apply_edge_buffer=True, xp=np):
         # The forward map indexes its inputs with a shared mask, so a scalar sitting alongside
         # arrays (e.g. a single spin against a trajectory's p/e/x arrays) must be broadcast up.
         chi1, p, e, x = xp.broadcast_arrays(
@@ -255,22 +256,22 @@ class SeparatrixDomain(PEXDomain):
 
     constrains = ("p",)
 
-    def __init__(self, validity_buffer: float = 0.05, p_max: float = 1e6):
-        self.validity_buffer = validity_buffer
+    def __init__(self, edge_buffer: float = 0.05, p_max: float = 1e6):
+        self.edge_buffer = edge_buffer
         self._max_p = p_max
 
-    def min_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+    def min_p(self, e, x, chi1, p_sep=None, *, apply_edge_buffer=True):
         from ..trajectory.geodesic import get_separatrix
 
         if p_sep is None:
             p_sep = get_separatrix(chi1, e, x)
-        return p_sep if error_bounds else p_sep + self.validity_buffer
+        return p_sep + self.edge_buffer if apply_edge_buffer else p_sep
 
-    def max_p(self, e, x, chi1, p_sep=None, *, error_bounds=False):
+    def max_p(self, e, x, chi1, p_sep=None, *, apply_edge_buffer=True):
         return self._max_p
 
-    def contains(self, canonical, *, error_bounds=False, xp=np):
+    def contains(self, canonical, *, apply_edge_buffer=True, xp=np):
         # only p is constrained (no grid on e/x); check it alone
         p = canonical["p"]
-        lo, hi = self.interval("p", canonical, error_bounds=error_bounds)
+        lo, hi = self.interval("p", canonical, apply_edge_buffer=apply_edge_buffer)
         return (p >= lo) & (p <= hi)
