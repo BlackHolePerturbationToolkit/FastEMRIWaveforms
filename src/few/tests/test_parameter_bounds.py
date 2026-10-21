@@ -90,6 +90,19 @@ def test_domain_edge_is_grid_edge_plus_buffer(factory, args):
     assert domain - grid == pytest.approx(mp.domain.edge_buffer, abs=1e-12)
 
 
+@pytest.mark.parametrize("kind", ["trajectory", "amplitude"])
+@pytest.mark.parametrize("apply_edge_buffer", [True, False])
+def test_kerreccentric_max_e_inverts_min_p(kind, apply_edge_buffer):
+    """max_e(p) is the inverse of min_p(e) on the same edge, with or without the edge buffer.
+
+    A buffer larger than the default makes an inconsistent application of it visible."""
+    domain = KerrEccentricModelParameters(kind=kind, edge_buffer=0.05).domain
+    for chi1 in (-0.9, 0.0, 0.5, 0.99):
+        for e in (0.05, 0.3, 0.6, 0.85):
+            p = domain.min_p(e, 1.0, chi1, apply_edge_buffer=apply_edge_buffer)
+            e_back = domain.max_e(p, 1.0, chi1, apply_edge_buffer=apply_edge_buffer)
+            assert e_back == pytest.approx(e, abs=1e-10)
+
 
 # ---------------------------------------------------------------------------------------
 # trajectory termination: a plunging inspiral stops at the domain-of-validity edge

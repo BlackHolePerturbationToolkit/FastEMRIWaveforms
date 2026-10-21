@@ -82,11 +82,13 @@ class KerrEccentricDomain(TwoRegionGridDomain):
         from ...trajectory.geodesic import get_separatrix
         from ...numerics.roots import _brentq_jit
 
+        # max_e inverts min_p: the domain-of-validity edge sits `buffer` inside the grid edge, so
+        # the grid edge is inverted at p - buffer
+        buffer = self.edge_buffer if apply_edge_buffer else 0.0
+        p_grid = p - buffer
         sep_buffer = self.mapping.DELTAPMIN
-        if not apply_edge_buffer:
-            sep_buffer += self.edge_buffer
 
-        p_sep_min_buffer = get_separatrix(chi1, 0, x) + sep_buffer
+        p_sep_min_buffer = get_separatrix(chi1, 0, x) + sep_buffer + buffer
         if p < p_sep_min_buffer:
             raise ValueError(
                 "Interpolation: p out of bounds. Must be greater than innermost stable "
@@ -94,14 +96,16 @@ class KerrEccentricDomain(TwoRegionGridDomain):
             )
 
         emax = self.mapping.EMAX
-        if p > self.min_p(emax, x, chi1):
+        if p > self.min_p(emax, x, chi1, apply_edge_buffer=apply_edge_buffer):
             return emax
 
         z = self.mapping.z_of_a(chi1)
-        emax = _brentq_jit(_emax_w, 0, emax, (chi1, p, z, self.alpha, self.beta), TOLERANCE)
+        emax = _brentq_jit(
+            _emax_w, 0, emax, (chi1, p_grid, z, self.alpha, self.beta), TOLERANCE
+        )
         # below the separatrix, the max e is limited by the separatrix itself
-        if get_separatrix(chi1, emax, x) > p:
-            emax = _brentq_jit(_emax_sep, 0, emax, (chi1, p - sep_buffer, x), TOLERANCE)
+        if get_separatrix(chi1, emax, x) > p_grid:
+            emax = _brentq_jit(_emax_sep, 0, emax, (chi1, p_grid - sep_buffer, x), TOLERANCE)
         return emax
 
 
