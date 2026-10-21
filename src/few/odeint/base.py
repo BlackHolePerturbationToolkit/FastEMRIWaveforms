@@ -195,6 +195,10 @@ class ODEBase(ABC):
         Check every state vector component against the bounds declared by `model_parameters`,
         raising a :class:`ValueError` if any lies outside them.
 
+        With the default ``apply_edge_buffer=True`` this checks the domain of validity, as done for
+        the initial state when `check_initial_bounds` is True. With ``apply_edge_buffer=False`` it
+        checks the hard edges, as done at every evaluation when `check_bounds_every_step` is True.
+
         Arguments:
             state_vector: State vector as an array or dictionary.
             apply_edge_buffer: If True (default), check against the domain of validity; if
@@ -219,25 +223,6 @@ class ODEBase(ABC):
             apply_edge_buffer=apply_edge_buffer,
             outer_edges=not self.fallback_covers_outer_edges,
         )
-
-    def check_state_element_domain_of_validity_bounds(
-        self, state_vector: np.ndarray | dict[str, float]
-    ):
-        """
-        Check the state vector against the model's domain of validity. Called on the first
-        evaluation of an integration if `check_initial_bounds` is True.
-        """
-        self.check_state_element_bounds(state_vector, apply_edge_buffer=True)
-
-    def check_state_element_hard_edges(
-        self, state_vector: np.ndarray | dict[str, float]
-    ):
-        """
-        Check the state vector against the hard edges of the model's domain (no edge buffer).
-        Called at each evaluation of the ODE if `check_bounds_every_step` is True. Note that this
-        can be computationally expensive, so it is not recommended as part of intensive analyses.
-        """
-        self.check_state_element_bounds(state_vector, apply_edge_buffer=False)
 
     @property
     def parameters(self) -> dict:
@@ -459,10 +444,10 @@ class ODEBase(ABC):
         self.cache(state_vector)
 
         if first_eval and self.check_initial_bounds:
-            self.check_state_element_domain_of_validity_bounds(state_vector)
+            self.check_state_element_bounds(state_vector)
 
         if self.check_bounds_every_step:
-            self.check_state_element_hard_edges(state_vector)
+            self.check_state_element_bounds(state_vector, apply_edge_buffer=False)
 
         if rhs is None:
             rhs = np.zeros(self.num_state_elements, dtype=np.float64)
