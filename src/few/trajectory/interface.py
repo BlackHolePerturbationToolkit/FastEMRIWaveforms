@@ -178,7 +178,7 @@ class EvolveTrajectory(TrajectoryBase):
 
         if bounds is None:
             model_parameters = self.model.model_parameters
-            if parameter_to_adjust in self.model.parameter_labels:
+            if parameter_to_adjust in self.model.static_parameter_labels:
                 model_bounds = model_parameters.bounds(
                     parameter_to_adjust, input_parameters
                 )
@@ -205,6 +205,7 @@ class EvolveTrajectory(TrajectoryBase):
                 raise ValueError(
                     f"ODE class does not provide bounds for parameter '{parameter_to_adjust}'. Please provide bounds for root finding."
                 )
+            bounds = [bounds[0] + 1e-6, bounds[1]]  # temp fix to avoid issue with integrator when evaluated at model boundary. TODO: fix this in the integrator so that it can handle evaluation at the model boundary.
 
         solver_kwargs["full_output"] = True
 
