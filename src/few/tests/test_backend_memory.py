@@ -72,16 +72,25 @@ def test_unavailable_backend_reasons_keep_their_traceback_as_text():
         import pytest
 
         pytest.skip("exception notes need Python 3.11+")
+    # Try every backend, not just the first available one: on a GPU machine the first
+    # choice loads, and only the backends that aren't installed are left to fail.
     out = _run(
         """
         from few.cutils import BackendStatusUnavailable
-        from few.core.globals import Globals, get_first_backend
-        from few.core.modules import ParallelModuleBase
+        from few.core.globals import Globals
 
-        get_first_backend(ParallelModuleBase.GPU_RECOMMENDED())
-        registry = Globals().backends_manager._registry
-        reasons = [s.reason for s in registry.values() if isinstance(s, BackendStatusUnavailable)]
-        print(all(any("Traceback" in note for note in getattr(r, "__notes__", ())) for r in reasons) and bool(reasons))
+        manager = Globals().backends_manager
+        for name in manager.backend_list:
+            manager.has_backend(name)
+        reasons = [s.reason for s in manager._registry.values() if isinstance(s, BackendStatusUnavailable)]
+        if not reasons:
+            print("none unavailable")
+        else:
+            print(all(any("Traceback" in note for note in getattr(r, "__notes__", ())) for r in reasons))
         """
     )
+    if out == "none unavailable":
+        import pytest
+
+        pytest.skip("every backend loaded, so there is no unavailable reason to inspect")
     assert out == "True"
