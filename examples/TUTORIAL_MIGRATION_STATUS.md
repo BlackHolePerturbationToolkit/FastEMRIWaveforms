@@ -1,3 +1,7 @@
+# Regerence commit message
+
+`Reorganize tutorials for the refactored FEW API`
+
 # Tutorial migration status
 
 The tutorials are being reorganized for the refactored local FEW API. The new
@@ -36,7 +40,3 @@ execution requires downloading a multi-gigabyte amplitude dataset.
   diffs before committing.
 - GPU execution has not been validated. Notebook CI paths were updated, but CI
   itself has not been run.
-
-## Suggested commit message
-
-`Reorganize tutorials for the refactored FEW API`
