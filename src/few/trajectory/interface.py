@@ -119,6 +119,7 @@ class EvolveTrajectory(TrajectoryBase):
             "integrate_backwards",
             "in_coordinate_time",
             "max_step_size",
+            "predictive_step_size",
         ]
         """dict: Specific keywords that need to transferred to the trajectory function that can be adjusted with each call."""
 

@@ -438,6 +438,7 @@ class DOPR853:
         self.C_EXTRA = np.asarray(dop853_coefficients.C[n_stages + 1 :])
         self.INTERPOLATOR_POWER = dop853_coefficients.INTERPOLATOR_POWER
         self.fix_step = False
+        self.predictive_step_size = True
         self.previous_step_rejected = False
         # predictive step-size control state; h_accepted == 0 disables it for the first step
         self.h_accepted = 0.0
@@ -462,10 +463,12 @@ class DOPR853:
         rel_tol=0.0,
         fix_step_size=False,
         state_vector_length=None,
+        predictive_step_size=True,
     ):
         self.abs_tol = abs_tol
         self.rel_tol = rel_tol
         self.fix_step = fix_step_size
+        self.predictive_step_size = predictive_step_size
         self.previous_step_rejected = False
         # predictive step-size control state; h_accepted == 0 disables it for the first step
         self.h_accepted = 0.0
@@ -568,7 +571,7 @@ class DOPR853:
                     factor = max(factor, MIN_FACTOR)
                 elif error_norm == 0:
                     factor = MAX_FACTOR
-                elif self.h_accepted != 0.0:
+                elif self.predictive_step_size and self.h_accepted != 0.0:
                     # Gustafsson controller (h_accepted == 0 only before the first accepted
                     # step; the step size is negative when integrating backwards)
                     factor_predicted = (
@@ -1012,6 +1015,7 @@ def _build_steppers(rhs):
         error_exponent,
         h_accepted,
         error_norm_accepted,
+        predictive_step_size,
     ):
         """JIT equivalent of `DOPR853.take_step_single`.
 
@@ -1051,7 +1055,7 @@ def _build_steppers(rhs):
                     factor = max(factor, MIN_FACTOR)
                 elif error_norm == 0:
                     factor = MAX_FACTOR
-                elif h_accepted != 0.0:
+                elif predictive_step_size and h_accepted != 0.0:
                     # Gustafsson controller (h_accepted == 0 only before the first accepted
                     # step; the step size is negative when integrating backwards)
                     factor_predicted = (
@@ -1199,12 +1203,14 @@ class DOPR853Jitted(DOPR853):
         rel_tol=0.0,
         fix_step_size=False,
         state_vector_length=None,
+        predictive_step_size=True,
     ):
         super().initialise_integrator(
             abs_tol=abs_tol,
             rel_tol=rel_tol,
             fix_step_size=fix_step_size,
             state_vector_length=state_vector_length,
+            predictive_step_size=predictive_step_size,
         )
         # the kernels index tolerances per state element, so broadcast scalars up front
         self.abs_tol_array = np.broadcast_to(
@@ -1257,6 +1263,7 @@ class DOPR853Jitted(DOPR853):
             self.error_exponent,
             self.h_accepted,
             self.error_norm_accepted,
+            self.predictive_step_size,
         )
         self.previous_step_rejected = previous_step_rejected
 
