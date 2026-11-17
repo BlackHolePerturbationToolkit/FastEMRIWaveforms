@@ -8,7 +8,6 @@ import os
 import typing
 
 from ..cutils import CUDA_BACKENDS, Backend, BackendsManager
-from .files import FileManager
 from .config import (
     ConfigConsumer,
     ConfigEntry,
@@ -18,6 +17,7 @@ from .config import (
     detect_cfg_file,
 )
 from .exceptions import FewException
+from .files import FileManager
 
 
 class Singleton(type):
@@ -89,6 +89,14 @@ class ConfigurationSetter:
     def set_file_registry_path(self, registry_path: os.PathLike) -> ConfigurationSetter:
         """Set the file registry to use"""
         return self._convert_and_set("file_registry_path", registry_path)
+
+    def add_file_extra_registries(
+        self, *registry_paths: os.PathLike
+    ) -> ConfigurationSetter:
+        """Add supplementary file registries to the file manager"""
+        return self._convert_and_set(
+            "file_extra_registry_paths", [str(p) for p in registry_paths]
+        )
 
     def set_file_download_path(self, path: os.PathLike) -> ConfigurationSetter:
         """Set the download path"""
@@ -365,9 +373,28 @@ def get_logger() -> logging.Logger:
     return Globals().logger
 
 
-def get_file_manager() -> FileManager:
-    """Get FEW File Manager"""
-    return Globals().file_manager
+def get_file_manager(
+    registry_path: typing.Optional[
+        typing.Union[os.PathLike, str, typing.Sequence[typing.Union[os.PathLike, str]]]
+    ] = None,
+) -> FileManager:
+    """
+    Get FEW File Manager.
+
+    Args:
+        registry_path: optional path (or list of paths) to supplementary file
+            registries to make known to the file manager before returning it.
+            This allows models to declare their own data files in a custom
+            registry. Already registered paths are ignored.
+    """
+    file_manager = Globals().file_manager
+    if registry_path is None:
+        return file_manager
+    if isinstance(registry_path, (str, os.PathLike)):
+        registry_path = [registry_path]
+    for path in registry_path:
+        file_manager.add_registry(path)
+    return file_manager
 
 
 def get_config() -> Configuration:

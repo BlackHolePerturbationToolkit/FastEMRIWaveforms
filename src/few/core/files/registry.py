@@ -87,14 +87,17 @@ class File(pydantic.BaseModel):
 class FileRegistry(pydantic.BaseModel):
     """Representation of the file registry."""
 
-    repositories: List[Repository]
-    files: List[File]
+    repositories: List[Repository] = []
+    files: List[File] = []
 
     @pydantic.model_validator(mode="after")
-    def check_registry(self):
+    def check_registry(self, info: pydantic.ValidationInfo):
         self.check_repo_name_unique()
         self.check_file_name_unique()
-        self.check_file_repositories_known()
+        # A partial registry (e.g. a model-specific supplementary registry) may
+        # refer to repositories defined in another registry it will be merged with.
+        if not (info.context or {}).get("partial", False):
+            self.check_file_repositories_known()
         return self
 
     def check_repo_name_unique(self):
@@ -162,8 +165,52 @@ class FileRegistry(pydantic.BaseModel):
                 tags.add(tag)
         return sorted(tags)
 
+    def merge(self, other: FileRegistry) -> FileRegistry:
+        """
+        Build a new registry combining the entries of this registry and another one.
+
+        Entries defined in both registries must be identical, otherwise an
+        InvalidInputFile exception is raised. The resulting registry is fully
+        validated (all repositories referred to by files must be defined in
+        one of the two registries).
+        """
+        repositories = list(self.repositories)
+        repo_mapping = self.repository_mapping
+        for repo in other.repositories:
+            if (existing := repo_mapping.get(repo.name)) is None:
+                repositories.append(repo)
+            elif existing != repo:
+                raise InvalidInputFile(
+                    "Cannot merge registries: repository '{}' is defined with "
+                    "conflicting URL patterns ('{}' and '{}').".format(
+                        repo.name, existing.url_pattern, repo.url_pattern
+                    )
+                )
+
+        files = list(self.files)
+        file_mapping = self.file_mapping
+        for file in other.files:
+            if (existing := file_mapping.get(file.name)) is None:
+                files.append(file)
+            elif existing != file:
+                raise InvalidInputFile(
+                    "Cannot merge registries: file '{}' is defined with "
+                    "conflicting entries.".format(file.name)
+                )
+
+        return FileRegistry(repositories=repositories, files=files)
+
     @staticmethod
-    def load_and_validate(registry_path: Optional[os.PathLike] = None) -> FileRegistry:
+    def load_and_validate(
+        registry_path: Optional[os.PathLike] = None, partial: bool = False
+    ) -> FileRegistry:
+        """
+        Load a registry YAML file and validate it.
+
+        If registry_path is None, the default registry embedded with FEW is loaded.
+        If partial is True, files may refer to repositories which are not defined
+        in this registry (they must then be defined in a registry it is merged with).
+        """
         import json
         import pathlib
 
@@ -193,4 +240,9 @@ class FileRegistry(pydantic.BaseModel):
                 "{} is not a valid registry.".format(registry_path)
             ) from e
 
-        return FileRegistry(**registry)
+        try:
+            return FileRegistry.model_validate(registry, context={"partial": partial})
+        except pydantic.ValidationError as e:
+            raise InvalidInputFile(
+                "{} is not a valid registry.".format(registry_path)
+            ) from e

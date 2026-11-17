@@ -546,6 +546,7 @@ class Configuration(ConfigConsumer):
     log_level: int
     log_format: str
     file_registry_path: Optional[pathlib.Path]
+    file_extra_registry_paths: List[pathlib.Path]
     file_storage_path: Optional[pathlib.Path]
     file_download_path: Optional[pathlib.Path]
     file_allow_download: bool
@@ -591,6 +592,21 @@ class Configuration(ConfigConsumer):
                 cfg_entry="file-registry",
                 convert=lambda p: None if p is None else pathlib.Path(p),
                 validate=lambda p: True if p is None else p.is_file(),
+            ),
+            ConfigEntry(
+                label="file_extra_registry_paths",
+                description="Supplementary file registry paths",
+                type=List[pathlib.Path],
+                default=[],
+                cli_flags=["--extra-file-registry"],
+                cli_kwargs={"action": "append"},
+                env_var="FILE_EXTRA_REGISTRIES",
+                cfg_entry="file-extra-registries",
+                convert=userinput_to_pathlist,
+                validate=lambda paths: all(p.is_file() for p in paths),
+                overwrite=lambda old, new: old + new
+                if old is not None
+                else new,  # concatenate extra registry lists
             ),
             ConfigEntry(
                 label="file_storage_path",

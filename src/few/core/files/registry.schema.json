@@ -155,14 +155,9 @@
             "items": {
                 "$ref": "#/$defs/repository"
             },
-            "minItems": 1,
             "type": "array"
         }
     },
-    "required": [
-        "repositories",
-        "files"
-    ],
     "title": "FastEMRIWaveforms file registry",
     "type": "object"
 }

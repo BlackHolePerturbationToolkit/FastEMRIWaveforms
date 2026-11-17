@@ -103,6 +103,28 @@ It defines these data repositories and then, for each file, lists the repositori
 A default `registry.yml` file is embedded with each version of `few` but one can provide a custom registry by setting its path
 through the `file_registry_path` option.
 
+#### `file_extra_registry_paths`
+
+Supplementary registries can be declared in addition to the main registry, provided as a ";"-separated list of paths.
+Files and repositories they define are merged with those of the main registry, so a file is looked up in all registries
+before being located or downloaded. Files of a supplementary registry may refer to repositories defined in the main
+registry (or in another supplementary registry), and the `repositories` section may then be omitted.
+An entry defined in several registries must be identical in each, otherwise an error is raised.
+All registries share the same storage and download directories.
+
+Supplementary registries can also be added at runtime, which lets a model ship its own registry alongside its code (recommend for ``few`` extensions):
+
+```python
+import pathlib
+from few import get_file_manager
+
+fm = get_file_manager(registry_path=pathlib.Path(__file__).parent / "my_model_registry.yml")
+data_path = fm.get_file("my_model_data.h5")
+```
+
+`registry_path` may be a single path or a list of paths; registering the same path twice has no effect.
+`FileManager.add_registry(path)` does the same on an existing file manager.
+
 #### `file_integrity_check`
 
 By default, the first time a file is requested to the `FileManager`, its integrity is checked and cached so that future request to that
@@ -133,6 +155,7 @@ General configuration options:
 | `log_format` | `log-format` | `FEW_LOG_FORMAT` | `--log-format` | Any format string supported by [`logging.Formatter`](https://docs.python.org/3/library/logging.html#logging.Formatter) |  |
 | `enabled_backends` | `enabled-backends` | `FEW_ENABLED_BACKENDS` | `--enable-backend` | `cpu`, `cuda12x`, `cuda13x` | ";"-separated list of values. The CLI parameter can be used multiple time for each enabled backend. |
 | `file_registry_path` | `file-registry` | `FEW_FILE_REGISTRY` | `--file-registry` | Path to a `registry.yml` file |  |
+| `file_extra_registry_paths` | `file-extra-registries` | `FEW_FILE_EXTRA_REGISTRIES` | `--extra-file-registry` | ";"-separated list of registry files | (1) |
 | `file_storage_path` | `file-storage-dir` | `FEW_FILE_STORAGE_DIR` | `--storage-dir` | Absolute path, or relative to current working directory | Directory must already exist |
 | `file_download_path` | `file-download-dir` | `FEW_FILE_DOWNLOAD_DIR` | `--download-dir` | Absolute path, or relative to the storage directory |  |
 | `file_allow_download` | `file-allow-download` | `FEW_FILE_ALLOW_DOWNLOAD` | `--(no-)file-download` | Truthy (`yes`, `true`, `on`, `1`) or Falsy (`no`, `false`, `off`, `0`) value |  |
