@@ -332,7 +332,8 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
             f"Arrays must be length one or, if larger, have the same length. Found lengths: {lengths}"
         )
 
-        if isinstance(specific_modes, list):
+        if specific_modes is not None:
+            # lists and host arrays are moved to the backend here
             specific_modes = self.xp.asarray(specific_modes)
 
         transform = self._adjust_parameters_and_mode_indices(

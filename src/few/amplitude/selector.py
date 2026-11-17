@@ -44,6 +44,9 @@ class ModeSelector(ParallelModuleBase):
             the waveform, albeit at the cost of some accuracy (usually an
             acceptable loss). Default that gives good mismatch qualities is
             1e-5. If None, then all modes are kept.
+        threshold_specific_modes: If True, ``mode_selection_threshold`` is also applied when a
+            specific list of modes was requested, further filtering that list by power. If False
+            (default), a specific mode list is kept in full.
         **kwargs: Optional keyword arguments for the base class:
             :class:`few.core.modules.ParallelModuleBase`.
 
@@ -56,6 +59,7 @@ class ModeSelector(ParallelModuleBase):
         sky_average: Optional[bool] = False,
         include_minus_modes: Optional[bool] = False,
         mode_selection_threshold: Optional[float] = 1e-5,
+        threshold_specific_modes: Optional[bool] = False,
         force_backend: BackendLike = None,
         **kwargs,
     ):
@@ -79,6 +83,9 @@ class ModeSelector(ParallelModuleBase):
         """float: Target waveform mismatch used to determine the contributing modes.
         0.0 (or a None passed at construction) keeps all modes."""
 
+        self.threshold_specific_modes = bool(threshold_specific_modes)
+        """bool: If True, apply ``mode_selection_threshold`` to a specific mode list too."""
+
     @classmethod
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
@@ -97,6 +104,8 @@ class ModeSelector(ParallelModuleBase):
         include_minus_modes: Optional[bool] = True,
         mode_selection_threshold: Optional[float] = None,
         sky_average: Optional[bool] = None,
+        specific_modes_requested: bool = False,
+        threshold_specific_modes: Optional[bool] = None,
     ) -> ModeResult:
         r"""Call to sort and filter waveform modes.
 
@@ -117,15 +126,26 @@ class ModeSelector(ParallelModuleBase):
                 the waveform, albeit at the cost of some accuracy (usually an
                 acceptable loss). Default that gives good mismatch qualities is
                 1e-5.
+            specific_modes_requested: True if the amplitude result holds a user-requested list of
+                specific modes rather than the full mode set. Such a list is not thresholded
+                unless :code:`threshold_specific_modes` is True. Set by
+                :class:`~few.amplitude.generator.ModeGenerator`.
+            threshold_specific_modes: If True, apply :code:`mode_selection_threshold` to a specific
+                mode list as well. If None, the value set at construction (default False) is used.
         """
         if mode_selection_threshold is None:
             mode_selection_threshold = self.mode_selection_threshold
+        if threshold_specific_modes is None:
+            threshold_specific_modes = self.threshold_specific_modes
         if mode_selection_threshold < 0.0 or mode_selection_threshold > 1.0:
             raise ValueError(
                 f"Mode selection threshold must be between 0 and 1. Got {mode_selection_threshold}."
             )
         if include_minus_modes is None:
             include_minus_modes = self.include_minus_modes
+        if specific_modes_requested and not threshold_specific_modes:
+            # keep every requested mode
+            mode_selection_threshold = 0.0
 
         # duration of each trajectory segment, used to estimate the SNR per segment
         # (time decreases along a backwards trajectory, so take the magnitude)

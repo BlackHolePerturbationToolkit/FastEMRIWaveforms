@@ -252,13 +252,18 @@ class ModeGenerator(ParallelModuleBase):
             override_angle_conventions: Optional boolean to override the default (locked) angle conventions.
                 Defaults to None (treated as False).
             mode_selector_kwargs: Extra keyword arguments forwarded to the mode selector call
-                (e.g. :code:`include_minus_modes`, :code:`mode_selection_threshold`, :code:`sky_average`).
+                (e.g. :code:`include_minus_modes`, :code:`mode_selection_threshold`, :code:`sky_average`,
+                :code:`threshold_specific_modes`). When specific modes are requested the threshold is
+                not applied to them unless :code:`threshold_specific_modes=True`.
         """
 
+        specific_modes_requested = specific_modes is not None or self.specific_modes is not None
         amplitude_result = self.get_amplitude_result(parameters, specific_modes = specific_modes, require_mass_distance_amplitude_scaling = require_mass_distance_amplitude_scaling)
         harmonic_result = self.get_harmonic_result(parameters, specific_modes = specific_modes, override_angle_conventions = override_angle_conventions)
 
-        return self.get_mode_result(amplitude_result, harmonic_result, **(mode_selector_kwargs or {}))
+        mode_selector_kwargs = dict(mode_selector_kwargs or {})
+        mode_selector_kwargs.setdefault("specific_modes_requested", specific_modes_requested)
+        return self.get_mode_result(amplitude_result, harmonic_result, **mode_selector_kwargs)
 
 class CachedModeGenerator(ModeGenerator):
     r"""Cached version of the ModeGenerator class.
@@ -302,6 +307,10 @@ class CachedModeGenerator(ModeGenerator):
         **kwargs
     ):
         self._cached_amplitude_result = self.get_amplitude_result(*args, **kwargs)
+        specific_modes = args[1] if len(args) > 1 else kwargs.get("specific_modes")
+        self._cached_specific_modes_requested = (
+            specific_modes if specific_modes is not None else self.specific_modes
+        ) is not None
 
     def cache_harmonic_result(
         self,
@@ -324,6 +333,9 @@ class CachedModeGenerator(ModeGenerator):
             raise ValueError("Cached amplitude result does not contain time samples.")
 
         mode_selector_kwargs.setdefault("t", t)
+        mode_selector_kwargs.setdefault(
+            "specific_modes_requested", getattr(self, "_cached_specific_modes_requested", False)
+        )
 
         return self.get_mode_result(
             self._cached_amplitude_result,

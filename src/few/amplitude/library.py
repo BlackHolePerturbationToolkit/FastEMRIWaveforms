@@ -67,114 +67,117 @@ class ModeLibrary(ParallelModuleBase):
         force_backend: BackendLike = None
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
-        assert len(mode_labels) == len(mode_numbers[0]), \
+        # All bookkeeping is done on the host with numpy for efficiency
+        mode_numbers = mode_numbers.get() if hasattr(mode_numbers, "get") else np.asarray(mode_numbers)
+        assert mode_numbers.ndim == 2 and len(mode_labels) == mode_numbers.shape[1], \
             "Number of mode labels must match number of mode numbers."
 
         self.mode_labels = mode_labels
-        self.modemax = self.xp.max(self.xp.abs(mode_numbers), axis=0)
-        self.lmax = self.modemax[0]
-        self.mmax = self.modemax[1]
+        modemax = np.abs(mode_numbers).max(axis=0)
+        self.modemax = self.xp.asarray(modemax)
+        self.lmax = int(modemax[0])
+        self.mmax = int(modemax[1])
+        self._maximum_mode_numbers = [int(v) for v in modemax]
         self.num_modes = self.num_stored_modes = len(mode_numbers)
 
         # 1D mask picking out the m == 0 modes (in the input ordering)
-        self.m0mask = self.xp.array([mode[1] == 0 for mode in mode_numbers])
+        m0mask = mode_numbers[:, 1] == 0
+        self.m0mask = self.xp.asarray(m0mask)
 
-        md = self._sort_modes_by_m(mode_numbers)
-        self._store_mode_counts()
-        self._expand_negative_m_modes(md)
-        self._find_unique_lm()
+        md = self._sort_modes_by_m(mode_numbers, m0mask)
+        self._store_mode_counts(m0mask)
+        mode_arr = self._expand_negative_m_modes(md, m0mask)
+        self._find_unique_lm(mode_arr)
 
         # index of every stored (m >= 0) mode
-        self.mode_indices = self.xp.arange(self.num_stored_modes, dtype=int)
+        mode_indices = np.arange(self.num_stored_modes, dtype=int)
+        self.mode_indices = self.xp.asarray(mode_indices)
 
-        self._build_special_index_maps(md)
+        self._build_special_index_maps(md, modemax, mode_indices)
 
-    # -- construction helpers ------------------------------------------------
+    # -- construction helpers (numpy in, backend arrays stored) ---------------
 
-    def _sort_modes_by_m(self, mode_numbers: xp_ndarray) -> xp_ndarray:
+    def _sort_modes_by_m(self, mode_numbers: np.ndarray, m0mask: np.ndarray) -> np.ndarray:
         """Order modes as (m = 0, then m > 0) and store the un-expanded mode arrays.
 
         The input is required to already be in this order; the assert guards that.
 
         Returns:
-            ``md``: the sorted mode numbers transposed to (num_labels, num_modes).
+            ``md``: the sorted mode numbers (numpy) transposed to (num_labels, num_modes).
         """
-        idx = self.xp.arange(self.num_stored_modes)
-        self.m0sort = self.xp.concatenate([idx[self.m0mask], idx[~self.m0mask]])
+        idx = np.arange(self.num_stored_modes)
+        m0sort = np.concatenate([idx[m0mask], idx[~m0mask]])
+        self.m0sort = self.xp.asarray(m0sort)
 
-        md = self.xp.asarray(mode_numbers).T[:, self.m0sort].astype(self.xp.int32)
-        assert self.xp.all(mode_numbers == md.T), \
+        md = mode_numbers.T[:, m0sort].astype(np.int32)
+        assert np.all(mode_numbers == md.T), \
             "Mode numbers must be sorted by m=0, m<0, m>0. Currently they are not."
 
-        self.mode_arr_no_mask = md.T
+        self.mode_arr_no_mask = self.xp.asarray(md.T)
         self.l_arr_no_mask = self.mode_arr_no_mask[:, 0]
         self.m_arr_no_mask = self.mode_arr_no_mask[:, 1]
         return md
 
-    def _store_mode_counts(self):
+    def _store_mode_counts(self, m0mask: np.ndarray):
         """Count modes with m >= 0, m == 0 and m > 0 (before -m expansion)."""
-        self.num_m_zero_up = len(self.m_arr_no_mask)
-        self.num_m0 = int(self.m0mask.sum())
+        self.num_m_zero_up = self.num_stored_modes
+        self.num_m0 = int(m0mask.sum())
         self.num_m_1_up = self.num_m_zero_up - self.num_m0
 
-    def _expand_negative_m_modes(self, md: xp_ndarray):
+    def _expand_negative_m_modes(self, md: np.ndarray, m0mask: np.ndarray) -> np.ndarray:
         """Append the (l, -m, -k, -n) block for every m > 0 mode -> full ``mode_arr``."""
-        negative_block = md[:, ~self.m0mask].copy()
+        negative_block = md[:, ~m0mask].copy()
         negative_block[1:] *= -1
-        self.mode_arr = self.xp.concatenate([md, negative_block], axis=1).T
+        mode_arr = np.concatenate([md, negative_block], axis=1).T
 
+        self.mode_arr = self.xp.asarray(mode_arr)
         self.l_arr = self.mode_arr[:, 0]
         self.m_arr = self.mode_arr[:, 1]
         self.m_zero_up_mask = self.m_arr >= 0
+        return mode_arr
 
-    def _find_unique_lm(self):
+    def _find_unique_lm(self, mode_arr: np.ndarray):
         """Unique (l, m) pairs and the inverse map that rebuilds the full mode list."""
-        lm = self.xp.asarray([self.l_arr, self.m_arr])
-        if self.backend.uses_cupy:
-            lm = lm.get()
-        temp, self.inverse_lm = np.unique(np.asarray(lm).T, axis=0, return_inverse=True)
+        temp, inverse_lm = np.unique(mode_arr[:, :2], axis=0, return_inverse=True)
 
-        self.unique_l, self.unique_m = self.xp.asarray(temp).T
-        self.num_unique_lm = len(self.unique_l)
+        self.inverse_lm = self.xp.asarray(inverse_lm.reshape(-1))
+        self.unique_l = self.xp.asarray(temp[:, 0])
+        self.unique_m = self.xp.asarray(temp[:, 1])
+        self.num_unique_lm = len(temp)
 
-    def _build_special_index_maps(self, md: xp_ndarray):
+    def _build_special_index_maps(self, md: np.ndarray, modemax: np.ndarray, mode_indices: np.ndarray):
         """Map every (l, m, k, n) tuple (incl. negative m) to the index of its m > 0 conjugate.
 
         Builds both the dense lookup ``special_index_map_arr`` and the dict ``special_index_map``,
         and records ``negative_mode_indices`` (where an expanded negative-m mode resolves to).
         """
-        m_positive_mask = self.m_arr_no_mask > 0
+        m_positive_mask = md[1] > 0
 
         # dense array sized for numpy's negative-index wraparound on m, k, n (index 1+);
         # l (index 0) is never negative
-        shape = self.modemax.copy()
+        shape = modemax.copy()
         shape[:1] += 1
         shape[1:] = shape[1:] * 2 + 1
-        shape = tuple(self.xp.asnumpy(shape) if hasattr(self.xp, "asnumpy") else shape)
-        self.special_index_map_arr = self.xp.zeros(shape, dtype=self.xp.int32) - 1
+        special_index_map_arr = np.full(tuple(int(v) for v in shape), -1, dtype=np.int32)
 
         # m >= 0 modes map to themselves
-        self.special_index_map_arr[tuple(self.mode_arr_no_mask.T)] = self.mode_indices
+        special_index_map_arr[tuple(md)] = mode_indices
         # their negative-m conjugates map back to the same index
         negative_mode_arr = md.copy()
         negative_mode_arr[1:] *= -1
-        self.special_index_map_arr[tuple(negative_mode_arr[:, m_positive_mask])] = \
-            self.mode_indices[m_positive_mask]
+        special_index_map_arr[tuple(negative_mode_arr[:, m_positive_mask])] = \
+            mode_indices[m_positive_mask]
+        self.special_index_map_arr = self.xp.asarray(special_index_map_arr)
 
         # dict form (public API): mode tuple -> index of its m > 0 conjugate
-        self.special_index_map = {}
-        for i, mode in enumerate(self.mode_arr_no_mask):
-            try:
-                mode = mode.get()  # cupy -> numpy
-            except AttributeError:
-                pass
-            self.special_index_map[tuple(mode)] = i
-            if mode[1] > 0:
-                neg_mode = mode.copy()
-                neg_mode[1:] *= -1
-                self.special_index_map[tuple(neg_mode)] = i
+        positive_keys = map(tuple, md.T.tolist())
+        negative_keys = map(tuple, negative_mode_arr[:, m_positive_mask].T.tolist())
+        self.special_index_map = dict(zip(positive_keys, mode_indices.tolist()))
+        self.special_index_map.update(
+            zip(negative_keys, mode_indices[m_positive_mask].tolist())
+        )
 
-        self.negative_mode_indices = self.mode_indices[m_positive_mask]
+        self.negative_mode_indices = self.xp.asarray(mode_indices[m_positive_mask])
 
     @classmethod
     def supported_backends(cls):
@@ -210,7 +213,7 @@ class ModeLibrary(ParallelModuleBase):
     @property
     def maximum_mode_numbers(self) -> list[int]:
         """Returns a list of the maximum mode numbers for each mode label."""
-        return list(self.modemax)
+        return list(self._maximum_mode_numbers)
     
     @property
     def modes(self) -> xp_ndarray:
@@ -298,31 +301,18 @@ class ModeBuilder(ParallelModuleBase):
     def __call__(self, lmax = 2, kmax = 0, nmax = 0):
         """Builds the box of (l, m, k, n) mode indices for given lmax, kmax, and nmax. 
         The modes are ordered in the same way as the original data files for correct mode sorting."""
-        md = []
-        for l in range(2, lmax + 1):
-            for m in range(0, l + 1):
-                for k in range(-kmax, kmax + 1):
-                    for n in range(-nmax, nmax + 1):
-                        md.append((l, m, k, n))
-
-        md = self.xp.asarray(md)
-
-        # mask for m == 0
-        m0mask = self.xp.array(
+        md = np.array(
             [
-                m == 0
-                for l, m, k, n in md
-            ]
+                (l, m, k, n)
+                for l in range(2, lmax + 1)
+                for m in range(0, l + 1)
+                for k in range(-kmax, kmax + 1)
+                for n in range(-nmax, nmax + 1)
+            ],
+            dtype=np.int32,
         )
 
-        # sorts so that order is m=0, m<0, m>0
-        m0sort = self.xp.concatenate(
-            [
-                self.xp.arange(md.shape[0])[m0mask],
-                self.xp.arange(md.shape[0])[~m0mask],
-            ]
-        )
-
-        # sorts the mode indexes
-        md = self.xp.asarray(md).T[:, m0sort].astype(self.xp.int32)
-        return md.T
+        # stable sort so that order is m=0, then m>0 (built on the host, transferred once)
+        m0mask = md[:, 1] == 0
+        md = np.concatenate([md[m0mask], md[~m0mask]], axis=0)
+        return self.xp.asarray(md)

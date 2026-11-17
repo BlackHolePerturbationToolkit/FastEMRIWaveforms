@@ -208,7 +208,9 @@ class ModeHarmonicGenerator(ParallelModuleBase):
         # TODO: this is a bit inefficient since it generates all the ylms and then filters, but it is simpler to implement and 
         # the number of modes is not huge, so should be fine for now. Can optimize later if needed.
         if specific_modes is not None:
-            specific_negative_m_modes = self.xp.asarray(specific_modes.copy())
+            # accept lists / host arrays on any backend
+            specific_modes = self.xp.asarray(specific_modes)
+            specific_negative_m_modes = specific_modes.copy()
 
             # remove m == 0 modes
             m0_mode_mask = specific_negative_m_modes[:, 1] == 0
