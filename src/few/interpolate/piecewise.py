@@ -82,17 +82,23 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
         else:
             raise ValueError("t must be 1 or 2 dimensions.")
 
-        # perform interpolation
-        self.interpolate_arrays(
-            self.t,
-            interp_array,
-            ninterps,
-            length,
-            B,
-            upper_diag,
-            diag,
-            lower_diag,
-        )
+        if length < self.MIN_SPLINE_KNOTS:
+            # too few knots for the banded solvers: interpolate with a single polynomial
+            interp_array = self._polynomial_coefficients(
+                self.t.reshape(ninterps, length), y_all
+            ).flatten()
+        else:
+            # perform interpolation
+            self.interpolate_arrays(
+                self.t,
+                interp_array,
+                ninterps,
+                length,
+                B,
+                upper_diag,
+                diag,
+                lower_diag,
+            )
 
         # set up storage of necessary arrays
 
@@ -106,6 +112,49 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
         # update reshape_shape
         self.reshape_shape = (self.degree + 1, length, ninterps)
         self.t = self.t.reshape((ninterps, length))
+
+    MIN_SPLINE_KNOTS = 5
+    """int: Fewest knots for which the banded spline solve is used. cuSPARSE's batched
+    tridiagonal solver requires at least 5 rows, and the not-a-knot end conditions are
+    degenerate below 4, so shorter inputs fall back to :meth:`_polynomial_coefficients`."""
+
+    def _polynomial_coefficients(self, t: "xp_ndarray", y: "xp_ndarray") -> "xp_ndarray":
+        """Spline coefficients for inputs with too few knots for the banded spline solve.
+
+        Each of the ``ninterps`` rows is interpolated by the unique polynomial of degree
+        ``length - 1`` (at most 3) through its knots. The polynomial is then
+        expanded as a Taylor series about every knot, giving coefficients in the same layout
+        as the banded solve, including the extrapolated coefficients at the final knot.
+
+        args:
+            t: Knots with shape (ninterps, length).
+            y: Values with shape (ninterps, length).
+
+        returns:
+            Coefficients ``(y, c1, c2, c3)`` with shape (4, ninterps, length).
+        """
+        length = t.shape[1]
+
+        # Newton divided differences: newton[k] = f[t_0, ..., t_k]
+        newton = [y[:, 0]]
+        table = y.copy()
+        for k in range(1, length):
+            table = (table[:, 1:] - table[:, :-1]) / (t[:, k:] - t[:, :-k])
+            newton.append(table[:, 0])
+
+        # Polynomials in s are stored as coefficient arrays poly[j] (coefficient of s^j).
+        shifted = t[:, None, :] - t[:, :, None]  # (ninterps, eval knot i, node j)
+        poly = self.xp.zeros((self.degree + 1, *t.shape))
+        poly[0] = newton[-1][:, None]
+        for k in range(length - 2, -1, -1):
+            e_k = shifted[:, :, k]
+            # multiply by (s - e_k), then add the next Newton coefficient
+            poly[1:] = poly[:-1] - e_k * poly[1:]
+            poly[0] = -e_k * poly[0] + newton[k][:, None]
+
+        # the constant term is the knot value by construction; use the input exactly
+        poly[0] = y
+        return poly
 
     @property
     def interpolate_arrays(self) -> callable:
