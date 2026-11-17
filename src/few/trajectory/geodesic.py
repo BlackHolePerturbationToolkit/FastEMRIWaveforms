@@ -728,8 +728,8 @@ def _g(r, a):
 
 @jit
 def _h_scaled(r, a, x2):
-    # x^2 * h(r)
-    return x2 * r * (r - 2.0) + (1.0 - x2) * _CapitalDelta(r, a)
+    # x^2 * h(r) = x^2 r (r - 2) + (1 - x^2) Delta(r)
+    return r * (r - 2.0) + (1.0 - x2) * (a * a)
 
 
 @jit
@@ -737,29 +737,32 @@ def _d(r, a, x2):
     return ((r * r) + (a * a) * (1.0 - x2)) * _CapitalDelta(r, a)
 
 
-@jit
-def _fdot(r, a, x2):
-    zm2 = 1.0 - x2
-    return 4.0 * (r * r * r) + (a * a) * (2.0 * r * (1.0 + zm2) + 2.0 * x2)
+# Divided differences [F] = (F(r1) - F(r2)) / (r1 - r2), written to eliminate the
+# difference of nearly equal values when r1 ~ r2 (small ecc). 
+# They reduce to dF/dr when r1 = r2 (e=0)
 
 
 @jit
-def _gdot(r, a):
+def _f_divdiff(r1, r2, a, x2):
+    s = r1 + r2
+    return s * (r1 * r1 + r2 * r2) + (a * a) * (s + 2.0 + (1.0 - x2) * (s - 2.0))
+
+
+@jit
+def _g_divdiff(r1, r2, a):
     return 2.0 * a
 
 
 @jit
-def _hdot_scaled(r, a, x2):
-    # x^2 * dh/dr
-    return 2.0 * (r - 1.0)
+def _h_scaled_divdiff(r1, r2, a, x2):
+    return r1 + r2 - 2.0
 
 
 @jit
-def _ddot(r, a, x2):
-    a2 = a * a
-    zm2 = 1.0 - x2
-    return (
-        4.0 * (r * r * r) - 6.0 * (r * r) + 2.0 * a2 * r * (1.0 + zm2) - 2.0 * a2 * zm2
+def _d_divdiff(r1, r2, a, x2):
+    # product rule for divided differences of (r^2 + a^2 zm^2) * Delta(r)
+    return (r1 + r2) * _CapitalDelta(r1, a) + ((r2 * r2) + (a * a) * (1.0 - x2)) * (
+        r1 + r2 - 2.0
     )
 
 
@@ -767,25 +770,7 @@ def _ddot(r, a, x2):
 def _KerrGeoEnergy(a, p, e, x):
     x2 = x * x
 
-    if e < 1e-10:
-        # switch to spherical formulas A13-A17 (2102.02713) to avoid instability
-        r = p
-        d = _d(r, a, x2)
-        f = _f(r, a, x2)
-        g = _g(r, a)
-        h = _h_scaled(r, a, x2)
-        ddot = _ddot(r, a, x2)
-        fdot = _fdot(r, a, x2)
-        gdot = _gdot(r, a)
-        hdot = _hdot_scaled(r, a, x2)
-
-        Kappa = d * hdot - h * ddot
-        Epsilon = d * gdot - g * ddot
-        Rho = f * hdot - h * fdot
-        Eta = f * gdot - g * fdot
-        Sigma = g * hdot - h * gdot
-
-    elif abs(x) == 1.0:
+    if abs(x) == 1.0:
         sgnax = 1 if a * x > 0 else -1
         denom = (
             -4.0 * (a * a) * ((-1 + (e * e)) * (-1 + (e * e)))
@@ -818,23 +803,31 @@ def _KerrGeoEnergy(a, p, e, x):
 
         return sqrt(1.0 - ((1.0 - (e * e)) * (1.0 + ratio)) / p)
 
-    else:
-        r1 = p / (1.0 - e)
-        r2 = p / (1.0 + e)
-        d1 = _d(r1, a, x2)
-        d2 = _d(r2, a, x2)
-        f1 = _f(r1, a, x2)
-        f2 = _f(r2, a, x2)
-        g1 = _g(r1, a)
-        g2 = _g(r2, a)
-        h1 = _h_scaled(r1, a, x2)
-        h2 = _h_scaled(r2, a, x2)
+    # Each combination F(r1) G(r2) - G(r1) F(r2) equals
+    # (r1 - r2) * ([F] G(r2) - F(r2) [G])
+    #
+    # The common factor (r1 - r2) cancels in the expression for E below,
+    # so it is dropped. This avoids the cancellation that the
+    # direct differences suffer for small e
+    # 
+    # At e = 0 the divided differences become derivatives and the 
+    # result is Scott's spherical formulas in A13-A17 of 2102.02713
+    r1 = p / (1.0 - e)
+    r2 = p / (1.0 + e)
+    d2 = _d(r2, a, x2)
+    f2 = _f(r2, a, x2)
+    g2 = _g(r2, a)
+    h2 = _h_scaled(r2, a, x2)
+    dd = _d_divdiff(r1, r2, a, x2)
+    df = _f_divdiff(r1, r2, a, x2)
+    dg = _g_divdiff(r1, r2, a)
+    dh = _h_scaled_divdiff(r1, r2, a, x2)
 
-        Kappa = d1 * h2 - h1 * d2
-        Epsilon = d1 * g2 - g1 * d2
-        Rho = f1 * h2 - h1 * f2
-        Eta = f1 * g2 - g1 * f2
-        Sigma = g1 * h2 - h1 * g2
+    Kappa = dd * h2 - d2 * dh
+    Epsilon = dd * g2 - d2 * dg
+    Rho = df * h2 - f2 * dh
+    Eta = df * g2 - f2 * dg
+    Sigma = dg * h2 - g2 * dh
 
     # For rescaled g and h, the true Epsilon, Eta and Sigma are 
     # x times the values above
