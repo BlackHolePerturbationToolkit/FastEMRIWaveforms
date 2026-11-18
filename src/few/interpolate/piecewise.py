@@ -2,12 +2,17 @@
 
 # Cython/C++ imports
 # Python imports
+from ..core.globals import get_logger
 from ..core.modules import (
     ParallelModuleBase,
     xp_ndarray,
 )
 
-from ..core.globals import get_logger
+MIN_SPLINE_KNOTS = 5
+"""int: Fewest knots for which the banded spline solve is used. cuSPARSE's batched
+tridiagonal solver requires at least 5 rows, and the not-a-knot end conditions are
+degenerate below 4, so shorter inputs fall back to :meth:`_polynomial_coefficients`."""
+
 
 class StackedCubicSplineInterpolant(ParallelModuleBase):
     """Interpolant class for multiple stacked cubic splines on a GPU or CPU.
@@ -34,6 +39,11 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
 
     def __init__(self, t: "xp_ndarray", y_all: "xp_ndarray", **kwargs):
         ParallelModuleBase.__init__(self, **kwargs)
+
+        if self.xp.iscomplexobj(y_all):
+            raise TypeError(
+                "y_all must be real-valued; interpolate the real and imaginary parts separately."
+            )
 
         y_all = self.xp.atleast_2d(y_all)
 
@@ -82,7 +92,19 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
         else:
             raise ValueError("t must be 1 or 2 dimensions.")
 
-        if length < self.MIN_SPLINE_KNOTS:
+        # knots must be strictly monotonic along each row: repeated knots give zero-width
+        # intervals (division by zero in the solve).
+        # Comparisons are False for NaN, so NaN knots fail too.
+        dt_knots = self.xp.diff(self.t.reshape(ninterps, length), axis=1)
+        monotonic = self.xp.all(dt_knots > 0, axis=1) | self.xp.all(
+            dt_knots < 0, axis=1
+        )
+        if not self.xp.all(monotonic):
+            raise ValueError(
+                "t must be strictly monotonic along each row (no repeated knots)."
+            )
+
+        if length < MIN_SPLINE_KNOTS:
             # too few knots for the banded solvers: interpolate with a single polynomial
             interp_array = self._polynomial_coefficients(
                 self.t.reshape(ninterps, length), y_all
@@ -113,12 +135,9 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
         self.reshape_shape = (self.degree + 1, length, ninterps)
         self.t = self.t.reshape((ninterps, length))
 
-    MIN_SPLINE_KNOTS = 5
-    """int: Fewest knots for which the banded spline solve is used. cuSPARSE's batched
-    tridiagonal solver requires at least 5 rows, and the not-a-knot end conditions are
-    degenerate below 4, so shorter inputs fall back to :meth:`_polynomial_coefficients`."""
-
-    def _polynomial_coefficients(self, t: "xp_ndarray", y: "xp_ndarray") -> "xp_ndarray":
+    def _polynomial_coefficients(
+        self, t: "xp_ndarray", y: "xp_ndarray"
+    ) -> "xp_ndarray":
         """Spline coefficients for inputs with too few knots for the banded spline solve.
 
         Each of the ``ninterps`` rows is interpolated by the unique polynomial of degree
