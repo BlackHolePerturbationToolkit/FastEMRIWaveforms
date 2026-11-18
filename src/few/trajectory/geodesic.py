@@ -710,11 +710,13 @@ def get_fundamental_frequencies_spin_corrections(
 
 @jit
 def _CapitalDelta(r, a):
+    # See e.g. Schmidt (2002) Eq. (3)
     return (r * r) - 2.0 * r + (a * a)
 
 
 @jit
 def _f(r, a, x2):
+    # Schmidt (2002) Eq. (B.6)
     return (r * r * r * r) + (a * a) * (
         r * (r + 2.0) + (1.0 - x2) * _CapitalDelta(r, a)
     )
@@ -722,18 +724,21 @@ def _f(r, a, x2):
 
 @jit
 def _g(r, a):
+    # Schmidt (2002) Eq. (B.7)
     # the true g is x * _g; the factor of x is applied by the callers
     return 2.0 * a * r
 
 
 @jit
 def _h_scaled(r, a, x2):
-    # x^2 * h(r) = x^2 r (r - 2) + (1 - x^2) Delta(r)
+    # Schmidt (2002) Eq. (B.8) scaled by x^2
+    # x^2 * h(r) = x^2 r (r - 2) + (1 - x^2) CapitalDelta
     return r * (r - 2.0) + (1.0 - x2) * (a * a)
 
 
 @jit
 def _d(r, a, x2):
+    # Schmidt (2002) Eq. (B.9)
     return ((r * r) + (a * a) * (1.0 - x2)) * _CapitalDelta(r, a)
 
 
