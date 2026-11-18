@@ -325,7 +325,10 @@ class Integrate:
 
             # for adaptive stepping, the last point in the trajectory will be at t = tmax
             # if a terminate event was triggered, stop integration (the finishing function handles the final save point)
-            if self.direction * (t - self.tmax) > 0 or stop_check:
+            # an adaptive step landing exactly on tmax (e.g. a first step spanning the whole interval) also
+            # stops here, as the finishing function saves tmax: saving it here too would duplicate the knot
+            past_end = self.direction * (t - self.tmax)
+            if past_end > 0 or (past_end == 0 and not self.fix_step_size) or stop_check:
                 break
 
             # We did not stop or cross tmax, so save the point
@@ -637,10 +640,8 @@ class Integrate:
             self.model.check_state_element_bounds(y0)
 
         if not self.fix_step_size:
-            # we do not allow an initial step larger than ~10% of the interval to ensure there are a few steps taken
-            # this is necessary for later in waveform generation (computing cubic splines).
             self.h_init = self.direction * self.tune_initial_step_size(
-                t0, y0, min(self.max_step_size, abs(self.tmax) / 10)
+                t0, y0, self.max_step_size
             )
         elif self.dt is not None:
             self.h_init = self.direction * self.dt
