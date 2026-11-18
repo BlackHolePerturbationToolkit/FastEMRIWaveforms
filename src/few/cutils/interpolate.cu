@@ -6,6 +6,7 @@
 
 // adjust imports based on CUDA or not
 #include <vector>
+#include <algorithm>
 #include <cfloat>
 
 #ifdef __CUDACC__
@@ -14,11 +15,6 @@
 #include <cmath>
 #endif
 
-#ifdef __CUDACC__
-#define MAX_MODES_BLOCK 420
-#else
-#define MAX_MODES_BLOCK 5000
-#endif
 
 #define NUM_TERMS 4
 
@@ -452,299 +448,344 @@ __device__ void atomicAddComplex(cmplx *a, cmplx b)
 
 #endif
 
-// make a waveform in parallel
-// this uses an efficient summation by loading mode information into shared memory
-// shared memory is leveraged heavily
-CUDA_KERNEL
-void make_waveform(cmplx *waveform,
-                  double *interp_array, double *phase_interp_array, cmplx *Ylms_in, int *mode_inds,
-                  double *t_knots, int *dense_knot_boundary_inds, int start_knot_idx_in, int n_knots, int num_teuk_modes, int n_out_array,
-                  double t0, double delta_t, bool use_custom_t_grid, double *custom_t_grid, bool group_modes, int num_groups, int *group_inds
-                  )
+// Time-domain mode summation (shared by the CPU and GPU implementations).
+//
+// The summation is limited by floating-point throughput, so it is organised to minimise the
+// arithmetic per (mode, time point):
+//  * The three base phases are evaluated in double precision at each point and reduced modulo 2 pi.
+//    Mode phases m Phi_phi + k Phi_theta + n Phi_r are integer combinations of the base phases, so
+//    the same combinations of the reduced phases give them modulo 2 pi, with arguments of at most a
+//    few hundred radians instead of ~1e7.
+//  * The phasor exp(-i phase) is advanced from the previous mode by multiplying by exp(-i Phi_r) (or
+//    its square) when the two modes share (m, k) and n increases by 1 (or 2), as the raidal harmonics
+//    are the most significant bottleneck for generic waveforms. Modes are normally
+//    stored with n increasing within each (l, m, k), so sincos is only evaluated at the start of
+//    each run (any other order is still correct, but restarts more often). Whether a mode restarts
+//    depends only on the mode index, so on the GPU the branch is uniform across the block.
+//  * Modes are processed in chunks of TD_SUM_CHUNK. The GPU stages each chunk in shared memory;
+//    the CPU stages all modes of a knot interval at once but then processes them in the same chunks, 
+//    so both build the same partial sums.
+//  * On the GPU, each block handles TD_SUM_THREADS points of one knot interval (blockIdx.y). The
+//    grid is sized by the busiest interval, so blocks past the end of their own interval exit
+//    straight away.
+//
+// ``Real`` sets the precision of everything after the base phase reduction: the phasors, amplitude
+// cubics (in the normalised knot coordinate s), harmonics and products, and the partial sums of each
+// chunk of modes, which are added into double-precision totals. With ``Real = float`` the summation
+// has relative errors of ~1e-6 (mismatches ~1e-13) against ``Real = double``.
+
+#define TD_SUM_THREADS 256
+// modes staged (on the GPU, in shared memory) at a time
+#define TD_SUM_CHUNK 256
+
+// phasor update codes: how the phasor of a mode follows from that of the previous mode
+#define PHASOR_RESTART 0
+#define PHASOR_STEP1 1
+#define PHASOR_STEP2 2
+
+// Defining a bunch of structs to try and better break up the logic of the summation
+
+template <typename Real>
+struct alignas(16) TDSumQuad
 {
-  // On GPU, a single kernel launch covers every knot interval at once: the knot
-  // this block is responsible for comes from blockIdx.y rather than a per-launch
-  // host argument (see get_waveform), so the shared-memory prologue below is paid
-  // once per block across the whole grid instead of once per (formerly separate)
-  // kernel launch.
+  Real x, y, z, w;
+};
+
+struct alignas(16) TDSumIndex
+{
+  int m, k, n, update; // update: phasor update code
+};
+
+// the modes of one chunk (GPU) or knot interval (CPU), ready for summation
+template <typename Real>
+struct TDSumModes
+{
+  TDSumQuad<Real> *re; // real-part amplitude cubic in s
+  TDSumQuad<Real> *im; // imaginary-part amplitude cubic in s
+  TDSumQuad<Real> *y;  // for grouped sum: (Y+, Y-); otherwise (Y+ + Y-, i (Y+ - Y-))
+  TDSumIndex *idx;
+  int *grp; // output group of each mode (grouped summation only)
+};
+
+// per-point quantities shared by all modes
+template <typename Real>
+struct TDSumPoint
+{
+  Real s;                                // normalised knot coordinate
+  Real Phi_phi, Phi_theta, Phi_r;        // base phases mod 2 pi
+  Real er1_c, er1_s, er2_c, er2_s;       // exp(-i Phi_r) and exp(-2i Phi_r)
+};
+
+CUDA_CALLABLE_MEMBER inline void td_sum_sincos(double x, double *s, double *c)
+{
 #ifdef __CUDACC__
-  int start_knot_idx = blockIdx.y;
+  sincos(x, s, c);
 #else
-  int start_knot_idx = start_knot_idx_in;
+  *s = std::sin(x);
+  *c = std::cos(x);
 #endif
-
-
-  cmplx trans(0.0, 0.0);
-
-  const cmplx complexI(0.0, 1.0);
-  const cmplx minus_I(0.0, -1.0);
-
-  cmplx mode_val;
-  cmplx partial_mode;
-  cmplx trans_plus_m(0.0, 0.0), trans_minus_m(0.0, 0.0);
-  double Phi_phi_i, Phi_theta_i, Phi_r_i, t, x, x2, x3, s, s1;
-  int num_teuk_here;
-  int group_idx;
-  CUDA_SHARED double pp_y, pp_c1, pp_c2, pp_c3, pp_c4, pp_c5, pp_c6, pp_c7;
-  CUDA_SHARED double pt_y, pt_c1, pt_c2, pt_c3, pt_c4, pt_c5, pt_c6, pt_c7;
-  CUDA_SHARED double pr_y, pr_c1, pr_c2, pr_c3, pr_c4, pr_c5, pr_c6, pr_c7;
-
-  // declare all the shared memory
-  // MAX_MODES_BLOCK is fixed based on shared memory
-  CUDA_SHARED cmplx Ylms[2 * MAX_MODES_BLOCK];
-  CUDA_SHARED double mode_re_y[MAX_MODES_BLOCK];
-  CUDA_SHARED double mode_re_c1[MAX_MODES_BLOCK];
-  CUDA_SHARED double mode_re_c2[MAX_MODES_BLOCK];
-  CUDA_SHARED double mode_re_c3[MAX_MODES_BLOCK];
-
-  CUDA_SHARED double mode_im_y[MAX_MODES_BLOCK];
-  CUDA_SHARED double mode_im_c1[MAX_MODES_BLOCK];
-  CUDA_SHARED double mode_im_c2[MAX_MODES_BLOCK];
-  CUDA_SHARED double mode_im_c3[MAX_MODES_BLOCK];
-
-  CUDA_SHARED int m_arr[MAX_MODES_BLOCK];
-  CUDA_SHARED int k_arr[MAX_MODES_BLOCK];
-  CUDA_SHARED int n_arr[MAX_MODES_BLOCK];
-
-  CUDA_SHARED int group_inds_arr[MAX_MODES_BLOCK];
-
-  // number of splines
-  // int num_base = init_length * (2 * num_teuk_modes + num_pars);
-  int num_base = n_knots * (2 * num_teuk_modes);
-  int num_phase_spline = n_knots * 3;
-
-
-  // get knot information for interpolation
-  double start_t = t_knots[start_knot_idx];
-  double end_t = t_knots[start_knot_idx + 1];
-  double delta_t_knot = end_t - start_t;
-  int start_ind = dense_knot_boundary_inds[start_knot_idx];
-  int end_ind = dense_knot_boundary_inds[start_knot_idx + 1];
-
-  CUDA_SYNC_THREADS;
-
-#ifdef __CUDACC__
-
-  if ((threadIdx.x == 0))
-  {
-#else
-  if (true)
-  {
-#endif
-
-    // fill phase values. These will be same for all modes
-    int ind_Phi_phi = start_knot_idx * 3 + 0;
-    int ind_Phi_theta = start_knot_idx * 3 + 1;
-    int ind_Phi_r = start_knot_idx * 3 + 2;
-
-    pp_y = phase_interp_array[0 * num_phase_spline + ind_Phi_phi];
-    pp_c1 = phase_interp_array[1 * num_phase_spline + ind_Phi_phi];
-    pp_c2 = phase_interp_array[2 * num_phase_spline + ind_Phi_phi];
-    pp_c3 = phase_interp_array[3 * num_phase_spline + ind_Phi_phi];
-    pp_c4 = phase_interp_array[4 * num_phase_spline + ind_Phi_phi];
-    pp_c5 = phase_interp_array[5 * num_phase_spline + ind_Phi_phi];
-    pp_c6 = phase_interp_array[6 * num_phase_spline + ind_Phi_phi];
-    pp_c7 = phase_interp_array[7 * num_phase_spline + ind_Phi_phi];
-
-    pt_y = phase_interp_array[0 * num_phase_spline + ind_Phi_theta];
-    pt_c1 = phase_interp_array[1 * num_phase_spline + ind_Phi_theta];
-    pt_c2 = phase_interp_array[2 * num_phase_spline + ind_Phi_theta];
-    pt_c3 = phase_interp_array[3 * num_phase_spline + ind_Phi_theta];
-    pt_c4 = phase_interp_array[4 * num_phase_spline + ind_Phi_theta];
-    pt_c5 = phase_interp_array[5 * num_phase_spline + ind_Phi_theta];
-    pt_c6 = phase_interp_array[6 * num_phase_spline + ind_Phi_theta];
-    pt_c7 = phase_interp_array[7 * num_phase_spline + ind_Phi_theta];
-
-    pr_y = phase_interp_array[0 * num_phase_spline + ind_Phi_r];
-    pr_c1 = phase_interp_array[1 * num_phase_spline + ind_Phi_r];
-    pr_c2 = phase_interp_array[2 * num_phase_spline + ind_Phi_r];
-    pr_c3 = phase_interp_array[3 * num_phase_spline + ind_Phi_r];
-    pr_c4 = phase_interp_array[4 * num_phase_spline + ind_Phi_r];
-    pr_c5 = phase_interp_array[5 * num_phase_spline + ind_Phi_r];
-    pr_c6 = phase_interp_array[6 * num_phase_spline + ind_Phi_r];
-    pr_c7 = phase_interp_array[7 * num_phase_spline + ind_Phi_r];
-
-  }
-
-  CUDA_SYNC_THREADS;
-
-  int m, k, n, actual_mode_index;
-  cmplx Ylm_plus_m, Ylm_minus_m;
-
-  int num_breaks = (num_teuk_modes + MAX_MODES_BLOCK - 1) / MAX_MODES_BLOCK;
-
-  // this does a special loop to fill mode information into shared memory in chunks
-  for (int block_y = 0; block_y < num_breaks; block_y += 1)
-  {
-    num_teuk_here = (((block_y + 1) * MAX_MODES_BLOCK) <= num_teuk_modes) ? MAX_MODES_BLOCK : num_teuk_modes - (block_y * MAX_MODES_BLOCK);
-
-    int init_ind = block_y * MAX_MODES_BLOCK;
-
-#ifdef __CUDACC__
-
-    int start = threadIdx.x;
-    int end = num_teuk_here;
-    int diff = blockDim.x;
-
-#else
-
-    int start = 0;
-    int end = num_teuk_here;
-    int diff = 1;
-
-#endif // __CUDACC__
-
-    for (int i = start; i < end; i += diff)
-    {
-
-      // fill mode values and Ylms
-      int ind_re = start_knot_idx * (2 * num_teuk_modes) + (init_ind + i);
-      int ind_im = start_knot_idx * (2 * num_teuk_modes) + num_teuk_modes + (init_ind + i);
-
-      mode_re_y[i] = interp_array[0 * num_base + ind_re];
-      mode_re_c1[i] = interp_array[1 * num_base + ind_re];
-      mode_re_c2[i] = interp_array[2 * num_base + ind_re];
-      mode_re_c3[i] = interp_array[3 * num_base + ind_re];
-
-      mode_im_y[i] = interp_array[0 * num_base + ind_im];
-      mode_im_c1[i] = interp_array[1 * num_base + ind_im];
-      mode_im_c2[i] = interp_array[2 * num_base + ind_im];
-      mode_im_c3[i] = interp_array[3 * num_base + ind_im];
-
-      if (group_modes) {
-        group_inds_arr[i] = group_inds[init_ind + i];
-      }
-
-      int el = mode_inds[init_ind + i];
-      int em = mode_inds[num_teuk_modes + init_ind + i];
-      int k = mode_inds[2 * num_teuk_modes + init_ind + i];
-      int en = mode_inds[3 * num_teuk_modes + init_ind + i];
-
-      m_arr[i] = em;
-      k_arr[i] = k;
-      n_arr[i] = en;
-      Ylms[2 * i] = Ylms_in[(init_ind + i)];
-      Ylms[2 * i + 1] = Ylms_in[num_teuk_modes + (init_ind + i)] * (((el + k) & 1) ? -1.0 : 1.0); // handle conjugate mode symmetry factor
-
-    }
-
-    CUDA_SYNC_THREADS;
-
-#ifdef __CUDACC__
-
-    start = start_ind + blockIdx.x * blockDim.x + threadIdx.x;
-    end = end_ind;
-    diff = blockDim.x * gridDim.x;
-
-#else
-
-    start = start_ind;
-    end = end_ind;
-    diff = 1;
-
-#endif
-
-    // start and end is the start and end of points in this interpolation window
-    for (int i = start;
-         i < end;
-         i += diff)
-    {
-
-      trans = 0.0 + 0.0 * complexI;
-
-      // determine interpolation information
-      if (use_custom_t_grid) {
-        t = custom_t_grid[i];
-      }
-      else {
-        t = t0 + delta_t * i;
-      }
-
-      x = t - start_t;
-      x2 = x * x;
-      x3 = x * x2;
-
-      s = x / delta_t_knot;
-      s1 = 1.0 - s;
-
-      Phi_phi_i = pp_y + s * (pp_c1 + s1 * ( pp_c2 + s * (pp_c3 + s1 * (pp_c4 + s * (pp_c5 + s1 * (pp_c6 + s * pp_c7))))));
-      Phi_theta_i = pt_y + s * (pt_c1 + s1 * ( pt_c2 + s * (pt_c3 + s1 * (pt_c4 + s * (pt_c5 + s1 * (pt_c6 + s * pt_c7))))));
-      Phi_r_i = pr_y + s * (pr_c1 + s1 * ( pr_c2 + s * (pr_c3 + s1 * (pr_c4 + s * (pr_c5 + s1 * (pr_c6 + s * pr_c7))))));
-
-      // calculate all modes at this timestep
-      for (int j = 0; j < num_teuk_here; j += 1)
-      {
-
-        Ylm_plus_m = Ylms[2 * j];
-
-        m = m_arr[j];
-        k = k_arr[j];
-        n = n_arr[j];
-
-        if (group_modes) {
-          group_idx = group_inds_arr[j];
-          if (group_idx < 0) {
-            continue; // skip modes that are not being included in any group
-          }
-        }
-
-        double sin_phase, cos_phase;
-        few_sincos(m * Phi_phi_i + k * Phi_theta_i + n * Phi_r_i, &sin_phase, &cos_phase);
-        // exp(-i*phase) = cos(phase) - i*sin(phase)
-        double amp_re = mode_re_y[j] + x * (mode_re_c1[j] + x * (mode_re_c2[j] + x * mode_re_c3[j]));
-        double amp_im = mode_im_y[j] + x * (mode_im_c1[j] + x * (mode_im_c2[j] + x * mode_im_c3[j]));
-        partial_mode = cmplx(cos_phase, -sin_phase) * cmplx(amp_re, amp_im);
-        trans_plus_m = partial_mode * Ylm_plus_m;
-
-        // minus m if m > 0
-        // mode values for +/- m are taking care of when applying
-        // specific mode selection by setting ylms to zero for the opposites
-        if (m != 0)
-        {
-
-          Ylm_minus_m = Ylms[2 * j + 1];
-          trans_minus_m = gcmplx::conj(partial_mode) * Ylm_minus_m;  // conjugate is distributive, so apply to the product
-        }
-        else
-          trans_minus_m = 0.0 + 0.0 * complexI;
-
-        if (group_modes) {
-          // 64-bit offsets: row * n_out_array exceeds INT_MAX for large grouped outputs
-          waveform[(size_t)group_idx * n_out_array + i] += trans_plus_m;
-          if (m != 0) {
-          waveform[(size_t)(group_idx + num_groups) * n_out_array + i] += trans_minus_m;
-        }
-        }
-        else {
-        trans = trans + trans_minus_m + trans_plus_m;
-        }
-      }
-
-// fill waveform
-      if (!group_modes) {
-      waveform[i] += trans;
-      }
-    }
-    CUDA_SYNC_THREADS;
-  }
 }
 
-
-// function for building interpolated EMRI waveform from python
-void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
-                  cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
-                  bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds, int dev)
+CUDA_CALLABLE_MEMBER inline void td_sum_sincos(float x, float *s, float *c)
 {
+#ifdef __CUDACC__
+  sincosf(x, s, c);
+#else
+  *s = std::sin(x);
+  *c = std::cos(x);
+#endif
+}
+
+// 8-coefficient phase spline of one knot interval, in the normalised coordinate s (s1 = 1 - s)
+CUDA_CALLABLE_MEMBER inline double td_sum_eval_phase(const double *c, double s, double s1)
+{
+  return c[0] + s * (c[1] + s1 * (c[2] + s * (c[3] + s1 * (c[4] + s * (c[5] + s1 * (c[6] + s * c[7]))))));
+}
+
+// phase modulo 2 pi, in [-pi, pi] 
+// The fused multiply-add is essential: k * 2 pi must not be rounded before the subtraction
+CUDA_CALLABLE_MEMBER inline double td_sum_reduce_2pi(double phase)
+{
+#ifdef __CUDACC__
+  const double k = rint(phase * 0.15915494309189533577);
+  return fma(-k, 6.28318530717958623200, phase) - k * 2.44929359829470635445e-16;
+#else
+  const double k = std::rint(phase * 0.15915494309189533577);
+  return std::fma(-k, 6.28318530717958623200, phase) - k * 2.44929359829470635445e-16;
+#endif
+}
+
+// phase (Phi_phi, Phi_theta, Phi_r) spline coefficients of one knot interval, as 3 x 8 values
+CUDA_CALLABLE_MEMBER inline double td_sum_phase_coeff(const double *phase_interp_array, int n_knots, int knot, int which)
+{
+  const int coeff = which & 7;
+  const int phase = which >> 3;
+  return phase_interp_array[coeff * (n_knots * 3) + knot * 3 + phase];
+}
+
+template <typename Real>
+CUDA_CALLABLE_MEMBER inline void td_sum_setup_point(TDSumPoint<Real> &pt, const double *phase_coeffs, double s)
+{
+  const double s1 = 1.0 - s;
+  pt.s = (Real)s;
+  pt.Phi_phi = (Real)td_sum_reduce_2pi(td_sum_eval_phase(phase_coeffs, s, s1));
+  pt.Phi_theta = (Real)td_sum_reduce_2pi(td_sum_eval_phase(phase_coeffs + 8, s, s1));
+  pt.Phi_r = (Real)td_sum_reduce_2pi(td_sum_eval_phase(phase_coeffs + 16, s, s1));
+  Real sin_r, cos_r;
+  td_sum_sincos(pt.Phi_r, &sin_r, &cos_r);
+  pt.er1_c = cos_r;
+  pt.er1_s = -sin_r;
+  pt.er2_c = cos_r * cos_r - sin_r * sin_r;
+  pt.er2_s = Real(-2) * sin_r * cos_r;
+}
+
+// stage mode g of knot interval `knot` at position j
+template <bool GROUP, typename Real>
+CUDA_CALLABLE_MEMBER inline void td_sum_stage_mode(const TDSumModes<Real> &modes, int j, int g, int knot,
+                                                   const double *interp_array, const cmplx *Ylms_in, const int *mode_inds,
+                                                   const int *group_inds, int n_knots, int num_teuk_modes, double delta_t_knot)
+{
+  // the amplitude splines are cubics in x = t - t_knots[knot] = s * delta_t_knot
+  const int num_base = n_knots * (2 * num_teuk_modes);
+  const double dt_knot2 = delta_t_knot * delta_t_knot;
+  const double dt_knot3 = dt_knot2 * delta_t_knot;
+  const int ind_re = knot * (2 * num_teuk_modes) + g;
+  const int ind_im = ind_re + num_teuk_modes;
+  modes.re[j] = {(Real)interp_array[ind_re], (Real)(interp_array[num_base + ind_re] * delta_t_knot),
+                 (Real)(interp_array[2 * num_base + ind_re] * dt_knot2), (Real)(interp_array[3 * num_base + ind_re] * dt_knot3)};
+  modes.im[j] = {(Real)interp_array[ind_im], (Real)(interp_array[num_base + ind_im] * delta_t_knot),
+                 (Real)(interp_array[2 * num_base + ind_im] * dt_knot2), (Real)(interp_array[3 * num_base + ind_im] * dt_knot3)};
+
+  const int el = mode_inds[g];
+  const int em = mode_inds[num_teuk_modes + g];
+  const int k = mode_inds[2 * num_teuk_modes + g];
+  const int en = mode_inds[3 * num_teuk_modes + g];
+
+  const cmplx yp = Ylms_in[g];
+  double ym_re = 0.0, ym_im = 0.0;
+  if (em != 0)
+  {
+    // minus-m harmonic with the conjugate mode symmetry factor; m = 0 has no conjugate term
+    const double sign = ((el + k) & 1) ? -1.0 : 1.0;
+    const cmplx ym = Ylms_in[num_teuk_modes + g];
+    ym_re = sign * ym.real();
+    ym_im = sign * ym.imag();
+  }
+  if (GROUP)
+  {
+    modes.y[j] = {(Real)yp.real(), (Real)yp.imag(), (Real)ym_re, (Real)ym_im};
+    modes.grp[j] = group_inds[g];
+  }
+  else
+  {
+    modes.y[j] = {(Real)(yp.real() + ym_re), (Real)(yp.imag() + ym_im),
+                  (Real)(-(yp.imag() - ym_im)), (Real)(yp.real() - ym_re)};
+  }
+
+  int update = PHASOR_RESTART;
+  if (g > 0)
+  {
+    const int dn = en - mode_inds[3 * num_teuk_modes + g - 1];
+    if (mode_inds[num_teuk_modes + g - 1] == em && mode_inds[2 * num_teuk_modes + g - 1] == k &&
+        (dn == 1 || dn == 2))
+      update = dn; // PHASOR_STEP1 or PHASOR_STEP2
+  }
+  modes.idx[j] = {em, k, en, update};
+}
+
+// sum the staged modes [first, first + count) at one point. The phasor (pc, ps) carries over between
+// calls. Ungrouped contributions are summed in Real and added to (acc_re, acc_im); grouped ones are
+// added to their output rows at point i (if write is set).
+template <bool GROUP, typename Real>
+CUDA_CALLABLE_MEMBER inline void td_sum_modes(const TDSumModes<Real> &modes, int first, int count, const TDSumPoint<Real> &pt,
+                                              Real &pc, Real &ps, double &acc_re, double &acc_im,
+                                              cmplx *waveform, int i, bool write, int n_out_array, int num_groups)
+{
+  Real part_re = 0, part_im = 0;
+  for (int j = first; j < first + count; j++)
+  {
+    const TDSumIndex id = modes.idx[j];
+    // amplitudes first: on the GPU, this ordering lets the compiler overlap the 
+    // shared-memory loads with the phasor update branch below
+    const TDSumQuad<Real> re = modes.re[j];
+    const TDSumQuad<Real> im = modes.im[j];
+    const TDSumQuad<Real> y = modes.y[j];
+    const Real amp_re = re.x + pt.s * (re.y + pt.s * (re.z + pt.s * re.w));
+    const Real amp_im = im.x + pt.s * (im.y + pt.s * (im.z + pt.s * im.w));
+
+    if (id.update == PHASOR_RESTART)
+    {
+      Real sin_phase, cos_phase;
+      td_sum_sincos((Real)id.m * pt.Phi_phi + (Real)id.k * pt.Phi_theta + (Real)id.n * pt.Phi_r, &sin_phase, &cos_phase);
+      pc = cos_phase;
+      ps = -sin_phase;
+    }
+    else
+    {
+      const Real ec = (id.update == PHASOR_STEP1) ? pt.er1_c : pt.er2_c;
+      const Real es = (id.update == PHASOR_STEP1) ? pt.er1_s : pt.er2_s;
+      const Real c = pc * ec - ps * es;
+      ps = pc * es + ps * ec;
+      pc = c;
+    }
+
+    // P = exp(-i phase) * amplitude
+    const Real a = pc * amp_re - ps * amp_im;
+    const Real b = pc * amp_im + ps * amp_re;
+
+    if (GROUP)
+    {
+      const int group_idx = modes.grp[j];
+      if (write && group_idx >= 0) // modes with a negative group index are not output
+      {
+        // 64-bit offsets: row * n_out_array exceeds INT_MAX for large grouped outputs
+        cmplx *w = waveform + (size_t)group_idx * n_out_array + i;
+        *w = cmplx(w->real() + (double)(a * y.x - b * y.y), w->imag() + (double)(a * y.y + b * y.x)); // P Y+
+        if (id.m != 0)
+        {
+          cmplx *w2 = waveform + (size_t)(group_idx + num_groups) * n_out_array + i;
+          *w2 = cmplx(w2->real() + (double)(a * y.z + b * y.w), w2->imag() + (double)(a * y.w - b * y.z)); // conj(P) Y-
+        }
+      }
+    }
+    else
+    {
+      part_re += a * y.x + b * y.z;
+      part_im += a * y.y + b * y.w;
+    }
+  }
+  acc_re += (double)part_re;
+  acc_im += (double)part_im;
+}
+
+// sum all modes at point i (time t) of the knot interval starting at start_t, and add the result to
+// the waveform if write is set. stage_chunk(base, count) makes modes [base, base + count) available
+// in `modes` and returns the position of mode `base` there: the GPU stages each chunk into shared
+// memory, while the CPU has staged the whole interval beforehand.
+template <bool GROUP, typename Real, typename StageChunk>
+CUDA_CALLABLE_MEMBER inline void td_sum_point(const TDSumModes<Real> &modes, StageChunk stage_chunk, const double *phase_coeffs,
+                                              double start_t, double delta_t_knot, double t, int i, bool write,
+                                              int num_teuk_modes, cmplx *waveform, int n_out_array, int num_groups)
+{
+  TDSumPoint<Real> pt;
+  td_sum_setup_point(pt, phase_coeffs, (t - start_t) / delta_t_knot);
+
+  // phasor of the current mode; it carries over between chunks
+  Real pc = 1, ps = 0;
+  double acc_re = 0.0, acc_im = 0.0;
+  for (int base = 0; base < num_teuk_modes; base += TD_SUM_CHUNK)
+  {
+    const int count = (num_teuk_modes - base < TD_SUM_CHUNK) ? num_teuk_modes - base : TD_SUM_CHUNK;
+    const int first = stage_chunk(base, count);
+    td_sum_modes<GROUP, Real>(modes, first, count, pt, pc, ps, acc_re, acc_im, waveform, i, write, n_out_array, num_groups);
+  }
+
+  if (!GROUP && write)
+    waveform[i] = cmplx(waveform[i].real() + acc_re, waveform[i].imag() + acc_im);
+}
 
 #ifdef __CUDACC__
 
-  cudaSetDevice(dev);
+template <bool GROUP, typename Real>
+__global__ void __launch_bounds__(TD_SUM_THREADS)
+make_waveform_gpu(cmplx *waveform, const double *__restrict__ interp_array, const double *__restrict__ phase_interp_array,
+                  const cmplx *__restrict__ Ylms_in, const int *__restrict__ mode_inds, const double *__restrict__ t_knots,
+                  const int *__restrict__ dense_knot_boundary_inds, int n_knots, int num_teuk_modes, int n_out_array,
+                  double t0, double delta_t, bool use_custom_t_grid, const double *__restrict__ custom_t_grid, int num_groups,
+                  const int *__restrict__ group_inds)
+{
+  const int knot = blockIdx.y;
+  const int start_ind = dense_knot_boundary_inds[knot];
+  const int end_ind = dense_knot_boundary_inds[knot + 1];
+  const int block_first = start_ind + blockIdx.x * blockDim.x;
+  if (block_first >= end_ind)
+    return; // uniform across the block, before any barrier
 
+  __shared__ TDSumQuad<Real> s_re[TD_SUM_CHUNK];
+  __shared__ TDSumQuad<Real> s_im[TD_SUM_CHUNK];
+  __shared__ TDSumQuad<Real> s_y[TD_SUM_CHUNK];
+  __shared__ TDSumIndex s_idx[TD_SUM_CHUNK];
+  __shared__ int s_grp[GROUP ? TD_SUM_CHUNK : 1];
+  __shared__ double s_phase[24];
+  const TDSumModes<Real> modes = {s_re, s_im, s_y, s_idx, s_grp};
+
+  if (threadIdx.x < 24)
+    s_phase[threadIdx.x] = td_sum_phase_coeff(phase_interp_array, n_knots, knot, threadIdx.x);
+  const double start_t = t_knots[knot];
+  const double delta_t_knot = t_knots[knot + 1] - start_t;
+  __syncthreads();
+
+  // threads past the end of the interval follow the last point and do not write. Every thread
+  // takes part in staging, so all of them reach the barriers.
+  const int i = block_first + threadIdx.x;
+  const bool active = i < end_ind;
+  const int i_eval = active ? i : end_ind - 1;
+  const double t = use_custom_t_grid ? custom_t_grid[i_eval] : t0 + delta_t * i_eval;
+
+  auto stage_chunk = [&](int base, int count)
+  {
+    if (base > 0)
+      __syncthreads(); // the previous chunk has been consumed by every thread
+    for (int j = threadIdx.x; j < count; j += blockDim.x)
+      td_sum_stage_mode<GROUP, Real>(modes, j, base + j, knot, interp_array, Ylms_in, mode_inds, group_inds, n_knots,
+                                     num_teuk_modes, delta_t_knot);
+    __syncthreads();
+    return 0;
+  };
+  td_sum_point<GROUP, Real>(modes, stage_chunk, s_phase, start_t, delta_t_knot, t, i, active, num_teuk_modes, waveform,
+                            n_out_array, num_groups);
+}
+
+template <bool GROUP, typename Real>
+static void make_waveform_impl(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
+                               cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
+                               int n_out_array, bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t,
+                               int num_groups, int *group_inds)
+{
   // dense_knot_bounds lives on the device; we only need it on the host here to
   // size the grid (how many blocks are needed to cover the busiest knot
   // interval), so copy it down once rather than dereferencing the device
   // pointer from host code.
-  int NUM_THREADS = 256;
   std::vector<int> host_dense_knot_bounds(n_knots);
   gpuErrchk(cudaMemcpy(host_dense_knot_bounds.data(), dense_knot_bounds, n_knots * sizeof(int), cudaMemcpyDeviceToHost));
 
@@ -752,39 +793,85 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
   for (int i = 0; i < n_knots - 1; i++)
   {
     int npts = host_dense_knot_bounds[i + 1] - host_dense_knot_bounds[i];
-    int nb = (npts + NUM_THREADS - 1) / NUM_THREADS;
+    int nb = (npts + TD_SUM_THREADS - 1) / TD_SUM_THREADS;
     if (nb > max_blocks_x) max_blocks_x = nb;
   }
 
   // Single fused launch over every knot interval: blockIdx.y selects the knot
-  // (see make_waveform), so the per-block shared-memory prologue that loads
+  // (see make_waveform_gpu), so the per-block shared-memory prologue that loads
   // mode/phase coefficients is amortized across one grid instead of being
   // repeated (and re-synchronized) on a separate launch per knot.
   dim3 gridDim(max_blocks_x, n_knots - 1);
-  make_waveform<<<gridDim, NUM_THREADS>>>(d_waveform,
-                                          interp_array, phase_interp_array, d_Ylms, mode_inds, t_knots,
-                                          dense_knot_bounds, 0, n_knots, num_teuk_modes, n_out_array,
-                                          t0, delta_t, use_custom_t_grid, custom_t_grid, group_modes, num_groups, group_inds);
+  make_waveform_gpu<GROUP, Real><<<gridDim, TD_SUM_THREADS>>>(d_waveform, interp_array, phase_interp_array, d_Ylms, mode_inds,
+                                                              t_knots, dense_knot_bounds, n_knots, num_teuk_modes, n_out_array,
+                                                              t0, delta_t, use_custom_t_grid, custom_t_grid, num_groups, group_inds);
   cudaDeviceSynchronize();
   gpuErrchk(cudaGetLastError());
+}
 
-#else
+#else // CPU
 
-  for (int i = 0; i < n_knots - 1; i++)
+template <bool GROUP, typename Real>
+static void make_waveform_impl(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
+                               cmplx *Ylms_in, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
+                               int n_out_array, bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t,
+                               int num_groups, int *group_inds)
+{
+  // all modes of a knot interval are staged at once, and summed in chunks of TD_SUM_CHUNK as on the GPU
+  std::vector<TDSumQuad<Real>> re(num_teuk_modes), im(num_teuk_modes), y(num_teuk_modes);
+  std::vector<TDSumIndex> idx(num_teuk_modes);
+  std::vector<int> grp(GROUP ? num_teuk_modes : 0);
+  const TDSumModes<Real> modes = {re.data(), im.data(), y.data(), idx.data(), grp.data()};
+
+  for (int knot = 0; knot < n_knots - 1; knot++)
   {
-    // Skip empty spline intervals
-    if (dense_knot_bounds[i + 1] - dense_knot_bounds[i] == 0) {
-      continue;
-    }
+    const int start_ind = dense_knot_bounds[knot];
+    const int end_ind = dense_knot_bounds[knot + 1];
+    if (end_ind <= start_ind)
+      continue; // no points in this interval
 
-    // CPU waveform generation
-    make_waveform(d_waveform,
-                  interp_array, phase_interp_array, d_Ylms, mode_inds, t_knots,
-                  dense_knot_bounds, i, n_knots, num_teuk_modes, n_out_array,
-                  t0, delta_t, use_custom_t_grid, custom_t_grid, group_modes, num_groups, group_inds);
+    double phase_coeffs[24];
+    for (int c = 0; c < 24; c++)
+      phase_coeffs[c] = td_sum_phase_coeff(phase_interp_array, n_knots, knot, c);
+    const double start_t = t_knots[knot];
+    const double delta_t_knot = t_knots[knot + 1] - start_t;
+
+    for (int g = 0; g < num_teuk_modes; g++)
+      td_sum_stage_mode<GROUP, Real>(modes, g, g, knot, interp_array, Ylms_in, mode_inds, group_inds, n_knots,
+                                     num_teuk_modes, delta_t_knot);
+
+    const auto staged = [](int base, int) { return base; };
+    for (int i = start_ind; i < end_ind; i++)
+    {
+      const double t = use_custom_t_grid ? custom_t_grid[i] : t0 + delta_t * i;
+      td_sum_point<GROUP, Real>(modes, staged, phase_coeffs, start_t, delta_t_knot, t, i, true, num_teuk_modes, waveform,
+                                n_out_array, num_groups);
+    }
   }
+}
+
+#endif // __CUDACC__
+
+// function for building interpolated EMRI waveform from python
+void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
+                  cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
+                  bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds,
+                  bool single_precision, int dev)
+{
+  // single_precision selects Real = float for the summation after the base phase reduction (see
+  // the notes above TD_SUM_THREADS), on both the CPU and the GPU.
+#ifdef __CUDACC__
+  cudaSetDevice(dev);
 #endif
 
+  if (n_knots < 2)
+    return; // no knot intervals to sum over
+
+  // dispatch according to the requested precision and summation type
+  const auto impl = group_modes ? (single_precision ? make_waveform_impl<true, float> : make_waveform_impl<true, double>)
+                                : (single_precision ? make_waveform_impl<false, float> : make_waveform_impl<false, double>);
+  impl(d_waveform, t_knots, interp_array, phase_interp_array, d_Ylms, mode_inds, dense_knot_bounds, n_knots, num_teuk_modes,
+       n_out_array, use_custom_t_grid, custom_t_grid, t0, delta_t, num_groups, group_inds);
 }
 
 // make a frequency domain waveform in parallel

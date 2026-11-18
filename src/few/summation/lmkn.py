@@ -127,6 +127,7 @@ class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSumma
         t0: float | None = None,
         dt: float | None = None,
         t_out: "xp_ndarray | None" = None,
+        precision: str = "single",
         **kwargs,
     ):
         r"""Construct waveform with desired output cadence from interpolation data constructed
@@ -136,10 +137,18 @@ class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSumma
             dt: Time spacing between observations in seconds. Ignored if t_out is provided.
             t_out: Custom output time nodes, for time-domain output. Time nodes out of the interpolation
             domain will be filled with zeroes.
+            precision: Floating-point precision of the mode summation, "single" (default) or
+                "double". The trajectory phases are always evaluated in double precision, but "single"
+                performs the rest of the summation (e.g. mode amplitudes, complex exponentials) in single
+                precision, which achieves relative errors of ~1e-6 (mismatches of ~1e-13) against "double". 
+                Use "double" for high-accuracy comparisons or numerical derivatives. 
             **kwargs: For flexibility, not used in this module.
         """
+        if precision not in ("single", "double"):
+            raise ValueError(f"precision must be 'single' or 'double', got {precision!r}.")
+
         if len(self.t_knots) < 2:
-            # Too few knots to form a segment; leave `self.out` at its zero-initialised value.
+            # Just leave the output array empty as there are no spline segments
             return
 
         (
@@ -174,6 +183,7 @@ class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSumma
             group_modes,
             num_groups,
             group_inds,
+            precision == "single",
             device,
         )
 
