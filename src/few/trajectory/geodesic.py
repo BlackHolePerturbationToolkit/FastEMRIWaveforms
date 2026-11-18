@@ -5,8 +5,8 @@ import numpy as np
 from numba import cuda
 
 from ..constants import PI
-from ..numerics.elliptic import EllipE, EllipK, EllipPi, EllipPiSqrt1MinusN
 from ..core.jit import cuda_jit, cuda_jit_no_cache, jit, jit_no_cache
+from ..numerics.elliptic import EllipE, EllipK, EllipPi, EllipPiSqrt1MinusN
 from ..numerics.roots import _brentq_jit, _solveCubic
 
 
@@ -699,176 +699,84 @@ def get_fundamental_frequencies_spin_corrections(
 #####################################
 
 
+# The constants of motion follow Schmidt (2002) and 2102.02713 (A13-A17), but the
+# functions g and h are rescaled to g~ = x g and h~ = x^2 h, with L = x * ell. The
+# closed-form solution is homogeneous under this rescaling, so E is unchanged, and
+# the rescaled quantities stay finite as x -> 0. The unscaled h contains
+# (1 - x^2) / x^2, which loses precision near polar orbits and diverges at x = 0.
+# The rescaled functions take x2 = x^2 directly instead of zm = sqrt(1 - x^2),
+# because recovering x^2 as 1 - zm^2 also loses precision for small x.
+
+
 @jit
 def _CapitalDelta(r, a):
+    # See e.g. Schmidt (2002) Eq. (3)
     return (r * r) - 2.0 * r + (a * a)
 
 
 @jit
-def _f(r, a, zm):
-    return (r * r * r * r) + (a * a) * (r * (r + 2.0) + (zm * zm) * _CapitalDelta(r, a))
+def _f(r, a, x2):
+    # Schmidt (2002) Eq. (B.6)
+    return (r * r * r * r) + (a * a) * (
+        r * (r + 2.0) + (1.0 - x2) * _CapitalDelta(r, a)
+    )
 
 
 @jit
-def _g(r, a, zm):
+def _g(r, a):
+    # Schmidt (2002) Eq. (B.7)
+    # the true g is x * _g; the factor of x is applied by the callers
     return 2.0 * a * r
 
 
 @jit
-def _h(r, a, zm):
-    return r * (r - 2.0) + (zm * zm) / (1.0 - (zm * zm)) * _CapitalDelta(r, a)
+def _h_scaled(r, a, x2):
+    # Schmidt (2002) Eq. (B.8) scaled by x^2
+    # x^2 * h(r) = x^2 r (r - 2) + (1 - x^2) CapitalDelta
+    return r * (r - 2.0) + (1.0 - x2) * (a * a)
 
 
 @jit
-def _d(r, a, zm):
-    return ((r * r) + (a * a) * (zm * zm)) * _CapitalDelta(r, a)
+def _d(r, a, x2):
+    # Schmidt (2002) Eq. (B.9)
+    return ((r * r) + (a * a) * (1.0 - x2)) * _CapitalDelta(r, a)
+
+
+# Divided differences [F] = (F(r1) - F(r2)) / (r1 - r2), written to eliminate the
+# difference of nearly equal values when r1 ~ r2 (small ecc).
+# They reduce to dF/dr when r1 = r2 (e=0)
 
 
 @jit
-def _fdot(r, a, zm):
-    zm2 = zm * zm
-    return 4.0 * (r * r * r) + (a * a) * (2.0 * r * (1.0 + zm2) + 2.0 * (1 - zm2))
+def _f_divdiff(r1, r2, a, x2):
+    s = r1 + r2
+    return s * (r1 * r1 + r2 * r2) + (a * a) * (s + 2.0 + (1.0 - x2) * (s - 2.0))
 
 
 @jit
-def _gdot(r, a, zm):
+def _g_divdiff(r1, r2, a):
     return 2.0 * a
 
 
 @jit
-def _hdot(r, a, zm):
-    zm2 = zm * zm
-    return 2.0 * (r - 1.0) * (1.0 + zm2 / (1.0 - zm2))
+def _h_scaled_divdiff(r1, r2, a, x2):
+    return r1 + r2 - 2.0
 
 
 @jit
-def _ddot(r, a, zm):
-    a2 = a * a
-    zm2 = zm * zm
-    return (
-        4.0 * (r * r * r) - 6.0 * (r * r) + 2.0 * a2 * r * (1.0 + zm2) - 2.0 * a2 * zm2
+def _d_divdiff(r1, r2, a, x2):
+    # product rule for divided differences of (r^2 + a^2 zm^2) * Delta(r)
+    return (r1 + r2) * _CapitalDelta(r1, a) + ((r2 * r2) + (a * a) * (1.0 - x2)) * (
+        r1 + r2 - 2.0
     )
-
-
-@jit
-def _KerrGeoEnergyPolarExpansion(a, p, e, x):
-    poly_p = a**2 + a**2 * p - 3 * p**2 + p**3
-
-    sqrt_p_poly = sqrt(p / poly_p)
-    sqrt_a2_p2 = sqrt(a**2 + p**2)
-
-    term1 = ((a**2 - 2 * p + p**2) * sqrt_p_poly) / sqrt_a2_p2
-
-    inner_val = -(p * (a**2 - p**2)) / poly_p
-    term2_numerator = a * (inner_val**1.5) * x
-    term2_denominator = p * sqrt(p * (a**2 + p**2))
-    term2 = term2_numerator / term2_denominator
-
-    poly_long = -2 * a**4 + a**4 * p + 8 * a**2 * p**2 - 6 * p**4 - p**5
-    num3 = a**2 * (a**2 - 2 * p + p**2) * sqrt_p_poly * poly_long * x**2
-    den3 = 2 * (a**2 + p**2) ** 1.5 * poly_p**2
-    term3 = num3 / den3
-
-    return term1 - term2 - term3
-
-
-@jit
-def _KerrGeoAngularMomentumPolarExpansion(a, p, e, x):
-    poly_base = (p - 3) * p**2 + a**2 * (1 + p)
-
-    inv_poly = 1.0 / poly_base
-    sqrt_p_poly = sqrt(p / poly_base)
-    a2_p2 = a**2 + p**2
-    a2_minus_p2 = a**2 - p**2
-
-    term1 = sqrt((-(a**4) + p**4) / poly_base) * x
-
-    term2_coeff = a * sqrt(p / a2_p2)
-    term2_inner = (
-        (a**4 * (inv_poly**1.5))
-        - (p**4 * (inv_poly**1.5))
-        - (2 * sqrt(p) * sqrt_p_poly)
-    )
-    term2 = term2_coeff * term2_inner * x**2
-
-    part_a = -4 * (a2_minus_p2**2) * (p / poly_base) ** 1.5
-    part_b = (
-        (a - p) * sqrt(p) * (a + p) * sqrt(inv_poly) * (3 * a**2 + p * (3 * p - 2))
-    )
-
-    poly_large = (
-        p**6 * (7 * p - 12)
-        + a**2 * p**4 * (34 + p * (2 * p - 15))
-        + a**6 * (2 + p * (7 + 2 * p))
-        + a**4 * p**2 * (-16 + p * (4 * p - 15))
-    )
-    part_c = sqrt(p) * (a**2 + p * (p - 2)) * (inv_poly**2.5) * poly_large
-
-    num3 = a**2 * (part_a + part_b - part_c) * x**3
-    den3 = 2 * sqrt(p) * (a**2 + p * (p - 2)) * sqrt(-(a**4) + p**4)
-    term3 = num3 / den3
-
-    return term1 + term2 - term3
-
-
-@jit
-def _KerrGeoCarterConstantPolarExpansion(a, p, e, x):
-    poly_base = a**2 * (1 + p) + p**2 * (p - 3)
-    a2_p2 = a**2 + p**2
-    a2_p_mod = a**2 + p * (p - 2)
-
-    s1 = sqrt(-(a**2 * p) + p**3)
-    s2 = sqrt(-(a**2 * p**3) + p**5)
-    s3 = sqrt(-(a**2 * p**5) + p**7)
-    s4 = sqrt(-(a**2 * p**7) + p**9)
-    s5 = sqrt((p**9) * (p**2 - a**2))
-
-    num1 = p**2 * (a**4 + 2 * a**2 * (p - 2) * p + p**4)
-    den1 = a2_p2 * poly_base
-    term1 = num1 / den1
-
-    core_x = (
-        a**7 * s3
-        - 3 * a * (p - 2) * p**6 * (2 * s1 - s2)
-        + a**3 * p**4 * (4 * s1 - 16 * s2 + 7 * s3)
-        + a**5 * (5 * s5 - 4 * s4)
-    )
-    den2 = a2_p_mod * a2_p2 * (poly_base**2)
-    term2 = (2 * core_x * x) / den2
-
-    num3_poly = (
-        -4 * a**10
-        - ((p - 3) ** 2) * p**9
-        + 4 * a**4 * p**5 * (9 * p - 17)
-        + a**8 * p * (13 + (p - 10) * p)
-        - 2 * a**2 * p**6 * (-36 + p * (39 + (p - 14) * p))
-        + 2 * a**6 * p**2 * (-4 + p * (7 + p * (4 + p)))
-    )
-    den3 = (a2_p2**2) * (poly_base**3)
-    term3 = (p**3 * num3_poly * x**2) / den3
-
-    return term1 - term2 + term3
 
 
 @jit
 def _KerrGeoEnergy(a, p, e, x):
-    zm = sqrt(1.0 - x * x)
-    sgnax = 1 if a * x > 0 else -1
-    if (
-        e < 1e-10
-    ):  # switch to spherical formulas A13-A17 (2102.02713) to avoid instability
-        r = p
+    x2 = x * x
 
-        if abs(x) < 1e-3:
-            return _KerrGeoEnergyPolarExpansion(a, p, e, x)
-
-        Kappa = _d(r, a, zm) * _hdot(r, a, zm) - _h(r, a, zm) * _ddot(r, a, zm)
-        Epsilon = _d(r, a, zm) * _gdot(r, a, zm) - _g(r, a, zm) * _ddot(r, a, zm)
-        Rho = _f(r, a, zm) * _hdot(r, a, zm) - _h(r, a, zm) * _fdot(r, a, zm)
-        Eta = _f(r, a, zm) * _gdot(r, a, zm) - _g(r, a, zm) * _fdot(r, a, zm)
-        Sigma = _g(r, a, zm) * _hdot(r, a, zm) - _h(r, a, zm) * _gdot(r, a, zm)
-
-    elif abs(x) == 1.0:
+    if abs(x) == 1.0:
+        sgnax = 1 if a * x > 0 else -1
         denom = (
             -4.0 * (a * a) * ((-1 + (e * e)) * (-1 + (e * e)))
             + ((3 + (e * e) - p) * (3 + (e * e) - p)) * p
@@ -900,67 +808,85 @@ def _KerrGeoEnergy(a, p, e, x):
 
         return sqrt(1.0 - ((1.0 - (e * e)) * (1.0 + ratio)) / p)
 
-    else:
-        r1 = p / (1.0 - e)
-        r2 = p / (1.0 + e)
+    # Each combination F(r1) G(r2) - G(r1) F(r2) equals
+    # (r1 - r2) * ([F] G(r2) - F(r2) [G]) where
+    # [F] and [G] are divided differences
+    #
+    # The common factor (r1 - r2) cancels in the expression for E below,
+    # so it is dropped. This avoids the cancellation that the
+    # direct differences suffer for small e
+    #
+    # At e = 0 the divided differences become derivatives and the
+    # result is Scott's spherical formulas in A13-A17 of 2102.02713
+    r1 = p / (1.0 - e)
+    r2 = p / (1.0 + e)
+    d2 = _d(r2, a, x2)
+    f2 = _f(r2, a, x2)
+    g2 = _g(r2, a)
+    h2 = _h_scaled(r2, a, x2)
+    dd = _d_divdiff(r1, r2, a, x2)
+    df = _f_divdiff(r1, r2, a, x2)
+    dg = _g_divdiff(r1, r2, a)
+    dh = _h_scaled_divdiff(r1, r2, a, x2)
 
-        Kappa = _d(r1, a, zm) * _h(r2, a, zm) - _h(r1, a, zm) * _d(r2, a, zm)
-        Epsilon = _d(r1, a, zm) * _g(r2, a, zm) - _g(r1, a, zm) * _d(r2, a, zm)
-        Rho = _f(r1, a, zm) * _h(r2, a, zm) - _h(r1, a, zm) * _f(r2, a, zm)
-        Eta = _f(r1, a, zm) * _g(r2, a, zm) - _g(r1, a, zm) * _f(r2, a, zm)
-        Sigma = _g(r1, a, zm) * _h(r2, a, zm) - _h(r1, a, zm) * _g(r2, a, zm)
+    Kappa = dd * h2 - d2 * dh
+    Epsilon = dd * g2 - d2 * dg
+    Rho = df * h2 - f2 * dh
+    Eta = df * g2 - f2 * dg
+    Sigma = dg * h2 - g2 * dh
 
+    # For rescaled g and h, the true Epsilon, Eta and Sigma are
+    # x times the values above
+    # Kappa and Rho carry a factor x^2 that cancels in the ratio
+    sgna = 1 if a > 0 else -1
     return sqrt(
         (
             Kappa * Rho
-            + 2.0 * Epsilon * Sigma
-            - sgnax
+            + 2.0 * x2 * Epsilon * Sigma
+            - sgna
             * 2.0
+            * x
             * sqrt(
                 Sigma
                 * (
-                    Sigma * Epsilon * Epsilon
+                    x2 * Sigma * Epsilon * Epsilon
                     + Rho * Epsilon * Kappa
                     - Eta * Kappa * Kappa
                 )
             )
         )
-        / (Rho * Rho + 4.0 * Eta * Sigma)
+        / (Rho * Rho + 4.0 * x2 * Eta * Sigma)
     )
 
 
 @jit
-def _KerrGeoAngularMomentum(a, p, e, x, En):
+def _KerrGeoScaledAngularMomentum(a, p, e, x, En):
+    # ell = L / x, finite at x = 0
     r1 = p / (1 - e)
+    x2 = x * x
 
-    zm = sqrt(1 - (x * x))
-
-    if abs(x) < 1e-3 and abs(e) < 1e-10:
-        return _KerrGeoAngularMomentumPolarExpansion(a, p, e, x)
-
-    sgnx = 1 if x > 0 else -1
+    g = x * _g(r1, a)
+    h = _h_scaled(r1, a, x2)
 
     return (
-        -En * _g(r1, a, zm)
-        + sgnx
-        * sqrt(
-            (
-                -_d(r1, a, zm) * _h(r1, a, zm)
-                + (En * En)
-                * (pow(_g(r1, a, zm), 2) + _f(r1, a, zm) * _h(r1, a, zm))
-            )
-        )
-    ) / _h(r1, a, zm)
+        -En * g + sqrt(-_d(r1, a, x2) * h + (En * En) * (g * g + _f(r1, a, x2) * h))
+    ) / h
+
+
+@jit
+def _KerrGeoAngularMomentum(a, p, e, x, En):
+    return x * _KerrGeoScaledAngularMomentum(a, p, e, x, En)
 
 
 @jit
 def _KerrGeoCarterConstant(a, p, e, x, En, L):
-    zm = sqrt(1 - (x * x))
-
-    if abs(x) < 1e-3 and abs(e) < 1e-10:
-        return _KerrGeoCarterConstantPolarExpansion(a, p, e, x)
-
-    return (zm * zm) * ((a * a) * (1 - (En * En)) + (L * L) / (1 - (zm * zm)))
+    # Q = (1 - x^2) * (a^2 (1 - E^2) + (L / x)^2)
+    # At x = 0, L / x is replaced by ell
+    if x == 0.0:
+        ell = _KerrGeoScaledAngularMomentum(a, p, e, x, En)
+    else:
+        ell = L / x
+    return (1 - x * x) * ((a * a) * (1 - (En * En)) + ell * ell)
 
 
 @jit
@@ -1439,9 +1365,7 @@ def _separatrix_polar_cubic_correction(a, p0, p1, p2):
         * (
             -6 * pow(a, 12)
             - 60 * (216 + 11 * (-9 + p0) * p0) * p2 * pow(p0, 7) * pow(p1, 2)
-            + 6
-            * pow(a, 10)
-            * (4 * p0 * (3 + p2) - p2 * (8 + p2) + 2 * pow(p1, 2))
+            + 6 * pow(a, 10) * (4 * p0 * (3 + p2) - p2 * (8 + p2) + 2 * pow(p1, 2))
             - 45 * (168 + 11 * (-8 + p0) * p0) * pow(p0, 6) * pow(p1, 4)
             + 3
             * pow(a, 8)
@@ -1480,16 +1404,10 @@ def _separatrix_polar_cubic_correction(a, p0, p1, p2):
                 * (p2 * (-12 + 5 * p2) + 5 * (2 - 5 * p2) * pow(p1, 2))
                 + 12 * pow(p1, 4)
                 + 6 * p0 * (24 * p2 * pow(p1, 2) + 5 * pow(p1, 4))
-                + 3
-                * pow(p0, 4)
-                * (12 + 20 * p2 + 50 * pow(p1, 2) - 25 * pow(p2, 2))
+                + 3 * pow(p0, 4) * (12 + 20 * p2 + 50 * pow(p1, 2) - 25 * pow(p2, 2))
                 + 3
                 * pow(p0, 2)
-                * (
-                    12 * (-6 + 5 * p2) * pow(p1, 2)
-                    - 25 * pow(p1, 4)
-                    + 24 * pow(p2, 2)
-                )
+                * (12 * (-6 + 5 * p2) * pow(p1, 2) - 25 * pow(p1, 4) + 24 * pow(p2, 2))
             )
             + 2
             * pow(a, 4)
@@ -1505,11 +1423,7 @@ def _separatrix_polar_cubic_correction(a, p0, p1, p2):
                 + 60 * p0 * (-44 * p2 * pow(p1, 2) + 7 * pow(p1, 4))
                 - 15
                 * pow(p0, 2)
-                * (
-                    -4 * (22 + 21 * p2) * pow(p1, 2)
-                    + 35 * pow(p1, 4)
-                    + 44 * pow(p2, 2)
-                )
+                * (-4 * (22 + 21 * p2) * pow(p1, 2) + 35 * pow(p1, 4) + 44 * pow(p2, 2))
             )
         )
         * pow(
