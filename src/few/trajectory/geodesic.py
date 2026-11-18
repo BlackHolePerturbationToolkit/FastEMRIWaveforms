@@ -5,8 +5,8 @@ import numpy as np
 from numba import cuda
 
 from ..constants import PI
-from ..numerics.elliptic import EllipE, EllipK, EllipPi, EllipPiSqrt1MinusN
 from ..core.jit import cuda_jit, cuda_jit_no_cache, jit, jit_no_cache
+from ..numerics.elliptic import EllipE, EllipK, EllipPi, EllipPiSqrt1MinusN
 from ..numerics.roots import _brentq_jit, _solveCubic
 
 
@@ -738,7 +738,7 @@ def _d(r, a, x2):
 
 
 # Divided differences [F] = (F(r1) - F(r2)) / (r1 - r2), written to eliminate the
-# difference of nearly equal values when r1 ~ r2 (small ecc). 
+# difference of nearly equal values when r1 ~ r2 (small ecc).
 # They reduce to dF/dr when r1 = r2 (e=0)
 
 
@@ -804,13 +804,14 @@ def _KerrGeoEnergy(a, p, e, x):
         return sqrt(1.0 - ((1.0 - (e * e)) * (1.0 + ratio)) / p)
 
     # Each combination F(r1) G(r2) - G(r1) F(r2) equals
-    # (r1 - r2) * ([F] G(r2) - F(r2) [G])
+    # (r1 - r2) * ([F] G(r2) - F(r2) [G]) where
+    # [F] and [G] are divided differences
     #
     # The common factor (r1 - r2) cancels in the expression for E below,
     # so it is dropped. This avoids the cancellation that the
     # direct differences suffer for small e
-    # 
-    # At e = 0 the divided differences become derivatives and the 
+    #
+    # At e = 0 the divided differences become derivatives and the
     # result is Scott's spherical formulas in A13-A17 of 2102.02713
     r1 = p / (1.0 - e)
     r2 = p / (1.0 + e)
@@ -829,7 +830,7 @@ def _KerrGeoEnergy(a, p, e, x):
     Eta = df * g2 - f2 * dg
     Sigma = dg * h2 - g2 * dh
 
-    # For rescaled g and h, the true Epsilon, Eta and Sigma are 
+    # For rescaled g and h, the true Epsilon, Eta and Sigma are
     # x times the values above
     # Kappa and Rho carry a factor x^2 that cancels in the ratio
     sgna = 1 if a > 0 else -1
@@ -1359,9 +1360,7 @@ def _separatrix_polar_cubic_correction(a, p0, p1, p2):
         * (
             -6 * pow(a, 12)
             - 60 * (216 + 11 * (-9 + p0) * p0) * p2 * pow(p0, 7) * pow(p1, 2)
-            + 6
-            * pow(a, 10)
-            * (4 * p0 * (3 + p2) - p2 * (8 + p2) + 2 * pow(p1, 2))
+            + 6 * pow(a, 10) * (4 * p0 * (3 + p2) - p2 * (8 + p2) + 2 * pow(p1, 2))
             - 45 * (168 + 11 * (-8 + p0) * p0) * pow(p0, 6) * pow(p1, 4)
             + 3
             * pow(a, 8)
@@ -1400,16 +1399,10 @@ def _separatrix_polar_cubic_correction(a, p0, p1, p2):
                 * (p2 * (-12 + 5 * p2) + 5 * (2 - 5 * p2) * pow(p1, 2))
                 + 12 * pow(p1, 4)
                 + 6 * p0 * (24 * p2 * pow(p1, 2) + 5 * pow(p1, 4))
-                + 3
-                * pow(p0, 4)
-                * (12 + 20 * p2 + 50 * pow(p1, 2) - 25 * pow(p2, 2))
+                + 3 * pow(p0, 4) * (12 + 20 * p2 + 50 * pow(p1, 2) - 25 * pow(p2, 2))
                 + 3
                 * pow(p0, 2)
-                * (
-                    12 * (-6 + 5 * p2) * pow(p1, 2)
-                    - 25 * pow(p1, 4)
-                    + 24 * pow(p2, 2)
-                )
+                * (12 * (-6 + 5 * p2) * pow(p1, 2) - 25 * pow(p1, 4) + 24 * pow(p2, 2))
             )
             + 2
             * pow(a, 4)
@@ -1425,11 +1418,7 @@ def _separatrix_polar_cubic_correction(a, p0, p1, p2):
                 + 60 * p0 * (-44 * p2 * pow(p1, 2) + 7 * pow(p1, 4))
                 - 15
                 * pow(p0, 2)
-                * (
-                    -4 * (22 + 21 * p2) * pow(p1, 2)
-                    + 35 * pow(p1, 4)
-                    + 44 * pow(p2, 2)
-                )
+                * (-4 * (22 + 21 * p2) * pow(p1, 2) + 35 * pow(p1, 4) + 44 * pow(p2, 2))
             )
         )
         * pow(
