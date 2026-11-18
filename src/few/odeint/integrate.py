@@ -9,6 +9,7 @@ from scipy.optimize import brentq
 from ..core.globals import get_logger
 from .base import ODEBase
 from .dopr853 import (
+    DEFAULT_PREDICTIVE_STEP_SIZE,
     DOPR853,
     DOPR853Batched,
     DOPR853Jitted,
@@ -580,7 +581,7 @@ class Integrate:
         fix_step_size: bool = False,
         integrate_backwards: bool = False,
         max_step_size: Optional[float] = None,
-        predictive_step_size: bool = True,
+        predictive_step_size: bool = DEFAULT_PREDICTIVE_STEP_SIZE,
         **kwargs,
     ):
         """Setup the integrator.

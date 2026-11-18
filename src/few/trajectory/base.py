@@ -4,6 +4,7 @@ from typing import Optional
 import numpy as np
 
 from ..core.citations import Citable
+from ..odeint.dopr853 import DEFAULT_PREDICTIVE_STEP_SIZE
 from .result import TrajectoryResult
 
 
@@ -56,7 +57,7 @@ class TrajectoryBase(Citable, abc.ABC):
         dt: Optional[float] = None,
         t0: float = 0.0,
         max_step_size: float = np.inf,
-        predictive_step_size: bool = True,
+        predictive_step_size: bool = DEFAULT_PREDICTIVE_STEP_SIZE,
         buffer_length: int = 200,
         output_forwards_result: bool = False,
         **kwargs,
