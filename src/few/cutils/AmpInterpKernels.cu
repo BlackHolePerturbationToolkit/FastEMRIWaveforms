@@ -1526,9 +1526,12 @@ void interp3D_clamped_uniform_bspline(
 }
 
 
-////////////////////////////////////////////////////////
-// 4D spline solvers and utils
-////////////////////////////////////////////////////////
+// ============================================================================
+// 9. CLAMPED UNIFORM B-SPLINE 4D
+// Coefficient layout: c[(((i1)*nc2 + i2)*nc3 + i3)*nc4 + i4] 
+// where nc_d = nx_d + k_d - 1.
+// len_indiv_c = (nx1+kx1-1)*(nx2+kx2-1)*(nx3+kx3-1)*(nx4+kx4-1).
+// ============================================================================
 
 CUDA_KERNEL
 void interp4D_clamped_uniform_bspline(
@@ -1562,6 +1565,53 @@ void interp4D_clamped_uniform_bspline(
     {
       double z_i;
       clamped_uniform_quadvariate_bspline_evaluation_subroutine(
+          &z_i, c_mode,
+          nx1, nx2, nx3, nx4, kx1, kx2, kx3, kx4,
+          x1[i], x2[i], x3[i], x4[i],
+          x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4, extrapolate);
+      z[c_i * mx1 + i] = z_i;
+    }
+  }
+}
+
+// ============================================================================
+// 10. NOT-A-KNOT UNIFORM B-SPLINE 4D
+// Coefficient layout: c[(((i1)*nx2 + i2)*nx3 + i3)*nx4 +i4]
+//  len_indiv_c = nx1*nx2*nx3*nx4.
+// ============================================================================
+
+CUDA_KERNEL
+void interp4D_nak_uniform_bspline(
+       double* z, int nx1, int nx2, int nx3, int nx4, 
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, int kx3, int kx4,
+       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x3, int mx3, const double* x4, int mx4,
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, 
+       double x3_min, double dx3, double x4_min, double dx4,
+       bool extrapolate)
+{
+#ifdef __CUDACC__
+  int start_block = blockIdx.y;
+  int block_inc = gridDim.y;
+  int full_loop_start = threadIdx.x + blockDim.x * blockIdx.x;
+  int full_loop_inc = blockDim.x * gridDim.x;
+#else
+  int start_block = 0;
+  int block_inc = 1;
+  int full_loop_start = 0;
+  int full_loop_inc = 1;
+#endif
+
+  for (int c_i = start_block; c_i < num_grid_indices; c_i += block_inc)
+  {
+    const double* c_mode = compute_mode_ptr(c, grid_indices[c_i], len_indiv_c);
+
+    for (int i = full_loop_start; i < mx1; i += full_loop_inc)
+    {
+      double z_i;
+      nak_uniform_quadvariate_bspline_evaluation_subroutine(
           &z_i, c_mode,
           nx1, nx2, nx3, nx4, kx1, kx2, kx3, kx4,
           x1[i], x2[i], x3[i], x4[i],
