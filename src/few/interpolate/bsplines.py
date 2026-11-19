@@ -1322,6 +1322,270 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
 
+class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
+    r"""Evaluate a stack of quadcubic B-splines coefficients to interpolate many functions sampled on the same uniform 4D grid.
+
+    Initialised from a stack of B-spline coefficients with shape ``(Ns, 2, Nc1*Nc2*Nc3)``, where
+    :math:`Ns` is the number of functions to be interpolated and :math:`Nc1`, :math:`Nc2`,
+    :math:`Nc3` are the numbers of coefficients per function in the :math:`x1`, :math:`x2`, :math:`x3`, and
+    :math:`x4` directions (depend on ``bc``; see below). The size-2 axis holds the real and
+    imaginary parts of each coefficient.
+
+    When called with arguments :math:`(x1, x2, x3, x4)`, the interpolant is evaluated at those
+    coordinates for all stored coefficient sets.
+
+    This module is available for GPU and CPU.
+
+    args:
+        x1_knots: Uniformly-spaced data-point knots in the :math:`x1` direction,
+            shape ``(nx1,)``.
+        x2_knots: Uniformly-spaced data-point knots in the :math:`x2` direction,
+            shape ``(nx2,)``.
+        x3_knots: Uniformly-spaced data-point knots in the :math:`x3` direction,
+            shape ``(nx3,)``.
+        x4_knots: Uniformly-spaced data-point knots in the :math:`x3` direction,
+                    shape ``(nx3,)``.
+        coefficients: Stacked B-spline coefficients, shape ``(Ns, 2, Nc1*Nc2*Nc3*Nc4)``.
+            The required values of ``Nc1``, ``Nc2``, ``Nc3``, and ``Nc4`` depend on ``bc``:
+
+            * ``'mirror'``: ``Nci = nxi`` for each dimension
+            * ``'not-a-knot'``: ``Nci = nxi`` for each dimension
+            * ``'clamped'``: ``Nci = nxi + 2`` for each dimension
+
+        bc: Boundary condition used when computing the coefficients. One of:
+
+            * ``'mirror'``: mirror / spline-filter boundary (scipy
+              ``ndimage.spline_filter`` convention).
+            * ``'not-a-knot'`` *(default)*: not-a-knot B-spline (scipy ``RegularGridInterpolator``
+              with ``method='cubic'``).
+            * ``'clamped'``: Hermite / clamped B-spline (scipy
+              ``make_interp_spline`` with prescribed endpoint derivatives).
+
+        extrapolate: If ``True`` and ``bc`` is ``'not-a-knot'`` or ``'clamped'``, evaluate
+            out-of-domain points by extending the boundary polynomial piece in
+            each dimension. If ``False`` *(default)*, out-of-domain points are
+            clamped to the nearest boundary value. Ignored when ``bc='mirror'``.
+        force_backend: Optional backend override passed to
+            :class:`few.core.modules.ParallelModuleBase`.
+    """
+
+    num_grids: int
+    """Total number of mode amplitude grids this interpolant stores."""
+
+    coeff: xp_ndarray
+    """Array holding all spline coefficient information."""
+
+    coeff_flatten: xp_ndarray
+    """Flattened array holding all spline coefficient information."""
+
+    def __init__(
+        self,
+        x1_knots: xp_ndarray,
+        x2_knots: xp_ndarray,
+        x3_knots: xp_ndarray,
+        x4_knots: xp_ndarray,
+        coefficients: xp_ndarray,
+        bc: str = 'not-a-knot',
+        extrapolate: bool = False,
+        complex_output: bool = True,
+        force_backend: BackendLike = None,
+    ):
+        ParallelModuleBase.__init__(self, force_backend=force_backend)
+
+        if bc not in ('mirror', 'not-a-knot', 'clamped'):
+            raise ValueError(f"bc={bc!r} is not valid; choose from ('mirror', 'not-a-knot', 'clamped').")
+        self.bc = bc
+        self.extrapolate = extrapolate
+        self.complex_output = complex_output
+
+        nx1 = x1_knots.shape[0]
+        nx2 = x2_knots.shape[0]
+        nx3 = x3_knots.shape[0]
+        nx4 = x4_knots.shape[0]
+
+        self.x1_min = x1_knots[0]
+        self.dx1 = x1_knots[1] - x1_knots[0]
+        self.nx1 = nx1
+
+        self.x2_min = x2_knots[0]
+        self.dx2 = x2_knots[1] - x2_knots[0]
+        self.nx2 = nx2
+
+        self.x3_min = x3_knots[0]
+        self.dx3 = x3_knots[1] - x3_knots[0]
+        self.nx3 = nx3
+
+        self.x4_min = x4_knots[0]
+        self.dx4 = x4_knots[1] - x4_knots[0]
+        self.nx4 = nx4
+
+        assert np.allclose(np.diff(x1_knots), self.dx1), "x1_knots must be uniformly spaced."
+        assert np.allclose(np.diff(x2_knots), self.dx2), "x2_knots must be uniformly spaced."
+        assert np.allclose(np.diff(x3_knots), self.dx3), "x3_knots must be uniformly spaced."
+        assert np.allclose(np.diff(x4_knots), self.dx4), "x3_knots must be uniformly spaced."
+
+        # For k=3: clamped needs n + (k-1) = n + 2 coefficients per axis.
+        nc1 = (nx1 + 2) if bc == 'clamped' else nx1
+        nc2 = (nx2 + 2) if bc == 'clamped' else nx2
+        nc3 = (nx3 + 2) if bc == 'clamped' else nx3
+        nc4 = (nx4 + 2) if bc == 'clamped' else nx4
+        nc = nc1 * nc2 * nc3 * nc4
+
+        if complex_output:
+            _c = self.xp.asarray(coefficients)
+            assert _c.ndim == 4, "Coefficients must be a 4D array with shape (Ns, 2, Nc1*Nc2*Nc3*Nc4)."
+            assert _c.shape[1] == 2
+            assert _c.shape[2] == nc, (
+                f"For bc={bc!r} with nx1={nx1}, nx2={nx2}, nx3={nx3}, nx={nc4}, expected {nc} "
+                f"coefficients per mode, got {_c.shape[2]}."
+            )
+            self.coeff = _c
+        else:
+            _c = self.xp.asarray(coefficients)
+            assert _c.ndim == 2, (
+                "For complex_output=False, coefficients must have shape (Ns, Nc1*Nc2*Nc3)."
+            )
+            assert _c.shape[1] == nc, (
+                f"For bc={bc!r} with nx1={nx1}, nx2={nx2}, nx3={nx3}, expected Nc={nc} "
+                f"coefficients, got {_c.shape[1]}."
+            )
+            self.coeff = self.xp.asarray(coefficients)
+
+        self.num_grids = self.coeff.shape[0]
+
+        """np.ndarray: Array holding all spline coefficient information."""
+
+        self.coeff, self.coeff_flatten = _contiguous_with_flat_view(self.xp, self.coeff)
+        """Flattened array holding all spline coefficient information."""
+
+        self.len_indiv_c = nc
+
+    @property
+    def interp4D(self) -> callable:
+        """Backend interpolation function selected by ``bc``."""
+        if self.bc == 'not-a-knot':
+            return self.backend.interp4D_nak_uniform
+        elif self.bc == 'clamped':
+            return self.backend.interp4D_clamped_uniform
+        else:  # 'mirror'
+            return self.backend.interp4D_mirror_uniform
+
+    @classmethod
+    def supported_backends(cls):
+        return cls.GPU_RECOMMENDED()
+
+    def __call__(
+        self,
+        x1: Union[float, xp_ndarray],
+        x2: Union[float, xp_ndarray],
+        x3: Union[float, xp_ndarray],
+        x4: Union[float, xp_ndarray],
+        *args,
+        grid_indices: Optional[xp_ndarray] = None,
+        **kwargs,
+    ) -> xp_ndarray:
+        """
+        Evaluate the quadcubic spline at the given coordinates.
+
+        Args:
+            x1: Evaluation coordinate(s) in the :math:`x1` direction. Scalar or
+                array; must be broadcast-compatible with ``x2`` and ``x3``.
+            x2: Evaluation coordinate(s) in the :math:`x2` direction. Scalar or
+                array; must be broadcast-compatible with ``x1`` and ``x3``.
+            x3: Evaluation coordinate(s) in the :math:`x3` direction. A scalar
+                is broadcast to match the shape of ``x1``.
+            x4: Evaluation coordinate(s) in the :math:`x4` direction. A scalar
+                is broadcast to match the shape of ``x4``.
+                Out-of-domain behaviour in all dimensions is controlled by
+                ``extrapolate`` (only effective for ``bc='not-a-knot'`` or
+                ``bc='clamped'``; ``bc='mirror'`` always clamps).
+            grid_indices: Indices into the stacked coefficient array selecting
+                which functions to evaluate (optional; defaults to all grids).
+        Returns:
+            Complex interpolated values, shape ``(len(x1), len(grid_indices))``.
+        """
+        x1 = self.xp.asarray(x1)
+        x2 = self.xp.asarray(x2)
+        x3 = self.xp.asarray(x3)
+        x4 = self.xp.asarray(x4)
+
+        if x3.size == 1:
+            x3 = self.xp.ones_like(x1) * x3
+
+        if x4.size == 1:
+            x4 = self.xp.ones_like(x1) * x4
+
+        kx1 = kx2 = kx3 = kx4 = 3
+        x1_min = self.x1_min
+        dx1 = self.dx1
+        nx1 = self.nx1
+        x2_min = self.x2_min
+        dx2 = self.dx2
+        nx2 = self.nx2
+        x3_min = self.x3_min
+        dx3 = self.dx3
+        nx3 = self.nx3
+        x4_min = self.x4_min
+        dx4 = self.dx4
+        nx4 = self.nx4
+
+        # # standard Numpy broadcasting
+        # if x1.shape != x2.shape != x3.shape:
+        #     x1, x2, x3 = np.broadcast_arrays(x1, x2, x3)
+
+        shape = x1.shape
+        x1 = x1.ravel()
+        x2 = x2.ravel()
+        x3 = x3.ravel()
+        x4 = x4.ravel()
+
+        if x1.size == 0 or x2.size == 0 or x3.size == 0 or x4.size ==0:
+            return np.zeros(shape, dtype=x1.dtype)
+
+        mx1 = x1.shape[0]
+        mx2 = x2.shape[0]
+        mx3 = x3.shape[0]
+        mx4 = x4.shape[0]
+
+        assert mx1 == mx2 == mx3 == mx4, "Input arrays must all have the same shape. Currently x1, x2, x3, and x4 have shapes {}, {}, {}, and {}, respectively.".format(x1.shape, x2.shape, x3.shape, x4.shape)
+
+        c_in = self.coeff_flatten
+        len_indiv_c = self.len_indiv_c
+
+        if grid_indices is None:
+            mode_gi = self.xp.arange(self.num_grids, dtype=self.xp.int32)
+        else:
+            mode_gi = self.xp.asarray(grid_indices, dtype=self.xp.int32)
+
+        if self.complex_output:
+            flat_gi = self.xp.stack([2 * mode_gi, 2 * mode_gi + 1], axis=1).ravel().astype(self.xp.int32)
+        else:
+            flat_gi = mode_gi
+
+        z = self.xp.zeros(len(flat_gi) * mx1)
+
+        if self.bc in ('not-a-knot', 'clamped'):
+            self.interp4D(
+                z, nx1, nx2, nx3, nx4, c_in,
+                flat_gi, len(flat_gi),
+                kx1, kx2, kx3, kx4,  x1, mx1, x2, mx2, x3, mx3, x4, mx4, len_indiv_c,
+                x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4, self.extrapolate
+            )
+        else:
+            self.interp4D(
+                z, nx1, nx2, nx3, nx4, c_in,
+                flat_gi, len(flat_gi),
+                kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3, x4, mx4, len_indiv_c,
+                x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4
+            )
+
+        if self.complex_output:
+            z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
+            return z[:, 0] + 1j * z[:, 1]
+        else:
+            return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
+
+
 
 # ==================================================================================
 # B-SPLINE COEFFICIENT COMPUTATION
