@@ -122,7 +122,7 @@ CUDA_KERNEL void interp3D_mirror_uniform_bspline(
 // 4D splines 
 ////////////////////////////
 
-// This spline solver should be checked, probably doesn't compile
+// This approach should be checked, probably doesn't compile
 // not even sure if implementing a relevant double bivariate spline is a worthwhile endeavour
 CUDA_KERNEL void interp4D_bivariate_bspline_plus_bivariate_bspline(
        double* z, const double* tx1, int nx1, const double* tx2, int nx2,

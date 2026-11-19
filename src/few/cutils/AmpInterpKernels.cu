@@ -526,9 +526,11 @@ FEW_INLINE CUDA_CALLABLE_MEMBER void clamped_uniform_trivariate_bspline_evaluati
 
 FEW_INLINE CUDA_CALLABLE_MEMBER void nak_uniform_quadvariate_bspline_evaluation_subroutine(
     double* z, const double* c,
-    int nx1, int nx2, int nx3, int nx4, int k1, int k2, int k3, int k4,
+    int nx1, int nx2, int nx3, int nx4, 
+    int k1, int k2, int k3, int k4,
     double x1, double x2, double x3, double x4,
-    double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3, double x4_min, double dx4,
+    double x1_min, double dx1, double x2_min, double dx2, 
+    double x3_min, double dx3, double x4_min, double dx4,
     bool extrapolate)
 {
     int d1, d2, d3, d4;
