@@ -12,6 +12,8 @@ import functools
 import numpy as np
 import pytest
 
+from .shims import ShimWaveform
+
 INPUTS = {
     "m1": 1e6,
     "m2": 1e1,
@@ -31,10 +33,8 @@ GROUPINGS = ["mode", "l", "m", "multipole"]
 
 @functools.cache
 def build_generator():
-    """Build a waveform generator for the test system (once: the model is large)."""
-    from few.waveform.models import GSFEccentricWaveform
-
-    model = GSFEccentricWaveform(force_backend="cpu")
+    """Build a waveform generator for the test system (once)."""
+    model = ShimWaveform(force_backend="cpu")
     return model(
         dict(INPUTS),
         output_domain="td",

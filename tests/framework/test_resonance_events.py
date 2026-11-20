@@ -12,12 +12,13 @@ from few.trajectory.events.resonance import (
     TidalResonanceBase,
 )
 from few.trajectory.interface import EvolveTrajectory
-from few.trajectory.models import PN5, KerrEccentric0PAFluxELQ, KerrEccentric0PAFluxPEX
 
-PN5_PARAMS = dict(m1=1e6, m2=10.0, chi1=0.9, p=10.0, e=0.4, Y=0.6)
+from .shims import ShimInspiralELQ, ShimInspiralPEX, ShimInspiralPEY
+
+PEY_PARAMS = dict(m1=1e6, m2=10.0, chi1=0.9, p=10.0, e=0.4, Y=0.6)
 
 # Omega_r / Omega_theta passes through 2/3 and then 1/2 on this inspiral
-PN5_RESONANCES = np.array([[0, -2, 3], [0, -1, 2]])
+PEY_RESONANCES = np.array([[0, -2, 3], [0, -1, 2]])
 
 # an equatorial (E, L) inspiral on which Omega_r / Omega_phi passes through 3/4
 EQUATORIAL_RESONANCE = np.array([[-3, 0, 4]])
@@ -113,20 +114,20 @@ def test_abstract_members_required():
 
     for cls in (NoCoordinates, NoAmplitudes):
         with pytest.raises(TypeError, match="abstract"):
-            cls(PN5_RESONANCES)
+            cls(PEY_RESONANCES)
 
 
 def test_elq_jumps_applied_to_pey_model_once_each():
     jumps = {"E": -1e-5, "L": 2e-5, "Q": -3e-4}
-    event = FixedJumpResonance(PN5_RESONANCES, jumps)
-    traj = EvolveTrajectory(model=PN5, events=[event])
+    event = FixedJumpResonance(PEY_RESONANCES, jumps)
+    traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
 
     for _ in range(2):  # the second call checks the resonances are re-enabled
         event.calls.clear()
-        traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
+        traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
 
         # each resonance triggers exactly once, in order of crossing
-        assert [list(c.kappa) for c, _ in event.calls] == PN5_RESONANCES.tolist()
+        assert [list(c.kappa) for c, _ in event.calls] == PEY_RESONANCES.tolist()
         assert [c.index for c in event.crossings] == [0, 1]
         assert event.last_crossing_direction.all()
         assert all(len(locs) == 1 for locs in event.trigger_locations.values())
@@ -150,16 +151,16 @@ def test_elq_jumps_applied_to_pey_model_once_each():
 
 
 def test_triggered_at_resonance():
-    event = FixedJumpResonance(PN5_RESONANCES[:1], {})
-    traj = EvolveTrajectory(model=PN5, events=[event])
-    traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
+    event = FixedJumpResonance(PEY_RESONANCES[:1], {})
+    traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
+    traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
 
     ((_, values),) = event.calls
     model = traj.model
     y = np.array([values[name] for name in model.state_vector_labels])
     rhs = model(y)
     f = np.array([rhs[model.state_element_index(n)] for n in PHASES])
-    assert abs(PN5_RESONANCES[0] @ f) < 1e-8 * np.abs(f).max()
+    assert abs(PEY_RESONANCES[0] @ f) < 1e-8 * np.abs(f).max()
 
 
 def _prefactor(crossing, s):
@@ -176,10 +177,10 @@ def test_jumps_from_amplitudes():
         "L": {1: -2e-3 + 1e-3j},
         "Q": {1: 5e-3, 2: -1e-3},
     }
-    event = AmplitudeResonance(PN5_RESONANCES[:1], amplitudes)
+    event = AmplitudeResonance(PEY_RESONANCES[:1], amplitudes)
     assert event.harmonics == (1, 2)
-    traj = EvolveTrajectory(model=PN5, events=[event])
-    traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
+    traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
+    traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
 
     (crossing,) = event.crossings
     (record,) = event.records
@@ -188,7 +189,7 @@ def test_jumps_from_amplitudes():
     # the resonant phase and frequency derivative are those of the trajectory at the crossing
     labels = model.state_vector_labels
     phases = record["y_before"][[labels.index(n) for n in PHASES]]
-    assert crossing.phase == pytest.approx(PN5_RESONANCES[0] @ phases)
+    assert crossing.phase == pytest.approx(PEY_RESONANCES[0] @ phases)
     assert crossing.frequency_derivative == pytest.approx(
         record["dense_gamma"], rel=1e-6
     )
@@ -217,9 +218,9 @@ def test_jumps_from_amplitudes():
 @pytest.mark.parametrize(
     "model, params, kappa",
     [
-        (PN5, PN5_PARAMS, PN5_RESONANCES[:1]),
-        (KerrEccentric0PAFluxELQ, ELQ_PARAMS, EQUATORIAL_RESONANCE),
-        (KerrEccentric0PAFluxPEX, PEX_PARAMS, EQUATORIAL_RESONANCE),
+        (ShimInspiralPEY, PEY_PARAMS, PEY_RESONANCES[:1]),
+        (ShimInspiralELQ, ELQ_PARAMS, EQUATORIAL_RESONANCE),
+        (ShimInspiralPEX, PEX_PARAMS, EQUATORIAL_RESONANCE),
     ],
 )
 def test_frequency_derivative_precision(model, params, kappa):
@@ -251,19 +252,19 @@ def test_frequency_derivative_precision(model, params, kappa):
 
 def test_frequency_derivative_method_checked():
     with pytest.raises(ValueError, match="frequency_derivative_method"):
-        FixedJumpResonance(PN5_RESONANCES, {}, frequency_derivative_method="spline")
+        FixedJumpResonance(PEY_RESONANCES, {}, frequency_derivative_method="spline")
 
 
 def test_dense_output_frequency_derivative():
     events = {
         method: AmplitudeResonance(
-            PN5_RESONANCES[:1], {"E": {1: 1e-3}}, frequency_derivative_method=method
+            PEY_RESONANCES[:1], {"E": {1: 1e-3}}, frequency_derivative_method=method
         )
         for method in ("finite_difference", "dense_output")
     }
     for event in events.values():
-        traj = EvolveTrajectory(model=PN5, events=[event])
-        traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
+        traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
+        traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
 
     # the dense output method uses exactly the second derivative of the dense output
     dense = events["dense_output"]
@@ -280,7 +281,7 @@ def test_dense_output_frequency_derivative():
     )
 
     # without a dense output (fixed stepping), finite differences are used
-    kappa, y = PN5_RESONANCES[0], record["y_before"]
+    kappa, y = PEY_RESONANCES[0], record["y_before"]
     fallback = dense.resonant_frequency_derivative(
         kappa, crossing.t, y, None, traj.integrator
     )
@@ -294,11 +295,11 @@ def test_dense_output_frequency_derivative():
 def test_fixed_stepping(method):
     jumps = {"E": -1e-5, "L": 2e-5, "Q": -3e-4}
     event = FixedJumpResonance(
-        PN5_RESONANCES, jumps, frequency_derivative_method=method
+        PEY_RESONANCES, jumps, frequency_derivative_method=method
     )
-    traj = EvolveTrajectory(model=PN5, events=[event])
+    traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
     dt = 1e5
-    result = traj(dict(PN5_PARAMS), duration=4 * YRSID_SI, fix_step_size=True, dt=dt)
+    result = traj(dict(PEY_PARAMS), duration=4 * YRSID_SI, fix_step_size=True, dt=dt)
     np.testing.assert_allclose(np.diff(result.t), dt)
 
     # each resonance triggers once, at a grid point, with the jumps applied there
@@ -349,10 +350,10 @@ def test_prefactor_harmonics():
 
 def test_jumps_summed_over_given_harmonics():
     # only the leading harmonic unless a subclass says otherwise
-    assert FixedJumpResonance(PN5_RESONANCES, {}).harmonics == (1,)
+    assert FixedJumpResonance(PEY_RESONANCES, {}).harmonics == (1,)
 
     amplitudes = {"E": {1: 1e-3, 2: 3e-4j, 3: -2e-4}, "L": {2: 5e-4}}
-    event = AmplitudeResonance(PN5_RESONANCES[:1], amplitudes)
+    event = AmplitudeResonance(PEY_RESONANCES[:1], amplitudes)
     values = {"nu": 0.1}
 
     def expected(name, harmonics):
@@ -385,7 +386,7 @@ def test_amplitude_shape_checked():
         def resonance_jump_amplitudes(self, crossing, values, integrator, harmonics):
             return {"E": 1e-3}  # a scalar, rather than one amplitude per harmonic
 
-    event = WrongShape(PN5_RESONANCES[:1], {"E": {1: 1e-3, 2: 1e-4}})
+    event = WrongShape(PEY_RESONANCES[:1], {"E": {1: 1e-3, 2: 1e-4}})
     with pytest.raises(ValueError, match="shape"):
         event.resonance_jumps(CROSSING, {"nu": 0.1}, None)
 
@@ -395,21 +396,21 @@ def test_backwards_integration_subtracts_jumps(caplog):
 
     # integrate forwards past both resonances (crossed between 2.8 and 2.9 yr) but stopping
     # short of the plunge (at ~2.94 yr), then backwards from the end point
-    forwards = FixedJumpResonance(PN5_RESONANCES, jumps)
-    traj = EvolveTrajectory(model=PN5, events=[forwards])
-    result = traj(dict(PN5_PARAMS), duration=2.9 * YRSID_SI)
+    forwards = FixedJumpResonance(PEY_RESONANCES, jumps)
+    traj = EvolveTrajectory(model=ShimInspiralPEY, events=[forwards])
+    result = traj(dict(PEY_PARAMS), duration=2.9 * YRSID_SI)
     assert len(forwards.calls) == 2
 
     final = dict(zip(result.state_vector_labels, result.state_vector[:, -1]))
-    end = dict(PN5_PARAMS, **{k: v for k, v in final.items() if k not in PHASES})
-    event = FixedJumpResonance(PN5_RESONANCES, jumps)
-    traj = EvolveTrajectory(model=PN5, events=[event])
+    end = dict(PEY_PARAMS, **{k: v for k, v in final.items() if k not in PHASES})
+    event = FixedJumpResonance(PEY_RESONANCES, jumps)
+    traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
     with caplog.at_level("WARNING"):
         traj(end, duration=result.t[-1], integration_direction="backwards")
     assert "forwards-backwards symmetry" in caplog.text
 
     # the resonances are crossed in reverse order, each once, with the jumps subtracted
-    assert [list(c.kappa) for c, _ in event.calls] == PN5_RESONANCES[::-1].tolist()
+    assert [list(c.kappa) for c, _ in event.calls] == PEY_RESONANCES[::-1].tolist()
     assert event.last_crossing_direction.all()
     for idx, (crossing, values) in zip((1, 0), event.calls):
         assert crossing.index == idx
@@ -426,7 +427,7 @@ def test_backwards_integration_subtracts_jumps(caplog):
 def test_pex_jumps_applied_to_elq_model():
     jumps = {"p": -1e-3, "e": 2e-4}
     event = FixedPEXJumpResonance(EQUATORIAL_RESONANCE, jumps)
-    traj = EvolveTrajectory(model=KerrEccentric0PAFluxELQ, events=[event])
+    traj = EvolveTrajectory(model=ShimInspiralELQ, events=[event])
     traj(dict(ELQ_PARAMS), duration=4 * YRSID_SI)
 
     ((_, values),) = event.calls
@@ -445,7 +446,7 @@ def test_pex_jumps_applied_to_elq_model():
 def test_jump_in_unevolved_element_raises():
     # an equatorial ELQ model does not evolve Q
     event = FixedJumpResonance(EQUATORIAL_RESONANCE, {"Q": 1e-3})
-    traj = EvolveTrajectory(model=KerrEccentric0PAFluxELQ, events=[event])
+    traj = EvolveTrajectory(model=ShimInspiralELQ, events=[event])
     with pytest.raises(ValueError, match="not evolved by"):
         traj(dict(ELQ_PARAMS), duration=4 * YRSID_SI)
 
@@ -453,18 +454,18 @@ def test_jump_in_unevolved_element_raises():
 def test_jump_in_static_parameter_raises():
     # a jump in Q changes x, a static parameter of the equatorial PEX model
     event = FixedJumpResonance(EQUATORIAL_RESONANCE, {"Q": 1e-3})
-    traj = EvolveTrajectory(model=KerrEccentric0PAFluxPEX, events=[event])
+    traj = EvolveTrajectory(model=ShimInspiralPEX, events=[event])
     with pytest.raises(ValueError, match="x .* static parameter"):
         traj(dict(PEX_PARAMS), duration=4 * YRSID_SI)
 
 
 def test_unknown_jump_name_raises():
     event = FixedJumpResonance(
-        PN5_RESONANCES[:1], {"p": 1e-3}
+        PEY_RESONANCES[:1], {"p": 1e-3}
     )  # jump coordinates are ELQ
-    traj = EvolveTrajectory(model=PN5, events=[event])
+    traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
     with pytest.raises(ValueError, match="not orbital elements"):
-        traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
+        traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
 
 
 class RecordingTidalResonance(TidalResonanceBase):
@@ -481,13 +482,13 @@ class RecordingTidalResonance(TidalResonanceBase):
 
 def test_tidal_resonance():
     with pytest.raises(ValueError):
-        RecordingTidalResonance(PN5_RESONANCES, 1.0)
+        RecordingTidalResonance(PEY_RESONANCES, 1.0)
     with pytest.raises(TypeError, match="callable"):
         RecordingTidalResonance(np.array([[0, 0, 1, -1]]), lambda y, integrator: 1.0)
 
     # resonance between the radial and a constant tidal frequency, picked from the inspiral
-    traj = EvolveTrajectory(model=PN5)
-    result = traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
+    traj = EvolveTrajectory(model=ShimInspiralPEY)
+    result = traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
     y_mid = result.y[:, len(result.t) // 2]
     f_tidal = traj.model(y_mid)[traj.model.state_element_index("Phi_r")] / (2 * np.pi)
 
@@ -495,8 +496,8 @@ def test_tidal_resonance():
         np.array([[0, 0, 1, -1]]), f_tidal, tidal_perturber_phase=0.5
     )
     np.testing.assert_array_equal(event.kappa_tidal, [-1])
-    traj = EvolveTrajectory(model=PN5, events=[event])
-    traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
+    traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
+    traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
 
     # f_r rises to a maximum and then falls towards the separatrix, so it passes through the
     # constant tidal frequency twice: upwards, then downwards
@@ -526,8 +527,8 @@ def test_tidal_resonance_dense_output():
             frequency_derivative_method="dense_output",
         )
 
-    traj = EvolveTrajectory(model=PN5)
-    result = traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
+    traj = EvolveTrajectory(model=ShimInspiralPEY)
+    result = traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
     y_mid = result.y[:, len(result.t) // 2]
     f_tidal = traj.model(y_mid)[traj.model.state_element_index("Phi_r")] / (2 * np.pi)
 
@@ -537,8 +538,8 @@ def test_tidal_resonance_dense_output():
         event = RecordingTidalResonance(
             np.array([[0, 0, 1, -1]]), f_tidal, frequency_derivative_method=method
         )
-        traj = EvolveTrajectory(model=PN5, events=[event])
-        traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
+        traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
+        traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
         assert len(event.crossings) == 2
         gammas[method] = [c.frequency_derivative for c in event.crossings]
     np.testing.assert_allclose(
@@ -566,8 +567,8 @@ class FixedJumpTidalResonance(TidalResonanceBase):
 def test_resonance_crossed_twice(jump):
     # A tidal frequency chosen so that f_r - f_tidal = c (p - p1) (p - p2). As p decreases,
     # the resonance is crossed downwards at p1 and back upwards at p2.
-    traj = EvolveTrajectory(model=PN5)
-    result = traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
+    traj = EvolveTrajectory(model=ShimInspiralPEY)
+    result = traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
     p_index = traj.model.state_element_index("p")
     p_traj = result.y[p_index]
     p1, p2 = p_traj[len(p_traj) // 3], p_traj[2 * len(p_traj) // 3]
@@ -586,8 +587,8 @@ def test_resonance_crossed_twice(jump):
         f_tidal,
         tidal_perturber_phase=lambda t, y, integrator: 0.0,
     )
-    traj = EvolveTrajectory(model=PN5, events=[event])
-    traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
+    traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
+    traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
 
     assert len(event.crossings) == 2
     p_at_crossings = [values["p"] for _, values in event.calls]

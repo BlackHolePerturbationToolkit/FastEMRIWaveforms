@@ -11,6 +11,8 @@ from scipy.special import kv
 
 from few.odeint.dopr853 import evaluate_dense_output_given_coefficients as _dense
 
+from .shims import ShimWaveform
+
 
 def test_td_mode_sum_uses_the_shared_lmkn_base():
     from few.summation.base import InterpolatedTDSummationBase
@@ -29,7 +31,7 @@ PARAMS = dict(
     m1=1e5,
     m2=10.0,
     chi1=0.5,
-    p=7.0,
+    p=6.4,
     e=0.4,
     x=1.0,
     distance=1.0,
@@ -41,15 +43,15 @@ DT = 4.0
 
 @pytest.fixture(scope="module")
 def generator():
-    """A short eccentric inspiral that plunges at ~1.2e5 s. Its (2,2,0,0) mode chirps across many
-    frequency bins, and its (2,0,0,±1) modes pass through frequency turnovers."""
-    from few.waveform.models import GSFEccentricWaveform
-
-    return GSFEccentricWaveform(force_backend="cpu")(
+    """A short eccentric inspiral that plunges at ~1.25e5 s. Its (2,2,0,0) mode chirps across
+    many frequency bins, and its (2,0,0,±1) modes pass through frequency turnovers. The step size
+    is capped to give a realistic number of knots (~40): the shim's fluxes are so smooth that
+    the integrator would otherwise take only ~16 steps."""
+    return ShimWaveform(force_backend="cpu")(
         dict(PARAMS),
         output_domain="td",
         output_frame="source",
-        trajectory_kwargs=dict(duration=2e5),
+        trajectory_kwargs=dict(duration=2e5, max_step_size=3000.0),
     )
 
 
@@ -902,9 +904,8 @@ def test_kernel_matches_brute_force_spa(generator, mode, polish_steps):
 
 def test_waveform_model_fd_output_uses_the_new_mode_sum():
     from few.summation.lmkn import LMKNInterpolatedFDModeSum
-    from few.waveform.models import GSFEccentricWaveform
 
-    gen = GSFEccentricWaveform(force_backend="cpu")(
+    gen = ShimWaveform(force_backend="cpu")(
         dict(PARAMS),
         output_domain="fd",
         output_frame="source",

@@ -5,15 +5,18 @@ the `few.tests` package. It is split in two:
 
 - **Framework tests** (`tests/framework/`) cover the model-independent machinery: the ODE
   solver, spline interpolation, elliptic integrals, geodesics, spin-weighted spherical harmonics,
-  parameters and domains, events, mode summation, the waveform interface, and the package core
-  (configuration, logging, file management and backends).
+  events, mode summation, the trajectory and waveform interfaces, and the package core
+  (configuration, logging, file management and backends). They run on minimal shim models
+  (`tests/framework/shims.py`) rather than on the stock models, so they need no data files and
+  cannot fail because of a fault in a particular model.
 - **Model tests** (`tests/models/`) run one set of checks on every model of a module
   (trajectory, amplitude or waveform). They check that the output is consistent with the inputs,
   that the model is numerically self-consistent (e.g. forwards and backwards integration agree,
   the sampling rate does not change the signal, pickled models reproduce their results), and that
   it respects physical symmetries and invariances (e.g. mass scalings, phase offsets, equatorial
   reflection, reversal of the spin axis). `test_consistency.py` compares stock models with each
-  other.
+  other, and `tests/models/stock/` holds regression tests of behaviour specific to one stock
+  model or family (e.g. its parameter domain).
 
 ## Running the test suite
 
@@ -109,8 +112,22 @@ possible, check against an independent reference (a closed form, SciPy, or publi
 rather than against values FEW produced earlier. Tests that change FEW's global configuration
 must run in a fresh interpreter, as `test_core.py` does.
 
+**A framework test should not depend on a specific model.** If it needs a trajectory, amplitude or
+waveform model to exercise the machinery, use the shims in `tests/framework/shims.py`
+({class}`~few.tests.framework.shims.ShimInspiral` in its PEX, PEY and ELQ variants,
+{class}`~few.tests.framework.shims.ShimAmplitude` and
+{class}`~few.tests.framework.shims.ShimWaveform`). These are cheap analytic toy models, built on
+the same base classes as the stock models but needing no data files. Otherwise, a fault in a
+stock model, a change to its data, or a missing file would make a framework test fail although the
+framework is fine. If the shims lack something a test needs (e.g. a new coordinate system or
+constructor option), extend them rather than reaching for a stock model.
+
 When fixing a bug, add a test that fails without the fix, with a docstring saying what it guards
-against. If the bug concerns a property every model should have, add it as a model test instead.
+against. Where it goes depends on where the bug is:
+
+- in the framework: a framework test, using the shims;
+- a property every model should have: a model test;
+- specific to one stock model or family: a regression test in `tests/models/stock/`.
 
 ## API reference
 
@@ -124,6 +141,14 @@ against. If the bug concerns a property every model should have, add it as a mod
 ```{eval-rst}
 .. automodule:: few.tests.helpers
     :members:
+```
+
+### Shim models
+
+```{eval-rst}
+.. automodule:: few.tests.framework.shims
+    :members:
+    :show-inheritance:
 ```
 
 ### Model tests
@@ -142,6 +167,30 @@ against. If the bug concerns a property every model should have, add it as a mod
     :undoc-members:
 
 .. automodule:: few.tests.models.test_consistency
+    :members:
+    :undoc-members:
+```
+
+### Stock model regression tests
+
+```{eval-rst}
+.. automodule:: few.tests.models.stock.test_parameters
+    :members:
+    :undoc-members:
+
+.. automodule:: few.tests.models.stock.test_kerreccentric_caches
+    :members:
+    :undoc-members:
+
+.. automodule:: few.tests.models.stock.test_kerrspherical
+    :members:
+    :undoc-members:
+
+.. automodule:: few.tests.models.stock.test_gsfeccentric_options
+    :members:
+    :undoc-members:
+
+.. automodule:: few.tests.models.stock.test_pickling
     :members:
     :undoc-members:
 ```
@@ -173,7 +222,7 @@ against. If the bug concerns a property every model should have, add it as a mod
     :members:
     :undoc-members:
 
-.. automodule:: few.tests.framework.test_parameters
+.. automodule:: few.tests.framework.test_trajectory_interface
     :members:
     :undoc-members:
 

@@ -7,9 +7,10 @@ import pytest
 from few.constants import YRSID_SI
 from few.odeint.base import EventGroupBase
 from few.trajectory.interface import EvolveTrajectory
-from few.trajectory.models import PN5
 
-PARAMS = dict(m1=1e6, m2=10.0, chi1=0.9, p=10.0, e=0.4, Y=0.6)
+from .shims import PEY_PARAMS, ShimInspiralPEY
+
+PARAMS = PEY_PARAMS
 DT = 1e5
 
 
@@ -37,7 +38,7 @@ class PThresholds(EventGroupBase):
 
 
 def test_fixed_step_to_plunge():
-    traj = EvolveTrajectory(model=PN5)
+    traj = EvolveTrajectory(model=ShimInspiralPEY)
     fixed = traj(dict(PARAMS), duration=4 * YRSID_SI, fix_step_size=True, dt=DT)
     adaptive = traj(dict(PARAMS), duration=4 * YRSID_SI)
 
@@ -48,7 +49,7 @@ def test_fixed_step_to_plunge():
 
 def test_discrete_event_acts_at_end_of_step():
     event = PThresholds([8.0], phase_shift=1.0)
-    traj = EvolveTrajectory(model=PN5, events=[event])
+    traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
     result = traj(dict(PARAMS), duration=4 * YRSID_SI, fix_step_size=True, dt=DT)
 
     # events receive no dense output
@@ -65,7 +66,7 @@ def test_discrete_event_acts_at_end_of_step():
     # and its action is applied there, and kept by the following steps
     np.testing.assert_array_equal(result.y[:, i], y_event)
     # (the RHS does not depend on the phases, so the shift is all that changes)
-    baseline = EvolveTrajectory(model=PN5)(
+    baseline = EvolveTrajectory(model=ShimInspiralPEY)(
         dict(PARAMS), duration=4 * YRSID_SI, fix_step_size=True, dt=DT
     )
     shift = result.y - baseline.y
@@ -78,6 +79,6 @@ def test_discrete_event_acts_at_end_of_step():
 def test_simultaneous_discrete_events_raise():
     # two thresholds passed within one step
     event = PThresholds([8.0, 8.0 - 1e-9])
-    traj = EvolveTrajectory(model=PN5, events=[event])
+    traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
     with pytest.raises(ValueError, match="same fixed step"):
         traj(dict(PARAMS), duration=4 * YRSID_SI, fix_step_size=True, dt=DT)
