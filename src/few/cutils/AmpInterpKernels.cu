@@ -551,8 +551,9 @@ FEW_INLINE CUDA_CALLABLE_MEMBER void nak_uniform_quadvariate_bspline_evaluation_
             for (int kk = 0; kk <= k3; kk++) {
                 double w3 = w2 * h3[kk];
                 size_t row2 = (row + d3 + kk) * nc4;
-                for (int ll = 0; ll <= k4; ll++)
-                sp += c[row2 + d4 + ll] * w3 * h4[kk];
+                for (int ll = 0; ll <= k4; ll++) {
+                    sp += c[row2 + d4 + ll] * w3 * h4[ll];
+                }
             }
         }
     }
