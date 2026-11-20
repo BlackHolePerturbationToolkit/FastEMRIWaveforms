@@ -1575,7 +1575,7 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
             self.interp4D(
                 z, nx1, nx2, nx3, nx4, c_in,
                 flat_gi, len(flat_gi),
-                kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3, x4, mx4, len_indiv_c,
+                kx1, kx2, kx3, kx4, x1, mx1, x2, mx2, x3, mx3, x4, mx4, len_indiv_c,
                 x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4
             )
 
