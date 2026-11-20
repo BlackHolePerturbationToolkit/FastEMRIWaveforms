@@ -328,7 +328,8 @@ cdef extern from "AmpInterpWrappers.hh":
        int kx1, int kx2, int kx3, int kx4,
        const double* x1, int mx1, const double* x2, int mx2, const double* x3, int mx3, const double* x4, int mx4,
        size_t len_indiv_c,
-       double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3, double x4_min, double dx4) except+
+       double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3,
+       double x4_min, double dx4) except+
     void interp4D_nak_uniform_bspline_wrap(
        double* z, int nx1, int nx2, int nx3, int nx4,
        const double* c, const int* grid_indices, int num_grid_indices,

@@ -385,6 +385,60 @@ void interp3D_mirror_uniform_bspline_wrap(
   #endif
 }
 
+void interp4D_mirror_uniform_bspline_wrap(
+       double* z, int nx1, int nx2, int nx3, int nx4, 
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, int kx3, int kx4, 
+       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x3, int mx3, const double* x4, int mx4, 
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, 
+       double x3_min, double dx3, double x4_min, double dx4)
+{
+  if (mx1 != mx2 || mx1 != mx3 || mx1 != mx4)
+  {
+    throw std::invalid_argument("mx1, mx2, mx3, and mx4 must all be the same value.");
+  }
+  if (num_grid_indices < 1)
+  {
+    throw std::invalid_argument("num_grid_indices must be at least 1.");
+  }
+
+  // For uniform spline_filter style, coefficients map 1:1 to grid points
+  size_t expected_dense_len = (size_t)nx1 * nx2 * nx3 * nx4;
+  if (len_indiv_c != expected_dense_len)
+  {
+    throw std::invalid_argument("len_indiv_c does not match dense uniform coefficient dimensions (nx1 * nx2 * nx3).");
+  }
+
+  #ifdef __CUDACC__
+  int num_threads = NUM_THREADS;
+  int num_blocks = (mx1 + num_threads - 1) / num_threads;
+  dim3 grid(num_blocks, num_grid_indices);
+
+  // No dynamic shared memory initialization needed
+  interp4D_mirror_uniform_bspline<<<grid, num_threads, 0>>>(
+    z, nx1, nx2, nx3, nx4, c,
+    grid_indices, num_grid_indices,
+    kx1, kx2, kx3, kx4, 
+    x1, mx1, x2, mx2, x3, mx3, x4, dx4,
+    len_indiv_c,
+    x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4
+  );
+  gpuErrchk(cudaPeekAtLastError());
+  gpuErrchk(cudaDeviceSynchronize());
+  #else
+  interp4D_mirror_uniform_bspline(
+    z, nx1, nx2, nx3, nx4, c,
+    grid_indices, num_grid_indices,
+    kx1, kx2, kx3, kx4, 
+    x1, mx1, x2, mx2, x3, mx3, x4, mx4,
+    len_indiv_c,
+    x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4
+  );
+  #endif
+}
+
 // ========================================================
 // ========================================================
 // ========================================================
@@ -513,7 +567,7 @@ void interp4D_nak_uniform_bspline_wrap(
        double x3_min, double dx3, double x4_min, double dx4,
        bool extrapolate)
 {
-  if (mx1 != mx2 || mx1 != mx3 != mx4)
+  if (mx1 != mx2 || mx1 != mx3 || mx1 != mx4)
     throw std::invalid_argument("mx1, mx2, mx3, and mx4 must all be the same value.");
   if (num_grid_indices < 1)
     throw std::invalid_argument("num_grid_indices must be at least 1.");
@@ -673,7 +727,7 @@ void interp4D_clamped_uniform_bspline_wrap(
        double x3_min, double dx3, double x4_min, double dx4,
        bool extrapolate)
 {
-  if (mx1 != mx2 || mx1 != mx3 != mx4)
+  if (mx1 != mx2 || mx1 != mx3 || mx1 != mx4)
     throw std::invalid_argument("mx1, mx2, mx3, and mx4 must all be the same value.");
   if (num_grid_indices < 1)
     throw std::invalid_argument("num_grid_indices must be at least 1.");
