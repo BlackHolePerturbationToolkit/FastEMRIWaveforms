@@ -25,7 +25,10 @@ from few.waveform.models import (
 
 @dataclass(frozen=True, eq=False)
 class ModelCase:
+    """A model under test, with the inputs and properties the generic model tests use."""
+
     name: str
+    """Name of the case, used in test IDs and selected with ``--model``."""
     build: Callable[..., Any]
     """Builds the model under test; keyword arguments go to its constructor."""
     params: dict

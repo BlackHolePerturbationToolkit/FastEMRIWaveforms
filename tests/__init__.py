@@ -1,1 +1,1 @@
-"""FEW test suite. See tests/README.md."""
+"""FEW test suite. See "Testing" in the developer guide (docs/source/dev/tests.md)."""

@@ -75,12 +75,12 @@ class TrajectoryBase(Citable, abc.ABC):
                 the trajectory will be integrated forwards until either the end of the trajectory is reached or time duration is reached,
                 and then (if any duration remains) is integrated backwards until the total duration has elapsed.
             integration_direction: If "forwards", the trajectory will be integrated forwards in time.
-            If "backwards", the trajectory will be integrated backwards in time; time then decreases
-            along the returned trajectory, running from `t0` down to `-duration`, unless
-            `output_forwards_result` is set. If "both", the
-            trajectory will be integrated both forwards and backwards in time,
-            and the resulting `TrajectoryResult` will contain the full trajectory, spanning
-            negative to positive times about `t0`. Default is "forwards".
+                If "backwards", the trajectory will be integrated backwards in time; time then decreases
+                along the returned trajectory, running from `t0` down to `-duration`, unless
+                `output_forwards_result` is set. If "both", the
+                trajectory will be integrated both forwards and backwards in time,
+                and the resulting `TrajectoryResult` will contain the full trajectory, spanning
+                negative to positive times about `t0`. Default is "forwards".
             fix_step_size: If True, the trajectory used in the
                 integrator will be densely stepped at steps of :obj:`dt`. If False,
                 the integrator will determine its stepping. Default is False.
@@ -126,9 +126,9 @@ class TrajectoryBase(Citable, abc.ABC):
                 initially. Trajectories with default settings
                 will be ~100 points. Default is 1000.
             output_forwards_result: If True, when `integration_direction` is "backwards",
-            the returned `TrajectoryResult` will be converted to a forward-integration result
-            (i.e., the initial conditions specified will be at the end of the trajectory, and
-            phase variables will be converted as if they were integrated forwards). Default is False.
+                the returned `TrajectoryResult` will be converted to a forward-integration result
+                (i.e., the initial conditions specified will be at the end of the trajectory, and
+                phase variables will be converted as if they were integrated forwards). Default is False.
             **kwargs: kwargs passed to trajectory module.
                 Default is {}.
 

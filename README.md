@@ -204,7 +204,7 @@ $ cd FastEMRIWaveforms
 $ pytest  # or "python -m few.tests" for an installed FEW
 ```
 
-See [tests/README.md](tests/README.md) for running subsets of the tests (e.g. a single model).
+See the [testing section of the developer guide](https://fastemriwaveforms.readthedocs.io/en/latest/dev/tests.html) for running subsets of the tests (e.g. a single model) and for adding tests.
 
 ### Installation on ARM64 Architecture
 

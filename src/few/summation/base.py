@@ -15,10 +15,11 @@ if TYPE_CHECKING:
 class SummationBase(ParallelModuleBase):
     """
     This class defines a standard interface for summation modules, which follow the structure:
+
     - The `__init__` method takes in the trajectory and mode results, and performs any method-specific set-up
-        (such as computing mode amplitude spline coefficients).
+      (such as computing mode amplitude spline coefficients).
     - The `__call__` method takes output parameters (such as cadence and duration), allocates output memory (if required)
-        and calls the `sum` method.
+      and calls the `sum` method.
     - After summation is complete, `__call__` returns the output array.
     """
 
@@ -318,7 +319,7 @@ class SummationBase(ParallelModuleBase):
         Arguments:
             *args: Positional arguments to pass to the `sum` method.
             t0: Reference observing time. If not provided, the initial time of the input trajectory will be used.
-            Will be ignored if `t_out` is provided.
+                Will be ignored if `t_out` is provided.
             duration: Observing duration in seconds. Will be ignored if `t_out` is provided.
             dt: Cadence of observations in seconds (inverse of sampling rate). Will be ignored if `t_out` is provided.
             pad_output: If True, pads the output waveform with zeroes according to the specified
@@ -334,11 +335,13 @@ class SummationBase(ParallelModuleBase):
             modes_to_include: Optional array of mode indices to include in the summation. If None, all modes will be included.
                 Mode grouping is performed _after_ this selection has been performed. TODO: implement.
             group_modes_by: Optional grouping of modes in summation. The following options are available:
+
                 - None (default): no grouping, all modes are summed together into a one-dimensional output array.
                 - custom string: a custom mode grouping option supported by the specific summation module.
-                    See the `mode_grouping_options` attribute of the specific summation module for supported custom grouping options.
+                  See the `mode_grouping_options` attribute of the specific summation module for supported custom grouping options.
                 - custom grouping array: a custom grouping can be specified by providing an array of shape (num_modes,) containing integer
-                    group labels for each mode. Conjugate modes will be given separately. **Warning**: memory issues may arise if the number of groups is large!
+                  group labels for each mode. Conjugate modes will be given separately. **Warning**: memory issues may arise if the number of groups is large!
+
                 The output array will have shape (2 * num_groups, num_output_points), where num_groups is the number of unique group labels.
                 Rows [0, num_groups) hold the m >= 0 contribution of each group and rows [num_groups, 2 * num_groups) their conjugate counterparts.
                 All modes must be constructed with the same output configuration (domain and cadence / grid).
