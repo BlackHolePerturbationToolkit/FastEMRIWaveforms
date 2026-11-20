@@ -213,19 +213,31 @@ class LMKNInterpolatedTDModeSum(
             dt: Time spacing between observations in seconds. Ignored if t_out is provided.
             t_out: Custom output time nodes, for time-domain output. Time nodes out of the interpolation
             domain will be filled with zeroes.
-            precision: Floating-point precision of the mode summation, "single" (default) or
-                "double". The trajectory phases are always evaluated in double precision, but "single"
+            precision: Floating-point precision of the mode summation, "single" (default), "double"
+                or "half". The trajectory phases are always evaluated in double precision, but "single"
                 performs the rest of the summation (e.g. mode amplitudes, complex exponentials) in single
                 precision, which achieves relative errors of ~1e-6 (mismatches of ~1e-13) against "double".
                 Use "double" for high-accuracy comparisons or numerical derivatives.
+                "half" (gpu-only) merges the modes over l and evaluates the sum as a matrix product on fp16 tensor
+                cores (fp32 accumulation), with relative errors of ~5e-4 (mismatches of ~3e-8) against
+                "double". Its cost scales with the range of n times the number of distinct (m, k), so it
+                is fastest relative to "single" for eccentric waveforms with many modes.
+                Does not support mode grouping or time_derivative.
             time_derivative: If True, return the time derivative of the waveform instead of the
                 waveform itself. Default is False.
             **kwargs: For flexibility, not used in this module.
         """
-        if precision not in ("single", "double"):
+        if precision not in ("single", "double", "half"):
             raise ValueError(
-                f"precision must be 'single' or 'double', got {precision!r}."
+                f"precision must be 'single', 'double' or 'half', got {precision!r}."
             )
+        if precision == "half":
+            if not self.backend.uses_gpu:
+                raise ValueError("precision='half' is only available on GPU backends.")
+            if self.mode_groups is not None:
+                raise ValueError("precision='half' does not support mode grouping.")
+            if time_derivative:
+                raise ValueError("precision='half' does not support time_derivative.")
 
         if len(self.t_knots) < 2:
             # Just leave the output array empty as there are no spline segments
@@ -241,6 +253,12 @@ class LMKNInterpolatedTDModeSum(
             inverse_sort_order,
             device,
         ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
+
+        if precision == "half":
+            self._sum_half(t0, dt, dense_knot_boundary_inds, custom_t_grid, use_custom_t_grid, device)
+            if unsorted:
+                self.out[:] = self.out[inverse_sort_order]
+            return
 
         group_modes, num_groups, group_inds = self._kernel_grouping_args()
 
@@ -275,6 +293,117 @@ class LMKNInterpolatedTDModeSum(
                 self.out[:] = self.out[:, inverse_sort_order]
             else:
                 self.out[:] = self.out[inverse_sort_order]
+
+
+    # maximum n-tiles (of 4 complex columns each) per kernel block; must match TD_HALF_MAX_NT in interpolate.cu
+    _HALF_MAX_NT = 8
+
+    def _half_plan(self) -> dict:
+        """Host-side plan for the half-precision sum, from the mode indices alone.
+
+        The kernel evaluates sum_q F2[t, q] (F1 C)[t, q], with one column q of C per distinct
+        `(m', k')` (the stored `(m, k)` and, for m != 0, their conjugates `(-m, -k)`) and one pair of
+        rows per `n'` in `[n_min, n_max]`, symmetric so that the conjugate `-n` is included. Each mode
+        is scattered into cell `(n, (m, k))` with its `Y+` term and, for m != 0, into `(-n, (-m, -k))`
+        with its conjugate `Y-` term. The cells are listed in CSR form (sorted by cell, then mode) and
+        packed into one int32 array with the column `(m', k')` values, as `get_waveform_half` expects.
+        """
+        # TODO: this plan depends only on the mode indices, but is rebuilt on the host for every call
+        # (copying the modes from the device, numpy work and one upload: ~0.3-0.6 ms, comparable to the
+        # whole half-precision sum for small mode sets). Build it in C++ next to the kernel launch, or
+        # cache it while the mode set is unchanged.
+        xp = self.xp
+        # spline rows (and so the kernel's mode indices) are in summation order
+        modes = self.spline_modes_arr
+        modes = modes.get() if hasattr(modes, "get") else np.asarray(modes)
+        l, m, k, n = modes.T.astype(np.int64)
+        num_modes = l.size
+
+        span = 2 * (np.abs(k).max() + 1) + 1  # (m, k) -> m * span + k keeps (m, k) lexicographic order
+        conj = np.nonzero(m != 0)[0]
+        key_plus = m * span + k
+        key_conj = -m[conj] * span - k[conj]
+        cols = np.unique(np.concatenate([key_plus, key_conj]))
+        n_cols_used = cols.size
+        nt_total = -(-2 * n_cols_used // 8)
+        n_col_blocks = -(-nt_total // self._HALF_MAX_NT)
+        nt_block = -(-nt_total // n_col_blocks)
+        n_cols = nt_block * n_col_blocks * 4
+
+        n_min = int(min(n.min(), -n.max()))
+        n_range = int(max(n.max(), -n.min())) - n_min + 1
+        n_ksteps = -(-n_range // 2)  # each k-step covers two values of n'
+        n_cells = 2 * n_ksteps * n_cols
+
+        cell = np.concatenate(
+            [
+                (n - n_min) * n_cols + np.searchsorted(cols, key_plus),
+                (-n[conj] - n_min) * n_cols + np.searchsorted(cols, key_conj),
+            ]
+        )
+        entry_mode = np.concatenate([np.arange(num_modes), conj])
+        # 0: Y+ term; +-1: conjugate Y- term with the mode symmetry factor (-1)^(l + k)
+        entry_kind = np.concatenate(
+            [np.zeros(num_modes, np.int64), np.where((l[conj] + k[conj]) & 1, -1, 1)]
+        )
+        order = np.argsort(cell * num_modes + entry_mode, kind="stable")
+        offsets = np.zeros(n_cells + 1, np.int64)
+        offsets[1:] = np.cumsum(np.bincount(cell, minlength=n_cells))
+        col_m = np.zeros(n_cols, np.int64)
+        col_k = np.zeros(n_cols, np.int64)
+        col_m[:n_cols_used] = np.floor_divide(cols + span // 2, span)
+        col_k[:n_cols_used] = cols - col_m[:n_cols_used] * span
+
+        plan = np.concatenate([offsets, entry_mode[order], entry_kind[order], col_m, col_k])
+        return dict(
+            plan=xp.asarray(plan.astype(np.int32)),
+            n_entries=int(cell.size),
+            n_min=n_min,
+            n_ksteps=n_ksteps,
+            nt_block=nt_block,
+            n_col_blocks=n_col_blocks,
+            n_cols=n_cols,
+            n_cols_used=n_cols_used,
+        )
+
+    def _sum_half(self, t0, dt, dense_knot_boundary_inds, custom_t_grid, use_custom_t_grid, device):
+        """Half-precision (tensor-core) summation into `self.out`; see `sum`."""
+        xp = self.xp
+        plan = self._half_plan()
+        n_segs = len(self.t_knots) - 1
+        n_cols, n_ksteps = plan["n_cols"], plan["n_ksteps"]
+        # scratch: C (complex, per segment), per-column maxima, fp16 B fragments (2 halves per uint32) and 1 / scale
+        C_work = xp.empty(n_segs * 2 * n_ksteps * 4 * n_cols * 2, dtype=np.float64)
+        cmax_work = xp.empty(n_segs * n_cols, dtype=np.uint64)
+        B_frag = xp.empty(n_segs * n_ksteps * 16 * n_cols, dtype=np.uint32)
+        inv_scale = xp.empty(n_segs * n_cols, dtype=np.float32)
+
+        self.backend.get_waveform_half_wrap(
+            self.out.reshape(-1),
+            self.t_knots,
+            self.spline.interp_array,
+            xp.asarray(self.phase_interp_array),
+            xp.ascontiguousarray(xp.asarray(self._ordered_summation_weights, dtype=np.complex128)),
+            dense_knot_boundary_inds,
+            len(self.trajectory_result),
+            self.spline.ninterps // 2,
+            use_custom_t_grid,
+            custom_t_grid,
+            t0,
+            dt,
+            plan["plan"],
+            plan["n_entries"],
+            plan["n_min"],
+            n_ksteps,
+            plan["nt_block"],
+            plan["n_col_blocks"],
+            plan["n_cols_used"],
+            C_work,
+            cmax_work,
+            B_frag,
+            inv_scale,
+            device,
+        )
 
 
 class LMKNInterpolatedFDModeSum(

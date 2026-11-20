@@ -7,6 +7,7 @@
 // adjust imports based on CUDA or not
 #include <vector>
 #include <cfloat>
+#include <stdexcept>
 
 #ifdef __CUDACC__
 #include "cusparse.h"
@@ -908,6 +909,408 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
   const ImplFn impl = impls[group_modes ? 1 : 0][time_derivative ? 1 : 0][single_precision ? 1 : 0];
   impl(d_waveform, t_knots, interp_array, phase_interp_array, d_Ylms, mode_inds, dense_knot_bounds, n_knots, num_teuk_modes,
        n_out_array, use_custom_t_grid, custom_t_grid, t0, delta_t, num_groups, group_inds);
+}
+
+// Half-precision (tensor-core) time-domain mode sum, GPU only (compute capability 8.0+).
+// Merging the modes over l turns the sum at each point into a matrix product suitable for tensor cores:
+//   h(t) = sum_q F2[t, q] (F1 C)[t, q]
+//   F1[t, (n', p)] = s^p exp(-i n' Phi_r)                  (s: normalised knot coordinate)
+//   C[(n', p), q]  = sum over modes of a_p Y+ (at n' = n, q = (m, k)) and conj(a_p) Y- (at n' = -n, q = (-m, -k))
+//   F2[t, q]       = exp(-i (m' Phi_phi + k' Phi_theta))
+// with a_p the amplitude cubic coefficients of the knot interval in s. C has one column q per distinct
+// (m', k') and one row per (n', p), scaled per column by a power of two so its entries fit in fp16, and 
+// rearranged into mma.sync B fragments by td_half_prep_frag. td_half_sum then constructs F1 
+// (in fp32, by recurrence in n', rounded to fp16), runs the product with m16n8k16 fp16 mma (fp32 accumulation), 
+// and contracts with F2 in fp32.
+
+// The fp16 rounding of F1 and C gives relative errors of ~5e-4 per term, i.e. mismatches of ~3e-8
+// against double precision. C is dense over the (n', q) grid, so the cost scales with the n' range
+// times the number of (m', k') columns rather than with the number of modes: this pays off for
+// waveforms with many radial harmonics (eccentric orbits), not for (near-)circular ones.
+
+// m-tiles of 16 points per warp, warps per block, and k-steps of B staged in shared memory at a time
+#define TD_HALF_MT 2
+#define TD_HALF_WARPS 4
+#define TD_HALF_KC 8
+// maximum n-tiles (8 real output columns = 4 complex columns q each) per block; wider C matrices are
+// split across blockIdx.z
+#define TD_HALF_MAX_NT 8
+#define TD_HALF_PREP_THREADS 256
+
+#ifdef __CUDACC__
+
+// Compilation guard for unsupported hardware
+#if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800
+#define TD_HALF_ENABLED 1
+#endif
+
+__device__ __forceinline__ unsigned int td_half_pack(float lo, float hi)
+{
+  unsigned int r;
+  asm("cvt.rn.f16x2.f32 %0, %1, %2;" : "=r"(r) : "f"(hi), "f"(lo));
+  return r;
+}
+
+__device__ __forceinline__ unsigned short td_half_from_double(double x)
+{
+  unsigned short h;
+  asm("cvt.rn.f16.f64 %0, %1;" : "=h"(h) : "d"(x));
+  return h;
+}
+
+// C[seg][n'][p][q] (complex) = sum over the scatter entries of cell (n', q). Entry kind 0 adds a_p Y+_j,
+// kind +-1 adds kind * conj(a_p) Y-_j (the sign is the conjugate mode symmetry factor). Also records the
+// largest |Re|, |Im| of each column as the bits of a positive double, which order like integers.
+__global__ void td_half_prep_c(double2 *C, unsigned long long *cmax, const double *__restrict__ interp_array,
+                               const double *__restrict__ t_knots, const cmplx *__restrict__ Ylms,
+                               const int *__restrict__ cell_offsets, const int *__restrict__ entry_mode,
+                               const int *__restrict__ entry_kind, int n_knots, int num_teuk_modes, int n_cells,
+                               int n_cols)
+{
+  const int n_segs = n_knots - 1;
+  const long long idx = (long long)blockIdx.x * blockDim.x + threadIdx.x; // (seg, cell, p)
+  if (idx >= (long long)n_segs * n_cells * 4)
+    return;
+  const int p = idx & 3;
+  const int cell = (idx >> 2) % n_cells;
+  const int seg = (idx >> 2) / n_cells;
+
+  // amplitude splines are cubics in t - t_knots[seg]; rescale to the normalised coordinate s
+  const double delta_t_knot = t_knots[seg + 1] - t_knots[seg];
+  double pw = 1.0;
+  for (int i = 0; i < p; i++)
+    pw *= delta_t_knot;
+  const double *row = interp_array + ((size_t)p * n_knots + seg) * 2 * num_teuk_modes;
+
+  double re = 0.0, im = 0.0;
+  for (int e = cell_offsets[cell]; e < cell_offsets[cell + 1]; e++)
+  {
+    const int j = entry_mode[e];
+    const int kind = entry_kind[e];
+    const double ar = row[j] * pw, ai = row[num_teuk_modes + j] * pw;
+    if (kind == 0)
+    {
+      const cmplx y = Ylms[j];
+      re += ar * y.real() - ai * y.imag();
+      im += ar * y.imag() + ai * y.real();
+    }
+    else
+    {
+      const cmplx y = Ylms[num_teuk_modes + j];
+      const double yr = kind * y.real(), yi = kind * y.imag();
+      re += ar * yr + ai * yi;
+      im += ar * yi - ai * yr;
+    }
+  }
+  const int n_idx = cell / n_cols, q = cell % n_cols;
+  C[(((size_t)seg * (n_cells / n_cols) + n_idx) * 4 + p) * n_cols + q] = make_double2(re, im);
+  const double m = fmax(fabs(re), fabs(im));
+  if (m > 0)
+    atomicMax(cmax + (size_t)seg * n_cols + q, (unsigned long long)__double_as_longlong(m));
+}
+
+// Scale each column of C by a power of two (so its largest entry is in (1/2, 1]) and write the real
+// embedding [[Re, Im], [-Im, Re]] of C in fp16, in m16n8k16 B-fragment order:
+// B_frag[seg][column block][k-step][n-tile][lane] = 4 halves at k rows 2t + (e & 1) + 8 (e >> 1) (e = 0..3)
+// and real column 8 n-tile + g, for lane = 4 g + t. Within a k-step, k row 8 jn + 2 p + ri holds
+// power p of n' = n_min + 2 k-step + jn, real (ri = 0) or imaginary (ri = 1) part; real column 2 q + ro
+// holds the real (ro = 0) or imaginary (ro = 1) part of column q. Also writes 1 / scale per column.
+__global__ void td_half_prep_frag(uint2 *B_frag, float *inv_scale, const double2 *__restrict__ C,
+                                  const unsigned long long *__restrict__ cmax, int n_segs, int n_ksteps,
+                                  int nt_block, int n_col_blocks, int n_cols_used)
+{
+  const int n_cols = nt_block * n_col_blocks * 4;
+  const long long idx = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (idx >= (long long)n_segs * n_col_blocks * n_ksteps * nt_block * 32)
+    return;
+  const int lane = idx & 31;
+  long long rest = idx >> 5;
+  const int nt = rest % nt_block;
+  rest /= nt_block;
+  const int ks = rest % n_ksteps;
+  rest /= n_ksteps;
+  const int cb = rest % n_col_blocks;
+  const int seg = rest / n_col_blocks;
+  const int g = lane >> 2, t = lane & 3;
+  const int col = 8 * nt + g;
+  const int q = cb * nt_block * 4 + (col >> 1), ro = col & 1;
+
+  const double m = __longlong_as_double((long long)cmax[(size_t)seg * n_cols + q]);
+  const double scale = m > 0 ? exp2(-ceil(log2(m))) : 1.0;
+  if (ks == 0 && t == 0 && ro == 0)
+    inv_scale[(size_t)seg * n_cols + q] = q < n_cols_used ? (float)(1.0 / scale) : 0.f;
+
+  unsigned short h[4];
+  for (int e = 0; e < 4; e++)
+  {
+    const int krow = 2 * t + (e & 1) + 8 * (e >> 1);
+    const int jn = krow >> 3, p = (krow >> 1) & 3, ri = krow & 1;
+    const double2 c = C[(((size_t)seg * 2 * n_ksteps + 2 * ks + jn) * 4 + p) * n_cols + q];
+    const double v = ri == 0 ? (ro == 0 ? c.x : c.y) : (ro == 0 ? -c.y : c.x);
+    h[e] = td_half_from_double(scale * v);
+  }
+  B_frag[idx] = make_uint2(h[0] | ((unsigned int)h[1] << 16), h[2] | ((unsigned int)h[3] << 16));
+}
+
+// Each block sums TD_HALF_WARPS * TD_HALF_MT * 16 points of one knot interval (blockIdx.y) over the NT
+// n-tiles of column block blockIdx.z. B is streamed through a shared-memory double buffer with cp.async,
+// TD_HALF_KC k-steps at a time; each lane then reads its own fragment words (conflict-free).
+//
+// A fragments: k-step ks covers n' = n_min + 2 ks + jn (jn = 0, 1). Lane (g, t) holds power p = t of
+// n'_0 (a0: row g, a1: row g + 8) and of n'_1 (a2, a3), as s^t exp(-i n' Phi_r) with s^t carried inside
+// its own fp32 phasors, which advance by exp(-2 i Phi_r) per k-step.
+template <int NT>
+__global__ void __launch_bounds__(TD_HALF_WARPS * 32)
+td_half_sum(cmplx *waveform, const double *__restrict__ t_knots, const double *__restrict__ phase_interp_array,
+            const uint2 *__restrict__ B_frag, const float *__restrict__ inv_scale, const int *__restrict__ col_m,
+            const int *__restrict__ col_k, const int *__restrict__ dense_knot_bounds, int n_knots, int n_ksteps,
+            int n_min, double t0, double delta_t, bool use_custom_t_grid, const double *__restrict__ custom_t_grid)
+{
+#ifdef TD_HALF_ENABLED
+  constexpr int PTS = TD_HALF_WARPS * TD_HALF_MT * 16;
+  constexpr int CHUNK = TD_HALF_KC * NT * 32; // uint2 words per staged chunk
+  const int knot = blockIdx.y;
+  const int start_ind = dense_knot_bounds[knot], end_ind = dense_knot_bounds[knot + 1];
+  const int block_first = start_ind + blockIdx.x * PTS;
+  if (block_first >= end_ind)
+    return; // uniform across the block, before any barrier
+
+  __shared__ __align__(16) uint2 s_B[2][CHUNK];
+  __shared__ float4 s_pt[PTS];    // (s, Phi_phi, Phi_theta, -), phases reduced mod 2 pi
+  __shared__ float4 s_start[PTS]; // exp(-i n_min Phi_r), exp(-i (n_min + 1) Phi_r)
+  __shared__ float2 s_step[PTS];  // exp(-2 i Phi_r)
+  __shared__ double s_phase[24];
+
+  const int n_cols = NT * 4 * gridDim.z;
+  const int col0 = blockIdx.z * NT * 4;
+  const uint2 *gB = B_frag + ((size_t)knot * gridDim.z + blockIdx.z) * n_ksteps * NT * 32;
+  const int n_chunks = (n_ksteps + TD_HALF_KC - 1) / TD_HALF_KC;
+  auto issue = [&](int c)
+  {
+    const int n16 = min(TD_HALF_KC, n_ksteps - c * TD_HALF_KC) * NT * 16; // 16-byte units
+    uint2 *dst = s_B[c & 1];
+    const uint2 *src = gB + (size_t)c * CHUNK;
+    for (int j = threadIdx.x; j < n16; j += blockDim.x)
+    {
+      const unsigned int s = (unsigned int)__cvta_generic_to_shared(dst + 2 * j);
+      asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(s), "l"(src + 2 * j));
+    }
+    asm volatile("cp.async.commit_group;");
+  };
+  issue(0); // overlaps the prologue
+
+  if (threadIdx.x < 24)
+    s_phase[threadIdx.x] = td_sum_phase_coeff(phase_interp_array, n_knots, knot, threadIdx.x);
+  const double start_t = t_knots[knot];
+  const double delta_t_knot = t_knots[knot + 1] - start_t;
+  __syncthreads();
+  for (int p = threadIdx.x; p < PTS; p += blockDim.x)
+  {
+    // points past the end of the interval follow the last point and are not written
+    const int i = min(block_first + p, end_ind - 1);
+    const double t = use_custom_t_grid ? custom_t_grid[i] : t0 + delta_t * i;
+    const double s = (t - start_t) / delta_t_knot, s1 = 1.0 - s;
+    const double phi_r = td_sum_reduce_2pi(td_sum_eval_phase(s_phase + 16, s, s1));
+    s_pt[p] = make_float4((float)s, (float)td_sum_reduce_2pi(td_sum_eval_phase(s_phase, s, s1)),
+                          (float)td_sum_reduce_2pi(td_sum_eval_phase(s_phase + 8, s, s1)), 0.f);
+    float sn0, cs0, sn1, cs1, sn2, cs2;
+    sincosf((float)td_sum_reduce_2pi(n_min * phi_r), &sn0, &cs0);
+    sincosf((float)td_sum_reduce_2pi((n_min + 1) * phi_r), &sn1, &cs1);
+    sincosf((float)td_sum_reduce_2pi(2.0 * phi_r), &sn2, &cs2);
+    s_start[p] = make_float4(cs0, -sn0, cs1, -sn1);
+    s_step[p] = make_float2(cs2, -sn2);
+  }
+  __syncthreads();
+
+  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, tq = lane & 3;
+  const int row_base = warp * TD_HALF_MT * 16 + g;
+
+  float ph_c[TD_HALF_MT][2][2], ph_s[TD_HALF_MT][2][2], st_c[TD_HALF_MT][2], st_s[TD_HALF_MT][2];
+#pragma unroll
+  for (int mt = 0; mt < TD_HALF_MT; mt++)
+#pragma unroll
+    for (int r = 0; r < 2; r++)
+    {
+      const int row = row_base + mt * 16 + r * 8;
+      const float sv = s_pt[row].x;
+      float sp = 1.f;
+      for (int p = 0; p < tq; p++)
+        sp *= sv;
+      const float4 v = s_start[row];
+      ph_c[mt][r][0] = sp * v.x;
+      ph_s[mt][r][0] = sp * v.y;
+      ph_c[mt][r][1] = sp * v.z;
+      ph_s[mt][r][1] = sp * v.w;
+      const float2 st = s_step[row];
+      st_c[mt][r] = st.x;
+      st_s[mt][r] = st.y;
+    }
+
+  float acc[TD_HALF_MT][NT][4];
+#pragma unroll
+  for (int mt = 0; mt < TD_HALF_MT; mt++)
+#pragma unroll
+    for (int nt = 0; nt < NT; nt++)
+#pragma unroll
+      for (int e = 0; e < 4; e++)
+        acc[mt][nt][e] = 0.f;
+
+  for (int c = 0; c < n_chunks; c++)
+  {
+    if (c + 1 < n_chunks)
+    {
+      issue(c + 1);
+      asm volatile("cp.async.wait_group 1;");
+    }
+    else
+      asm volatile("cp.async.wait_group 0;");
+    __syncthreads();
+    const uint2 *bs = s_B[c & 1] + lane;
+    const int ksn = min(TD_HALF_KC, n_ksteps - c * TD_HALF_KC);
+    for (int kk = 0; kk < ksn; kk++)
+    {
+      unsigned int a[TD_HALF_MT][4];
+#pragma unroll
+      for (int mt = 0; mt < TD_HALF_MT; mt++)
+#pragma unroll
+        for (int r = 0; r < 2; r++)
+#pragma unroll
+          for (int jn = 0; jn < 2; jn++)
+          {
+            const float pc = ph_c[mt][r][jn], ps = ph_s[mt][r][jn];
+            a[mt][jn * 2 + r] = td_half_pack(pc, ps);
+            ph_c[mt][r][jn] = pc * st_c[mt][r] - ps * st_s[mt][r];
+            ph_s[mt][r][jn] = pc * st_s[mt][r] + ps * st_c[mt][r];
+          }
+#pragma unroll
+      for (int nt = 0; nt < NT; nt++)
+      {
+        const uint2 b = bs[(kk * NT + nt) * 32];
+#pragma unroll
+        for (int mt = 0; mt < TD_HALF_MT; mt++)
+          asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, "
+                       "{%0,%1,%2,%3};"
+                       : "+f"(acc[mt][nt][0]), "+f"(acc[mt][nt][1]), "+f"(acc[mt][nt][2]), "+f"(acc[mt][nt][3])
+                       : "r"(a[mt][0]), "r"(a[mt][1]), "r"(a[mt][2]), "r"(a[mt][3]), "r"(b.x), "r"(b.y));
+      }
+    }
+    __syncthreads(); // buffer (c & 1) is refilled by issue(c + 2)
+  }
+
+  // lane (g, tq) holds (Re, Im) of (F1 C)[row, q] for q = col0 + 4 nt + tq at rows g and g + 8 of each m-tile
+  const float *isc = inv_scale + (size_t)knot * n_cols + col0;
+#pragma unroll
+  for (int mt = 0; mt < TD_HALF_MT; mt++)
+#pragma unroll
+    for (int r = 0; r < 2; r++)
+    {
+      const int row = row_base + mt * 16 + r * 8;
+      const float4 v = s_pt[row];
+      float hr = 0.f, hi = 0.f;
+#pragma unroll
+      for (int nt = 0; nt < NT; nt++)
+      {
+        const int q = nt * 4 + tq;
+        const float gr = acc[mt][nt][2 * r], gi = acc[mt][nt][2 * r + 1];
+        float x = (float)col_m[col0 + q] * v.y + (float)col_k[col0 + q] * v.z;
+        x = fmaf(-rintf(x * 0.159154943f), 6.28318531f, x); // |x| <= pi for the fast intrinsic
+        float sn, cs;
+        __sincosf(x, &sn, &cs);
+        const float fc = cs * isc[q], fs = -sn * isc[q];
+        hr += fc * gr - fs * gi;
+        hi += fc * gi + fs * gr;
+      }
+      hr += __shfl_xor_sync(0xffffffff, hr, 1);
+      hi += __shfl_xor_sync(0xffffffff, hi, 1);
+      hr += __shfl_xor_sync(0xffffffff, hr, 2);
+      hi += __shfl_xor_sync(0xffffffff, hi, 2);
+      const int i = block_first + row;
+      if (tq == 0 && i < end_ind)
+      {
+        if (gridDim.z == 1)
+          waveform[i] = cmplx(waveform[i].real() + (double)hr, waveform[i].imag() + (double)hi);
+        else
+          atomicAddComplex(&waveform[i], cmplx((double)hr, (double)hi));
+      }
+    }
+#else
+  __trap(); // not compiled for this architecture; get_waveform_half checks the device first
+#endif
+}
+
+template <int NT>
+static void td_half_launch(dim3 grid, cmplx *waveform, double *t_knots, double *phase_interp_array, uint2 *B_frag,
+                           float *inv_scale, const int *col_m, const int *col_k, int *dense_knot_bounds, int n_knots,
+                           int n_ksteps, int n_min, double t0, double delta_t, bool use_custom_t_grid,
+                           double *custom_t_grid)
+{
+  td_half_sum<NT><<<grid, TD_HALF_WARPS * 32>>>(waveform, t_knots, phase_interp_array, B_frag, inv_scale, col_m, col_k,
+                                                dense_knot_bounds, n_knots, n_ksteps, n_min, t0, delta_t,
+                                                use_custom_t_grid, custom_t_grid);
+}
+
+#endif // __CUDACC__
+
+void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
+                       cmplx *d_Ylms, int *dense_knot_bounds, int n_knots, int num_teuk_modes, bool use_custom_t_grid,
+                       double *custom_t_grid, double t0, double delta_t, int *plan, int n_entries, int n_min,
+                       int n_ksteps, int nt_block, int n_col_blocks, int n_cols_used, double *C_work,
+                       unsigned long long *cmax_work, unsigned int *B_frag, float *inv_scale, int dev)
+{
+#ifdef __CUDACC__
+  cudaSetDevice(dev);
+  int cc_major = 0;
+  gpuErrchk(cudaDeviceGetAttribute(&cc_major, cudaDevAttrComputeCapabilityMajor, dev));
+  if (cc_major < 8)
+    throw std::invalid_argument("precision='half' needs a GPU of compute capability 8.0 or newer (tensor-core fp16 mma).");
+  if (nt_block < 1 || nt_block > TD_HALF_MAX_NT)
+    throw std::invalid_argument("nt_block must be between 1 and TD_HALF_MAX_NT.");
+  if (n_knots < 2 || num_teuk_modes == 0)
+    return;
+
+  // plan layout: cell_offsets[n_cells + 1], entry_mode[n_entries], entry_kind[n_entries], col_m[n_cols], col_k[n_cols]
+  const int n_segs = n_knots - 1;
+  const int n_cols = nt_block * n_col_blocks * 4;
+  const int n_cells = 2 * n_ksteps * n_cols;
+  const int *cell_offsets = plan;
+  const int *entry_mode = cell_offsets + n_cells + 1;
+  const int *entry_kind = entry_mode + n_entries;
+  const int *col_m = entry_kind + n_entries;
+  const int *col_k = col_m + n_cols;
+
+  gpuErrchk(cudaMemset(cmax_work, 0, (size_t)n_segs * n_cols * sizeof(unsigned long long)));
+  const long long n_c = (long long)n_segs * n_cells * 4;
+  td_half_prep_c<<<(unsigned int)((n_c + TD_HALF_PREP_THREADS - 1) / TD_HALF_PREP_THREADS), TD_HALF_PREP_THREADS>>>(
+      (double2 *)C_work, cmax_work, interp_array, t_knots, d_Ylms, cell_offsets, entry_mode, entry_kind, n_knots,
+      num_teuk_modes, n_cells, n_cols);
+  gpuErrchk(cudaGetLastError());
+  const long long n_w = (long long)n_segs * n_col_blocks * n_ksteps * nt_block * 32;
+  td_half_prep_frag<<<(unsigned int)((n_w + TD_HALF_PREP_THREADS - 1) / TD_HALF_PREP_THREADS), TD_HALF_PREP_THREADS>>>(
+      (uint2 *)B_frag, inv_scale, (const double2 *)C_work, cmax_work, n_segs, n_ksteps, nt_block, n_col_blocks,
+      n_cols_used);
+  gpuErrchk(cudaGetLastError());
+
+  // grid sized by the busiest knot interval, as in make_waveform_impl
+  std::vector<int> bounds(n_knots);
+  gpuErrchk(cudaMemcpy(bounds.data(), dense_knot_bounds, n_knots * sizeof(int), cudaMemcpyDeviceToHost));
+  constexpr int PTS = TD_HALF_WARPS * TD_HALF_MT * 16;
+  int max_blocks_x = 1;
+  for (int i = 0; i < n_segs; i++)
+    max_blocks_x = std::max(max_blocks_x, (bounds[i + 1] - bounds[i] + PTS - 1) / PTS);
+  const dim3 grid(max_blocks_x, n_segs, n_col_blocks);
+
+  using Launch = void (*)(dim3, cmplx *, double *, double *, uint2 *, float *, const int *, const int *, int *, int, int,
+                          int, double, double, bool, double *);
+  static const Launch launches[TD_HALF_MAX_NT] = {td_half_launch<1>, td_half_launch<2>, td_half_launch<3>,
+                                                  td_half_launch<4>, td_half_launch<5>, td_half_launch<6>,
+                                                  td_half_launch<7>, td_half_launch<8>};
+  launches[nt_block - 1](grid, d_waveform, t_knots, phase_interp_array, (uint2 *)B_frag, inv_scale, col_m, col_k,
+                         dense_knot_bounds, n_knots, n_ksteps, n_min, t0, delta_t, use_custom_t_grid, custom_t_grid);
+  cudaDeviceSynchronize();
+  gpuErrchk(cudaGetLastError());
+#else
+  throw std::invalid_argument("precision='half' is only available on GPU backends.");
+#endif
 }
 
 // make a frequency domain waveform in parallel
