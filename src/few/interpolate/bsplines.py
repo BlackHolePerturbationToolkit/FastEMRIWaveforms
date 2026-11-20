@@ -1343,8 +1343,8 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
             shape ``(nx2,)``.
         x3_knots: Uniformly-spaced data-point knots in the :math:`x3` direction,
             shape ``(nx3,)``.
-        x4_knots: Uniformly-spaced data-point knots in the :math:`x3` direction,
-                    shape ``(nx3,)``.
+        x4_knots: Uniformly-spaced data-point knots in the :math:`x4` direction,
+                    shape ``(nx4,)``.
         coefficients: Stacked B-spline coefficients, shape ``(Ns, 2, Nc1*Nc2*Nc3*Nc4)``.
             The required values of ``Nc1``, ``Nc2``, ``Nc3``, and ``Nc4`` depend on ``bc``:
 
