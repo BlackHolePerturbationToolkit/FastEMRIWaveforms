@@ -4,13 +4,11 @@ on:
     branches: [refactoring]
   pull_request:
   workflow_dispatch:
-
 # One run per branch/PR at a time; a new push cancels the stale run so the
 # single GPU node doesn't build up a queue.
 concurrency:
   group: gpu-tests-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   gpu_tests:
     name: Build with CUDA ${{ matrix.cuda }} and run tests
@@ -30,7 +28,6 @@ jobs:
       PYTHON_VERSION: '3.12'
     steps:
       - uses: actions/checkout@v4
-
       - name: Create a fresh conda environment
         run: |
           CONDA_ROOT="${FEW_CONDA_ROOT:-$HOME/miniforge3}"
@@ -49,14 +46,12 @@ jobs:
           EOF
           echo "BASH_ENV=$RUNNER_TEMP/ci-env.sh" >> "$GITHUB_ENV"
           echo "FEW_CI_CACHE=${FEW_CI_CACHE:-$HOME/few-ci-cache}" >> "$GITHUB_ENV"
-
       - name: Show GPU and toolchain
         run: |
           nvidia-smi
           which python nvcc
           nvcc --version
           $CXX --version | head -1
-
       - name: Install package with GPU backend
         run: |
           python -m pip install \
@@ -65,26 +60,22 @@ jobs:
           python -m pip install '.[testing]' \
             --config-settings=cmake.define.FEW_WITH_GPU=ON \
             --config-settings=cmake.define.FEW_CUDA_ARCH=89
-
       - name: Check that the GPU backend is usable
         # GPU tests are skipped (not failed) when no GPU backend is found, so
         # fail loudly here rather than report a green run that tested nothing.
         working-directory: ${{ runner.temp }}
         run: |
           python -c "import few; few.get_backend('cuda${{ matrix.cuda }}x'); print('cuda${{ matrix.cuda }}x backend OK')"
-
       - name: Fetch test data files into persistent cache
         run: |
           mkdir -p "$FEW_CI_CACHE"
           few_files fetch --download-dir "$FEW_CI_CACHE" --tag testfile
           echo "FEW_FILE_ALLOW_DOWNLOAD=no" >> "$GITHUB_ENV"
           echo "FEW_FILE_EXTRA_PATHS=$FEW_CI_CACHE" >> "$GITHUB_ENV"
-
       - name: Run tests
         run: |
-          python -m pytest src/few/tests -ra --durations=20 \
+          python -m pytest tests --durations=20 \
             --junitxml=test-results.xml --cov=few --cov-report=term
-
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4

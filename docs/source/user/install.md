@@ -206,18 +206,8 @@ Simply execute, in the environment where FEW is installed:
 python3 -m few.tests
 ```
 
-You should see output indicating the backend in use (e.g., `cpu` or `cuda12x`)
-and a summary of the tests run. For example:
-
-```
-AAKWaveform test is running with backend 'cpu'
-[...]
-.......
-----------------------------------------------------------------------
-Ran 27 tests in 87.305s
-
-OK
-```
+This runs the test suite with `pytest` (any `pytest` options can be appended) and ends
+with a summary of the tests run, passed and skipped.
 
 If you want to restrict FEW to use only the CPU backend, set the environment
 variable before running the tests:

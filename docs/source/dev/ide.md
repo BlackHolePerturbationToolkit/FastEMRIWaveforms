@@ -59,12 +59,7 @@ Whenever you want to check tests are correctly running, simply run:
 
 ```bash
 # To execute unit tests
-(few-venv) FastEMRIWaveforms$ python -m few.tests  # or "python -m unittest discover"
-...
-----------------------------------------------------------------------
-Ran 27 tests in 156.359s
-
-OK
+(few-venv) FastEMRIWaveforms$ pytest  # see tests/README.md for running subsets
 
 # To execute doc tests
 (few-venv) FastEMRIWaveforms$ sphinx-build -M doctest docs/source docs/build
