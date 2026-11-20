@@ -8,6 +8,7 @@ from ..constants import PI
 from ..core.jit import cuda_jit, cuda_jit_no_cache, jit, jit_no_cache
 from ..numerics.elliptic import EllipE, EllipK, EllipPi, EllipPiSqrt1MinusN
 from ..numerics.roots import _brentq_jit, _solveCubic
+from ..numerics.tolerance import edge_tol_jit, is_close
 
 
 @jit
@@ -661,7 +662,7 @@ def get_fundamental_frequencies_spin_corrections(
 
     """
 
-    assert np.all(np.abs(x) == 1.0), "Currently only supported for equatorial orbits."
+    assert np.all(is_close(np.abs(x), 1.0)), "Currently only supported for equatorial orbits."
 
     # check if inputs are scalar or array
     if not hasattr(p, "__len__"):
@@ -1031,10 +1032,15 @@ def _ELQ_to_pex_kernel_inner(a, E, Lz, Q):
         Rnr = C2 * (C2 * C2 / 27.0 - C1 / 6.0) + C0 / 2.0
 
         qty = Rnr / (rtQnr * rtQnr * rtQnr)
-        if qty + 1 < 1e-13:  # occurs for near-spherical orbits, works down to e ~ 1e-6
+        # qty -> -1 for near-spherical orbits (qty + 1 ~ e^2), but carries rounding of up to
+        # ~1e-12 here (it can land that far below -1), which swamps the signal from e below
+        # ~1e-6. Those orbits are therefore returned as circular (e = 0), which also keeps an
+        # exactly circular orbit exactly circular. A conditioning limit, not an edge tolerance:
+        # resolving smaller e needs a reformulation of the root-finding near e = 0.
+        if qty + 1 < 1e-13:
             theta = PI
         else:
-            theta = acos(Rnr / (rtQnr * rtQnr * rtQnr))
+            theta = acos(qty)
         #
         # zN = cubic zero N
         #
@@ -1468,7 +1474,11 @@ def _get_separatrix_kernel_inner(a: float, e: float, x: float, tol: float):
         # Schwarzschild
         return 6 + 2 * e
 
-    elif abs(x) == 1.0 and a * x > 0:  # Eccentric Prograde Equatorial
+    # equatorial within tolerance: just off x = +-1 the full polynomial's bracket degenerates
+    if abs(abs(x) - 1.0) <= edge_tol_jit(1.0):
+        x = 1.0 if x > 0 else -1.0
+
+    if abs(x) == 1.0 and a * x > 0:  # Eccentric Prograde Equatorial
         x_lo = 1.0 + e
         x_hi = 6.0 + 2.0 * e
 
@@ -1667,6 +1677,15 @@ def AzimuthalDarwinFrequency(a, p, e, x, En, L, psi, chi):
 # ------ Y_TO_X MAPPING FUNCTIONS ------ #
 ##########################################
 
+CIRCULAR_E_SWITCH = 1e-6
+"""Below this eccentricity the Y -> x helpers use their circular (``e = 0``) formulas.
+
+The eccentric formulas impose the turning-point conditions at ``r1`` and ``r2``, which coincide
+as ``e -> 0``; the system degenerates and loses accuracy like ``eps / e`` (``~1e-4`` in ``x`` at
+``e = 1e-14``, ``nan`` at ``1e-16``). The circular formulas replace the second condition with
+its derivative and differ from the truth by ``O(e^2)``. The two errors balance near ``1e-6``
+(both ``~1e-12``); this is a conditioning crossover, not an edge tolerance."""
+
 
 @jit
 def _d1(q, p, e, Y):
@@ -1676,7 +1695,7 @@ def _d1(q, p, e, Y):
 
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _d1")
-    elif e == 0.0:
+    elif e < CIRCULAR_E_SWITCH:
         return (p2 + q2 - 2.0 * p) * p2
     else:
         return (
@@ -1692,7 +1711,7 @@ def _f1(q, p, e, Y):
 
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _f1")
-    elif e == 0.0:
+    elif e < CIRCULAR_E_SWITCH:
         return p2 * p2 + p2 * q2 + 2.0 * p * q2
     else:
         return (
@@ -1707,7 +1726,7 @@ def _f1(q, p, e, Y):
 def _g1(q, p, e, Y):
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _g1")
-    elif e == 0.0:
+    elif e < CIRCULAR_E_SWITCH:
         return 2.0 * q * p
     else:
         return 2.0 * q * p / (1.0 + e)
@@ -1723,9 +1742,9 @@ def _h1(q, p, e, Y):
 
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _h1")
-    elif e == 0.0 and Y == 1.0:
+    elif e < CIRCULAR_E_SWITCH and Y == 1.0:
         return 2.0 * q * p
-    elif e == 0.0:
+    elif e < CIRCULAR_E_SWITCH:
         return (p2 - 2.0 * p + y2 * q2) / Y2
     elif Y == 1.0:
         return (-2.0 * p * e + p2 - 2.0 * p) * inv_ep2
@@ -1745,7 +1764,7 @@ def _d2(q, p, e, Y):
 
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _d2")
-    elif e == 0.0:
+    elif e < CIRCULAR_E_SWITCH:
         return 4.0 * p2 * p + 2.0 * p * q2 - 6.0 * p2
     else:
         return (
@@ -1763,7 +1782,7 @@ def _f2(q, p, e, Y):
 
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _f2")
-    elif e == 0.0:
+    elif e < CIRCULAR_E_SWITCH:
         return (2.0 * p + 2.0) * q2 + 4.0 * p2 * p
     else:
         return (
@@ -1778,7 +1797,7 @@ def _f2(q, p, e, Y):
 def _g2(q, p, e, Y):
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _g2")
-    elif e == 0.0:
+    elif e < CIRCULAR_E_SWITCH:
         return 2.0 * q
     else:
         return -2.0 * q * p / (-1.0 + e)
@@ -1794,9 +1813,9 @@ def _h2(q, p, e, Y):
 
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _h2")
-    elif e == 0.0 and Y == 1.0:
+    elif e < CIRCULAR_E_SWITCH and Y == 1.0:
         return 2.0 * p - 2.0
-    elif e == 0.0:
+    elif e < CIRCULAR_E_SWITCH:
         return (2.0 * p - 2.0) / Y2
     elif Y == 1.0:
         return (2.0 * p * e + p2 - 2.0 * p) * inv_em2
@@ -1902,6 +1921,12 @@ def Y_to_x(
     returns:
     :math:`x=\cos{I}` values with shape based on input shapes.
 
+    TODO: inaccurate for retrograde orbits (:math:`Y < 0`). Against the exact inverse
+    :func:`x_to_Y`, prograde inputs round-trip to machine precision, but ~98% of retrograde
+    inputs do not (median error in :math:`x` of ~1.5e-6, up to ~2e-4), independently of
+    :math:`e` and of the near-circular branch (``CIRCULAR_E_SWITCH``). Schwarzschild
+    (:math:`a = 0`) is unaffected. Likely a sign or root-selection issue for
+    :math:`Y < 0` in ``_PN_E`` / ``_PN_L``; not yet diagnosed.
     """
 
     # determines shape of input

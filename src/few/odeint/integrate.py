@@ -285,6 +285,16 @@ class Integrate:
         # call once at this first point to ensure things set up, and to check the domain of validity
         self.model(y.copy(), first_eval=True)
 
+        # a start on a terminal surface (e.g. exactly on the domain edge) is already the end
+        if self.events and any(
+            ev.is_terminal and ev.stops_when_started_on_surface and ev.started_on_surface()
+            for ev in self.events
+        ):
+            get_logger().info(
+                "Initial state lies on a terminal event surface; integration ends at t0."
+            )
+            return
+
         # run
         niter = 0
         while True:

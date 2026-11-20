@@ -95,18 +95,35 @@ class KerrEccentricDomain(TwoRegionGridDomain):
                 f"circular orbit + buffer = {p_sep_min_buffer}."
             )
 
-        emax = self.mapping.EMAX
-        if p > self.min_p(emax, x, chi1, apply_edge_buffer=apply_edge_buffer):
+        emax = self._max_e_w_edge(p, x, chi1, apply_edge_buffer=apply_edge_buffer)
+        if emax == self.mapping.EMAX:
             return emax
-
-        z = self.mapping.z_of_a(chi1)
-        emax = _brentq_jit(
-            _emax_w, 0, emax, (chi1, p_grid, z, self.alpha, self.beta), TOLERANCE
-        )
         # below the separatrix, the max e is limited by the separatrix itself
         if get_separatrix(chi1, emax, x) > p_grid:
             emax = _brentq_jit(_emax_sep, 0, emax, (chi1, p_grid - sep_buffer, x), TOLERANCE)
         return emax
+
+    def outer_max_e(self, p, x, chi1, p_sep=None):
+        # the w = 1 edge of the grid alone; max_e additionally limits it by the separatrix
+        # (the inner edge), which is not a boundary for backwards integration
+        return self._max_e_w_edge(p, x, chi1, apply_edge_buffer=False)
+
+    def _max_e_w_edge(self, p, x, chi1, *, apply_edge_buffer=True):
+        """The grid's eccentricity edge ``w = 1`` at ``p`` (capped at ``EMAX``), with the
+        domain-of-validity edge inverted at ``p - edge_buffer`` when ``apply_edge_buffer``."""
+        from ...numerics.roots import _brentq_jit
+
+        emax = self.mapping.EMAX
+        if p > self.min_p(emax, x, chi1, apply_edge_buffer=apply_edge_buffer):
+            return emax
+
+        buffer = self.edge_buffer if apply_edge_buffer else 0.0
+        z = self.mapping.z_of_a(chi1)
+        args = (chi1, p - buffer, z, self.alpha, self.beta)
+        # deep below the separatrix w(EMAX) can drop below 1: then no w = 1 edge lies below EMAX
+        if _emax_w(emax, args) <= 0.0:
+            return emax
+        return _brentq_jit(_emax_w, 0, emax, args, TOLERANCE)
 
 
 class KerrEccentricModelParameters(VacuumGRModelParameters):

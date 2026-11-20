@@ -14,6 +14,7 @@ from typing import Iterable, Mapping, Optional, Union
 import numpy as np
 
 from ..core.citations import Citable
+from ..numerics.tolerance import is_close, within, within_array
 from .definitions import COMMON_DEFINITIONS
 
 
@@ -122,7 +123,7 @@ def check_value_in_bounds(name: str, value: float, bounds: tuple[float, float]) 
     attribute lookups beyond the call itself.
     """
     lo, hi = bounds
-    if not (lo <= value <= hi):
+    if not within(value, lo, hi):
         raise ValueError(
             f"Parameter '{name}' with value {value!r} is out of bounds ({lo}, {hi})."
         )
@@ -137,7 +138,7 @@ def check_array_in_bounds(
     """
     lo, hi = bounds
     values = xp.asarray(values)
-    outside = (values < lo) | (values > hi)
+    outside = ~within_array(values, lo, hi, xp=xp)
     if bool(xp.any(outside)):
         bad_index = int(xp.argmax(outside))
         bad_value = values.reshape(-1)[bad_index] if values.ndim else values
@@ -150,7 +151,7 @@ def check_array_in_bounds(
 
 def check_value_in_set(name: str, value: float, allowed: tuple[float, ...]) -> None:
     """Scalar membership check. Raises :class:`ValueError` if ``value`` is not one of ``allowed``."""
-    if not any(value == a for a in allowed):
+    if not any(bool(is_close(value, a)) for a in allowed):
         raise ValueError(
             f"Parameter '{name}' with value {value!r} is not one of the allowed values {allowed}."
         )
@@ -162,7 +163,7 @@ def check_array_in_set(name: str, values, allowed: tuple[float, ...], xp=np) -> 
     values = xp.asarray(values)
     inside = xp.zeros(values.shape, dtype=bool)
     for a in allowed:
-        inside = inside | (values == a)
+        inside = inside | is_close(values, a, xp=xp)
     outside = ~inside
     if bool(xp.any(outside)):
         bad_index = int(xp.argmax(outside))
@@ -627,7 +628,7 @@ class ModelParameters(Citable):
                 name, canonical, apply_edge_buffer=apply_edge_buffer, outer_edges=outer_edges
             )
             value = canonical[name]
-            if not (lo <= value <= hi):
+            if not within(value, lo, hi):
                 raise ValueError(
                     f"Parameter '{name}' with value {value!r} lies outside the domain of "
                     f"{type(self.domain).__name__}, which requires {lo} <= {name} <= {hi}."

@@ -25,6 +25,7 @@ from .common import (
     _pdot_PN,
     _edot_PN,
 )
+from ...numerics.tolerance import GRID_ATOL, within_grid_jit
 from .kernels import (
     BOUNDS_OK,
     BOUNDS_OUT_FALLBACK,
@@ -241,16 +242,15 @@ def _kerr_flux_bounds_status(u, w, z):
     :data:`~few.trajectory.models.kernels.BOUNDS_OUT_FALLBACK` (beyond an outer edge in ``u``
     or ``w``) or :data:`~few.trajectory.models.kernels.BOUNDS_OUT_NO_FALLBACK` (below an inner
     edge, or out of range in ``z``)."""
-    edge_buffer = -1e-8
-    if u < edge_buffer:
+    if u < -GRID_ATOL:
         return BOUNDS_OUT_NO_FALLBACK
-    if u > 1 - edge_buffer:
+    if u > 1 + GRID_ATOL:
         return BOUNDS_OUT_FALLBACK
-    if w < edge_buffer:
+    if w < -GRID_ATOL:
         return BOUNDS_OUT_NO_FALLBACK
-    if w > 1 - edge_buffer:
+    if w > 1 + GRID_ATOL:
         return BOUNDS_OUT_FALLBACK
-    if not (edge_buffer < z < 1 - edge_buffer):
+    if not within_grid_jit(z):
         return BOUNDS_OUT_NO_FALLBACK
     return BOUNDS_OK
 

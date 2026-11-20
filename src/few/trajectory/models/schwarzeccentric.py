@@ -10,6 +10,7 @@ from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian_inner
 from .base import InspiralPEXBase, InterpolantWithOptionalFallback
 
 from ...core.jit import jit
+from ...numerics.tolerance import edge_tol_jit
 from ...numerics.splines import pack_bicubic_spline, bicubic_eval
 
 from .kernels import (
@@ -71,13 +72,15 @@ def _schwarz_flux_bounds_status(p, e):
     """Directional grid-bounds test for the Schwarzschild flux grid (indexed by ``p``/``e``
     directly). Returns a :data:`~few.trajectory.models.kernels.BOUNDS_OK`-family code: below the
     inner ``p``/``e`` edge is no-fallback, beyond the outer edge permits the fallback."""
-    if e < 0.0:
+    if e < -edge_tol_jit(0.0):
         return BOUNDS_OUT_NO_FALLBACK
-    if e > EMAX_SCHW:
+    if e > EMAX_SCHW + edge_tol_jit(EMAX_SCHW):
         return BOUNDS_OUT_FALLBACK
-    if p < 6 + 2 * e + DPMIN_SCHW:
+    p_lo = 6 + 2 * e + DPMIN_SCHW
+    if p < p_lo - edge_tol_jit(p_lo):
         return BOUNDS_OUT_NO_FALLBACK
-    if p > PMAX_SCHW + 2.0 * e:
+    p_hi = PMAX_SCHW + 2.0 * e
+    if p > p_hi + edge_tol_jit(p_hi):
         return BOUNDS_OUT_FALLBACK
     return BOUNDS_OK
 

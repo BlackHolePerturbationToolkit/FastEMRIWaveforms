@@ -183,7 +183,13 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         return tuple(angles)
 
     def parameter_interval(
-        self, name: str, p: float = None, e: float = None, x: float = None
+        self,
+        name: str,
+        p: float = None,
+        e: float = None,
+        x: float = None,
+        *,
+        inner_edges: bool = True,
     ) -> tuple[float, float]:
         """
         The ``(lo, hi)`` domain-of-validity interval for a canonical coordinate, obtained
@@ -197,6 +203,8 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         Arguments:
             name: The canonical coordinate to bound, e.g. ``"p"`` or ``"e"``.
             p, e, x: The current point; only those an edge actually depends on need be given.
+            inner_edges: If False, only the outer edges (see
+                :meth:`~few.parameters.domains.Domain.interval`).
 
         Returns:
             The ``(lo, hi)`` interval for ``name``.
@@ -209,7 +217,7 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
             # reuse the cached separatrix only if it was computed at this (e, x)
             "p_sep": self.p_sep_cache if (e, x) == self._p_sep_cache_ex else None,
         }
-        return self.model_parameters.domain.interval(name, canonical)
+        return self.model_parameters.domain.interval(name, canonical, inner_edges=inner_edges)
 
     def get_min_p(self, e: float, x: float) -> float:
         """
@@ -312,10 +320,10 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         p, e, x = self.get_pex(state_vector)
         self.get_separatrix_cache(state_vector)  # the edges read the cached separatrix
         values = {"p": p, "e": e}
-        # a small margin inside the edge, so that the boundary is located without evaluating
-        # the grid beyond it
+        # outer edges only: an upper edge coupled to the inner edge (a max_e inverting min_p) is
+        # where a forward integration ends, so a backward one starting there must not stop on it
         distances = [
-            (self.parameter_interval(name, p, e, x)[1] - 1e-9) - values[name]
+            self.parameter_interval(name, p, e, x, inner_edges=False)[1] - values[name]
             for name in domain.constrains
         ]
         nearest = min(abs(d) for d in distances)

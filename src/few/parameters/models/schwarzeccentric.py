@@ -7,6 +7,8 @@ Non-spinning (``chi1 = 0``), prograde-equatorial (``x = 1``). The grid is indexe
 separatrix ``6 + 2e``.
 """
 
+import numpy as np
+
 from ..base import VacuumGRModelParameters, ParameterRole
 from ..coordinates import ELQ, PEX
 from ..domains import PEXDomain
@@ -36,6 +38,12 @@ class SchwarzEccentricDomain(PEXDomain):
         return self.mapping.PMAX_SCHW + 2.0 * e
 
     def max_e(self, p, x=1.0, chi1=0.0, p_sep=None, *, apply_edge_buffer=True):
+        buffer = self.edge_buffer if apply_edge_buffer else 0.0
+        e_inner = (p - buffer - self.mapping._pmin_of_p_sep(6.0)) / 2.0
+        return np.minimum(self.mapping.EMAX_SCHW, e_inner)
+
+    def outer_max_e(self, p, x=1.0, chi1=0.0, p_sep=None):
+        # the grid's eccentricity extent alone, without max_e's coupling to the inner edge
         return self.mapping.EMAX_SCHW
 
 

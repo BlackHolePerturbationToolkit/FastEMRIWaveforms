@@ -8,13 +8,11 @@ from multispline.spline import TricubicSpline
 
 from ...core.jit import jit
 from ...numerics.splines import pack_tricubic_spline, tricubic_eval
+from ...numerics.tolerance import GRID_ATOL, within_grid_jit
 from ...parameters.mappings.kerrspherical import (
     A_MIN_NONZERO as A_MIN_NONZERO_KERRSPHERICAL,
 )
-from ...parameters.mappings.kerrspherical import (
-    U_EDGE_BUFFER,
-    _kerrspherical_flux_forward_map,
-)
+from ...parameters.mappings.kerrspherical import _kerrspherical_flux_forward_map
 from ...parameters.models import KerrSphericalModelParameters
 from ..geodesic import get_fundamental_frequencies, get_separatrix
 from .base import InspiralPEXBase, InterpolantWithOptionalFallback
@@ -215,15 +213,15 @@ class KerrSpherical0PAFluxInterpolant(InterpolantWithOptionalFallback):
 def _kerrspherical_flux_bounds_status(u, y, z):
     """Directional grid-bounds test in unit-cube coordinates for the KerrSpherical grid.
     Returns a :data:`~few.trajectory.models.kernels.BOUNDS_OK`-family code."""
-    if u < U_EDGE_BUFFER[0]:
+    if u < -GRID_ATOL:
         return BOUNDS_OUT_NO_FALLBACK
-    if u > 1 - U_EDGE_BUFFER[1]:
+    if u > 1 + GRID_ATOL:
         return BOUNDS_OUT_FALLBACK
-    if y < 0.0:
+    if y < -GRID_ATOL:
         return BOUNDS_OUT_NO_FALLBACK
-    if y > 1.0:
+    if y > 1 + GRID_ATOL:
         return BOUNDS_OUT_FALLBACK
-    if not (0.0 <= z <= 1.0):
+    if not within_grid_jit(z):
         return BOUNDS_OUT_NO_FALLBACK
     return BOUNDS_OK
 

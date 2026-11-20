@@ -32,6 +32,8 @@ class BoundaryStoppingCondition(EventGroupBase):
             there. Defaults to ``True``.
     """
 
+    stops_when_started_on_surface = True
+
     def __init__(
         self,
         error_on_forward_boundary: bool = False,

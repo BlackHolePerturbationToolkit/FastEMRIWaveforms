@@ -62,6 +62,29 @@ def test_schwarzeccentric_min_p_levels():
     assert grid >= 6.0 + 2.0 * e
 
 
+@pytest.mark.parametrize("apply_edge_buffer", [True, False])
+def test_schwarzeccentric_max_e_inverts_min_p(apply_edge_buffer):
+    """max_e(p) is the inverse of min_p(e) below the grid's maximum eccentricity, so the
+    point (p, max_e(p)) lies on the edge of the domain rather than outside it."""
+    domain = SchwarzEccentricModelParameters(kind="trajectory").domain
+    emax = domain.mapping.EMAX_SCHW
+    for e in (0.0, 0.1, 0.4, 0.7):
+        p = domain.min_p(e, apply_edge_buffer=apply_edge_buffer)
+        assert domain.max_e(p, apply_edge_buffer=apply_edge_buffer) == pytest.approx(e, abs=1e-12)
+    for p in (6.5, 7.0, 7.5, 8.0, 20.0):
+        e = domain.max_e(p, apply_edge_buffer=apply_edge_buffer)
+        assert e <= emax
+        if e >= 0.0:
+            point = dict(chi1=0.0, p=p, e=e, x=1.0)
+            assert domain.contains(point, apply_edge_buffer=apply_edge_buffer)
+    # vectorised, as PEXDomain.contains calls it
+    p = np.array([6.5, 8.0, 20.0])
+    assert np.array_equal(
+        domain.max_e(p, apply_edge_buffer=apply_edge_buffer),
+        [domain.max_e(v, apply_edge_buffer=apply_edge_buffer) for v in p],
+    )
+
+
 def test_pn5_min_p_levels():
     mp = PN5ModelParameters()
     chi1, e, x = 0.5, 0.3, 1.0
@@ -250,6 +273,48 @@ def test_backward_integration_stops_at_the_outer_edge_without_a_fallback():
         KerrEccentric0PAFluxPEX, False, start, 1e5, "backwards", error_on_backward_boundary=False
     )
     assert np.max(out.p) == pytest.approx(200.0, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    "model_name, params",
+    [
+        ("KerrEccentric0PAFluxPEX", dict(chi1=0.5, e=0.3)),
+        ("KerrEccentric0PAFluxPEX", dict(chi1=-0.7, e=0.6)),
+        ("SchwarzEccentric0PAFluxPEX", dict(chi1=0.0, e=0.3)),
+    ],
+)
+def test_backward_integration_from_the_end_of_a_forward_one(model_name, params):
+    """A forward inspiral ends on the inner edge, where max_e(p) = e. That edge is not a
+    backward boundary: integrating backwards from the end point must run, not stop at once."""
+    from few.constants import YRSID_SI
+    from few.trajectory import models
+
+    model = getattr(models, model_name)
+    fwd = _evolve(model, False, dict(params, p=10.0), 10.0)
+    end = dict(params, p=float(fwd.p[-1]), e=float(fwd.e[-1]))
+    bwd = _evolve(model, False, end, 0.5, "backwards")
+    assert len(bwd) > 2
+    assert abs(bwd.t[-1] - bwd.t[0]) == pytest.approx(0.5 * YRSID_SI, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    "factory", [KerrEccentricModelParameters, SchwarzEccentricModelParameters]
+)
+def test_outer_max_e_drops_only_the_inner_edge_coupling(factory):
+    """outer_max_e (the backward boundary in e) is never below max_e, and they agree where the
+    inner edge does not limit e."""
+    domain = factory(kind="trajectory").domain
+    chi1 = 0.0 if factory is SchwarzEccentricModelParameters else 0.5
+    for p in (7.5, 8.0, 10.0, 15.0, 40.0):
+        if p < domain.min_p(0.0, 1.0, chi1):
+            continue
+        outer = domain.outer_max_e(p, 1.0, chi1)
+        assert outer >= domain.max_e(p, 1.0, chi1, apply_edge_buffer=False) - 1e-12
+        assert domain.interval("e", dict(chi1=chi1, p=p, x=1.0), inner_edges=False)[1] == outer
+    p_far = 40.0
+    assert domain.outer_max_e(p_far, 1.0, chi1) == pytest.approx(
+        domain.max_e(p_far, 1.0, chi1, apply_edge_buffer=False)
+    )
 
 
 def test_backward_integration_continues_past_the_outer_edge_with_a_fallback():

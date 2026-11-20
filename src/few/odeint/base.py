@@ -8,6 +8,7 @@ from typing import Callable, Optional, overload
 import numpy as np
 
 from ..core.citations import Citable
+from ..numerics.tolerance import EDGE_ATOL
 from ..parameters.base import ModelParameters, ParameterRole
 from ..parameters.definitions import COMMON_DEFINITIONS
 
@@ -492,10 +493,19 @@ class EventGroupBase(Citable):
     number of terminal events. Passive events are applied first. Any other combination raises an error.
     """
 
+    stops_when_started_on_surface: bool = False
+    """If True (and the group is terminal), an integration that starts on one of this group's
+    event surfaces ends immediately at the initial time."""
+
     def __init__(self):
         self.trigger_locations: dict[int, list] = {
             k: [] for k in range(self.num_events)
         }
+
+    def started_on_surface(self) -> bool:
+        """Whether the initial distances (set by :meth:`initialise`) place the start on, or
+        beyond, an event surface within tolerance."""
+        return bool(np.any(np.asarray(self.distances_to_events) <= EDGE_ATOL))
 
     def initialise(self, t0, y0, spline_info, integrator):
         """
