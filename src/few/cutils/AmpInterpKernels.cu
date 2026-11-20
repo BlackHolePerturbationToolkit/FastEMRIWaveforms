@@ -1689,22 +1689,21 @@ void uniform_quadvariate_bspline_evaluation_subroutine(
 
         for (int j = 0; j <= kx2; j++) {
             int sx2 = mirror_boundary(start_idx2 + j, nx2);
-            double w2 = wx2[j];
-            
-            size_t slice_offset = ((size_t)sx1 * nx2 + sx2) * nx3;
+            double w12 = w1 * wx2[j];
+            size_t off12 = (size_t)sx1 * nx2 + sx2;
 
             for (int k = 0; k <= kx3; k++) {
                 int sx3 = mirror_boundary(start_idx3 + k, nx3);
-                double w3 = wx3[k];
+                double w123 = w12 * wx3[k];
+                size_t off123 = (off12 * nx3 + sx3) * nx4;
 
                 for (int ll = 0; ll <= kx4; ll++) {
                     int sx4 = mirror_boundary(start_idx4 + ll, nx4);
-                    double w4 = wx4[ll];
-                    sp += c[slice_offset + sx4] * w1 * w2 * w3 * w4;
+                    sp += c[off123 + sx4] * w123 * wx4[ll];
                 }
             }
         }
-    }
+      }
     *z = sp;
 }
 
@@ -1774,9 +1773,9 @@ void quadvariate_bspline_evaluation_subroutine(
           }
           l3 += nkx4_1;
         }
-        l2 += nkx3_1;
+        l2 += nkx3_1* nkx4_1;
         }
-      l1 += nkx2_1 * nkx3_1;
+      l1 += nkx2_1 * nkx3_1 * nkx4_1;
     }
     *z = sp;
 }
