@@ -1,10 +1,13 @@
 import pytest
 
-from few.core.exceptions import FileDownloadException, FileManagerDisabledAccess
+from few.core.exceptions import (
+    FileDownloadException,
+    FileManagerDisabledAccess,
+    FileNotFoundLocally,
+)
 
-# A test needing a data file that is disabled (FEW_DISABLED_TAGS) or cannot be obtained is
-# skipped rather than failed: it says nothing about the code under test.
-DATA_UNAVAILABLE = (FileManagerDisabledAccess, FileDownloadException)
+# Ensure that tests depending on unavailable files are skipped rather than erroring out
+DATA_UNAVAILABLE = (FileManagerDisabledAccess, FileDownloadException, FileNotFoundLocally)
 
 
 def pytest_addoption(parser):
