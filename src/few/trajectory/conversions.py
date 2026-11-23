@@ -5,8 +5,11 @@ Derived from the work of P. Lynch and O. Burke: https://github.com/Philip-Lynch/
 Based upon their work presented in https://iopscience.iop.org/article/10.1088/1361-6382/adf02b
 """
 
+from __future__ import annotations
+
+from dataclasses import dataclass
 from math import atan2, cos, floor, pi, sin, sqrt
-from typing import TypeAlias
+from typing import TYPE_CHECKING, Any, Optional, TypeAlias
 
 import numpy as np
 
@@ -30,6 +33,10 @@ from .geodesic import (
     _KerrGeoPolarRoots,
     _KerrGeoRadialRoots,
 )
+
+if TYPE_CHECKING:
+    from .models.base import InspiralPEXBase
+    from .result import TrajectoryResult
 
 Float64Arr: TypeAlias = np.ndarray[tuple[int], np.dtype[np.float64]]
 """Type alias for a 1D array of float64 values, used for type hinting in function signatures."""
@@ -593,3 +600,230 @@ def boyer_lindquist_phases_to_darwin_phases(
     )
 
     return psi_out, chi_out, phi_out
+
+
+@dataclass
+class BoyerLindquistOrbit:
+    """
+    Trajectory in Boyer-Lindquist coordinates (and the associated Cartesian
+    coordinates), sampled on a requested time grid.
+
+    Construct this from a trajectory with :meth:`from_trajectory_result`. The Cartesian coordinates
+    are the flat-space embedding of the Boyer-Lindquist coordinates
+    ``(X, Y, Z) = r (sin(theta) cos(phi), sin(theta) sin(phi), cos(theta))``, which is suitable
+    for visualisation.
+    """
+
+    a: float
+    """Dimensionless spin of the primary."""
+    t: Float64Arr
+    """Time points at which the orbit is sampled, in the time units of the trajectory."""
+    p: Float64Arr
+    """Semi-latus rectum at each time point."""
+    e: Float64Arr
+    """Eccentricity at each time point."""
+    x: Float64Arr
+    """Inclination (cosine of the orbital inclination) at each time point."""
+    psi: Float64Arr
+    """Radial Darwin phase at each time point."""
+    chi: Float64Arr
+    """Polar Darwin phase at each time point."""
+    phi: Float64Arr
+    """Boyer-Lindquist azimuthal coordinate at each time point."""
+    r: Float64Arr
+    """Boyer-Lindquist radial coordinate at each time point."""
+    theta: Float64Arr
+    """Boyer-Lindquist polar coordinate at each time point."""
+
+    @classmethod
+    def from_trajectory_result(
+        cls,
+        result: TrajectoryResult,
+        model: InspiralPEXBase,
+        t: Float64Arr,
+    ) -> BoyerLindquistOrbit:
+        """
+        Construct the trajectory in Boyer-Lindquist (and Cartesian) coordinates,
+        at the requested time points.
+
+        The trajectory is interpolated onto ``t``; the model then supplies the orbital elements
+        ``(p, e, x)`` (:meth:`~few.trajectory.models.base.InspiralPEXBase.get_pex`) and the
+        Boyer-Lindquist action angles
+        (:meth:`~few.trajectory.models.base.InspiralPEXBase.boyer_lindquist_angles`), so this works
+        for any state vector parameterisation. The action angles are then converted to Darwin
+        phases, from which the Boyer-Lindquist coordinates follow.
+
+        Arguments:
+            result: The trajectory to convert.
+            model: The ODE model that produced ``result`` (for an
+                :class:`~few.trajectory.EvolveTrajectory` instance ``traj``, this is
+                ``traj.model``). Its parameters are set from ``result.initial_conditions``.
+            t: Time points at which to sample the orbit. These must lie within the time span of
+                ``result``.
+
+        Returns:
+            The orbit sampled at ``t``.
+        """
+        t = np.atleast_1d(np.asarray(t, dtype=np.float64))
+        t_lo, t_hi = np.min(result.t), np.max(result.t)
+        if np.any((t < t_lo) | (t > t_hi)):
+            raise ValueError(
+                f"Requested times must lie within the span of the trajectory, [{t_lo}, {t_hi}]."
+            )
+
+        model.set_parameters(dict(result.initial_conditions))
+        a = float(model.parameters.get("chi1", 0.0))
+
+        state_vector = result.interpolate_solution(t).state_vector
+
+        p, e, x = (
+            np.broadcast_to(np.asarray(v, dtype=np.float64), t.shape).copy()
+            for v in model.get_pex(state_vector)
+        )
+        Phi_phi, Phi_theta, Phi_r = model.boyer_lindquist_angles(state_vector)
+
+        psi, chi, phi = boyer_lindquist_phases_to_darwin_phases(
+            np.full_like(t, a), p, e, x, Phi_phi, Phi_theta, Phi_r
+        )
+
+        r = RadialQuasiKeplerianSol(p, e, psi)
+        theta = np.arccos(PolarQuasiKeplerianSol(x, chi))
+
+        return cls(
+            a=a,
+            t=t,
+            p=p,
+            e=e,
+            x=x,
+            psi=psi,
+            chi=chi,
+            phi=phi,
+            r=r,
+            theta=theta,
+        )
+
+    def __len__(self) -> int:
+        return self.t.size
+
+    @property
+    def darwin_angles(self) -> np.ndarray:
+        """The Darwin angles ``(psi, chi, phi)``, with shape ``(3, n_points)``."""
+        return np.array([self.psi, self.chi, self.phi])
+
+    @property
+    def bl_coordinates(self) -> np.ndarray:
+        """The Boyer-Lindquist coordinates ``(t, r, theta, phi)``, with shape ``(4, n_points)``."""
+        return np.array([self.t, self.r, self.theta, self.phi])
+
+    @property
+    def cartesian_coordinates(self) -> np.ndarray:
+        """The Cartesian coordinates ``(t, X, Y, Z)``, with shape ``(4, n_points)``."""
+        sin_theta = np.sin(self.theta)
+        return np.array(
+            [
+                self.t,
+                self.r * sin_theta * np.cos(self.phi),
+                self.r * sin_theta * np.sin(self.phi),
+                self.r * np.cos(self.theta),
+            ]
+        )
+
+    @property
+    def horizon_radius(self) -> float:
+        """Boyer-Lindquist radius of the outer event horizon of the primary."""
+        return 1 + sqrt(1 - self.a**2)
+
+    def plot(
+        self,
+        ax: Optional[Any] = None,
+        projection: str = "xy",
+        cmap: str = "Reds",
+        linewidth: float = 0.5,
+        extent: Optional[float] = None,
+        show_horizon: bool = True,
+    ) -> Any:
+        """
+        Plot the orbit in Cartesian coordinates, coloured by time.
+
+        Requires matplotlib.
+
+        Arguments:
+            ax: Axes on which to draw. If None, a new figure is created. For ``projection="3d"``
+                this must be a 3D axes.
+            projection: The Cartesian plane to plot in (``"xy"``, ``"xz"`` or ``"yz"``), or
+                ``"3d"`` for a three-dimensional plot.
+            cmap: Name of the colormap used to colour the orbit by time.
+            linewidth: Width of the orbit line.
+            extent: Half-width of the plotted region in each direction. If None, this is set
+                from the largest radius reached by the orbit.
+            show_horizon: Whether to draw the outer event horizon of the primary.
+
+        Returns:
+            The axes on which the orbit was drawn.
+        """
+        import matplotlib.pyplot as plt
+        from matplotlib.collections import LineCollection
+
+        _, X, Y, Z = self.cartesian_coordinates
+        coords = {"x": X, "y": Y, "z": Z}
+
+        if extent is None:
+            extent = 1.05 * np.nanmax(self.r)
+
+        if projection == "3d":
+            from mpl_toolkits.mplot3d.art3d import Line3DCollection
+
+            if ax is None:
+                fig = plt.figure(figsize=(6, 6))
+                ax = fig.add_subplot(projection="3d")
+
+            points = np.array([X, Y, Z]).T.reshape(-1, 1, 3)
+            segments = np.concatenate([points[:-1], points[1:]], axis=1)
+            lc = Line3DCollection(segments, cmap=cmap, linewidth=linewidth)
+            lc.set_array(self.t[:-1])
+            ax.add_collection(lc)
+
+            if show_horizon:
+                u, v = np.mgrid[0 : 2 * np.pi : 30j, 0 : np.pi : 15j]
+                rh = self.horizon_radius
+                ax.plot_surface(
+                    rh * np.cos(u) * np.sin(v),
+                    rh * np.sin(u) * np.sin(v),
+                    rh * np.cos(v),
+                    color="black",
+                )
+
+            ax.set_xlim(-extent, extent)
+            ax.set_ylim(-extent, extent)
+            ax.set_zlim(-extent, extent)
+            ax.set_xlabel("x [M]")
+            ax.set_ylabel("y [M]")
+            ax.set_zlabel("z [M]")
+            return ax
+
+        if len(projection) != 2 or any(c not in coords for c in projection):
+            raise ValueError(
+                f"Unknown projection '{projection}'; expected 'xy', 'xz', 'yz' or '3d'."
+            )
+
+        from matplotlib.patches import Circle
+
+        if ax is None:
+            _, ax = plt.subplots(figsize=(6, 6))
+
+        h, v = coords[projection[0]], coords[projection[1]]
+        points = np.array([h, v]).T.reshape(-1, 1, 2)
+        segments = np.concatenate([points[:-1], points[1:]], axis=1)
+        lc = LineCollection(segments, cmap=cmap, linewidth=linewidth)
+        lc.set_array(self.t[:-1])
+        ax.add_collection(lc)
+
+        if show_horizon:
+            ax.add_patch(Circle((0, 0), self.horizon_radius, color="black"))
+
+        ax.set_xlim(-extent, extent)
+        ax.set_ylim(-extent, extent)
+        ax.set_aspect("equal")
+        ax.set_xlabel(f"{projection[0]} [M]")
+        ax.set_ylabel(f"{projection[1]} [M]")
+        return ax

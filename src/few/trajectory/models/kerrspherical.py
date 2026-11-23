@@ -6,14 +6,16 @@ import h5py
 import numpy as np
 from multispline.spline import TricubicSpline
 
+from ...core.jit import jit
+from ...numerics.splines import pack_tricubic_spline, tricubic_eval
 from ...parameters.mappings.kerrspherical import (
     A_MIN_NONZERO as A_MIN_NONZERO_KERRSPHERICAL,
 )
-from ...parameters.mappings.kerrspherical import U_EDGE_BUFFER
-from ...parameters.mappings.kerrspherical import _kerrspherical_flux_forward_map
+from ...parameters.mappings.kerrspherical import (
+    U_EDGE_BUFFER,
+    _kerrspherical_flux_forward_map,
+)
 from ...parameters.models import KerrSphericalModelParameters
-from ...numerics.splines import pack_tricubic_spline, tricubic_eval
-from ...core.jit import jit
 from ..geodesic import get_fundamental_frequencies, get_separatrix
 from .base import InspiralPEXBase, InterpolantWithOptionalFallback
 from .kernels import BOUNDS_OK, BOUNDS_OUT_FALLBACK, BOUNDS_OUT_NO_FALLBACK
@@ -336,11 +338,32 @@ class _KerrSpherical0PAFluxBase(InspiralPEXBase):
         if x < 0:
             Omega_phi += 2.0 * Omega_theta
 
-        y1dot, y2dot = self.get_forcing_functions(a, p, e, x, p_sep=self.get_separatrix_cache(y))
+        y1dot, y2dot = self.get_forcing_functions(
+            a, p, e, x, p_sep=self.get_separatrix_cache(y)
+        )
         ydot[0] = y1dot
         ydot[1] = y2dot
         ydot[2] = Omega_phi
         ydot[3] = Omega_theta
+
+    def boyer_lindquist_angles(
+        self, state_vector: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Return the Kerr Boyer-Lindquist action angles ``(Phi_phi, Phi_theta, Phi_r)`` for the phases
+        evolved by this model.
+
+        For retrograde orbits (``x < 0``) this model evolves the azimuthal phase with frequency
+        ``Omega_phi + 2 Omega_theta`` (see :meth:`evaluate_rhs`), i.e. its azimuthal phase is
+        ``Phi_phi + 2 Phi_theta`` in terms of the Boyer-Lindquist action angles. This is undone
+        here. The relabelling is applied pointwise according to the sign of ``x``.
+
+        See :meth:`InspiralPEXBase.boyer_lindquist_angles` for the arguments and return values.
+        """
+        Phi_phi, Phi_theta, Phi_r = super().boyer_lindquist_angles(state_vector)
+        _, _, x = self.get_pex(np.asarray(state_vector))
+        Phi_phi = np.where(np.asarray(x) < 0, Phi_phi - 2.0 * Phi_theta, Phi_phi)
+        return Phi_phi, Phi_theta, Phi_r
 
 
 class KerrSpherical0PAFluxPEX(_KerrSpherical0PAFluxBase):

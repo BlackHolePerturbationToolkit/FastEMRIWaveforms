@@ -1113,17 +1113,14 @@ def ELQ_to_pex(
         p, e, x = _ELQ_to_pex_kernel_inner(a, E, Lz, Q)
 
     else:
-        E_in = np.atleast_1d(E)
-        Lz_in = np.atleast_1d(Lz)
-        Q_in = np.atleast_1d(Q)
-
-        # cast the spin to the same size array as p
-        if not hasattr(a, "__len__"):
-            a_in = np.full_like(E_in, a)
-        else:
-            a_in = np.atleast_1d(a)
-
-        assert len(a_in) == len(E_in)
+        # broadcast all inputs (including scalars, e.g. Q = 0 for equatorial orbits) to a
+        # common 1D shape, as the kernel indexes each of them elementwise
+        a_in, E_in, Lz_in, Q_in = (
+            np.ascontiguousarray(v, dtype=np.float64)
+            for v in np.broadcast_arrays(
+                *(np.atleast_1d(np.asarray(v, dtype=np.float64)) for v in (a, E, Lz, Q))
+            )
+        )
 
         p = np.empty_like(E_in)
         e = np.empty_like(E_in)
