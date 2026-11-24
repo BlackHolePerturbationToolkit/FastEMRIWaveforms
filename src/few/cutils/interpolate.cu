@@ -6,7 +6,6 @@
 
 // adjust imports based on CUDA or not
 #include <vector>
-#include <algorithm>
 #include <cfloat>
 
 #ifdef __CUDACC__
@@ -457,13 +456,13 @@ __device__ void atomicAddComplex(cmplx *a, cmplx b)
 //    the same combinations of the reduced phases give them modulo 2 pi, with arguments of at most a
 //    few hundred radians instead of ~1e7.
 //  * The phasor exp(-i phase) is advanced from the previous mode by multiplying by exp(-i Phi_r) (or
-//    its square) when the two modes share (m, k) and n increases by 1 (or 2), as the raidal harmonics
+//    its square) when the two modes share (m, k) and n increases by 1 (or 2), as the radial harmonics
 //    are the most significant bottleneck for generic waveforms. Modes are normally
 //    stored with n increasing within each (l, m, k), so sincos is only evaluated at the start of
 //    each run (any other order is still correct, but restarts more often). Whether a mode restarts
 //    depends only on the mode index, so on the GPU the branch is uniform across the block.
 //  * Modes are processed in chunks of TD_SUM_CHUNK. The GPU stages each chunk in shared memory;
-//    the CPU stages all modes of a knot interval at once but then processes them in the same chunks, 
+//    the CPU stages all modes of a knot interval at once but then processes them in the same chunks,
 //    so both build the same partial sums.
 //  * On the GPU, each block handles TD_SUM_THREADS points of one knot interval (blockIdx.y). The
 //    grid is sized by the busiest interval, so blocks past the end of their own interval exit
@@ -542,7 +541,7 @@ CUDA_CALLABLE_MEMBER inline double td_sum_eval_phase(const double *c, double s, 
   return c[0] + s * (c[1] + s1 * (c[2] + s * (c[3] + s1 * (c[4] + s * (c[5] + s1 * (c[6] + s * c[7]))))));
 }
 
-// phase modulo 2 pi, in [-pi, pi] 
+// phase modulo 2 pi, in [-pi, pi]
 // The fused multiply-add is essential: k * 2 pi must not be rounded before the subtraction
 CUDA_CALLABLE_MEMBER inline double td_sum_reduce_2pi(double phase)
 {
@@ -645,7 +644,7 @@ CUDA_CALLABLE_MEMBER inline void td_sum_modes(const TDSumModes<Real> &modes, int
   for (int j = first; j < first + count; j++)
   {
     const TDSumIndex id = modes.idx[j];
-    // amplitudes first: on the GPU, this ordering lets the compiler overlap the 
+    // amplitudes first: on the GPU, this ordering lets the compiler overlap the
     // shared-memory loads with the phasor update branch below
     const TDSumQuad<Real> re = modes.re[j];
     const TDSumQuad<Real> im = modes.im[j];
