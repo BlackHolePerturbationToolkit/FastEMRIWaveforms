@@ -17,8 +17,10 @@ from .config import (
     InitialConfigConsumer,
     detect_cfg_file,
 )
-from .exceptions import FewException
-from .files import FileManager, FileRegistry
+from .exceptions import FewException, InvalidInputFile
+from .files import FileManager
+from .files.manager import DEFAULT_REGISTRY_PATH
+from .files.registry import RegistryStack
 
 
 class Singleton(type):
@@ -369,9 +371,20 @@ class Globals(metaclass=Singleton):
 
     def _init_file_manager(self):
         cfg: Configuration = super().__getattribute__("_config")
-        file_manager = FileManager(
-            cfg, extra_registry_paths=list(_REGISTERED_FILE_REGISTRIES)
-        )
+        file_manager = FileManager(cfg)
+        for registry_path in _REGISTERED_FILE_REGISTRIES:
+            # Registrations were checked against the default registry and each
+            # other, but may still conflict with registries from the config.
+            # They must not prevent FEW from initializing.
+            try:
+                file_manager.add_registry(registry_path)
+            except InvalidInputFile as e:
+                get_logger().warning(
+                    "File registry '{}' was registered but is skipped: {} ({}). "
+                    "Use few.unregister_file_registry() to unregister it.".format(
+                        registry_path, e, e.__cause__
+                    )
+                )
         super().__setattr__("_file_manager", file_manager)
 
     def _init_backends_manager(self):
@@ -403,27 +416,85 @@ def register_file_registry(*registry_paths: os.PathLike):
     call at import time, before the user configures FEW with
     :func:`get_config_setter`. Registrations persist when globals are reset,
     and are applied after the registries given in the config.
+
+    The registries are checked immediately: InvalidInputFile is raised (and the
+    registry not registered) if a registry is invalid, or incompatible with the
+    current file manager registries or, if FEW is not initialized yet, with the
+    default registry and the registries already registered. Registries are
+    added in the given order: those preceding a failing one stay registered.
+
+    If FEW is later initialized with a configuration whose registries conflict
+    with a registered registry, that registry is skipped (with a warning)
+    rather than preventing initialization.
+
+    Registering the same path twice has no effect.
     """
-    new_paths = []
+    resolved_paths = []
     for registry_path in registry_paths:
         resolved_path = pathlib.Path(registry_path).resolve()
         if not resolved_path.is_file():
             raise FileNotFoundError(
                 "File registry '{}' does not exist.".format(resolved_path)
             )
-        if resolved_path not in _REGISTERED_FILE_REGISTRIES:
-            # Validate now, so that an invalid registry is reported to its
-            # registrant rather than when FEW globals are later initialized.
-            FileRegistry.load_and_validate(resolved_path)
-            new_paths.append(resolved_path)
+        resolved_paths.append(resolved_path)
 
     globals_ = Globals()
     if globals_.is_initialized:
         file_manager = globals_.file_manager
-        for path in new_paths:
-            file_manager.add_registry(path)
-    # Only record registries once they were successfully added (if applicable)
-    _REGISTERED_FILE_REGISTRIES.extend(new_paths)
+        add = file_manager.add_registry
+    else:
+        # Check against what the file manager would contain without any
+        # configured registry: the default registry and registered ones.
+        stack = RegistryStack(DEFAULT_REGISTRY_PATH)
+        for path in _REGISTERED_FILE_REGISTRIES:
+            try:
+                stack.add(path)
+            except InvalidInputFile:
+                pass  # previously skipped: will be reported at initialization
+        add = stack.add
+
+    for path in resolved_paths:
+        if path in _REGISTERED_FILE_REGISTRIES:
+            continue
+        add(path)
+        # Record each registry as soon as it is added, so that the registered
+        # list stays in step with the file manager if a later one fails.
+        _REGISTERED_FILE_REGISTRIES.append(path)
+
+
+def unregister_file_registry(*registry_paths: os.PathLike):
+    """
+    Unregister supplementary file registries added with :func:`register_file_registry`.
+
+    The registries are no longer applied to file managers built afterwards and,
+    if the file manager already exists, they are removed from it, unless they
+    are also listed in the configuration (``file_extra_registry_paths``), in
+    which case the file manager keeps them until the configuration changes.
+
+    Unregistering a path which is not registered has no effect.
+    """
+    resolved_paths = [pathlib.Path(p).resolve() for p in registry_paths]
+    removed = [p for p in resolved_paths if p in _REGISTERED_FILE_REGISTRIES]
+    _REGISTERED_FILE_REGISTRIES[:] = [
+        p for p in _REGISTERED_FILE_REGISTRIES if p not in removed
+    ]
+
+    globals_ = Globals()
+    if not globals_.is_initialized:
+        return
+    configured = {
+        pathlib.Path(p).resolve()
+        for p in (globals_.config.file_extra_registry_paths or [])
+    }
+    file_manager = globals_.file_manager
+    for path in removed:
+        if path in configured:
+            get_logger().debug(
+                f"File registry '{path}' is kept by the file manager: it is "
+                "also listed in the configuration."
+            )
+            continue
+        file_manager.remove_registry(path)
 
 
 def get_config() -> Configuration:
@@ -493,6 +564,7 @@ __all__ = [
     "get_logger",
     "get_file_manager",
     "register_file_registry",
+    "unregister_file_registry",
     "get_config",
     "get_config_setter",
     "get_backend",

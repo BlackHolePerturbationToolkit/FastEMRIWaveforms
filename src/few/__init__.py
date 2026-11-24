@@ -37,6 +37,7 @@ from .core.globals import (
     get_logger,
     has_backend,
     register_file_registry,
+    unregister_file_registry,
 )
 
 __all__ = [
@@ -58,6 +59,7 @@ __all__ = [
     "get_file_manager",
     "has_backend",
     "register_file_registry",
+    "unregister_file_registry",
 ]
 
 

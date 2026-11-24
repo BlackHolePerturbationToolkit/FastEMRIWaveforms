@@ -113,8 +113,8 @@ All registries share the same storage and download directories.
 Every registry must define all the repositories its files refer to. When registries are merged,
 
 - a repository whose name is already used by another registry for a different URL pattern is renamed internally;
-- a file declared in several registries must have the same checksums in each (otherwise an error is raised), and the
-  merged entry gets the union of their repositories and of their tags.
+- a file declared in several registries must, in each pair of registries declaring it, have at least one checksum
+  algorithm in common and the same checksum value for every algorithm in common (otherwise an error is raised)
 
 Registries are identified by their path: several registries may share a file name (e.g. `registry.yml`) as long
 as they are stored in different places, while registering the same path twice has no effect.
@@ -136,6 +136,11 @@ data_path = few.get_file_manager().get_file("my_model_data.h5")
 `few` with `few.get_config_setter()`. Registrations persist across resets of the configuration
 (`few.get_config_setter(reset=True)`): they are applied to every file manager, after the registries already given in the
 config.
+
+A registry can be unregistered with `few.unregister_file_registry(path)`: it is no longer applied to file managers
+built afterwards, and is removed from the current file manager (unless it is also listed in the configuration).
+`FileManager.add_registry(path)` and `FileManager.remove_registry(path)` act on an existing file manager only, and
+their effect is lost if the configuration is reset.
 
 #### `file_integrity_check`
 
