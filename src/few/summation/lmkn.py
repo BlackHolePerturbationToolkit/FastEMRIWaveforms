@@ -137,9 +137,9 @@ class LMKNInterpolatedTDModeSum(
         r"""Construct waveform with desired output cadence from interpolation data constructed
         on initialisation.
 
-        The mode-sum is optimised for mode amplitudes sorted with ascending ``n`` --- any
-        input ordering is supported, but this ordering will allow for caching within the kernel that
-        can improve performance by 2-3x.
+        The mode-sum is optimised for mode amplitudes sorted with n increasing in steps of 1 or 2 within each
+        (l, m, k) --- any input ordering is supported, but this ordering will allow for the mode phasor within
+        the kernel to be updated by recurrence with a cached value, which can improve performance by 2-3x.
 
         Arguments:
             dt: Time spacing between observations in seconds. Ignored if t_out is provided.
