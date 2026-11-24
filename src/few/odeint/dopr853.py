@@ -14,6 +14,20 @@ MAX_FACTOR = 10  # Maximum allowed increase in a step size.
 # Floor on the remembered error, to bound the predictive step-size factor.
 MIN_ERROR_ACCEPTED = 1e-2
 
+# Default integrator settings, used by `initialise_integrator`.
+DEFAULT_ABS_TOL = 1e-11
+DEFAULT_REL_TOL = 0.0
+DEFAULT_FIX_STEP_SIZE = False
+DEFAULT_PREDICTIVE_STEP_SIZE = True
+
+# Initial step-size controller state, restored whenever the integrator is (re)initialised.
+DEFAULT_PREVIOUS_STEP_REJECTED = False
+# Size of the last accepted step. Zero means no step has been accepted yet, which disables
+# the predictive (Gustafsson) controller for the first step.
+DEFAULT_H_ACCEPTED = 0.0
+# Error norm of the last accepted step (only used once `h_accepted` is non-zero).
+DEFAULT_ERROR_NORM_ACCEPTED = 1.0
+
 # Some additional constants for the controller
 beta = 0.0
 alpha = 1.0 / 8.0 - beta * 0.2
@@ -92,7 +106,9 @@ def dense_output_at_indices(
 
 
 @jit
-def _evaluate_single_dense_output(s, s2, s3, s4, s5, s6, y, spline_coeffs, order, scale):
+def _evaluate_single_dense_output(
+    s, s2, s3, s4, s5, s6, y, spline_coeffs, order, scale
+):
     """JIT kernel of `evaluate_single_dense_output_given_coefficients`, for coefficients of
     shape ``(7, nparams)``, given the powers ``s2, ..., s6`` of ``s`` and the scale
     ``scale = dt**order`` of the derivative."""
@@ -405,6 +421,11 @@ class DOPR853:
     that the ODE call fills with the derivatives.
 
     For use with `few.odeint.integrate.Integrate` --- as an end user, you should not need to interact with this class directly.
+
+    Args:
+        ode: Callable ``ode(x, y, dydx)`` that writes the derivatives at ``(x, y)`` into ``dydx``.
+        state_vector_length: Length of the state vector, if known ahead of time, so that the
+            stage buffers can be allocated up front.
     """
 
     # `K` is a view of the first stages of `K_extended`, and the steps write through it. Pickling
@@ -422,54 +443,107 @@ class DOPR853:
 
     def __init__(self, ode, state_vector_length=None):
         self.ode = ode
+        """callable: ``ode(x, y, dydx)``, writing the derivatives at ``(x, y)`` into ``dydx``."""
 
         self.n_stages = n_stages = dop853_coefficients.N_STAGES
+        """int: Number of Runge-Kutta stages in a step, excluding the final derivative
+        evaluation at the end of the step."""
         self.order = 8
+        """int: Order of the propagated solution."""
         self.error_estimator_order = 7
+        """int: Order used for the error estimate when adapting the step size."""
         self.error_exponent = -1 / (self.error_estimator_order + 1)
+        """float: Exponent applied to the error norm by the step-size controller."""
         self.A = np.asarray(dop853_coefficients.A[:n_stages, :n_stages])
+        """np.ndarray: Butcher tableau stage coupling matrix, shape ``(n_stages, n_stages)``.
+        Stage ``s`` is evaluated at ``y + h * sum_q A[s, q] * K[q]``."""
         self.B = np.asarray(dop853_coefficients.B)
+        """np.ndarray: Butcher tableau weights combining the stages into the 8th-order solution
+        at the end of the step, ``y + h * sum_q B[q] * K[q]``."""
         self.C = np.asarray(dop853_coefficients.C[:n_stages])
+        """np.ndarray: Butcher tableau nodes: stage ``s`` is evaluated at ``x + C[s] * h``."""
         self.E3 = np.asarray(dop853_coefficients.E3)
+        """np.ndarray: Stage weights for the embedded 3rd-order error estimate."""
         self.E5 = np.asarray(dop853_coefficients.E5)
+        """np.ndarray: Stage weights for the embedded 5th-order error estimate."""
         self.D = np.asarray(dop853_coefficients.D)
+        """np.ndarray: Matrix mapping the extended stages ``K_extended`` onto the higher-order
+        dense-output coefficients (rows ``3:`` of ``F``)."""
 
         self.A_EXTRA = np.asarray(dop853_coefficients.A[n_stages + 1 :])
+        """np.ndarray: Stage coupling coefficients for the extra stages needed for dense
+        output (the rows of ``K_extended`` beyond ``K``)."""
         self.C_EXTRA = np.asarray(dop853_coefficients.C[n_stages + 1 :])
+        """np.ndarray: Nodes (fractions of ``h``) for the extra dense-output stages."""
         self.INTERPOLATOR_POWER = dop853_coefficients.INTERPOLATOR_POWER
-        self.fix_step = False
-        self.previous_step_rejected = False
-        # predictive step-size control state; h_accepted == 0 disables it for the first step
-        self.h_accepted = 0.0
-        self.error_norm_accepted = 1.0
+        """int: Number of dense-output coefficients per state element (rows of ``F``)."""
+        self.fix_step = DEFAULT_FIX_STEP_SIZE
+        """bool: If ``True``, every step is accepted and the step size is never adapted."""
+        self.predictive_step_size = DEFAULT_PREDICTIVE_STEP_SIZE
+        """bool: Whether the step-size controller also uses the Gustafsson predictive
+        estimate, based on the previous accepted step."""
+        self._reset_step_size_controller()
 
         self.E53arr = np.array([self.E5, self.E3]).T
+        """np.ndarray: ``E5`` and ``E3`` stacked as columns, shape ``(n_stages + 1, 2)``, so
+        both error estimates come from a single product with ``K``."""
 
         self.state_vector_length = state_vector_length
+        """int: Length of the state vector the buffers are currently sized for."""
         if state_vector_length is not None:
             self.K_extended = np.empty(
                 (dop853_coefficients.N_STAGES_EXTENDED, state_vector_length),
             )
+            """np.ndarray: Stage derivatives ``dy/dx`` of the current step, one row per
+            stage, including the extra stages evaluated for dense output."""
             self.K = self.K_extended[: self.n_stages + 1]
+            """np.ndarray: View of the first ``n_stages + 1`` rows of ``K_extended``: the
+            stage derivatives used to take the step, with the derivative at the end of the
+            step in ``K[-1]``. Must remain a view, as steps write through it."""
             self.F = np.empty(
                 (dop853_coefficients.INTERPOLATOR_POWER, state_vector_length),
             )
+            """np.ndarray: Dense-output (interpolating polynomial) coefficients for the most
+            recent step, shape ``(INTERPOLATOR_POWER, state_vector_length)``."""
             self.state_vector_length = -1  # make numeric to enable comparisons later
+
+    def _reset_step_size_controller(self):
+        """Restore the step-size controller state to that before the first step."""
+        self.previous_step_rejected = DEFAULT_PREVIOUS_STEP_REJECTED
+        """bool: Whether the last attempted step was rejected; if so, the next step size is
+        not allowed to grow."""
+        self.h_accepted = DEFAULT_H_ACCEPTED
+        """float: Size of the last accepted step (negative when integrating backwards), or
+        zero before the first accepted step, which disables the predictive controller."""
+        self.error_norm_accepted = DEFAULT_ERROR_NORM_ACCEPTED
+        """float: Error norm of the last accepted step, floored at `MIN_ERROR_ACCEPTED`."""
 
     def initialise_integrator(
         self,
-        abs_tol=1e-11,
-        rel_tol=0.0,
-        fix_step_size=False,
+        abs_tol=DEFAULT_ABS_TOL,
+        rel_tol=DEFAULT_REL_TOL,
+        fix_step_size=DEFAULT_FIX_STEP_SIZE,
         state_vector_length=None,
+        predictive_step_size=DEFAULT_PREDICTIVE_STEP_SIZE,
     ):
+        """Set the integrator options and reset the step-size controller.
+
+        Args:
+            abs_tol: Absolute error tolerance, scalar or per state element.
+            rel_tol: Relative error tolerance, scalar or per state element.
+            fix_step_size: If ``True``, every step is accepted and ``h`` is never adapted.
+            state_vector_length: Length of the state vector. Required.
+            predictive_step_size: If ``True``, combine the standard error-based step-size
+                controller with the Gustafsson predictive controller, which uses the previous
+                accepted step and its error.
+        """
         self.abs_tol = abs_tol
+        """float | np.ndarray: Absolute error tolerance, scalar or per state element."""
         self.rel_tol = rel_tol
+        """float | np.ndarray: Relative error tolerance, scalar or per state element."""
         self.fix_step = fix_step_size
-        self.previous_step_rejected = False
-        # predictive step-size control state; h_accepted == 0 disables it for the first step
-        self.h_accepted = 0.0
-        self.error_norm_accepted = 1.0
+        self.predictive_step_size = predictive_step_size
+        self._reset_step_size_controller()
 
         assert state_vector_length is not None
         self.state_vector_length = state_vector_length
@@ -480,6 +554,17 @@ class DOPR853:
         solOld,
         h,
     ):
+        """Evaluate the Runge-Kutta stages and advance the solution by one step of size `h`.
+
+        Fills ``self.K`` with the stage derivatives (including the derivative at the end of the
+        step, in ``K[-1]``) and overwrites `solOld` in-place with the 8th-order solution at
+        ``x + h``. No error control is done here.
+
+        Args:
+            x: Value of the independent variable (time) at the start of the step.
+            solOld: State vector at `x`; overwritten with the state at ``x + h``.
+            h: Step size in `x`; negative when integrating backwards.
+        """
         arg = solOld.copy()
         xCurrent = x.copy()
 
@@ -509,6 +594,20 @@ class DOPR853:
         solNew,
         h,
     ):
+        """Scaled error norm of the step just taken, from the embedded 5th/3rd-order estimates.
+
+        Uses the stage derivatives left in ``self.K`` by `dormandPrinceSteps`. Each element is
+        scaled by ``abs_tol + max(|solOld|, |solNew|) * rel_tol``, so a value below 1 means the
+        step meets the requested tolerance.
+
+        Args:
+            solOld: State vector at the start of the step.
+            solNew: State vector at the end of the step.
+            h: Size of the step taken.
+
+        Returns:
+            The (non-negative) error norm; zero if the error estimate vanishes identically.
+        """
         scale = self.abs_tol + np.maximum(np.abs(solOld), np.abs(solNew)) * self.rel_tol
 
         err53 = (
@@ -528,6 +627,26 @@ class DOPR853:
         hTemp,
         solOldTemp,
     ):
+        """Attempt one adaptive step, and propose the size of the next one.
+
+        Unless ``fix_step`` is set, the step is accepted if its error norm is below 1. The next
+        step size is ``hTemp`` scaled by a factor from the error-based controller (optionally
+        limited by the Gustafsson predictive controller), clamped to
+        ``[MIN_FACTOR, MAX_FACTOR]`` and not allowed to grow directly after a rejection. If the
+        step produced NaNs it is rejected and the step size is halved.
+
+        Args:
+            xTemp: Value of the independent variable at the start of the step (0-d array).
+            hTemp: Size of the step to attempt (0-d array); negative when integrating
+                backwards.
+            solOldTemp: State vector at `xTemp`; overwritten in-place with the new state if the
+                step is accepted, otherwise left unchanged.
+
+        Returns:
+            ``(step_accepted, x, h)``: whether the step was accepted, the value of the
+            independent variable after the step (unchanged on rejection), and the proposed size
+            of the next step (or of the retry, on rejection).
+        """
         state_vector_length = solOldTemp.shape[0]
         if state_vector_length != self.state_vector_length:
             self.K_extended = np.empty(
@@ -568,7 +687,7 @@ class DOPR853:
                     factor = max(factor, MIN_FACTOR)
                 elif error_norm == 0:
                     factor = MAX_FACTOR
-                elif self.h_accepted != 0.0:
+                elif self.predictive_step_size and self.h_accepted != 0.0:
                     # Gustafsson controller (h_accepted == 0 only before the first accepted
                     # step; the step size is negative when integrating backwards)
                     factor_predicted = (
@@ -596,6 +715,23 @@ class DOPR853:
         return step_accepted, xTemp, hTemp
 
     def prep_evaluate_single(self, x0, y0, h0, x1, y1):
+        """Compute the dense-output coefficients for the most recent accepted step.
+
+        Evaluates the extra interpolation stages, reusing the stage derivatives left in
+        ``self.K`` by the step, so this must be called before the next step is attempted.
+
+        Args:
+            x0: Value of the independent variable at the start of the step.
+            y0: State vector at `x0`.
+            h0: Size of the step taken, so the step ends at ``x0 + h0``.
+            x1: Value of the independent variable at the end of the step (unused; implied by
+                ``x0 + h0``).
+            y1: State vector at the end of the step.
+
+        Returns:
+            Array ``F`` of shape ``(INTERPOLATOR_POWER, state_vector_length)`` holding the
+            interpolating polynomial coefficients for the step.
+        """
         assert not self.fix_step
         state_vector_length = y0.shape[0]
         if state_vector_length != self.state_vector_length:
@@ -645,6 +781,12 @@ class DOPR853Batched:
     """
     A batched version of DOPR853, which can take multiple steps at once.
     This is not currently supported but may be implemented in future.
+
+    Its attributes have the same meaning as those of :class:`DOPR853`, with an extra trailing
+    axis over the systems in the batch (e.g. ``K`` has shape ``(n_stages + 1, nODE, numSys)``).
+
+    The predictive (Gustafsson) step-size controller is not implemented here; only the
+    error-based controller is used.
     """
 
     # `K` is a view of the first stages of `K_extended`, and the steps write through it. Pickling
@@ -683,7 +825,7 @@ class DOPR853Batched:
         self.A_EXTRA = self.xp.asarray(dop853_coefficients.A[n_stages + 1 :])
         self.C_EXTRA = self.xp.asarray(dop853_coefficients.C[n_stages + 1 :])
         self.INTERPOLATOR_POWER = dop853_coefficients.INTERPOLATOR_POWER
-        self.fix_step = False
+        self.fix_step = DEFAULT_FIX_STEP_SIZE
 
         self.E53arr = self.xp.array([self.E5, self.E3]).T
 
@@ -692,13 +834,27 @@ class DOPR853Batched:
     def initialise_integrator(
         self,
         abs_tol=1e-10,
-        rel_tol=0.0,
-        fix_step_size=False,
+        rel_tol=DEFAULT_REL_TOL,
+        fix_step_size=DEFAULT_FIX_STEP_SIZE,
         state_vector_length=None,
+        predictive_step_size=DEFAULT_PREDICTIVE_STEP_SIZE,
     ):
+        """Set the integrator options and reset the step-size controller.
+
+        Args:
+            abs_tol: Absolute error tolerance.
+            rel_tol: Relative error tolerance.
+            fix_step_size: If ``True``, every step is accepted and ``h`` is never adapted.
+            state_vector_length: Length of the state vector.
+            predictive_step_size: Accepted for interface compatibility with :class:`DOPR853`,
+                but has no effect: the batched integrator does not implement the predictive
+                step-size controller.
+        """
         self.abs_tol = abs_tol
         self.rel_tol = rel_tol
         self.fix_step = fix_step_size
+        # stored for introspection only; not used by `take_step`
+        self.predictive_step_size = predictive_step_size
         self.state_vector_length = state_vector_length
         self.previous_step_rejected = self.xp.zeros(
             1, dtype=bool
@@ -1012,12 +1168,36 @@ def _build_steppers(rhs):
         error_exponent,
         h_accepted,
         error_norm_accepted,
+        predictive_step_size,
     ):
         """JIT equivalent of `DOPR853.take_step_single`.
 
-        On an accepted step `sol_old` is updated in-place. Returns
-        ``(step_accepted, new_x, new_h, previous_step_rejected, h_accepted,
-        error_norm_accepted)``.
+        The step-size controller state lives on the Python object, so it is passed in and
+        returned explicitly rather than read from / written to attributes.
+
+        Arguments:
+            rhs_args: Argument tuple for the RHS kernel.
+            x: Value of the independent variable at the start of the step.
+            h: Size of the step to attempt.
+            sol_old: State vector at `x`; updated in-place if the step is accepted.
+            sol_new: Scratch buffer for the trial state at ``x + h``.
+            K: Buffer for the stage derivatives, shape ``(n_stages + 1, len(sol_old))``.
+            A, B, C: Butcher tableau (stage coupling matrix, solution weights, stage nodes).
+            E53arr: Embedded error-estimate weights, with columns ``[E5, E3]``.
+            abs_tol, rel_tol: Per-element absolute and relative tolerances.
+            fix_step: If ``True``, accept every step and do not adapt `h`.
+            previous_step_rejected: Whether the previous attempt was rejected; if so the step
+                size is not allowed to grow.
+            error_exponent: Exponent applied to the error norm in the step-size controller,
+                ``-1 / (error_estimator_order + 1)``.
+            h_accepted: Size of the last accepted step, or 0 if there has been none.
+            error_norm_accepted: Error norm of the last accepted step (floored at
+                `MIN_ERROR_ACCEPTED`).
+            predictive_step_size: Whether to use the Gustafsson predictive controller.
+
+        Returns:
+            ``(step_accepted, new_x, new_h, previous_step_rejected, h_accepted,
+            error_norm_accepted)``, with the last three being the updated controller state.
         """
         num_elements = sol_old.shape[0]
         h_old = h
@@ -1051,7 +1231,7 @@ def _build_steppers(rhs):
                     factor = max(factor, MIN_FACTOR)
                 elif error_norm == 0:
                     factor = MAX_FACTOR
-                elif h_accepted != 0.0:
+                elif predictive_step_size and h_accepted != 0.0:
                     # Gustafsson controller (h_accepted == 0 only before the first accepted
                     # step; the step size is negative when integrating backwards)
                     factor_predicted = (
@@ -1195,16 +1375,18 @@ class DOPR853Jitted(DOPR853):
 
     def initialise_integrator(
         self,
-        abs_tol=1e-11,
-        rel_tol=0.0,
-        fix_step_size=False,
+        abs_tol=DEFAULT_ABS_TOL,
+        rel_tol=DEFAULT_REL_TOL,
+        fix_step_size=DEFAULT_FIX_STEP_SIZE,
         state_vector_length=None,
+        predictive_step_size=DEFAULT_PREDICTIVE_STEP_SIZE,
     ):
         super().initialise_integrator(
             abs_tol=abs_tol,
             rel_tol=rel_tol,
             fix_step_size=fix_step_size,
             state_vector_length=state_vector_length,
+            predictive_step_size=predictive_step_size,
         )
         # the kernels index tolerances per state element, so broadcast scalars up front
         self.abs_tol_array = np.broadcast_to(
@@ -1257,6 +1439,7 @@ class DOPR853Jitted(DOPR853):
             self.error_exponent,
             self.h_accepted,
             self.error_norm_accepted,
+            self.predictive_step_size,
         )
         self.previous_step_rejected = previous_step_rejected
 

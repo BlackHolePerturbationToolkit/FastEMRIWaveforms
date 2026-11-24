@@ -4,6 +4,7 @@ from typing import Optional
 import numpy as np
 
 from ..core.citations import Citable
+from ..odeint.dopr853 import DEFAULT_PREDICTIVE_STEP_SIZE
 from .result import TrajectoryResult
 
 
@@ -56,6 +57,7 @@ class TrajectoryBase(Citable, abc.ABC):
         dt: Optional[float] = None,
         t0: float = 0.0,
         max_step_size: float = np.inf,
+        predictive_step_size: bool = DEFAULT_PREDICTIVE_STEP_SIZE,
         buffer_length: int = 200,
         output_forwards_result: bool = False,
         **kwargs,
@@ -112,6 +114,11 @@ class TrajectoryBase(Citable, abc.ABC):
             max_step_size: If given, this will set the maximum step size for
                 the integrator (matching the convention according to `in_coordinate_time`).
                 Default is `np.inf` (no maximum step size).
+            predictive_step_size: If True, the integrator's step-size controller also uses
+                a predictive (Gustafsson) estimate based on the previous accepted step, which
+                reduces the number of rejected steps. If False, only the standard error-based
+                controller is used. This is only used when `fix_step_size` is False.
+                Default is True.
             buffer_length: Sets the allocation of memory for
                 trajectory parameters. This should be the maximum length
                 expected for a trajectory. If it is reached, output arrays will be
@@ -144,6 +151,7 @@ class TrajectoryBase(Citable, abc.ABC):
             dt=dt,
             t0=t0,
             max_step_size=max_step_size,
+            predictive_step_size=predictive_step_size,
             new_t=new_t,
         )
 

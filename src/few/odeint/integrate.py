@@ -9,6 +9,7 @@ from scipy.optimize import brentq
 from ..core.globals import get_logger
 from .base import ODEBase
 from .dopr853 import (
+    DEFAULT_PREDICTIVE_STEP_SIZE,
     DOPR853,
     DOPR853Batched,
     DOPR853Jitted,
@@ -583,6 +584,7 @@ class Integrate:
         fix_step_size: bool = False,
         integrate_backwards: bool = False,
         max_step_size: Optional[float] = None,
+        predictive_step_size: bool = DEFAULT_PREDICTIVE_STEP_SIZE,
         **kwargs,
     ):
         """Setup the integrator.
@@ -596,6 +598,9 @@ class Integrate:
                 ``-duration``, and the times it reports are negative.
             max_step_size: Maximum step size for the integrator, as a magnitude.
                 Default is None (no maximum).
+            predictive_step_size: If ``True`` (default), the step-size controller also uses
+                the Gustafsson predictive step-size estimate, based on the previous accepted
+                step. If ``False``, only the standard error-based controller is used.
             **kwargs: For future interoperability.
 
         """
@@ -604,15 +609,17 @@ class Integrate:
             rel_tol=rel_tol,
             fix_step_size=fix_step_size,
             state_vector_length=len(y0),
+            predictive_step_size=predictive_step_size,
         )
 
         get_logger().debug(
-            "Integrator initialized with abs_tol=%s, rel_tol=%s, fix_step_size=%s, integrate_backwards=%s, max_step_size=%s",
+            "Integrator initialized with abs_tol=%s, rel_tol=%s, fix_step_size=%s, integrate_backwards=%s, max_step_size=%s, predictive_step_size=%s",
             abs_tol,
             rel_tol,
             fix_step_size,
             integrate_backwards,
             max_step_size,
+            predictive_step_size,
         )
 
         self.integrate_backwards = integrate_backwards
