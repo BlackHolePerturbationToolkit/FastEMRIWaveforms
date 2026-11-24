@@ -11,7 +11,7 @@ from ..core.modules import BackendLike, xp_ndarray
 from ..core.globals import get_logger
 from ..numerics.arrays import unique_rows
 from ..constants import MRSUN_SI, GPC_SI
-from .ylm import ModeHarmonicGenerator, UniformModeHarmonicGenerator
+from .ylm import ModeHarmonicGenerator
 from .selector import ModeSelector
 from .result import AmplitudeResult, ModeHarmonicResult, ModeResult
 
@@ -264,105 +264,3 @@ class ModeGenerator(ParallelModuleBase):
         mode_selector_kwargs = dict(mode_selector_kwargs or {})
         mode_selector_kwargs.setdefault("specific_modes_requested", specific_modes_requested)
         return self.get_mode_result(amplitude_result, harmonic_result, **mode_selector_kwargs)
-
-class CachedModeGenerator(ModeGenerator):
-    r"""Cached version of the ModeGenerator class.
-
-    This class is a wrapper around the :class:`ModeGenerator` class that caches the results of the mode generation.
-    It is useful for generating waveforms for multiple trajectories with the same parameters, as it avoids recalculating
-    the modes for each trajectory.
-
-    args:
-        amplitude_generator: Object that generates the teukolsky amplitudes
-            for the modes. This should be an instance of a class that has a
-            :code:`__call__` method that takes the parameters :math:`(a, p, e, x)`
-            and returns the teukolsky amplitudes for the modes.
-            It should also have mode-related attributes obtained from subclassing
-            :class:`few.amplitude.base.AmplitudeBase`.
-        harmonic_generator: Object that generates the harmonic values for the modes.
-            This should be an instance of a class that has a
-            :code:`__call__` method that takes the parameters :math:`(l, m, \theta, \phi)`
-            and returns the harmonic values for the modes.
-            Default is :class:`few.amplitude.ylm.ModeHarmonicGenerator`, which generates Ylm values
-            for the modes based on the l and m indices.
-        specific_modes: If None (default), modes are filtered by power contribution via
-            :code:`mode_selector`. If a 2D array of mode-index tuples
-            (e.g. [[l1, m1, k1, n1], ...]) is provided, exactly those modes are used.
-        sensitivity_fn: Sensitivity curve function that takes
-            a frequency (Hz) array as input and returns the Power Spectral Density (PSD)
-            of the sensitivity curve. Default is None. If this is not none, this
-            sensitivity is used to weight the mode values when determining which
-            modes to keep. **Note**: if the sensitivity function is provided,
-            and GPUs are used, then this function must accept CuPy arrays as input.
-
-        **kwargs: Optional keyword arguments for the base class:
-            :class:`few.core.modules.ParallelModuleBase`.
-    """
-    _cached_amplitude_result: Optional[AmplitudeResult] = None
-    _cached_harmonic_result: Optional[ModeHarmonicResult] = None
-
-    def cache_amplitude_result(
-        self, 
-        *args,
-        **kwargs
-    ):
-        self._cached_amplitude_result = self.get_amplitude_result(*args, **kwargs)
-        specific_modes = args[1] if len(args) > 1 else kwargs.get("specific_modes")
-        self._cached_specific_modes_requested = (
-            specific_modes if specific_modes is not None else self.specific_modes
-        ) is not None
-
-    def cache_harmonic_result(
-        self,
-        *args,
-        **kwargs
-    ):
-        self._cached_harmonic_result = self.get_harmonic_result(*args, **kwargs)
-
-    def __call__(
-        self,
-        **mode_selector_kwargs,
-    ):
-        if self._cached_amplitude_result is None:
-            raise ValueError("Cached amplitude result is None. Please call cache_amplitude_result() first.")
-        if self._cached_harmonic_result is None:
-            raise ValueError("Cached harmonic result is None. Please call cache_harmonic_result() first.")
-
-        t = self._cached_amplitude_result.get("t", None)
-        if t is None:
-            raise ValueError("Cached amplitude result does not contain time samples.")
-
-        mode_selector_kwargs.setdefault("t", t)
-        mode_selector_kwargs.setdefault(
-            "specific_modes_requested", getattr(self, "_cached_specific_modes_requested", False)
-        )
-
-        return self.get_mode_result(
-            self._cached_amplitude_result,
-            self._cached_harmonic_result,
-            **mode_selector_kwargs
-        )
-    
-class MultipoleModeGenerator(ModeGenerator):
-    r"""Multipole mode generator for generating modes for multiple multipoles.
-
-    This class is a wrapper around the :class:`ModeGenerator` class that generates modes for multiple multipoles.
-    It is useful for generating waveforms for multiple multipoles with the same parameters, as it avoids recalculating
-    the modes for each multipole.
-    """
-    def __init__(
-        self,
-        amplitude_generator: AmplitudeBase,
-        specific_modes: Optional[xp_ndarray] = None,
-        require_mass_distance_amplitude_scaling: Optional[bool] = None,
-        force_backend: Optional[BackendLike] = None,
-        **kwargs,
-    ):
-        harmonic_generator = UniformModeHarmonicGenerator(mode_library = amplitude_generator.mode_library, force_backend = force_backend, **kwargs)
-        super().__init__(
-            amplitude_generator=amplitude_generator,
-            harmonic_generator=harmonic_generator,
-            specific_modes=specific_modes,
-            require_mass_distance_amplitude_scaling=require_mass_distance_amplitude_scaling,
-            force_backend=force_backend,
-        )
