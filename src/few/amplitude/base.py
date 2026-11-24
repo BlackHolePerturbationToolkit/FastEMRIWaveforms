@@ -102,9 +102,10 @@ class PositiveInclinationModeTransform(ModeTransform):
 
         # the mode relabelling is global, so the whole input must share one orientation
         flipped = s < 0
-        if not (xp.all(flipped) or not xp.any(flipped)):
+        num_flipped = int(flipped.sum())
+        if num_flipped not in (0, flipped.size):
             raise ValueError("Inputs must be all prograde (x > 0) or all retrograde (x < 0).")
-        m_mode_sign = -1 if bool(xp.all(flipped)) else 1
+        m_mode_sign = -1 if num_flipped else 1
 
         if specific_modes_arr is None:
             # Generate all of the m >= 0 modes
@@ -113,7 +114,7 @@ class PositiveInclinationModeTransform(ModeTransform):
         assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
         assert specific_modes_arr.shape[1] == mode_library.num_mode_labels, f"specific_modes_arr must have shape (num_modes, {mode_library.num_mode_labels})."
 
-        if m_mode_sign < 0 and int(mode_library.modemax[2]) != 0:
+        if m_mode_sign < 0 and int(mode_library.maximum_mode_numbers[2]) != 0:
             raise NotImplementedError(
                 "PositiveInclinationModeTransform implements the eccentric equatorial spin-flip "
                 "symmetry, which does not hold for a mode library with polar (k != 0) modes."
@@ -209,7 +210,7 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
     """
 
     def __init__(self,
-        mode_numbers: xp_ndarray,
+        mode_numbers: np.ndarray,
         mode_labels: list[str],
         model_parameters: ModelParameters,
         force_backend: BackendLike = None,
@@ -445,7 +446,7 @@ class AmplitudeLMKNBase(AmplitudeBase):
 
     def __init__(
         self, 
-        mode_numbers: xp_ndarray,  
+        mode_numbers: np.ndarray,  
         model_parameters: ModelParameters,
         force_backend: BackendLike = None,
         **kwargs
@@ -575,7 +576,7 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
 
     def __init__(
         self, 
-        mode_numbers: xp_ndarray,
+        mode_numbers: np.ndarray,
         model_parameters: ModelParameters,
         force_backend: BackendLike = None,
         **kwargs
@@ -731,7 +732,7 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
     ):
         from ..core.globals import get_file_manager
 
-        mode_numbers = ModeBuilder(force_backend=force_backend)(**self.mode_builder_kwargs)
+        mode_numbers = ModeBuilder()(**self.mode_builder_kwargs)
         self.num_modes = len(mode_numbers)
 
         AmplitudeLMKNPEXBase.__init__(

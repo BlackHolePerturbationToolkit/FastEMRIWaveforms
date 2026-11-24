@@ -62,7 +62,7 @@ class ModeLibrary(ParallelModuleBase):
     """Number of unique (l,m) values."""
     
     def __init__(self,
-        mode_numbers: xp_ndarray,
+        mode_numbers: np.ndarray,
         mode_labels: list[str],
         force_backend: BackendLike = None
     ):
@@ -289,14 +289,11 @@ class ModeLibrary(ParallelModuleBase):
         return mode_indices
 
 
-class ModeBuilder(ParallelModuleBase):
-    """Class for building mode indices arrays and providing related utilities."""
-    def __init__(self, force_backend = None):
-        ParallelModuleBase.__init__(self, force_backend=force_backend)
+class ModeBuilder:
+    """Class for building mode indices arrays and providing related utilities.
 
-    @classmethod
-    def supported_backends(cls):
-        return cls.GPU_RECOMMENDED()
+    The mode numbers are built on the host: they are only consumed by :class:`ModeLibrary`,
+    which does its bookkeeping with numpy and transfers the arrays it keeps to its backend."""
 
     def __call__(self, lmax = 2, kmax = 0, nmax = 0):
         """Builds the box of (l, m, k, n) mode indices for given lmax, kmax, and nmax. 
@@ -312,7 +309,6 @@ class ModeBuilder(ParallelModuleBase):
             dtype=np.int32,
         )
 
-        # stable sort so that order is m=0, then m>0 (built on the host, transferred once)
+        # stable sort so that order is m=0, then m>0
         m0mask = md[:, 1] == 0
-        md = np.concatenate([md[m0mask], md[~m0mask]], axis=0)
-        return self.xp.asarray(md)
+        return np.concatenate([md[m0mask], md[~m0mask]], axis=0)
