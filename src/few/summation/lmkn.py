@@ -39,15 +39,27 @@ class LMKNInterpolatedModeSumBase(SummationBase):
         ).flatten()
         # ------
 
+        self._mode_order = self._summation_mode_order()
+
         amp_modes = self.mode_result.get_amplitudes(
             apply_mass_distance_amplitude_scaling=self.apply_mass_distance_amplitude_scaling
         )
-        y_all = self.xp.concatenate((amp_modes.T.real, amp_modes.T.imag), axis=0)
+        amp_modes = self._apply_mode_order(amp_modes.T)
+        y_all = self.xp.concatenate((amp_modes.real, amp_modes.imag), axis=0)
 
         self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
         self.spline = self.build_with_same_backend(
             StackedCubicSplineInterpolant, args=[self.t_knots, y_all]
         )
+
+    def _summation_mode_order(self) -> "xp_ndarray | None":
+        """Order in which the kernels receive the modes, as indices into `mode_result.modes_arr`,
+        or None to keep the stored order. Only affects summation efficiency."""
+        return None
+
+    def _apply_mode_order(self, arr: "xp_ndarray") -> "xp_ndarray":
+        """Reorder the leading (per-mode) axis of `arr` into summation order."""
+        return arr if self._mode_order is None else arr[self._mode_order]
 
     @classmethod
     def supported_backends(cls):
@@ -96,7 +108,9 @@ class LMKNInterpolatedModeSumBase(SummationBase):
         group_inds)`. `num_groups` counts the plus-m groups (half the output rows); the kernels
         ignore it and the dummy `group_inds` when `group_modes` is False."""
         if self.mode_groups is not None and self.num_mode_groups is not None:
-            group_inds = self.xp.asarray(self.mode_groups).flatten().astype(np.int32)
+            group_inds = self._apply_mode_order(
+                self.xp.asarray(self.mode_groups).flatten().astype(np.int32)
+            )
             return True, self.num_mode_groups // 2, group_inds
         return False, 0, self.xp.zeros(1, dtype=np.int32)
 
@@ -104,7 +118,23 @@ class LMKNInterpolatedModeSumBase(SummationBase):
     def _mode_inds(self) -> "xp_ndarray":
         """Mode indices flattened as `[l..., m..., k..., n...]`, as the kernels expect."""
         return self.xp.ascontiguousarray(
-            self.xp.asarray(self.mode_result.modes_arr.T).flatten().astype(np.int32)
+            self._apply_mode_order(self.xp.asarray(self.mode_result.modes_arr))
+            .T.flatten()
+            .astype(np.int32)
+        )
+
+    @property
+    def _ordered_summation_weights(self) -> "xp_ndarray":
+        """`summation_weights` with both the plus-m and minus-m blocks in summation order."""
+        weights = self.xp.asarray(self.summation_weights)
+        if self._mode_order is None:
+            return weights
+        num_modes = weights.shape[0] // 2
+        return self.xp.concatenate(
+            (
+                weights[:num_modes][self._mode_order],
+                weights[num_modes:][self._mode_order],
+            )
         )
 
 
@@ -118,7 +148,21 @@ class LMKNInterpolatedTDModeSum(
     Then, when called, these interpolants are evaluated at the requested time nodes and summed
     together with the appropriate ylm values to create the final waveform.
 
+    The modes are summed sorted by `(m, k, n, l)`, whatever order `mode_result` stores them in
+    (the order changes the output only by rounding). The kernels evaluate each mode's phasor
+    exp(-i (m Phi_phi + k Phi_theta + n Phi_r)) from the previous mode's where possible: modes
+    sharing `(m, k, n)` reuse it, and steps of 1 or 2 in `n` within an `(m, k)` run multiply it by
+    exp(-i Phi_r) or its square, so sincos is evaluated only at the start of each `(m, k)` run.
+    The sort is done once, on initialisation.
     """
+
+    def _summation_mode_order(self) -> "xp_ndarray | None":
+        l, m, k, n = self.xp.asarray(self.mode_result.modes_arr).T
+        # sort by (m, k, n, l): lexsort sorts by its last key first
+        order = self.xp.lexsort(self.xp.stack((l, n, k, m)))
+        if bool(self.xp.all(order == self.xp.arange(order.size))):
+            return None  # already in summation order: skip the gathers
+        return order
 
     @property
     def get_waveform(self) -> Callable:
@@ -137,9 +181,9 @@ class LMKNInterpolatedTDModeSum(
         r"""Construct waveform with desired output cadence from interpolation data constructed
         on initialisation.
 
-        The mode-sum is optimised for mode amplitudes sorted with n increasing in steps of 1 or 2 within each
-        (l, m, k) --- any input ordering is supported, but this ordering will allow for the mode phasor within
-        the kernel to be updated by recurrence with a cached value, which can improve performance by 2-3x.
+        The modes are summed in `(m, k, n, l)` order whatever order they are stored in (see the class
+        docstring), so that the mode phasor within the kernel can be updated by recurrence from a
+        cached value, which improves performance by 2-3x.
 
         Arguments:
             dt: Time spacing between observations in seconds. Ignored if t_out is provided.
@@ -181,7 +225,7 @@ class LMKNInterpolatedTDModeSum(
             self.t_knots,
             self.spline.interp_array,
             self.xp.asarray(self.phase_interp_array),
-            self.xp.asarray(self.summation_weights),
+            self._ordered_summation_weights,
             self._mode_inds,
             dense_knot_boundary_inds,
             len(self.trajectory_result),

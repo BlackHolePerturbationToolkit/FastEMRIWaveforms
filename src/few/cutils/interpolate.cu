@@ -457,10 +457,8 @@ __device__ void atomicAddComplex(cmplx *a, cmplx b)
 //    few hundred radians instead of ~1e7.
 //  * The phasor exp(-i phase) is advanced from the previous mode by multiplying by exp(-i Phi_r) (or
 //    its square) when the two modes share (m, k) and n increases by 1 (or 2), as the radial harmonics
-//    are the most significant bottleneck for generic waveforms. Modes are normally
-//    stored with n increasing within each (l, m, k), so sincos is only evaluated at the start of
-//    each run (any other order is still correct, but restarts more often). Whether a mode restarts
-//    depends only on the mode index, so on the GPU the branch is uniform across the block.
+//    are the most significant bottleneck for generic waveforms, and reused unchanged when the two
+//    modes share (m, k, n).
 //  * Modes are processed in chunks of TD_SUM_CHUNK. The GPU stages each chunk in shared memory;
 //    the CPU stages all modes of a knot interval at once but then processes them in the same chunks,
 //    so both build the same partial sums.
@@ -481,6 +479,7 @@ __device__ void atomicAddComplex(cmplx *a, cmplx b)
 #define PHASOR_RESTART 0
 #define PHASOR_STEP1 1
 #define PHASOR_STEP2 2
+#define PHASOR_SAME 3 // same (m, k, n) as the previous mode, e.g. another l
 
 // Defining a bunch of structs to try and better break up the logic of the summation
 
@@ -626,8 +625,8 @@ CUDA_CALLABLE_MEMBER inline void td_sum_stage_mode(const TDSumModes<Real> &modes
   {
     const int dn = en - mode_inds[3 * num_teuk_modes + g - 1];
     if (mode_inds[num_teuk_modes + g - 1] == em && mode_inds[2 * num_teuk_modes + g - 1] == k &&
-        (dn == 1 || dn == 2))
-      update = dn; // PHASOR_STEP1 or PHASOR_STEP2
+        (dn >= 0 && dn <= 2))
+      update = (dn == 0) ? PHASOR_SAME : dn; // or PHASOR_STEP1, PHASOR_STEP2
   }
   modes.idx[j] = {em, k, en, update};
 }
@@ -659,7 +658,7 @@ CUDA_CALLABLE_MEMBER inline void td_sum_modes(const TDSumModes<Real> &modes, int
       pc = cos_phase;
       ps = -sin_phase;
     }
-    else
+    else if (id.update != PHASOR_SAME)
     {
       const Real ec = (id.update == PHASOR_STEP1) ? pt.er1_c : pt.er2_c;
       const Real es = (id.update == PHASOR_STEP1) ? pt.er1_s : pt.er2_s;
