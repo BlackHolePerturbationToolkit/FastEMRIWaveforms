@@ -103,12 +103,12 @@ class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, Para
     @property
     def mode_dict(self) -> dict:
         out = {}
-        for mode, amp in zip(self.modes_arr, self.amplitudes.T):
+        for mode, amp in zip(self.modes_arr.tolist(), self.amplitudes.T):
             out[tuple(mode)] = amp
 
         if self.minus_frequency_modes_arr is not None:
             for mode, amp in zip(
-                    self.minus_frequency_modes_arr, 
+                    self.minus_frequency_modes_arr.tolist(), 
                     self.get_minus_frequency_amplitudes().T
                 ):
                 out[tuple(mode)] = amp
@@ -186,10 +186,10 @@ class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, Para
         indices = []
         is_minus_frequency = []
         missing = []
-        for mode, key in zip(modes_2d, modes_2d.tolist()):
+        for key in modes_2d.tolist():
             entry = index_map.get(tuple(key))
             if entry is None:
-                missing.append(mode)
+                missing.append(key)
             else:
                 indices.append(entry[0])
                 is_minus_frequency.append(entry[1])

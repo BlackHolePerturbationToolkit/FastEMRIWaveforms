@@ -208,7 +208,9 @@ class ModeHarmonicGenerator(ParallelModuleBase):
         # TODO: this is a bit inefficient since it generates all the ylms and then filters, but it is simpler to implement and 
         # the number of modes is not huge, so should be fine for now. Can optimize later if needed.
         if specific_modes is not None:
-            specific_negative_m_modes = self.xp.asarray(specific_modes.copy())
+            # accept lists / host arrays on any backend
+            specific_modes = self.xp.asarray(specific_modes)
+            specific_negative_m_modes = specific_modes.copy()
 
             # remove m == 0 modes
             m0_mode_mask = specific_negative_m_modes[:, 1] == 0
@@ -235,45 +237,3 @@ class ModeHarmonicGenerator(ParallelModuleBase):
         )
 
         return ylm_result
-    
-class _UniformModes(ParallelModuleBase):
-    """
-    Dummy class to produce ones for all requested modes.
-    """
-    def __init__(self, **kwargs):
-        ParallelModuleBase.__init__(self, **kwargs)
-
-    @classmethod
-    def supported_backends(cls):
-        return cls.GPU_RECOMMENDED()
-
-    def __call__(self, l_arr, m_arr, *args):
-        assert l_arr.shape == m_arr.shape, "l_arr and m_arr must have the same shape."
-        return self.xp.ones((l_arr.shape[0],), dtype=self.xp.complex128)
-    
-class UniformModeHarmonicGenerator(ModeHarmonicGenerator):
-    r"""Uniform mode harmonic generator. Returns ones for all requested modes.
-
-    It is useful for generating waveforms for multiple multipoles with the same parameters, as it avoids recalculating
-    the harmonics for each multipole.
-    """
-    def __init__(self, mode_library: ModeLibrary, force_backend: Optional[str] = None, **kwargs):
-        super().__init__(mode_library=mode_library, generator = _UniformModes(force_backend=force_backend, **kwargs), force_backend=force_backend, **kwargs)
-
-    def _extract_source_angles(
-            self,
-            *args,
-            **kwargs
-        ) -> tuple:
-        """Extract the source frame angle parameters from the given parameters.
-
-        Dummy implementation for uniform mode harmonic generator, as it does not depend on angles.
-        Returns ``(theta, phi, polarization_angle)`` all as ``None``.
-        """
-        return None, None, None
-
-    def __getattr__(self, name):
-        # Only called when normal attribute lookup fails
-        if hasattr(self.mode_library, name):
-            return getattr(self.mode_library, name)
-        raise AttributeError(f"'UniformModeHarmonicGenerator' has no attribute '{name}'")

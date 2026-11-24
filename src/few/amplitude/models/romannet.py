@@ -86,7 +86,7 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
         pass
 
     def __init__(self, buffer_length=1000, force_backend: BackendLike = None, **kwargs):
-        mode_builder = ModeBuilder(force_backend=force_backend)
+        mode_builder = ModeBuilder()
         mode_numbers = mode_builder(lmax=10, nmax=30)
         AmplitudeLMKNPEXBase.__init__(self, 
             mode_numbers=mode_numbers, 
