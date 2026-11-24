@@ -42,8 +42,9 @@ def test_dict_completeness():
     """Every grouping's dictionary sums to the ungrouped waveform."""
     generator = build_generator()
 
+    # double precision: in single precision the grouped and ungrouped sums round differently (~1e-6)
     total = generator.get_polarisations(
-        output_frame="source", duration=DURATION, dt=DT
+        output_frame="source", duration=DURATION, dt=DT, precision="double"
     )
     tolerance = 1e-12 * np.abs(total).max()
 
@@ -54,6 +55,7 @@ def test_dict_completeness():
             duration=DURATION,
             dt=DT,
             apply_harmonics=True,
+            precision="double",
         )
         np.testing.assert_allclose(
             sum(modes.values()),

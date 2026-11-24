@@ -89,7 +89,10 @@ def test_retrograde_waveform_equals_the_frame_rotated_prograde_waveform():
             output_frame="source",
             trajectory_kwargs=dict(duration=0.005 * YRSID_SI),
         )
-        return _to_host(generator.get_polarisations(dt=10.0, output_frame="source"))
+        # double precision: the two descriptions of the system round differently in single (~1e-7)
+        return _to_host(
+            generator.get_polarisations(dt=10.0, output_frame="source", precision="double")
+        )
 
     theta = 0.7
     retro = polarisations(dict(base, chi1=0.5, x=-1.0, theta=theta))
