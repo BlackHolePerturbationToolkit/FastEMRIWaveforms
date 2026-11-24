@@ -107,23 +107,35 @@ through the `file_registry_path` option.
 
 Supplementary registries can be declared in addition to the main registry, provided as a ";"-separated list of paths.
 Files and repositories they define are merged with those of the main registry, so a file is looked up in all registries
-before being located or downloaded. Files of a supplementary registry may refer to repositories defined in the main
-registry (or in another supplementary registry), and the `repositories` section may then be omitted.
-An entry defined in several registries must be identical in each, otherwise an error is raised.
+before being located or downloaded. The main registry (by default the one embedded with `few`) is always loaded.
 All registries share the same storage and download directories.
 
-Supplementary registries can also be added at runtime, which lets a model ship its own registry alongside its code (recommend for ``few`` extensions):
+Every registry must define all the repositories its files refer to. When registries are merged,
+
+- a repository whose name is already used by another registry for a different URL pattern is renamed internally;
+- a file declared in several registries must have the same checksums in each (otherwise an error is raised), and the
+  merged entry gets the union of their repositories and of their tags.
+
+Registries are identified by their path: several registries may share a file name (e.g. `registry.yml`) as long
+as they are stored in different places, while registering the same path twice has no effect.
+
+Supplementary registries can also be registered at runtime, which lets a model ship its own registry alongside its
+code (recommended for ``few`` extensions):
 
 ```python
 import pathlib
-from few import get_file_manager
+import few
 
-fm = get_file_manager(registry_path=pathlib.Path(__file__).parent / "my_model_registry.yml")
-data_path = fm.get_file("my_model_data.h5")
+few.register_file_registry(pathlib.Path(__file__).parent / "my_model_registry.yml")
+
+# later, e.g. when the model is built
+data_path = few.get_file_manager().get_file("my_model_data.h5")
 ```
 
-`registry_path` may be a single path or a list of paths; registering the same path twice has no effect.
-`FileManager.add_registry(path)` does the same on an existing file manager.
+`register_file_registry` does not initialize `few`, so it is safe to call at import time, before the user configures
+`few` with `few.get_config_setter()`. Registrations persist across resets of the configuration
+(`few.get_config_setter(reset=True)`): they are applied to every file manager, after the registries already given in the
+config.
 
 #### `file_integrity_check`
 

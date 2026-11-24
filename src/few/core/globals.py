@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import os
+import pathlib
 import typing
 
 from ..cutils import CUDA_BACKENDS, Backend, BackendsManager
@@ -17,7 +18,7 @@ from .config import (
     detect_cfg_file,
 )
 from .exceptions import FewException
-from .files import FileManager
+from .files import FileManager, FileRegistry
 
 
 class Singleton(type):
@@ -93,8 +94,8 @@ class ConfigurationSetter:
     def add_file_extra_registries(
         self, *registry_paths: os.PathLike
     ) -> ConfigurationSetter:
-        """Add supplementary file registries to the file manager"""
-        return self._convert_and_set(
+        """Add supplementary file registries to the file manager (appended to previously added ones)"""
+        return self._convert_and_extend(
             "file_extra_registry_paths", [str(p) for p in registry_paths]
         )
 
@@ -121,8 +122,8 @@ class ConfigurationSetter:
     def add_file_extra_paths(
         self, *paths: typing.List[os.PathLike]
     ) -> ConfigurationSetter:
-        """Add supplementary research paths to file manager"""
-        return self._convert_and_set("file_extra_paths", paths)
+        """Add supplementary research paths to file manager (appended to previously added ones)"""
+        return self._convert_and_extend("file_extra_paths", [str(p) for p in paths])
 
     def _convert_and_set(self, label: str, value: typing.Any) -> ConfigurationSetter:
         if Globals().is_initialized:
@@ -132,6 +133,15 @@ class ConfigurationSetter:
                 )
             )
         self._args[label] = self._entries[label].convert(value)
+        return self
+
+    def _convert_and_extend(
+        self, label: str, values: typing.List[typing.Any]
+    ) -> ConfigurationSetter:
+        """Like _convert_and_set, but appends to the value previously set (list entries)"""
+        previous = self._args.get(label, [])
+        self._convert_and_set(label, values)
+        self._args[label] = list(previous) + list(self._args[label])
         return self
 
     def get_args(self) -> dict[str, typing.Any]:
@@ -359,7 +369,9 @@ class Globals(metaclass=Singleton):
 
     def _init_file_manager(self):
         cfg: Configuration = super().__getattribute__("_config")
-        file_manager = FileManager(cfg)
+        file_manager = FileManager(
+            cfg, extra_registry_paths=list(_REGISTERED_FILE_REGISTRIES)
+        )
         super().__setattr__("_file_manager", file_manager)
 
     def _init_backends_manager(self):
@@ -373,28 +385,45 @@ def get_logger() -> logging.Logger:
     return Globals().logger
 
 
-def get_file_manager(
-    registry_path: typing.Optional[
-        typing.Union[os.PathLike, str, typing.Sequence[typing.Union[os.PathLike, str]]]
-    ] = None,
-) -> FileManager:
-    """
-    Get FEW File Manager.
+def get_file_manager() -> FileManager:
+    """Get FEW File Manager"""
+    return Globals().file_manager
 
-    Args:
-        registry_path: optional path (or list of paths) to supplementary file
-            registries to make known to the file manager before returning it.
-            This allows models to declare their own data files in a custom
-            registry. Already registered paths are ignored.
+
+_REGISTERED_FILE_REGISTRIES: typing.List[pathlib.Path] = []
+"""Supplementary file registries registered at runtime (persist across resets)."""
+
+
+def register_file_registry(*registry_paths: os.PathLike):
     """
-    file_manager = Globals().file_manager
-    if registry_path is None:
-        return file_manager
-    if isinstance(registry_path, (str, os.PathLike)):
-        registry_path = [registry_path]
-    for path in registry_path:
-        file_manager.add_registry(path)
-    return file_manager
+    Register supplementary file registries, e.g. shipped by a FEW extension.
+
+    Each registry must define all the repositories its files refer to.
+    Registration does not initialize FEW globals, so it is safe to
+    call at import time, before the user configures FEW with
+    :func:`get_config_setter`. Registrations persist when globals are reset,
+    and are applied after the registries given in the config.
+    """
+    new_paths = []
+    for registry_path in registry_paths:
+        resolved_path = pathlib.Path(registry_path).resolve()
+        if not resolved_path.is_file():
+            raise FileNotFoundError(
+                "File registry '{}' does not exist.".format(resolved_path)
+            )
+        if resolved_path not in _REGISTERED_FILE_REGISTRIES:
+            # Validate now, so that an invalid registry is reported to its
+            # registrant rather than when FEW globals are later initialized.
+            FileRegistry.load_and_validate(resolved_path)
+            new_paths.append(resolved_path)
+
+    globals_ = Globals()
+    if globals_.is_initialized:
+        file_manager = globals_.file_manager
+        for path in new_paths:
+            file_manager.add_registry(path)
+    # Only record registries once they were successfully added (if applicable)
+    _REGISTERED_FILE_REGISTRIES.extend(new_paths)
 
 
 def get_config() -> Configuration:
@@ -463,6 +492,7 @@ __all__ = [
     "ConfigurationSetter",
     "get_logger",
     "get_file_manager",
+    "register_file_registry",
     "get_config",
     "get_config_setter",
     "get_backend",

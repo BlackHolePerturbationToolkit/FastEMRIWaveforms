@@ -84,20 +84,21 @@ class File(pydantic.BaseModel):
             ) from ExceptionGroup(errors)
 
 
+def _checksum_set(file: File) -> set:
+    return {(c.algorithm, c.value.lower()) for c in file.checksums}
+
+
 class FileRegistry(pydantic.BaseModel):
     """Representation of the file registry."""
 
-    repositories: List[Repository] = []
-    files: List[File] = []
+    repositories: List[Repository]
+    files: List[File]
 
     @pydantic.model_validator(mode="after")
-    def check_registry(self, info: pydantic.ValidationInfo):
+    def check_registry(self):
         self.check_repo_name_unique()
         self.check_file_name_unique()
-        # A partial registry (e.g. a model-specific supplementary registry) may
-        # refer to repositories defined in another registry it will be merged with.
-        if not (info.context or {}).get("partial", False):
-            self.check_file_repositories_known()
+        self.check_file_repositories_known()
         return self
 
     def check_repo_name_unique(self):
@@ -169,47 +170,67 @@ class FileRegistry(pydantic.BaseModel):
         """
         Build a new registry combining the entries of this registry and another one.
 
-        Entries defined in both registries must be identical, otherwise an
-        InvalidInputFile exception is raised. The resulting registry is fully
-        validated (all repositories referred to by files must be defined in
-        one of the two registries).
-        """
-        repositories = list(self.repositories)
-        repo_mapping = self.repository_mapping
-        for repo in other.repositories:
-            if (existing := repo_mapping.get(repo.name)) is None:
-                repositories.append(repo)
-            elif existing != repo:
-                raise InvalidInputFile(
-                    "Cannot merge registries: repository '{}' is defined with "
-                    "conflicting URL patterns ('{}' and '{}').".format(
-                        repo.name, existing.url_pattern, repo.url_pattern
-                    )
-                )
+        The result does not depend on the merge order:
 
-        files = list(self.files)
-        file_mapping = self.file_mapping
+        - A repository of ``other`` with the same URL pattern as a repository of
+          this registry is identified with it, whatever their names.
+        - A repository of ``other`` whose name is already used by a repository of
+          this registry with a different URL pattern is renamed in the result
+          (and so are references to it from the files of ``other``).
+        - A file defined in both registries must have the same checksums in each,
+          otherwise an InvalidInputFile exception is raised. The merged entry
+          has the union of the repositories and of the tags of both entries.
+        """
+        repositories = [repo.model_copy() for repo in self.repositories]
+        name_by_url = {repo.url_pattern: repo.name for repo in repositories}
+        used_names = {repo.name for repo in repositories} | {
+            repo.name for repo in other.repositories
+        }
+
+        # Map repository names of ``other`` to their names in the merged registry
+        renamed: Dict[str, str] = {}
+        for repo in other.repositories:
+            if (existing_name := name_by_url.get(repo.url_pattern)) is not None:
+                renamed[repo.name] = existing_name
+                continue
+            new_name = repo.name
+            if new_name in self.repository_mapping:
+                index = 1
+                while (new_name := "{}_{}".format(repo.name, index)) in used_names:
+                    index += 1
+                used_names.add(new_name)
+            renamed[repo.name] = new_name
+            name_by_url[repo.url_pattern] = new_name
+            repositories.append(Repository(name=new_name, url_pattern=repo.url_pattern))
+
+        files = [file.model_copy(deep=True) for file in self.files]
+        file_mapping = {file.name: file for file in files}
         for file in other.files:
+            file_repositories = [renamed[name] for name in file.repositories]
             if (existing := file_mapping.get(file.name)) is None:
-                files.append(file)
-            elif existing != file:
+                new_file = file.model_copy(deep=True)
+                new_file.repositories = file_repositories
+                files.append(new_file)
+                file_mapping[new_file.name] = new_file
+                continue
+            if _checksum_set(existing) != _checksum_set(file):
                 raise InvalidInputFile(
                     "Cannot merge registries: file '{}' is defined with "
-                    "conflicting entries.".format(file.name)
+                    "conflicting checksums.".format(file.name)
                 )
+            existing.repositories += [
+                name for name in file_repositories if name not in existing.repositories
+            ]
+            existing.tags += [tag for tag in file.tags if tag not in existing.tags]
 
         return FileRegistry(repositories=repositories, files=files)
 
     @staticmethod
-    def load_and_validate(
-        registry_path: Optional[os.PathLike] = None, partial: bool = False
-    ) -> FileRegistry:
+    def load_and_validate(registry_path: Optional[os.PathLike] = None) -> FileRegistry:
         """
         Load a registry YAML file and validate it.
 
         If registry_path is None, the default registry embedded with FEW is loaded.
-        If partial is True, files may refer to repositories which are not defined
-        in this registry (they must then be defined in a registry it is merged with).
         """
         import json
         import pathlib
@@ -241,8 +262,8 @@ class FileRegistry(pydantic.BaseModel):
             ) from e
 
         try:
-            return FileRegistry.model_validate(registry, context={"partial": partial})
-        except pydantic.ValidationError as e:
+            return FileRegistry.model_validate(registry)
+        except (pydantic.ValidationError, InvalidInputFile) as e:
             raise InvalidInputFile(
                 "{} is not a valid registry.".format(registry_path)
             ) from e
