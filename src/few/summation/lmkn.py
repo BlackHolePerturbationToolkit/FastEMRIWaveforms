@@ -2,15 +2,15 @@ from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
+from ..core.citations import REFERENCE
+from ..core.globals import get_logger
+from ..interpolate.piecewise import StackedCubicSplineInterpolant
+from ..numerics.arrays import unique_rows
 from .base import (
     InterpolatedFDSummationBase,
     InterpolatedTDSummationBase,
     SummationBase,
 )
-from ..interpolate.piecewise import StackedCubicSplineInterpolant
-from ..core.citations import REFERENCE
-from ..core.globals import get_logger
-from ..numerics.arrays import unique_rows
 
 if TYPE_CHECKING:
     from ..core.modules import xp_ndarray
@@ -39,7 +39,9 @@ class LMKNInterpolatedModeSumBase(SummationBase):
         ).flatten()
         # ------
 
-        amp_modes = self.mode_result.get_amplitudes(apply_mass_distance_amplitude_scaling = self.apply_mass_distance_amplitude_scaling)
+        amp_modes = self.mode_result.get_amplitudes(
+            apply_mass_distance_amplitude_scaling=self.apply_mass_distance_amplitude_scaling
+        )
         y_all = self.xp.concatenate((amp_modes.T.real, amp_modes.T.imag), axis=0)
 
         self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
@@ -106,7 +108,9 @@ class LMKNInterpolatedModeSumBase(SummationBase):
         )
 
 
-class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSummationBase):
+class LMKNInterpolatedTDModeSum(
+    LMKNInterpolatedModeSumBase, InterpolatedTDSummationBase
+):
     """Create waveform by interpolating mode amplitudes and phases and summing them together.
     Assumes input mode amplitudes are Fourier modes specified according to the `(l, m, k, n)` convention.
 
@@ -133,6 +137,10 @@ class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSumma
         r"""Construct waveform with desired output cadence from interpolation data constructed
         on initialisation.
 
+        The mode-sum is optimised for mode amplitudes sorted with ascending ``n`` --- any
+        input ordering is supported, but this ordering will allow for caching within the kernel that
+        can improve performance by 2-3x.
+
         Arguments:
             dt: Time spacing between observations in seconds. Ignored if t_out is provided.
             t_out: Custom output time nodes, for time-domain output. Time nodes out of the interpolation
@@ -140,12 +148,14 @@ class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSumma
             precision: Floating-point precision of the mode summation, "single" (default) or
                 "double". The trajectory phases are always evaluated in double precision, but "single"
                 performs the rest of the summation (e.g. mode amplitudes, complex exponentials) in single
-                precision, which achieves relative errors of ~1e-6 (mismatches of ~1e-13) against "double". 
-                Use "double" for high-accuracy comparisons or numerical derivatives. 
+                precision, which achieves relative errors of ~1e-6 (mismatches of ~1e-13) against "double".
+                Use "double" for high-accuracy comparisons or numerical derivatives.
             **kwargs: For flexibility, not used in this module.
         """
         if precision not in ("single", "double"):
-            raise ValueError(f"precision must be 'single' or 'double', got {precision!r}.")
+            raise ValueError(
+                f"precision must be 'single' or 'double', got {precision!r}."
+            )
 
         if len(self.t_knots) < 2:
             # Just leave the output array empty as there are no spline segments
@@ -165,7 +175,9 @@ class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSumma
         group_modes, num_groups, group_inds = self._kernel_grouping_args()
 
         self.get_waveform(
-            self.out.reshape(-1),  # self.out is already C-contiguous (see _allocate_output_memory)
+            self.out.reshape(
+                -1
+            ),  # self.out is already C-contiguous (see _allocate_output_memory)
             self.t_knots,
             self.spline.interp_array,
             self.xp.asarray(self.phase_interp_array),
@@ -194,7 +206,9 @@ class LMKNInterpolatedTDModeSum(LMKNInterpolatedModeSumBase, InterpolatedTDSumma
                 self.out[:] = self.out[inverse_sort_order]
 
 
-class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSummationBase):
+class LMKNInterpolatedFDModeSum(
+    LMKNInterpolatedModeSumBase, InterpolatedFDSummationBase
+):
     """Create a frequency-domain waveform from interpolated mode amplitudes and phases using the
     stationary-phase approximation. Assumes input mode amplitudes are Fourier modes specified
     according to the `(l, m, k, n)` convention.
@@ -288,7 +302,10 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
                 t_hi,
                 self.mode_result.modes_arr.shape[0],
             )
-            if self._frequency_setup_cache is not None and self._frequency_setup_cache[0] == key:
+            if (
+                self._frequency_setup_cache is not None
+                and self._frequency_setup_cache[0] == key
+            ):
                 return self._frequency_setup_cache[1]
 
         grid = self._setup_frequency_grid(dt=dt, f_out=f_out)
@@ -373,11 +390,15 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
             # window. Leave `self.out` at its zero-initialised value and skip the kernels.
             grid = self._setup_frequency_grid(dt=dt, f_out=f_out)
             self.frequencies = (
-                grid.f if grid.inverse_sort_order is None else grid.f[grid.inverse_sort_order]
+                grid.f
+                if grid.inverse_sort_order is None
+                else grid.f[grid.inverse_sort_order]
             )
             return
 
-        grid, (bin_start, bin_end), ranges_b = self._frequency_setup(dt, f_out, t_lo, t_hi)
+        grid, (bin_start, bin_end), ranges_b = self._frequency_setup(
+            dt, f_out, t_lo, t_hi
+        )
         self.frequencies = grid.f
 
         group_modes, num_groups, group_inds = self._kernel_grouping_args()
@@ -394,7 +415,9 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
 
         n_knots = len(self.t_knots)
         phase = self.xp.ascontiguousarray(self.phase_interp_array)
-        weights = self.xp.ascontiguousarray(self.xp.asarray(self.summation_weights, dtype=np.complex128))
+        weights = self.xp.ascontiguousarray(
+            self.xp.asarray(self.summation_weights, dtype=np.complex128)
+        )
         mode_inds = self._mode_inds
 
         # Pass A (sign +1) always mirrors: it writes the conjugate term directly to bin i, and
@@ -404,7 +427,9 @@ class LMKNInterpolatedFDModeSum(LMKNInterpolatedModeSumBase, InterpolatedFDSumma
         # grid, or every bin of a one-sided f_out -- so those bins never get their plus-m term
         # from pass A and need a direct evaluation at F = -f (pass B, below).
         self.get_waveform_fd(
-            self.out.reshape(-1),  # self.out is already C-contiguous (see _allocate_output_memory)
+            self.out.reshape(
+                -1
+            ),  # self.out is already C-contiguous (see _allocate_output_memory)
             self.t_knots,
             self.spline.interp_array,
             phase,
