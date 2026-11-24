@@ -699,13 +699,21 @@ def get_fundamental_frequencies_spin_corrections(
 #####################################
 
 
-# The constants of motion follow Schmidt (2002) and 2102.02713 (A13-A17), but the
-# functions g and h are rescaled to g~ = x g and h~ = x^2 h, with L = x * ell. The
-# closed-form solution is homogeneous under this rescaling, so E is unchanged, and
-# the rescaled quantities stay finite as x -> 0. The unscaled h contains
-# (1 - x^2) / x^2, which loses precision near polar orbits and diverges at x = 0.
-# The rescaled functions take x2 = x^2 directly instead of zm = sqrt(1 - x^2),
-# because recovering x^2 as 1 - zm^2 also loses precision for small x.
+# The constants of motion follow Schmidt (2002) and 2102.02713 (A13-A17). At each
+# radial turning point r1 = p / (1 - e) and r2 = p / (1 + e), the radial potential
+# vanishes, which gives two equations
+#     f(r) E^2 - 2 g(r) E L - h(r) L^2 - d(r) = 0.
+# The unscaled h contains (1 - x^2) / x^2, which loses precision near polar orbits
+# and diverges at x = 0. Writing L = x * ell, the equations become
+#     f(r) E^2 - 2 g~(r) E ell - h~(r) ell^2 - d(r) = 0,
+# with g~ = x g and h~ = x^2 h. This is the same system with (g, h, L) replaced by
+# (g~, h~, ell), so the closed-form solution of Schmidt applies unchanged, and every
+# rescaled quantity stays finite as x -> 0.
+#
+# In the code, _g returns the unscaled g = 2 a r, and the factor of x in g~ is
+# applied by the callers. _h_scaled returns h~ directly. The functions take
+# x2 = x^2 instead of zm = sqrt(1 - x^2), because recovering x^2 as 1 - zm^2 also
+# loses precision for small x.
 
 
 @jit
@@ -725,14 +733,15 @@ def _f(r, a, x2):
 @jit
 def _g(r, a):
     # Schmidt (2002) Eq. (B.7)
-    # the true g is x * _g; the factor of x is applied by the callers
+    # unscaled g; the rescaled g~ = x * _g is formed by the callers
     return 2.0 * a * r
 
 
 @jit
 def _h_scaled(r, a, x2):
     # Schmidt (2002) Eq. (B.8) scaled by x^2
-    # x^2 * h(r) = x^2 r (r - 2) + (1 - x^2) CapitalDelta
+    # h~ = x^2 h(r) = x^2 r (r - 2) + (1 - x^2) Delta(r)
+    #    = r (r - 2) + (1 - x^2) a^2
     return r * (r - 2.0) + (1.0 - x2) * (a * a)
 
 
@@ -742,9 +751,11 @@ def _d(r, a, x2):
     return ((r * r) + (a * a) * (1.0 - x2)) * _CapitalDelta(r, a)
 
 
-# Divided differences [F] = (F(r1) - F(r2)) / (r1 - r2), written to eliminate the
-# difference of nearly equal values when r1 ~ r2 (small ecc).
-# They reduce to dF/dr when r1 = r2 (e=0)
+# Divided differences [F] = (F(r1) - F(r2)) / (r1 - r2). Each F is a polynomial in
+# r, so [F] is written in closed form with the factor (r1 - r2) divided out
+# analytically, e.g. [r^2] = r1 + r2. This avoids subtracting nearly equal values
+# when r1 ~ r2 (small e). They reduce to dF/dr when r1 = r2 (e = 0).
+# All take the same arguments as their parent function, even when some are unused.
 
 
 @jit
@@ -765,7 +776,8 @@ def _h_scaled_divdiff(r1, r2, a, x2):
 
 @jit
 def _d_divdiff(r1, r2, a, x2):
-    # product rule for divided differences of (r^2 + a^2 zm^2) * Delta(r)
+    # d = u(r) Delta(r) with u(r) = r^2 + a^2 (1 - x^2), so by the product rule
+    # [d] = [u] Delta(r1) + u(r2) [Delta], with [u] = r1 + r2, [Delta] = r1 + r2 - 2
     return (r1 + r2) * _CapitalDelta(r1, a) + ((r2 * r2) + (a * a) * (1.0 - x2)) * (
         r1 + r2 - 2.0
     )
@@ -818,6 +830,9 @@ def _KerrGeoEnergy(a, p, e, x):
     #
     # At e = 0 the divided differences become derivatives and the
     # result is Scott's spherical formulas in A13-A17 of 2102.02713
+    #
+    # g2 and dg use the unscaled g; the factors of x from g~ = x g are
+    # inserted explicitly in the formula for E below
     r1 = p / (1.0 - e)
     r2 = p / (1.0 + e)
     d2 = _d(r2, a, x2)
@@ -835,9 +850,11 @@ def _KerrGeoEnergy(a, p, e, x):
     Eta = df * g2 - f2 * dg
     Sigma = dg * h2 - g2 * dh
 
-    # For rescaled g and h, the true Epsilon, Eta and Sigma are
-    # x times the values above
-    # Kappa and Rho carry a factor x^2 that cancels in the ratio
+    # Kappa and Rho involve only f, h~ and d, so they are already the values
+    # of the rescaled system. Epsilon, Eta and Sigma are each linear in g, so
+    # their rescaled values are x times those above. Substituting into Schmidt's
+    # formula gives the factors of x2 below, and the square root picks up a
+    # factor |x|. Combined with Schmidt's sign sgn(a x), this leaves sgn(a) * x.
     sgna = 1 if a > 0 else -1
     return sqrt(
         (
@@ -861,7 +878,9 @@ def _KerrGeoEnergy(a, p, e, x):
 
 @jit
 def _KerrGeoScaledAngularMomentum(a, p, e, x, En):
-    # ell = L / x, finite at x = 0
+    # ell = L / x, finite at x = 0. Solves the rescaled equation at r1 for ell,
+    # with g~ = x g and h~. The sign of L comes from the factor of x in
+    # _KerrGeoAngularMomentum, so the root here always takes +sqrt
     r1 = p / (1 - e)
     x2 = x * x
 
@@ -880,8 +899,8 @@ def _KerrGeoAngularMomentum(a, p, e, x, En):
 
 @jit
 def _KerrGeoCarterConstant(a, p, e, x, En, L):
-    # Q = (1 - x^2) * (a^2 (1 - E^2) + (L / x)^2)
-    # At x = 0, L / x is replaced by ell
+    # Q = (1 - x^2) * (a^2 (1 - E^2) + ell^2), with ell = L / x
+    # At x = 0, L = 0 carries no information, so ell is recomputed directly
     if x == 0.0:
         ell = _KerrGeoScaledAngularMomentum(a, p, e, x, En)
     else:
