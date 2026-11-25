@@ -30,6 +30,11 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
     """Calculate Teukolsky amplitudes in the Kerr spherical regime with a bicubic spline + linear
     interpolation scheme.
 
+    .. warning::
+        This model is not available yet. Its amplitude data is not distributed with FEW, so
+        constructing it raises :class:`NotImplementedError`. The class is kept so the spherical
+        framework (parameters, domains and mode transforms) stays in place for a future release.
+
     When called with arguments :math:`(a, p, e, x)`, these parameters are transformed into a set of
     interpolation coordinates and the bicubic spline interpolant is evaluated at these coordinates for
     all sets of coefficients. To interpolate in the :math"`a` direction, the bicubic spline is evaluated at
@@ -51,6 +56,14 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
     default_filename = "ZNAmps_l10_m10_k25_n0_DS2Outer_v2.h5"
     mode_builder_kwargs = dict(lmax=10, kmax=25)
     mode_transform = SignedInclinationModeTransform()
+
+    def __init__(self, *args, **kwargs):
+        # The Kerr spherical model is not released yet and its data file is not in the file
+        # registry. Remove this guard (and restore the registry entry) to enable the model.
+        raise NotImplementedError(
+            "KerrSphericalInterpAmplitude is not available yet: the Kerr spherical model has not "
+            "been released and its amplitude data is not distributed with FEW."
+        )
 
     def _load_interpolants(self, file_path: str) -> None:
         u_knots, y_knots, z_knots, coeffsA = load_region_amplitude_data_spherical(file_path, region_ref="A")

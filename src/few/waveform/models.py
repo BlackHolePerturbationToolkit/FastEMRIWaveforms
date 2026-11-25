@@ -55,7 +55,9 @@ DEFAULT_MODEL_SPECIFICATION = {
     },
     "non_eccentric": {
         "precessing": {
-            "no_spin_spin": construct_model(KerrSpherical0PAFluxPEX, KerrSphericalInterpAmplitude),
+            # Kerr spherical model (KerrSpherical0PAFluxPEX + KerrSphericalInterpAmplitude) is not
+            # released yet, so no model is available for this specification.
+            "no_spin_spin": None,
             "spin_spin": None,
         },
         "non_precessing": {"no_spin_spin": None, "spin_spin": None},
@@ -89,6 +91,22 @@ class GSFEccentricWaveform(WaveformModelBase):
 
 
 class GSFSphericalWaveform(WaveformModelBase):
+    """
+    Waveform model for inclined (spherical) inspirals into a Kerr black hole.
+
+    .. warning::
+        This model is not available yet. The Kerr spherical trajectory and amplitude data are
+        not distributed with FEW, so constructing it raises :class:`NotImplementedError`.
+    """
+
+    def __init__(self, *args, **kwargs):
+        # The Kerr spherical model is not released yet; see KerrSpherical0PAFluxPEX and
+        # KerrSphericalInterpAmplitude. Remove this guard to enable the waveform.
+        raise NotImplementedError(
+            "GSFSphericalWaveform is not available yet: the Kerr spherical model has not "
+            "been released and its data is not distributed with FEW."
+        )
+
     @property
     def trajectory_model(self):
         return KerrSpherical0PAFluxPEX

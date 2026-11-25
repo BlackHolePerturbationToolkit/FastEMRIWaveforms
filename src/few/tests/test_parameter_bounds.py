@@ -260,14 +260,18 @@ def test_backward_integration_continues_past_the_outer_edge_with_a_fallback():
 
 
 def test_unsupported_fallback_convention_does_not_extend_the_model():
-    """PN5 has no KerrSpherical 'pex' convention, so it must not be treated as covering."""
-    from few.trajectory.models import KerrSpherical0PAFluxPEX, PN5Fallback
+    """A model whose fallback convention PN5 does not provide (here 'pex', as used by the
+    unreleased KerrSpherical model) must not be treated as covering the outer edges."""
+    from few.trajectory.models import KerrEccentric0PAFluxPEX, PN5Fallback
 
-    assert not KerrSpherical0PAFluxPEX(fallback=PN5Fallback).fallback_covers_outer_edges
+    class PexConventionModel(KerrEccentric0PAFluxPEX):
+        _fallback_convention = "pex"
+
+    assert not PexConventionModel(fallback=PN5Fallback).fallback_covers_outer_edges
     out = _evolve(
-        KerrSpherical0PAFluxPEX,
+        PexConventionModel,
         True,
-        dict(chi1=0.6, p=190.0, x=0.7),
+        dict(chi1=0.5, p=190.0, e=0.1),
         1e5,
         "backwards",
         error_on_backward_boundary=False,

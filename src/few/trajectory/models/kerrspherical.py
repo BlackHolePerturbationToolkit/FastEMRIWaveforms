@@ -250,6 +250,11 @@ class _KerrSpherical0PAFluxBase(InspiralPEXBase):
     """
     Kerr spherical flux ODE class.
 
+    .. warning::
+        This model is not available yet. Its flux data is not distributed with FEW, so
+        constructing it raises :class:`NotImplementedError`. The class is kept so the spherical
+        framework (parameters, domains and mappings) stays in place for a future release.
+
     Args:
         downsample: List of two 3-tuples of integers to downsample the flux grid in u, y, z. The first list element
         refers to the inner grid, the second to the outer. Useful for testing error convergence. Defaults to None (no downsampling).
@@ -271,6 +276,12 @@ class _KerrSpherical0PAFluxBase(InspiralPEXBase):
         downsample=None,
         **kwargs,
     ):
+        # The Kerr spherical model is not released yet and its data file is not in the file
+        # registry. Remove this guard (and restore the registry entry) to enable the model.
+        raise NotImplementedError(
+            f"{type(self).__name__} is not available yet: the Kerr spherical model has not "
+            "been released and its flux data is not distributed with FEW."
+        )
         super().__init__(*args, **kwargs)
         self.flux_interpolant = KerrSpherical0PAFluxInterpolant(
             downsample=downsample,

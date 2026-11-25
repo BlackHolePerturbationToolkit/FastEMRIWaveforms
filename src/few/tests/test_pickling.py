@@ -20,7 +20,7 @@ def _round_trip(obj):
 
 
 @pytest.mark.parametrize(
-    "model_name", ["SchwarzEccentric0PAFluxPEX", "KerrEccentric0PAFluxPEX", "KerrSpherical0PAFluxPEX"]
+    "model_name", ["SchwarzEccentric0PAFluxPEX", "KerrEccentric0PAFluxPEX"]
 )
 def test_flux_interpolant_round_trips(model_name):
     import few.trajectory.models as models
@@ -78,7 +78,6 @@ def test_unpickled_trajectory_matches_a_fresh_one(use_rhs_kernel):
 
 AMPLITUDE_POINTS = {
     "KerrEccentricInterpAmplitude": dict(chi1=0.5, p=np.linspace(9, 12, 6), e=np.full(6, 0.2), x=np.ones(6)),
-    "KerrSphericalInterpAmplitude": dict(chi1=0.6, p=np.linspace(6, 9, 6), x=np.full(6, 0.7)),
     "SchwarzEccentricInterpAmplitude": dict(p=np.linspace(9, 12, 6), e=np.full(6, 0.2)),
     "SchwarzEccentricRomanAmplitude": dict(p=np.linspace(9, 12, 6), e=np.full(6, 0.2)),
 }
@@ -89,7 +88,6 @@ def _amplitude_class(name):
 
     module = {
         "KerrEccentricInterpAmplitude": "kerreccentric",
-        "KerrSphericalInterpAmplitude": "kerrspherical",
         "SchwarzEccentricInterpAmplitude": "schwarzeccentric",
         "SchwarzEccentricRomanAmplitude": "romannet",
     }[name]

@@ -269,11 +269,3 @@ files:
       - algorithm: sha256
         value: a0aa28e9accfd05b8b2aceb6799b471bcb8d1756fb7b0bff61957a985a40c6c1
     tags: [testfile]
-  - name: KerrSphericalFluxData_v2.h5
-    checksums:
-      - algorithm: sha256
-        value: 699ca0d06ce71f73bca0671101b2fb3cb86f9ea1eddd37a5ce16d64e95800d5a
-  - name: ZNAmps_l10_m10_k25_n0_DS2Outer_v2.h5
-    checksums:
-      - algorithm: sha256
-        value: acf8074a43d6f407f6d478545395cf3f722c5d3309d2e83eeb596981e199e1f8
