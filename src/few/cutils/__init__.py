@@ -74,7 +74,7 @@ class BackendMethods:
     interp3D_mirror_uniform: typing.Callable[(...), None]
     interp3D_nak_uniform: typing.Callable[(...), None]
     interp3D_clamped_uniform: typing.Callable[(...), None]
-    # interp4D_bivariate_bivariate: typing.Callable[(...), None]
+    # interp4D_trivariate_linear: typing.Callable[(...), None]
     interp4D_mirror_uniform: typing.Callable[(...), None]
     interp4D_nak_uniform: typing.Callable[(...), None]
     interp4D_clamped_uniform: typing.Callable[(...), None]
@@ -106,7 +106,7 @@ class Backend:
     interp3D_mirror_uniform: typing.Callable[(...), None]
     interp3D_nak_uniform: typing.Callable[(...), None]
     interp3D_clamped_uniform: typing.Callable[(...), None]
-    # interp4D_bivariate_bivariate: typing.Callable[(...), None]
+    # interp4D_trivariate_linear: typing.Callable[(...), None]
     interp4D_mirror_uniform: typing.Callable[(...), None]
     interp4D_nak_uniform: typing.Callable[(...), None]
     interp4D_clamped_uniform: typing.Callable[(...), None]
@@ -155,8 +155,7 @@ class Backend:
         self.interp3D_mirror_uniform = methods.interp3D_mirror_uniform
         self.interp3D_nak_uniform = methods.interp3D_nak_uniform
         self.interp3D_clamped_uniform = methods.interp3D_clamped_uniform
-        #  TODO: check if it makes sense to construct such a spline
-        # self.interp4D_bivariate_bivariate = methods.interp4D_bivariate_bivariate
+        # self.interp4D_trivariate_linear = methods.interp4D_trivariate_linear
         self.interp4D_mirror_uniform = methods.interp4D_mirror_uniform
         self.interp4D_nak_uniform = methods.interp4D_nak_uniform
         self.interp4D_clamped_uniform = methods.interp4D_clamped_uniform
