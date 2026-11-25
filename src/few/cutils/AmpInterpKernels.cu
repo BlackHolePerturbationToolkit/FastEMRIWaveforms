@@ -1795,14 +1795,14 @@ void interp4D_quadvariate_fp_bspline(
   // This uses the FITPACK algorithm for choosing knots, but generalized to 4D
   //
   // Arguments:
-  // z output array of interpolated values at points (x1,x2,x3)
+  // z output array of interpolated values at points (x1,x2,x3,x4)
   // tx1 array of knot values in x1 direction
   // nx1 number of knots in x1 direction
   // tx2 array of knot values in x2 direction
   // nx2 number of knots in x2 direction
   // tx3 array of knot values in x3 direction
   // nx3 number of knots in x3 direction
-  // tx4 array of knot values in x3 direction
+  // tx4 array of knot values in x4 direction
   // nx4 number of knots in x4 direction
   // c array of B-spline coefficients for each mode, stored contiguously by mode
   // grid_indices array of indices of selected grids

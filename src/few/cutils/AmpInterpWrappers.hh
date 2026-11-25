@@ -46,6 +46,16 @@ void interp3D_trivariate_fp_bspline_wrap(
     const double* x2, int mx2, const double* x3, int mx3,
     size_t len_indiv_c);
 
+void interp4D_quadvariate_fp_bspline_wrap(
+      double* z,
+      const double* tx1, int nx1, const double* tx2, int nx2,
+      const double* tx3, int nx3, const double* tx4, int nx4,
+      double* c, const int* grid_indices, int num_grid_indices,
+      int kx1, int kx2, int kx3, int kx4,
+      const double* x1, int mx1, const double* x2, int mx2,
+      const double* x3, int mx3, const double* x4, int mx4,
+      size_t len_indiv_c);
+
 void interp3D_mirror_uniform_bspline_wrap(
        double* z, int nx1, int nx2, int nx3,
        const double* c, const int* grid_indices, int num_grid_indices,

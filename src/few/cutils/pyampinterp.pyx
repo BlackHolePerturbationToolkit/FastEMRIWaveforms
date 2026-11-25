@@ -315,6 +315,15 @@ def interp3D_clamped_uniform(z, nx1, nx2, nx3, c, grid_indices, num_grid_indices
 
 
 cdef extern from "AmpInterpWrappers.hh":
+    void interp4D_quadvariate_fp_bspline_wrap(
+        double* z,
+        const double* tx1, int nx1, const double* tx2, int nx2,
+        const double* tx3, int nx3, const double* tx4, int nx4,
+        double* c, const int* grid_indices, int num_grid_indices,
+        int kx1, int kx2, int kx3, int kx4,
+        const double* x1, int mx1, const double* x2, int mx2,
+        const double* x3, int mx3, const double* x4, int mx4,
+        size_t len_indiv_c) except+
     void interp4D_mirror_uniform_bspline_wrap(
        double* z, int nx1, int nx2, int nx3, int nx4,
        const double* c, const int* grid_indices, int num_grid_indices,
@@ -339,6 +348,29 @@ cdef extern from "AmpInterpWrappers.hh":
        size_t len_indiv_c,
        double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3, double x4_min, double dx4,
        bint extrapolate) except+
+
+@pointer_adjust
+def interp4D_quadvariate_bspline(z, tx1, nx1, tx2, nx2, tx3, nx3, tx4, nx4, c, grid_indices, num_grid_indices,
+                                kx1, kx2, kx3, kx4, x1, mx1, x2, mx2, x3, mx3, x4, mx4, len_indiv_c):
+    cdef size_t z_in = z
+    cdef size_t c_in = c
+    cdef size_t tx1_in = tx1
+    cdef size_t tx2_in = tx2
+    cdef size_t tx3_in = tx3
+    cdef size_t tx4_in = tx4
+    cdef size_t grid_indices_in = grid_indices
+    cdef size_t x1_in = x1
+    cdef size_t x2_in = x2
+    cdef size_t x3_in = x3
+    cdef size_t x4_in = x4
+
+    interp4D_quadvariate_fp_bspline_wrap(<double*> z_in,
+            <double*> tx1_in, nx1, <double*> tx2_in, nx2,
+            <double*> tx3_in, nx3, <double*> tx4_in, nx4, <double*> c_in,
+            <int*> grid_indices_in, num_grid_indices,
+            kx1, kx2, kx3, kx4,
+            <double*> x1_in, mx1, <double*> x2_in, mx2,
+            <double*> x3_in, mx3, <double*> x4_in, mx4, len_indiv_c)
 
 @pointer_adjust
 def interp4D_mirror_uniform(z, nx1, nx2, nx3, nx4, c, grid_indices, num_grid_indices, kx1, kx2, kx3, kx4, x1, mx1, x2, mx2, x3, mx3, x4, mx4, len_indiv_c, x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4):
