@@ -408,7 +408,7 @@ void interp4D_mirror_uniform_bspline_wrap(
   size_t expected_dense_len = (size_t)nx1 * nx2 * nx3 * nx4;
   if (len_indiv_c != expected_dense_len)
   {
-    throw std::invalid_argument("len_indiv_c does not match dense uniform coefficient dimensions (nx1 * nx2 * nx3).");
+    throw std::invalid_argument("len_indiv_c does not match dense uniform coefficient dimensions (nx1 * nx2 * nx3 * nx4).");
   }
 
   #ifdef __CUDACC__
@@ -421,7 +421,7 @@ void interp4D_mirror_uniform_bspline_wrap(
     z, nx1, nx2, nx3, nx4, c,
     grid_indices, num_grid_indices,
     kx1, kx2, kx3, kx4, 
-    x1, mx1, x2, mx2, x3, mx3, x4, dx4,
+    x1, mx1, x2, mx2, x3, mx3, x4, mx4,
     len_indiv_c,
     x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4
   );

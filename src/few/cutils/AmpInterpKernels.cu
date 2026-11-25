@@ -519,8 +519,8 @@ FEW_INLINE CUDA_CALLABLE_MEMBER void clamped_uniform_trivariate_bspline_evaluati
 // ============================================================================
 // 4D EVALUATION SUBROUTINES
 // Coefficient layout: c[[((i1)*nc2 + i2)*nc3 + i3]*nc4 + i4]where
-//   nc2/nc3 = nx2/nx3 = nx3/nx4         for not-a-knot
-//   nc2/nc3 = nx2/nx3 + k2/k3-1  for clamped
+//   nc_d = nx_d            for not-a-knot
+//   nc_d = nx_d + k_d - 1  for clamped
 // ============================================================================
 
 
@@ -1634,7 +1634,7 @@ void interp4D_nak_uniform_bspline(
 // ===========================================================================
 
 // Only supports uniform knots, but allows for arbitrary degree up to 5. Uses mirror boundary conditions for out-of-bounds access.
-// To go to higher order, one needs to increase the max size allocated to wx1, wx2, wx3 
+// To go to higher order, one needs to increase the max size allocated to wx1, wx2, wx3, wx4 
 CUDA_CALLABLE_MEMBER
 void uniform_quadvariate_bspline_evaluation_subroutine(
     double* z, // output array
@@ -1645,7 +1645,7 @@ void uniform_quadvariate_bspline_evaluation_subroutine(
     double x1_min, double dx1, // minimum x1 and uniform dx1 spacing of interpolated grid
     double x2_min, double dx2, // minimum x2 and uniform dx2 spacing of interpolated grid
     double x3_min, double dx3, // minimum x3 and uniform dx3 spacing of interpolated grid
-    double x4_min, double dx4) // minimum x3 and uniform dx3 spacing of interpolated grid
+    double x4_min, double dx4) // minimum x4 and uniform dx4 spacing of interpolated grid
     {
     // 1. Transform coordinates to continuous index space
     double cx1 = (x1 - x1_min) / dx1;
@@ -1748,7 +1748,7 @@ void quadvariate_bspline_evaluation_subroutine(
     // wx2 precomputed basis function values in x2 direction
     // wx3 precomputed basis function values in x3 direction
     // wx4 precomputed basis function values in x4 direction
-    int i1, j1, k1, kk1, kx1_1, kx2_1, kx3_1, kx4_1, l, l1, l2, l3, l4, nkx2_1, nkx3_1, nkx4_1;
+    int i1, j1, k1, kk1, kx1_1, kx2_1, kx3_1, kx4_1, l1, l2, l3, l4, nkx2_1, nkx3_1, nkx4_1;
     double sp;
 
     kx1_1 = kx1 + 1; // degree + 1 gives number of nonzero basis functions
