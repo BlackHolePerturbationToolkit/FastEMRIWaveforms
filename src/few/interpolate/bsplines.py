@@ -1041,6 +1041,9 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
         x3 = x3.ravel()
 
         if x1.size == 0 or x2.size == 0 or x3.size == 0:
+            if not self.complex_output:
+                shape= (mx1, self.coeff.shape[1]) # second dimension of coeffs is the number of modes
+                return self.xp.zeros(shape, dtype=x1.dtype) 
             return np.zeros(shape, dtype=x1.dtype)
 
         nx1 = tx1.shape[0]
@@ -1541,8 +1544,8 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
 
         if x1.size == 0 or x2.size == 0 or x3.size == 0 or x4.size ==0:
             if not self.complex_output:
-                shape= (mx1, self.coeff.shape[0]) # first dimension is the number of modes
-                return self.xp.zeros() 
+                shape= (mx1, self.coeff.shape[1]) # second dimension is the number of modes
+                return self.xp.zeros(shape, dtype=x1.dtype) 
             return self.xp.zeros(shape, dtype=x1.dtype)
 
 
