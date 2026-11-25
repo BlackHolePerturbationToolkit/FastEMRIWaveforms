@@ -513,6 +513,9 @@ struct TDSumPoint
   Real s;                                // normalised knot coordinate
   Real Phi_phi, Phi_theta, Phi_r;        // base phases mod 2 pi
   Real er1_c, er1_s, er2_c, er2_s;       // exp(-i Phi_r) and exp(-2i Phi_r)
+  // time-derivative summation only:
+  Real inv_h;                            // 1 / (knot interval width), converting d/ds to d/dt
+  Real dPhi_phi, dPhi_theta, dPhi_r;     // base phase time derivatives
 };
 
 CUDA_CALLABLE_MEMBER inline void td_sum_sincos(double x, double *s, double *c)
@@ -541,6 +544,15 @@ CUDA_CALLABLE_MEMBER inline double td_sum_eval_phase(const double *c, double s, 
   return c[0] + s * (c[1] + s1 * (c[2] + s * (c[3] + s1 * (c[4] + s * (c[5] + s1 * (c[6] + s * c[7]))))));
 }
 
+// derivative of td_sum_eval_phase with respect to s (as in fd_mode_state)
+CUDA_CALLABLE_MEMBER inline double td_sum_eval_phase_deriv(const double *c, double s)
+{
+  const double s2 = s * s, s3 = s2 * s, s4 = s3 * s, s5 = s4 * s, s6 = s5 * s;
+  return c[1] + c[2] * (1. - 2. * s) + c[3] * (2. * s - 3. * s2) + c[4] * (2. * s - 6. * s2 + 4. * s3) +
+         c[5] * (3. * s2 - 8. * s3 + 5. * s4) + c[6] * (3. * s2 - 12. * s3 + 15. * s4 - 6. * s5) +
+         c[7] * (4. * s3 - 15. * s4 + 18. * s5 - 7. * s6);
+}
+
 // phase modulo 2 pi, in [-pi, pi]
 // The fused multiply-add is essential: k * 2 pi must not be rounded before the subtraction
 CUDA_CALLABLE_MEMBER inline double td_sum_reduce_2pi(double phase)
@@ -562,10 +574,18 @@ CUDA_CALLABLE_MEMBER inline double td_sum_phase_coeff(const double *phase_interp
   return phase_interp_array[coeff * (n_knots * 3) + knot * 3 + phase];
 }
 
-template <typename Real>
-CUDA_CALLABLE_MEMBER inline void td_sum_setup_point(TDSumPoint<Real> &pt, const double *phase_coeffs, double s)
+template <bool DERIV, typename Real>
+CUDA_CALLABLE_MEMBER inline void td_sum_setup_point(TDSumPoint<Real> &pt, const double *phase_coeffs, double s, double delta_t_knot)
 {
   const double s1 = 1.0 - s;
+  if (DERIV)
+  {
+    const double inv_h = 1.0 / delta_t_knot;
+    pt.inv_h = (Real)inv_h;
+    pt.dPhi_phi = (Real)(td_sum_eval_phase_deriv(phase_coeffs, s) * inv_h);
+    pt.dPhi_theta = (Real)(td_sum_eval_phase_deriv(phase_coeffs + 8, s) * inv_h);
+    pt.dPhi_r = (Real)(td_sum_eval_phase_deriv(phase_coeffs + 16, s) * inv_h);
+  }
   pt.s = (Real)s;
   pt.Phi_phi = (Real)td_sum_reduce_2pi(td_sum_eval_phase(phase_coeffs, s, s1));
   pt.Phi_theta = (Real)td_sum_reduce_2pi(td_sum_eval_phase(phase_coeffs + 8, s, s1));
@@ -635,7 +655,7 @@ CUDA_CALLABLE_MEMBER inline void td_sum_stage_mode(const TDSumModes<Real> &modes
 // sum the staged modes [first, first + count) at one point. The phasor (pc, ps) carries over between
 // calls. Ungrouped contributions are summed in Real and added to (acc_re, acc_im); grouped ones are
 // added to their output rows at point i (if write is set).
-template <bool GROUP, typename Real>
+template <bool GROUP, bool DERIV, typename Real>
 CUDA_CALLABLE_MEMBER inline void td_sum_modes(const TDSumModes<Real> &modes, int first, int count, const TDSumPoint<Real> &pt,
                                               Real &pc, Real &ps, double &acc_re, double &acc_im,
                                               cmplx *waveform, int i, bool write, int n_out_array, int num_groups)
@@ -649,8 +669,19 @@ CUDA_CALLABLE_MEMBER inline void td_sum_modes(const TDSumModes<Real> &modes, int
     const TDSumQuad<Real> re = modes.re[j];
     const TDSumQuad<Real> im = modes.im[j];
     const TDSumQuad<Real> y = modes.y[j];
-    const Real amp_re = re.x + pt.s * (re.y + pt.s * (re.z + pt.s * re.w));
-    const Real amp_im = im.x + pt.s * (im.y + pt.s * (im.z + pt.s * im.w));
+    Real amp_re = re.x + pt.s * (re.y + pt.s * (re.z + pt.s * re.w));
+    Real amp_im = im.x + pt.s * (im.y + pt.s * (im.z + pt.s * im.w));
+
+    if (DERIV)
+    {
+      // replace A by dA/dt - i A dPhi/dt (see the notes above TD_SUM_THREADS)
+      const Real damp_re = (re.y + pt.s * (Real(2) * re.z + Real(3) * pt.s * re.w)) * pt.inv_h;
+      const Real damp_im = (im.y + pt.s * (Real(2) * im.z + Real(3) * pt.s * im.w)) * pt.inv_h;
+      const Real dphase = (Real)id.m * pt.dPhi_phi + (Real)id.k * pt.dPhi_theta + (Real)id.n * pt.dPhi_r;
+      const Real d_re = damp_re + dphase * amp_im;
+      amp_im = damp_im - dphase * amp_re;
+      amp_re = d_re;
+    }
 
     if (id.update == PHASOR_RESTART)
     {
@@ -701,13 +732,13 @@ CUDA_CALLABLE_MEMBER inline void td_sum_modes(const TDSumModes<Real> &modes, int
 // the waveform if write is set. stage_chunk(base, count) makes modes [base, base + count) available
 // in `modes` and returns the position of mode `base` there: the GPU stages each chunk into shared
 // memory, while the CPU has staged the whole interval beforehand.
-template <bool GROUP, typename Real, typename StageChunk>
+template <bool GROUP, bool DERIV, typename Real, typename StageChunk>
 CUDA_CALLABLE_MEMBER inline void td_sum_point(const TDSumModes<Real> &modes, StageChunk stage_chunk, const double *phase_coeffs,
                                               double start_t, double delta_t_knot, double t, int i, bool write,
                                               int num_teuk_modes, cmplx *waveform, int n_out_array, int num_groups)
 {
   TDSumPoint<Real> pt;
-  td_sum_setup_point(pt, phase_coeffs, (t - start_t) / delta_t_knot);
+  td_sum_setup_point<DERIV, Real>(pt, phase_coeffs, (t - start_t) / delta_t_knot, delta_t_knot);
 
   // phasor of the current mode; it carries over between chunks
   Real pc = 1, ps = 0;
@@ -716,7 +747,7 @@ CUDA_CALLABLE_MEMBER inline void td_sum_point(const TDSumModes<Real> &modes, Sta
   {
     const int count = (num_teuk_modes - base < TD_SUM_CHUNK) ? num_teuk_modes - base : TD_SUM_CHUNK;
     const int first = stage_chunk(base, count);
-    td_sum_modes<GROUP, Real>(modes, first, count, pt, pc, ps, acc_re, acc_im, waveform, i, write, n_out_array, num_groups);
+    td_sum_modes<GROUP, DERIV, Real>(modes, first, count, pt, pc, ps, acc_re, acc_im, waveform, i, write, n_out_array, num_groups);
   }
 
   if (!GROUP && write)
@@ -725,7 +756,7 @@ CUDA_CALLABLE_MEMBER inline void td_sum_point(const TDSumModes<Real> &modes, Sta
 
 #ifdef __CUDACC__
 
-template <bool GROUP, typename Real>
+template <bool GROUP, bool DERIV, typename Real>
 __global__ void __launch_bounds__(TD_SUM_THREADS)
 make_waveform_gpu(cmplx *waveform, const double *__restrict__ interp_array, const double *__restrict__ phase_interp_array,
                   const cmplx *__restrict__ Ylms_in, const int *__restrict__ mode_inds, const double *__restrict__ t_knots,
@@ -771,11 +802,11 @@ make_waveform_gpu(cmplx *waveform, const double *__restrict__ interp_array, cons
     __syncthreads();
     return 0;
   };
-  td_sum_point<GROUP, Real>(modes, stage_chunk, s_phase, start_t, delta_t_knot, t, i, active, num_teuk_modes, waveform,
+  td_sum_point<GROUP, DERIV, Real>(modes, stage_chunk, s_phase, start_t, delta_t_knot, t, i, active, num_teuk_modes, waveform,
                             n_out_array, num_groups);
 }
 
-template <bool GROUP, typename Real>
+template <bool GROUP, bool DERIV, typename Real>
 static void make_waveform_impl(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                                cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
                                int n_out_array, bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t,
@@ -801,7 +832,7 @@ static void make_waveform_impl(cmplx *d_waveform, double *t_knots, double *inter
   // mode/phase coefficients is amortized across one grid instead of being
   // repeated (and re-synchronized) on a separate launch per knot.
   dim3 gridDim(max_blocks_x, n_knots - 1);
-  make_waveform_gpu<GROUP, Real><<<gridDim, TD_SUM_THREADS>>>(d_waveform, interp_array, phase_interp_array, d_Ylms, mode_inds,
+  make_waveform_gpu<GROUP, DERIV, Real><<<gridDim, TD_SUM_THREADS>>>(d_waveform, interp_array, phase_interp_array, d_Ylms, mode_inds,
                                                               t_knots, dense_knot_bounds, n_knots, num_teuk_modes, n_out_array,
                                                               t0, delta_t, use_custom_t_grid, custom_t_grid, num_groups, group_inds);
   cudaDeviceSynchronize();
@@ -810,7 +841,7 @@ static void make_waveform_impl(cmplx *d_waveform, double *t_knots, double *inter
 
 #else // CPU
 
-template <bool GROUP, typename Real>
+template <bool GROUP, bool DERIV, typename Real>
 static void make_waveform_impl(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                                cmplx *Ylms_in, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
                                int n_out_array, bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t,
@@ -843,7 +874,7 @@ static void make_waveform_impl(cmplx *waveform, double *t_knots, double *interp_
     for (int i = start_ind; i < end_ind; i++)
     {
       const double t = use_custom_t_grid ? custom_t_grid[i] : t0 + delta_t * i;
-      td_sum_point<GROUP, Real>(modes, staged, phase_coeffs, start_t, delta_t_knot, t, i, true, num_teuk_modes, waveform,
+      td_sum_point<GROUP, DERIV, Real>(modes, staged, phase_coeffs, start_t, delta_t_knot, t, i, true, num_teuk_modes, waveform,
                                 n_out_array, num_groups);
     }
   }
@@ -855,7 +886,7 @@ static void make_waveform_impl(cmplx *waveform, double *t_knots, double *interp_
 void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                   cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
                   bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds,
-                  bool single_precision, int dev)
+                  bool single_precision, bool time_derivative, int dev)
 {
   // single_precision selects Real = float for the summation after the base phase reduction (see
   // the notes above TD_SUM_THREADS), on both the CPU and the GPU.
@@ -866,9 +897,16 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
   if (n_knots < 2)
     return; // no knot intervals to sum over
 
-  // dispatch according to the requested precision and summation type
-  const auto impl = group_modes ? (single_precision ? make_waveform_impl<true, float> : make_waveform_impl<true, double>)
-                                : (single_precision ? make_waveform_impl<false, float> : make_waveform_impl<false, double>);
+  // dispatch according to the requested precision, summation type and derivative order
+  using ImplFn = void (*)(cmplx *, double *, double *, double *, cmplx *, int *, int *, int, int, int, bool, double *,
+                          double, double, int, int *);
+  // indexed by [group_modes][time_derivative][single_precision]
+  static const ImplFn impls[2][2][2] = {
+      {{make_waveform_impl<false, false, double>, make_waveform_impl<false, false, float>},
+       {make_waveform_impl<false, true, double>, make_waveform_impl<false, true, float>}},
+      {{make_waveform_impl<true, false, double>, make_waveform_impl<true, false, float>},
+       {make_waveform_impl<true, true, double>, make_waveform_impl<true, true, float>}}};
+  const ImplFn impl = impls[group_modes ? 1 : 0][time_derivative ? 1 : 0][single_precision ? 1 : 0];
   impl(d_waveform, t_knots, interp_array, phase_interp_array, d_Ylms, mode_inds, dense_knot_bounds, n_knots, num_teuk_modes,
        n_out_array, use_custom_t_grid, custom_t_grid, t0, delta_t, num_groups, group_inds);
 }
@@ -1579,7 +1617,7 @@ void make_waveform_fd(cmplx *waveform, const double *t_knots, const double *inte
                       const cmplx *weights, const int *mode_inds, const int *bin_start, const int *bin_end,
                       int n_knots, int num_modes, int n_out_array, const double *f_grid, const int *mirror_inds,
                       double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, const int *group_inds,
-                      int polish_steps, double t_lo, double t_hi)
+                      int polish_steps, double t_lo, double t_hi, bool time_derivative)
 {
   const int n_seg = n_knots - 1;
   const int num_base = n_knots * (2 * num_modes);
@@ -1695,8 +1733,18 @@ void make_waveform_fd(cmplx *waveform, const double *t_knots, const double *inte
           if (!keep || st.Fdot == 0.0 || x < win_a || x > win_b)
             continue;
 
-          const double amp_re = re0 + x * (re1 + x * (re2 + x * re3));
-          const double amp_im = im0 + x * (im1 + x * (im2 + x * im3));
+          double amp_re = re0 + x * (re1 + x * (re2 + x * re3));
+          double amp_im = im0 + x * (im1 + x * (im2 + x * im3));
+          if (time_derivative)
+          {
+            // replace A by dA/dt - i A dPhi/dt
+            const double damp_re = re1 + x * (2. * re2 + 3. * x * re3);
+            const double damp_im = im1 + x * (2. * im2 + 3. * x * im3);
+            const double dphase = 2. * M_PI * st.F;
+            const double d_re = damp_re + dphase * amp_im;
+            amp_im = damp_im - dphase * amp_re;
+            amp_re = d_re;
+          }
 
           cmplx amp_term2;
           if (st.Fddot == 0.0)
@@ -1747,7 +1795,7 @@ void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, dou
                      cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
                      int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
                      double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps,
-                     double t_lo, double t_hi, int dev)
+                     double t_lo, double t_hi, bool time_derivative, int dev)
 {
 #ifdef __CUDACC__
   cudaSetDevice(dev);
@@ -1755,12 +1803,14 @@ void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, dou
   dim3 grid(n_knots - 1, mode_blocks);
   make_waveform_fd<<<grid, FD_NUM_THREADS>>>(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
                                              bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,
-                                             sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps, t_lo, t_hi);
+                                             sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps, t_lo, t_hi,
+                                             time_derivative);
   cudaDeviceSynchronize();
   gpuErrchk(cudaGetLastError());
 #else
   make_waveform_fd(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
                    bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,
-                   sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps, t_lo, t_hi);
+                   sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps, t_lo, t_hi,
+                   time_derivative);
 #endif
 }

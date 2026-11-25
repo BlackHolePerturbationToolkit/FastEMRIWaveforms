@@ -29,7 +29,7 @@ void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int l
 void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                   cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
                   bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds,
-                  bool single_precision, int dev);
+                  bool single_precision, bool time_derivative, int dev);
 
 void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
                        int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev);
@@ -38,7 +38,7 @@ void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, dou
                      cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
                      int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
                      double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps,
-                     double t_lo, double t_hi, int dev);
+                     double t_lo, double t_hi, bool time_derivative, int dev);
 
 
 #endif // __INTERP_H__
