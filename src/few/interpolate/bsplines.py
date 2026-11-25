@@ -1278,7 +1278,7 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
         x3 = x3.ravel()
 
         if x1.size == 0 or x2.size == 0 or x3.size == 0:
-            return np.zeros(shape, dtype=x1.dtype)
+            return self.xp.zeros(shape, dtype=x1.dtype)
 
         mx1 = x1.shape[0]
         mx2 = x2.shape[0]
@@ -1422,7 +1422,7 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
         assert np.allclose(np.diff(x1_knots), self.dx1), "x1_knots must be uniformly spaced."
         assert np.allclose(np.diff(x2_knots), self.dx2), "x2_knots must be uniformly spaced."
         assert np.allclose(np.diff(x3_knots), self.dx3), "x3_knots must be uniformly spaced."
-        assert np.allclose(np.diff(x4_knots), self.dx4), "x3_knots must be uniformly spaced."
+        assert np.allclose(np.diff(x4_knots), self.dx4), "x4_knots must be uniformly spaced."
 
         # For k=3: clamped needs n + (k-1) = n + 2 coefficients per axis.
         nc1 = (nx1 + 2) if bc == 'clamped' else nx1
@@ -1433,20 +1433,20 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
 
         if complex_output:
             _c = self.xp.asarray(coefficients)
-            assert _c.ndim == 4, "Coefficients must be a 4D array with shape (Ns, 2, Nc1*Nc2*Nc3*Nc4)."
+            assert _c.ndim == 3, "Coefficients must be a 4D array with shape (Ns, 2, Nc1*Nc2*Nc3*Nc4)."
             assert _c.shape[1] == 2
             assert _c.shape[2] == nc, (
-                f"For bc={bc!r} with nx1={nx1}, nx2={nx2}, nx3={nx3}, nx={nc4}, expected {nc} "
+                f"For bc={bc!r} with nx1={nx1}, nx2={nx2}, nx3={nx3}, nx={nx4}, expected {nc} "
                 f"coefficients per mode, got {_c.shape[2]}."
             )
             self.coeff = _c
         else:
             _c = self.xp.asarray(coefficients)
             assert _c.ndim == 2, (
-                "For complex_output=False, coefficients must have shape (Ns, Nc1*Nc2*Nc3)."
+                "For complex_output=False, coefficients must have shape (Ns, Nc1*Nc2*Nc3*Nc4)."
             )
             assert _c.shape[1] == nc, (
-                f"For bc={bc!r} with nx1={nx1}, nx2={nx2}, nx3={nx3}, expected Nc={nc} "
+                f"For bc={bc!r} with nx1={nx1}, nx2={nx2}, nx3={nx3}, nx4={nx4}, expected Nc={nc} "
                 f"coefficients, got {_c.shape[1]}."
             )
             self.coeff = self.xp.asarray(coefficients)
@@ -1495,7 +1495,7 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
             x3: Evaluation coordinate(s) in the :math:`x3` direction. A scalar
                 is broadcast to match the shape of ``x1``.
             x4: Evaluation coordinate(s) in the :math:`x4` direction. A scalar
-                is broadcast to match the shape of ``x4``.
+                is broadcast to match the shape of ``x1``.
                 Out-of-domain behaviour in all dimensions is controlled by
                 ``extrapolate`` (only effective for ``bc='not-a-knot'`` or
                 ``bc='clamped'``; ``bc='mirror'`` always clamps).
@@ -1540,7 +1540,11 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
         x4 = x4.ravel()
 
         if x1.size == 0 or x2.size == 0 or x3.size == 0 or x4.size ==0:
-            return np.zeros(shape, dtype=x1.dtype)
+            if not self.complex_output:
+                shape= (mx1, self.coeff.shape[0]) # first dimension is the number of modes
+                return self.xp.zeros() 
+            return self.xp.zeros(shape, dtype=x1.dtype)
+
 
         mx1 = x1.shape[0]
         mx2 = x2.shape[0]
