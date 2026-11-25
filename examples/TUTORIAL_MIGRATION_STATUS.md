@@ -28,15 +28,11 @@ execution requires downloading a multi-gigabyte amplitude dataset.
 ## Remaining work
 
 - The notebooks in `Advanced/` have been moved but still need API migration and
-  execution checks: custom amplitude models, custom trajectory models, event
-  handling, orbital resonances, and custom waveform construction. Resonances
-  also require the currently absent `Res_jump_23_peY_2PNe6.dat` file.
+  do not execute correctly. Resonances also require the currently absent 
+  `Res_jump_23_peY_2PNe6.dat` file.
 - Root-level `Amplitude_tutorial.ipynb`, `FastEMRIWaveforms_tutorial.ipynb`,
   `Tutorial_FD_construction_single_mode.ipynb`,
-  `Tutorial_FrequencyDomain_Waveforms.ipynb`, and `waveform.ipynb` remain to be
-  merged, migrated, or removed.
-- `orbital_resonances.ipynb` and `custom_waveform_construction.ipynb` currently
-  have unstaged worktree changes in addition to their staged moves; review those
-  diffs before committing.
+  `Tutorial_FrequencyDomain_Waveforms.ipynb`, and `waveform.ipynb` have been moved to 
+  `Old` folder, as well as the resonance notebook. They are retained to use them for improving the new ones.
 - GPU execution has not been validated. Notebook CI paths were updated, but CI
   itself has not been run.
