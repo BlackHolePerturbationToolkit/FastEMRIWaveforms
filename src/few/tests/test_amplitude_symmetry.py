@@ -44,9 +44,14 @@ def test_spin_flip_transform_refuses_a_family_with_polar_modes():
     modes (for spherical orbits it moves k -> -k - 2m, even for k = 0), so the transform must
     refuse retrograde input for such a mode library rather than apply the wrong relation."""
     from few.amplitude.base import PositiveInclinationModeTransform
+    from few.amplitude.library import ModeBuilder, ModeLibrary
     from few.amplitude.models.kerrspherical import KerrSphericalInterpAmplitude
 
-    library = KerrSphericalInterpAmplitude().mode_library
+    # The spherical model itself is not available (no data), but its mode library is.
+    library = ModeLibrary(
+        mode_numbers=ModeBuilder()(**KerrSphericalInterpAmplitude.mode_builder_kwargs),
+        mode_labels=["l", *KerrSphericalInterpAmplitude.mode_frequency_labels],
+    )
     transform = PositiveInclinationModeTransform()
     p = np.linspace(6.0, 9.0, 4)
     e = np.zeros(4)
@@ -61,14 +66,15 @@ def test_kerrspherical_needs_no_spin_flip():
     """KerrSpherical restricts a >= 0 and covers retrograde orbits with x < 0 instead."""
     from few.amplitude.base import SignedInclinationModeTransform
     from few.amplitude.models.kerrspherical import KerrSphericalInterpAmplitude
+    from few.parameters.models import KerrSphericalModelParameters
 
-    model = KerrSphericalInterpAmplitude()
-    assert isinstance(model.mode_transform, SignedInclinationModeTransform)
-    assert model.model_parameters["chi1"].bounds[0] == 0
+    # Checked on the class and its parameters: the model itself is not available (no data).
+    assert isinstance(KerrSphericalInterpAmplitude.mode_transform, SignedInclinationModeTransform)
+    assert KerrSphericalInterpAmplitude.model_parameters_class is KerrSphericalModelParameters
+    parameters = KerrSphericalModelParameters(kind="amplitude")
+    assert parameters["chi1"].bounds[0] == 0
     with pytest.raises(ValueError, match="chi1"):
-        model.get_amplitudes_from_model_parameters(
-            dict(chi1=-0.5, p=np.linspace(6.0, 9.0, 4), x=np.full(4, 0.7)), **KWARGS
-        )
+        parameters.check_bounds(dict(chi1=-0.5, p=8.0, x=0.7))
 
 
 def test_retrograde_waveform_equals_the_frame_rotated_prograde_waveform():
