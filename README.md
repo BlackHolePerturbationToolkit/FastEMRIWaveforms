@@ -3,19 +3,15 @@
 [![Documentation Status](https://app.readthedocs.org/projects/fastemriwaveforms/badge/?version=latest)](https://fastemriwaveforms.readthedocs.io/en/latest/)
 [![DOI](https://zenodo.org/badge/223486766.svg)](https://doi.org/10.5281/zenodo.3969004)
 
-This package contains a highly modular framework for the rapid generation of accurate extreme-mass-ratio inspiral (EMRI) waveforms. FEW combines a variety of separately accessible modules to construct EMRI waveform models for both CPUs and GPUs.
+``few`` is a modular framework for efficient, hardware-accelerated extreme-mass-ratio inspiral (EMRI) waveform generation.
 
 * Generally, the modules fall into four categories: trajectory, amplitudes, summation, and utilities. Please see the [documentation](https://fastemriwaveforms.readthedocs.io/en/latest) for further information on these modules.
 * The code can be found on Github [here](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms).
 * The data necessary for various modules in this package will automatically download the first time it is needed. If you would like to view the data, it can be found on [Zenodo](https://zenodo.org/records/3981654).
-* The current and all past code release zip files can also be found on Zenodo [here](https://zenodo.org/records/3969004).
 
 **Please see the [citation](#citation) section below for information on citing FEW.** This package is part of the [Black Hole Perturbation Toolkit](https://bhptoolkit.org/).
 
-## Getting started
-
-Detailed installation instructions can be found in the [documentation](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html).
-Below is a quick set of instructions to install the FastEMRIWaveform package on CPUs and GPUs.
+## Installation
 
 To install the latest version of `fastemriwaveforms` using `pip`, simply run:
 
@@ -30,17 +26,9 @@ pip install fastemriwaveforms-cuda12x
 pip install fastemriwaveforms-cuda13x
 ```
 
-To know your CUDA version, run the tool `nvidia-smi` in a terminal a check the CUDA version reported in the table header:
+Alternatively, you may install `fastemriwaveforms` using conda (supported on Windows, macOS, and Linux), including its CUDA 12.x plugin (Linux only) TODO: update with new conda setup.
 
-```sh
-$ nvidia-smi
-+-----------------------------------------------------------------------------------------+
-| NVIDIA-SMI 550.54.15              Driver Version: 550.54.15      CUDA Version: 12.4     |
-|-----------------------------------------+------------------------+----------------------+
-...
-```
-
-Alternatively, you may install `fastemriwaveforms` using conda (supported on Windows, macOS, and Linux), including its CUDA 12.x plugin (Linux only). The following practices are strongly recommended:
+Detailed installation instructions can be found in the [documentation](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html).
 
 1. Ensure that your conda environment makes sole use of the `conda-forge` channel
 2. Install `fastemriwaveforms` directly when building your conda environment, not afterwards
