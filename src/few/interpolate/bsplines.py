@@ -1541,12 +1541,10 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
         x2 = x2.ravel()
         x3 = x3.ravel()
         x4 = x4.ravel()
-
-        if x1.size == 0 or x2.size == 0 or x3.size == 0 or x4.size ==0:
-            if not self.complex_output:
-                shape= (mx1, self.coeff.shape[1]) # second dimension is the number of modes
-                return self.xp.zeros(shape, dtype=x1.dtype) 
-            return self.xp.zeros(shape, dtype=x1.dtype)
+        if x1.size == 0 or x2.size == 0 or x3.size == 0 or x4.size == 0:
+            n_modes = self.num_grids if grid_indices is None else len(grid_indices)
+            dtype = self.xp.complex128 if self.complex_output else self.xp.float64
+            return self.xp.zeros((0, n_modes), dtype=dtype)
 
 
         mx1 = x1.shape[0]
