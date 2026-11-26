@@ -260,8 +260,9 @@ class ConfigConsumer(abc.ABC):
 
     def __getattr__(self, attr: str) -> Any:
         """Get the value of a config entry via attributes."""
-        if attr in self._items:
-            return self._items[attr].value
+        items = self.__dict__.get("_items")
+        if items is not None and attr in items:
+            return items[attr].value
         return self.__getattribute__(attr)
 
     def get_item(self, key: str) -> Tuple[ConfigItem, ConfigEntry]:
