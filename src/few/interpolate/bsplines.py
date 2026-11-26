@@ -1313,9 +1313,9 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
 class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of quadcubic B-splines coefficients to interpolate many functions sampled on the same uniform 4D grid.
 
-    Initialised from a stack of B-spline coefficients with shape ``(Ns, 2, Nc1*Nc2*Nc3)``, where
+    Initialised from a stack of B-spline coefficients with shape ``(Ns, 2, Nc1*Nc2*Nc3*Nc4)``, where
     :math:`Ns` is the number of functions to be interpolated and :math:`Nc1`, :math:`Nc2`,
-    :math:`Nc3` are the numbers of coefficients per function in the :math:`x1`, :math:`x2`, :math:`x3`, and
+    :math:`Nc3`, :math:`Nc4` are the numbers of coefficients per function in the :math:`x1`, :math:`x2`, :math:`x3`, and
     :math:`x4` directions (depend on ``bc``; see below). The size-2 axis holds the real and
     imaginary parts of each coefficient.
 
