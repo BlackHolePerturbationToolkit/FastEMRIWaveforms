@@ -442,19 +442,33 @@ class Integrate:
             )
             for ii in event_group.get_sign_changes():
                 ii = int(ii)
-                # root-find to get crossing time
-                t_cross = brentq(
-                    self._event_distance_wrap,  # the event distance function
-                    bracket_low,
-                    bracket_high,
-                    args=(event_group, dT, t_prev, y_prev, spline_info, ii),
-                    maxiter=MAX_ITER,
-                    xtol=INNER_THRESHOLD,
-                    rtol=1e-15,
-                    disp=True,
+                distance_args = (event_group, dT, t_prev, y_prev, spline_info, ii)
+                distance_at_start = self._event_distance_wrap(t_prev, *distance_args)
+                at_boundary = (
+                    distance_at_start * event_group.distances_to_events[ii] >= 0
                 )
+                if at_boundary:
+                    # The event is at the start of the step, to within rounding. Place it a
+                    # coincidence tolerance after the start rather than exactly on it, which
+                    # would make a node segment of zero length.
+                    t_cross = t_prev + self.direction * min(
+                        self._event_coincidence_tolerance(t_prev, dT), 0.5 * abs(dT)
+                    )
+                else:
+                    # root-find to get crossing time
+                    t_cross = brentq(
+                        self._event_distance_wrap,  # the event distance function
+                        bracket_low,
+                        bracket_high,
+                        args=distance_args,
+                        maxiter=MAX_ITER,
+                        xtol=INNER_THRESHOLD,
+                        rtol=1e-15,
+                        disp=True,
+                    )
                 if (event_idx, ii) in self._events_at_previous_node and (
-                    self.direction * (t_cross - t_prev) <= retrigger_window
+                    at_boundary
+                    or self.direction * (t_cross - t_prev) <= retrigger_window
                 ):
                     continue
                 # a step may overshoot the end of the integration: events beyond it do not occur
