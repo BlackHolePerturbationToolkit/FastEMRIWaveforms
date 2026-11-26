@@ -326,6 +326,13 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
     parameters the model declares, their ordering, defaults, implicit assumptions and bounds.
     """
 
+    shareable: bool = False
+    """Whether one instance may be shared by several waveform models, and called from several
+    host threads at once. Set it to True only for a model that is read-only once constructed:
+    computing amplitudes must not modify the instance (e.g. resize work buffers stored on it).
+    Waveform models take shareable amplitude models from the process-wide module cache (see
+    :mod:`few.core.sharing`), so their (often large) data is held once per process and device."""
+
     def __init__(
         self,
         mode_numbers: np.ndarray,
@@ -991,6 +998,7 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
 
     evaluates_parameters_on_host = True  # the coordinate maps run in NumPy
     checks_domain_when_evaluating = True  # see _grid_coordinates
+    shareable = True  # read-only once the interpolants are loaded
 
     def __init__(
         self,
