@@ -19,6 +19,10 @@ from .dopr853 import (
 )
 
 INNER_THRESHOLD = 1e-10
+EVENT_COINCIDENCE_RTOL = 1e-9
+"""Events located within this fraction of the step length of each other are treated as occurring
+at the same point. This is also the window after a node in which an event applied there is not
+triggered again."""
 PERCENT_STEP = 0.25
 MAX_ITER = 1000
 
@@ -134,6 +138,11 @@ class Integrate:
             for event_num in range(len(events)):
                 if isinstance(events[event_num], Type):
                     events[event_num] = events[event_num]()  # type: ignore
+                if events[event_num].is_passive and events[event_num].is_terminal:
+                    raise ValueError(
+                        f"Event {events[event_num].name} is both passive and terminal: passive "
+                        f"events cannot affect the integration, so they cannot stop it."
+                    )
         return events
 
     def refresh_rhs_kernel_args(self) -> None:
@@ -374,7 +383,9 @@ class Integrate:
         corresponding to a step-wise discontinuous function.
 
         With adaptive stepping, the integrator will root-find to the event location to within
-        the integrator tolerance, and then call the event's action method. With fixed stepping,
+        the integrator tolerance, and then call the event's action method. For non-passive events,
+        a trajectory node is placed. Events occurring at the same point are subject to the
+        restrictions described in `EventGroupBase`. With fixed stepping,
         events are discrete: they act at the end of the step in which they occur (see `handle_discrete_events`).
         A new time, state and (if adaptive stepping) modified spline coefficients are returned,
         along with a flag indicating whether the event requests termination of the ODE
@@ -403,18 +414,13 @@ class Integrate:
 
         dT = t - t_prev
 
-        # go one event group at a time, checking for crossings, tracking the earliest crossing
-        # seen so far. Scalars rather than per-group arrays: this runs at every step, and no
-        # crossing is found at almost all of them.
-        # "Earliest" is measured along the integration direction, so for backwards integration
-        # (dT < 0) it is the crossing with the *largest* time.
-        earliest_time = self.direction * np.inf
-        earliest_event_idx = -1
-        earliest_group_idx = 0
+        # Gather every crossing in the step.
+        # Each entry is (crossing time, event group index, index within group).
+        crossings: list[tuple[float, int, int]] = []
 
-        # ensure we are not at the previous time, to stop repeated event evaluation
-        # TODO: Needs some twiddling... better way to do this?
-        earliest_permitted_time = t_prev + 1e-9 * dT
+        # an event applied at the previous node may be found again just after it, as its distance
+        # there is ~0 and of uncertain sign: such repeat triggers are discarded
+        retrigger_window = EVENT_COINCIDENCE_RTOL * abs(dT)
 
         # brentq requires an ascending bracket, which the step is not when stepping backwards
         bracket_low, bracket_high = (t_prev, t) if dT > 0 else (t, t_prev)
@@ -423,16 +429,19 @@ class Integrate:
             if self.recompute_event_distances:
                 s = 0.0
                 event_group.get_distances_to_events(
-                    t, y_prev, (s, dT, y_prev, spline_info), self, update_previous=True
+                    t_prev,
+                    y_prev,
+                    (s, dT, y_prev, spline_info),
+                    self,
+                    update_previous=True,
                 )
 
             s = 1.0  # rescale factor for spline coefficients
             event_group.get_distances_to_events(
                 t, y, (s, dT, y_prev, spline_info), self, update_previous=True
             )
-            crossings_this_group = event_group.get_sign_changes()
-            # loop over all crossings to get the earliest one for this group
-            for ii in crossings_this_group:
+            for ii in event_group.get_sign_changes():
+                ii = int(ii)
                 # root-find to get crossing time
                 t_cross = brentq(
                     self._event_distance_wrap,  # the event distance function
@@ -444,33 +453,68 @@ class Integrate:
                     rtol=1e-15,
                     disp=True,
                 )
-                if (
-                    self.direction * (t_cross - earliest_permitted_time) > 0
-                    and self.direction * (t_cross - earliest_time) < 0
+                if (event_idx, ii) in self._events_at_previous_node and (
+                    self.direction * (t_cross - t_prev) <= retrigger_window
                 ):
-                    earliest_time = t_cross
-                    earliest_event_idx = event_idx
-                    earliest_group_idx = ii
+                    continue
+                # a step may overshoot the end of the integration: events beyond it do not occur
+                if self.direction * (t_cross - self.tmax) > 0:
+                    continue
+                crossings.append((t_cross, event_idx, ii))
 
-        if earliest_event_idx < 0:
+        if not crossings:
             self.recompute_event_distances = False
+            self._events_at_previous_node = set()
             return t, y, spline_info, 0
 
-        group_idx = earliest_group_idx
-        event_to_call = self.events[
-            earliest_event_idx
-        ]  # the soonest event should be applied
+        # order along the integration direction (stable, so ties keep the order of self.events)
+        crossings.sort(key=lambda crossing: self.direction * crossing[0])
 
-        get_logger().debug(
-            "Event %s triggered at t = %.2g, y = %s",
-            event_to_call.name,
-            earliest_time,
-            y,
-        )
+        # the step is cut short at the earliest event that is not passive
+        node_crossings = [c for c in crossings if not self.events[c[1]].is_passive]
+        if node_crossings:
+            t_node = node_crossings[0][0]
+            tolerance = self._event_coincidence_tolerance(t_node, dT)
+            node_crossings = [
+                c
+                for c in node_crossings
+                if self.direction * (c[0] - t_node) <= tolerance
+            ]
+            self._check_simultaneous_events(
+                node_crossings, f"at the same point (t = {t_node})"
+            )
+            # passive events coinciding with the node are applied there
+            passive_crossings = [
+                (min(c[0], t_node) if self.direction > 0 else max(c[0], t_node), *c[1:])
+                for c in crossings
+                if self.events[c[1]].is_passive
+                and self.direction * (c[0] - t_node) <= tolerance
+            ]
+        else:
+            passive_crossings = crossings
+
+        for t_cross, event_idx, group_idx in passive_crossings:
+            s_cross = (t_cross - t_prev) / dT
+            y_cross = evaluate_single_dense_output_given_coefficients(
+                s_cross, y_prev, spline_info
+            )
+            self._apply_passive_action(
+                self.events[event_idx],
+                t_cross,
+                y_cross,
+                (s_cross, dT, y_prev, spline_info),
+                group_idx,
+            )
+
+        if not node_crossings:
+            # passive events leave the step untouched, and the distances computed at its end stand
+            self.recompute_event_distances = False
+            self._events_at_previous_node = set()
+            return t, y, spline_info, 0
 
         # brentq returns a Python float; the event machinery (and `apply_action` in particular)
-        # expects the array scalar that the previous cross-time array produced
-        t_surf = np.float64(earliest_time)
+        # expects an array scalar
+        t_surf = np.float64(t_node)
         s_surf = (t_surf - t_prev) / dT  # rescale factor for spline coefficients
 
         y_surf = evaluate_single_dense_output_given_coefficients(
@@ -488,15 +532,112 @@ class Integrate:
         s_new = 1.0
         dT_new = dT * s_surf
 
-        if event_to_call.is_terminal:
-            event_to_call.apply_action(
-                t_surf, y_surf, (s_new, dT_new, y_prev, spline_info), self, group_idx
-            )
-            return t_surf, y_surf, spline_info, 1
+        self._events_at_previous_node = {
+            (event_idx, group_idx)
+            for _, event_idx, group_idx in node_crossings + passive_crossings
+        }
 
-        y_act = event_to_call.apply_action(
-            t_surf, y_surf, (s_new, dT_new, y_prev, spline_info), self, group_idx
+        y_act, stop = self._apply_node_actions(
+            t_surf, y_surf, (s_new, dT_new, y_prev, spline_info), node_crossings
         )
+        return t_surf, y_act, spline_info, stop
+
+    def _event_coincidence_tolerance(self, t: float, dT: float) -> float:
+        """Separation in time below which two events are considered to occur at the same point.
+
+        Covers the accuracy of the root-finder, and the resolution of floating point at ``t``.
+        """
+        return max(
+            4 * INNER_THRESHOLD,
+            EVENT_COINCIDENCE_RTOL * abs(dT),
+            4 * np.spacing(abs(t)),
+        )
+
+    def _check_simultaneous_events(
+        self, node_crossings: list[tuple[float, int, int]], where: str
+    ) -> None:
+        """Check that non-passive events occurring at the same point can all be applied.
+
+        Args:
+            node_crossings: (time, event group index, index within group) of each event.
+            where: Description of where the events occurred, for the error message.
+
+        Raises:
+            ValueError: If the events cannot be applied together.
+        """
+        if len(node_crossings) < 2:
+            return
+        if all(
+            self.events[event_idx].is_terminal for _, event_idx, _ in node_crossings
+        ):
+            return
+        described = [
+            (self.events[event_idx].name, group_idx)
+            for _, event_idx, group_idx in node_crossings
+        ]
+        raise ValueError(
+            f"Events {described} were triggered {where}, and at least one "
+            f"of them modifies the state of the integration. The result would depend on the "
+            f"order in which they are applied, so this is not supported."
+        )
+
+    def _apply_passive_action(
+        self,
+        event: EventGroupBase,
+        t: float,
+        y: np.ndarray,
+        spline_info: tuple | None,
+        group_idx: int,
+    ) -> None:
+        """Apply the action of a passive event, checking that it leaves the state unchanged.
+
+        Raises:
+            ValueError: If the action changes the state.
+        """
+        get_logger().debug(
+            "Passive event %s triggered at t = %.2g, y = %s", event.name, t, y
+        )
+        # a copy, so that the integration state is safe from an action that changes it in place
+        y_out = event.apply_action(
+            np.float64(t), y.copy(), spline_info, self, group_idx
+        )
+        if not np.array_equal(y_out, y):
+            raise ValueError(
+                f"Passive event {event.name} changed the state at t = {t}, from {y} to "
+                f"{y_out}. Passive events must leave the state unchanged; set `is_passive` to "
+                f"False for events that modify it."
+            )
+
+    def _apply_node_actions(
+        self,
+        t: np.float64,
+        y: np.ndarray,
+        spline_info: tuple | None,
+        node_crossings: list[tuple[float, int, int]],
+    ) -> Tuple[np.ndarray, int]:
+        """Apply the actions of the non-passive events at a trajectory node.
+
+        These have already been checked by `_check_simultaneous_events`, so are either a single
+        modifying event or any number of terminal events.
+
+        Returns:
+            (new state, stop flag)
+        """
+        for _, event_idx, group_idx in node_crossings:
+            get_logger().debug(
+                "Event %s triggered at t = %.2g, y = %s",
+                self.events[event_idx].name,
+                t,
+                y,
+            )
+
+        if self.events[node_crossings[0][1]].is_terminal:
+            for _, event_idx, group_idx in node_crossings:
+                self.events[event_idx].apply_action(t, y, spline_info, self, group_idx)
+            return y, 1
+
+        ((_, event_idx, group_idx),) = node_crossings
+        y_act = self.events[event_idx].apply_action(t, y, spline_info, self, group_idx)
 
         # the action may have adjusted the model parameters, which the kernel args bake in
         self.refresh_rhs_kernel_args()
@@ -504,7 +645,7 @@ class Integrate:
         # now update the distances to all events (on the next iteration, in case derivative info is needed)
         self.recompute_event_distances = True
 
-        return t_surf, y_act, spline_info, 0
+        return y_act, 0
 
     def handle_discrete_events(
         self,
@@ -516,6 +657,10 @@ class Integrate:
         """
         Handle events for fixed stepping, where there is no dense output to locate them with.
 
+        All events triggered within a step are applied at its end. As their order within the step
+        is unknown, they are subject to the same restrictions as events occurring at the same
+        point with adaptive stepping (see `EventGroupBase`).
+
         Args:
             t: Integration time at the end of the step.
             y: System state at the end of the step.
@@ -526,9 +671,12 @@ class Integrate:
             (new time, new state, None, stop flag)
 
         Raises:
-            ValueError: If more than one event is triggered in the same step, as their order
-                cannot be determined without locating them within it.
+            ValueError: If events triggered in the same step cannot be applied together.
         """
+        # the step overshot the end of the integration, and will be discarded
+        if self.direction * (t - self.tmax) > 0:
+            return t, y, None, 0
+
         triggered = []
         for event_idx, event_group in enumerate(self.events):
             if self.recompute_event_distances:
@@ -537,43 +685,33 @@ class Integrate:
                 )
             event_group.get_distances_to_events(t, y, None, self, update_previous=True)
             triggered.extend(
-                (event_idx, int(ii)) for ii in event_group.get_sign_changes()
+                (t, event_idx, int(ii)) for ii in event_group.get_sign_changes()
             )
 
         if not triggered:
             self.recompute_event_distances = False
             return t, y, None, 0
 
-        if len(triggered) > 1:
-            raise ValueError(
-                f"Events {[(self.events[i].name, ii) for i, ii in triggered]} were triggered in "
-                f"the same fixed step, ending at t = {t}. Simultaneous events are not supported "
-                f"with fixed stepping; reduce the step size dt."
-            )
-
-        ((event_idx, group_idx),) = triggered
-        event_to_call = self.events[event_idx]
-
-        get_logger().debug(
-            "Event %s triggered in fixed step ending at t = %.2g, y = %s",
-            event_to_call.name,
-            t,
-            y,
+        node_crossings = [c for c in triggered if not self.events[c[1]].is_passive]
+        self._check_simultaneous_events(
+            node_crossings,
+            f"in the same fixed step, ending at t = {t}. With fixed stepping, their order "
+            f"within the step is unknown; reduce the step size dt to separate them",
         )
 
+        for _, event_idx, group_idx in triggered:
+            if self.events[event_idx].is_passive:
+                self._apply_passive_action(
+                    self.events[event_idx], t, y, None, group_idx
+                )
+
+        if not node_crossings:
+            self.recompute_event_distances = False
+            return t, y, None, 0
+
         # `apply_action` copies the time, so it must be an array scalar
-        t = np.float64(t)
-
-        if event_to_call.is_terminal:
-            event_to_call.apply_action(t, y, None, self, group_idx)
-            return t, y, None, 1
-
-        y_act = event_to_call.apply_action(t, y, None, self, group_idx)
-
-        self.refresh_rhs_kernel_args()
-        self.recompute_event_distances = True
-
-        return t, y_act, None, 0
+        y_act, stop = self._apply_node_actions(np.float64(t), y, None, node_crossings)
+        return t, y_act, None, stop
 
     def initialize_integrator(
         self,
@@ -663,6 +801,7 @@ class Integrate:
         if self.events is not None:
             [ev.initialise(t0, y0, None, self) for ev in self.events]
             self.recompute_event_distances = True
+        self._events_at_previous_node: set[tuple[int, int]] = set()
 
     @property
     def tolerance(self) -> float:
