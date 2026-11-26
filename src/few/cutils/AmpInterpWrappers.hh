@@ -46,6 +46,16 @@ void interp3D_trivariate_fp_bspline_wrap(
     const double* x2, int mx2, const double* x3, int mx3,
     size_t len_indiv_c);
 
+void interp4D_quadvariate_fp_bspline_wrap(
+      double* z,
+      const double* tx1, int nx1, const double* tx2, int nx2,
+      const double* tx3, int nx3, const double* tx4, int nx4,
+      double* c, const int* grid_indices, int num_grid_indices,
+      int kx1, int kx2, int kx3, int kx4,
+      const double* x1, int mx1, const double* x2, int mx2,
+      const double* x3, int mx3, const double* x4, int mx4,
+      size_t len_indiv_c);
+
 void interp3D_mirror_uniform_bspline_wrap(
        double* z, int nx1, int nx2, int nx3,
        const double* c, const int* grid_indices, int num_grid_indices,
@@ -53,6 +63,16 @@ void interp3D_mirror_uniform_bspline_wrap(
        const double* x1, int mx1, const double* x2, int mx2, const double* x3, int mx3,
        size_t len_indiv_c,
        double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3);
+
+void interp4D_mirror_uniform_bspline_wrap(
+       double* z, int nx1, int nx2, int nx3, int nx4, 
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, int kx3, int kx4,
+       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x3, int mx3, const double* x4, int mx4,
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, 
+       double x3_min, double dx3, double x4_min, double dx4);
 
 // Not-a-knot uniform B-spline wrappers (scipy NdBSpline / RegularGridInterpolator).
 // len_indiv_c = nx1 [* nx2 [* nx3]]
@@ -83,6 +103,17 @@ void interp3D_nak_uniform_bspline_wrap(
        double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3,
        bool extrapolate);
 
+void interp4D_nak_uniform_bspline_wrap(
+       double* z, int nx1, int nx2, int nx3, int nx4,
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, int kx3, int kx4, 
+       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x3, int mx3, const double* x4, int mx4,
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, 
+       double x3_min, double dx3, double x4_min, double dx4,
+       bool extrapolate);
+
 // Clamped (Hermite BC) uniform B-spline wrappers (scipy make_interp_spline).
 // len_indiv_c = (nx1+kx1-1) [* (nx2+kx2-1) [* (nx3+kx3-1)]]
 
@@ -109,6 +140,17 @@ void interp3D_clamped_uniform_bspline_wrap(
        const double* x1, int mx1, const double* x2, int mx2, const double* x3, int mx3,
        size_t len_indiv_c,
        double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3,
+       bool extrapolate);
+
+void interp4D_clamped_uniform_bspline_wrap(
+       double* z, int nx1, int nx2, int nx3, int nx4,
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, int kx3, int kx4,
+       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x3, int mx3, const double* x4, int mx4,
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, 
+       double x3_min, double dx3, double x4_min, double dx4,
        bool extrapolate);
 
 #endif // __AMP_INTERP_WRAPPERS_HH__

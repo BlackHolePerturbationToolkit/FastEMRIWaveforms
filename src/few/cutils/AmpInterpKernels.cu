@@ -517,6 +517,86 @@ FEW_INLINE CUDA_CALLABLE_MEMBER void clamped_uniform_trivariate_bspline_evaluati
 }
 
 // ============================================================================
+// 4D EVALUATION SUBROUTINES
+// Coefficient layout: c[[((i1)*nc2 + i2)*nc3 + i3]*nc4 + i4]where
+//   nc_d = nx_d            for not-a-knot
+//   nc_d = nx_d + k_d - 1  for clamped
+// ============================================================================
+
+
+FEW_INLINE CUDA_CALLABLE_MEMBER void nak_uniform_quadvariate_bspline_evaluation_subroutine(
+    double* z, const double* c,
+    int nx1, int nx2, int nx3, int nx4, 
+    int k1, int k2, int k3, int k4,
+    double x1, double x2, double x3, double x4,
+    double x1_min, double dx1, double x2_min, double dx2, 
+    double x3_min, double dx3, double x4_min, double dx4,
+    bool extrapolate)
+{
+    int d1, d2, d3, d4;
+    double h1[MAX_WEIGHTS_SIZE], h2[MAX_WEIGHTS_SIZE], h3[MAX_WEIGHTS_SIZE], h4[MAX_WEIGHTS_SIZE];
+    nak_uniform_compute_l_and_h(x1, nx1, k1, x1_min, dx1, &d1, h1, extrapolate);
+    nak_uniform_compute_l_and_h(x2, nx2, k2, x2_min, dx2, &d2, h2, extrapolate);
+    nak_uniform_compute_l_and_h(x3, nx3, k3, x3_min, dx3, &d3, h3, extrapolate);
+    nak_uniform_compute_l_and_h(x4, nx4, k4, x4_min, dx4, &d4, h4, extrapolate);
+
+    int nc2 = nx2, nc3 = nx3, nc4=nx4;
+    double sp = 0.0;
+    for (int i = 0; i <= k1; i++) {
+        double w1 = h1[i];
+        size_t slice = (size_t)(d1 + i) * nc2;
+        for (int j = 0; j <= k2; j++) {
+            double w2 = w1 * h2[j];
+            size_t row = (slice + d2 + j) * nc3;
+            for (int kk = 0; kk <= k3; kk++) {
+                double w3 = w2 * h3[kk];
+                size_t row2 = (row + d3 + kk) * nc4;
+                for (int ll = 0; ll <= k4; ll++) {
+                    sp += c[row2 + d4 + ll] * w3 * h4[ll];
+                }
+            }
+        }
+    }
+    *z = sp;
+}
+
+FEW_INLINE CUDA_CALLABLE_MEMBER void clamped_uniform_quadvariate_bspline_evaluation_subroutine(
+    double* z, const double* c,
+    int nx1, int nx2, int nx3, int nx4, int k1, int k2, int k3, int k4,
+    double x1, double x2, double x3, double x4,
+    double x1_min, double dx1, double x2_min, double dx2, 
+    double x3_min, double dx3, double x4_min, double dx4,
+    bool extrapolate)
+{
+    int d1, d2, d3, d4;
+    double h1[MAX_WEIGHTS_SIZE], h2[MAX_WEIGHTS_SIZE];
+    double h3[MAX_WEIGHTS_SIZE], h4[MAX_WEIGHTS_SIZE];
+    clamped_uniform_compute_l_and_h(x1, nx1, k1, x1_min, dx1, &d1, h1, extrapolate);
+    clamped_uniform_compute_l_and_h(x2, nx2, k2, x2_min, dx2, &d2, h2, extrapolate);
+    clamped_uniform_compute_l_and_h(x3, nx3, k3, x3_min, dx3, &d3, h3, extrapolate);
+    clamped_uniform_compute_l_and_h(x4, nx4, k4, x4_min, dx4, &d4, h4, extrapolate);
+
+    int nc2 = nx2 + k2 - 1, nc3 = nx3 + k3 - 1, nc4 = nx4 + k4 - 1;
+    double sp = 0.0;
+    for (int i = 0; i <= k1; i++) {
+        double w1 = h1[i];
+        size_t slice = (size_t)(d1 + i) * nc2;
+        for (int j = 0; j <= k2; j++) {
+            double w2 = w1 * h2[j];
+            size_t row = (slice + d2 + j) * nc3;
+            for (int kk = 0; kk <= k3; kk++) {
+                double w3 = w2 * h3[kk];
+                size_t row2 = (row + d3 + kk)* nc4;
+                for (int ll = 0; ll <= k4; ll++){
+                    sp += c[row2 + d4 + ll] * w3 * h4[ll];
+                }
+            }
+        }
+    }
+    *z = sp;
+}
+
+// ============================================================================
 // 3. NOT-A-KNOT UNIFORM B-SPLINE 1D  (scipy NdBSpline / RegularGridInterpolator)
 // n B-spline coefficients; kx1 = degree (must be odd); len_indiv_c = nx1.
 // ============================================================================
@@ -1443,6 +1523,474 @@ void interp3D_clamped_uniform_bspline(
           nx1, nx2, nx3, kx1, kx2, kx3,
           x1[i], x2[i], x3[i],
           x1_min, dx1, x2_min, dx2, x3_min, dx3, extrapolate);
+      z[c_i * mx1 + i] = z_i;
+    }
+  }
+}
+
+
+// ============================================================================
+// 9. CLAMPED UNIFORM B-SPLINE 4D
+// Coefficient layout: c[(((i1)*nc2 + i2)*nc3 + i3)*nc4 + i4] 
+// where nc_d = nx_d + k_d - 1.
+// len_indiv_c = (nx1+kx1-1)*(nx2+kx2-1)*(nx3+kx3-1)*(nx4+kx4-1).
+// ============================================================================
+
+CUDA_KERNEL
+void interp4D_clamped_uniform_bspline(
+       double* z, int nx1, int nx2, int nx3, int nx4,
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, int kx3, int kx4, 
+       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x3, int mx3, const double* x4, int mx4, 
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, 
+       double x3_min, double dx3, double x4_min, double dx4, 
+       bool extrapolate)
+{
+#ifdef __CUDACC__
+  int start_block = blockIdx.y;
+  int block_inc = gridDim.y;
+  int full_loop_start = threadIdx.x + blockDim.x * blockIdx.x;
+  int full_loop_inc = blockDim.x * gridDim.x;
+#else
+  int start_block = 0;
+  int block_inc = 1;
+  int full_loop_start = 0;
+  int full_loop_inc = 1;
+#endif
+
+  for (int c_i = start_block; c_i < num_grid_indices; c_i += block_inc)
+  {
+    const double* c_mode = compute_mode_ptr(c, grid_indices[c_i], len_indiv_c);
+
+    for (int i = full_loop_start; i < mx1; i += full_loop_inc)
+    {
+      double z_i;
+      clamped_uniform_quadvariate_bspline_evaluation_subroutine(
+          &z_i, c_mode,
+          nx1, nx2, nx3, nx4, kx1, kx2, kx3, kx4,
+          x1[i], x2[i], x3[i], x4[i],
+          x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4, extrapolate);
+      z[c_i * mx1 + i] = z_i;
+    }
+  }
+}
+
+// ============================================================================
+// 10. NOT-A-KNOT UNIFORM B-SPLINE 4D
+// Coefficient layout: c[(((i1)*nx2 + i2)*nx3 + i3)*nx4 +i4]
+//  len_indiv_c = nx1*nx2*nx3*nx4.
+// ============================================================================
+
+CUDA_KERNEL
+void interp4D_nak_uniform_bspline(
+       double* z, int nx1, int nx2, int nx3, int nx4, 
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, int kx3, int kx4,
+       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x3, int mx3, const double* x4, int mx4,
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, 
+       double x3_min, double dx3, double x4_min, double dx4,
+       bool extrapolate)
+{
+#ifdef __CUDACC__
+  int start_block = blockIdx.y;
+  int block_inc = gridDim.y;
+  int full_loop_start = threadIdx.x + blockDim.x * blockIdx.x;
+  int full_loop_inc = blockDim.x * gridDim.x;
+#else
+  int start_block = 0;
+  int block_inc = 1;
+  int full_loop_start = 0;
+  int full_loop_inc = 1;
+#endif
+
+  for (int c_i = start_block; c_i < num_grid_indices; c_i += block_inc)
+  {
+    const double* c_mode = compute_mode_ptr(c, grid_indices[c_i], len_indiv_c);
+
+    for (int i = full_loop_start; i < mx1; i += full_loop_inc)
+    {
+      double z_i;
+      nak_uniform_quadvariate_bspline_evaluation_subroutine(
+          &z_i, c_mode,
+          nx1, nx2, nx3, nx4, kx1, kx2, kx3, kx4,
+          x1[i], x2[i], x3[i], x4[i],
+          x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4, extrapolate);
+      z[c_i * mx1 + i] = z_i;
+    }
+  }
+}
+
+
+// ================================
+// mirror uniform 4D spline
+// ================================
+
+// ===========================================================================
+// EVALUATION METHOD QUADVARIATE FOR FITPACK/VARIABLE-KNOT COEFFICIENTS
+// ===========================================================================
+
+// Only supports uniform knots, but allows for arbitrary degree up to 5. Uses mirror boundary conditions for out-of-bounds access.
+// To go to higher order, one needs to increase the max size allocated to wx1, wx2, wx3, wx4 
+CUDA_CALLABLE_MEMBER
+void uniform_quadvariate_bspline_evaluation_subroutine(
+    double* z, // output array
+    const double* c, // coefficients
+    int nx1, int nx2, int nx3, int nx4, // number of points in each dimension of interpolated grid
+    int kx1, int kx2, int kx3, int kx4, // order of spline in each dimension
+    double x1, double x2, double x3, double x4, // input value in each dimension
+    double x1_min, double dx1, // minimum x1 and uniform dx1 spacing of interpolated grid
+    double x2_min, double dx2, // minimum x2 and uniform dx2 spacing of interpolated grid
+    double x3_min, double dx3, // minimum x3 and uniform dx3 spacing of interpolated grid
+    double x4_min, double dx4) // minimum x4 and uniform dx4 spacing of interpolated grid
+    {
+    // 1. Transform coordinates to continuous index space
+    double cx1 = (x1 - x1_min) / dx1;
+    double cx2 = (x2 - x2_min) / dx2;
+    double cx3 = (x3 - x3_min) / dx3;
+    double cx4 = (x4 - x4_min) / dx4;
+
+    // 2. Compute left-most neighborhood anchor indices
+    // This formula dynamically aligns the window for both even and odd splines
+    int start_idx1 = floor_int(cx1 - (kx1 - 1.0) / 2.0);
+    int start_idx2 = floor_int(cx2 - (kx2 - 1.0) / 2.0);
+    int start_idx3 = floor_int(cx3 - (kx3 - 1.0) / 2.0);
+    int start_idx4 = floor_int(cx4 - (kx4 - 1.0) / 2.0);
+
+    // 3. Compute fractional offsets relative to the START of the window
+    // Cox-De Boor requires the offset measured from the leftmost tracking node
+    double tx1 = cx1 - (start_idx1 + 1);
+    double tx2 = cx2 - (start_idx2 + 1);
+    double tx3 = cx3 - (start_idx3 + 1);
+    double tx4 = cx4 - (start_idx4 + 1);
+
+    // Add a quick device check to protect your stack registers
+    if (kx1 > MAX_SPLINE_DEGREE || kx2 > MAX_SPLINE_DEGREE || kx3 > MAX_SPLINE_DEGREE || kx4 > MAX_SPLINE_DEGREE) {
+        *z = 0.0;
+        return;
+    }
+
+    // 3. Compute dynamic weights (up to max supported degree MAX_WEIGHTS_SIZE = MAX_SPLINE_DEGREE + 1)
+    double wx1[MAX_WEIGHTS_SIZE] = {0.}, wx2[MAX_WEIGHTS_SIZE] = {0.}, wx3[MAX_WEIGHTS_SIZE] = {0.}, wx4[MAX_WEIGHTS_SIZE] = {0.};
+    uniform_weights(tx1, kx1, wx1);
+    uniform_weights(tx2, kx2, wx2);
+    uniform_weights(tx3, kx3, wx3);
+    uniform_weights(tx4, kx4, wx4);
+
+    double sp = 0.0;
+
+    // 4. Evaluate the (kx1+1) x (kx2+1) x (kx3+1) x (kx4+1) neighborhood
+    for (int i = 0; i <= kx1; i++) {
+        int sx1 = mirror_boundary(start_idx1 + i, nx1);
+        double w1 = wx1[i];
+
+        for (int j = 0; j <= kx2; j++) {
+            int sx2 = mirror_boundary(start_idx2 + j, nx2);
+            double w12 = w1 * wx2[j];
+            size_t off12 = (size_t)sx1 * nx2 + sx2;
+
+            for (int k = 0; k <= kx3; k++) {
+                int sx3 = mirror_boundary(start_idx3 + k, nx3);
+                double w123 = w12 * wx3[k];
+                size_t off123 = (off12 * nx3 + sx3) * nx4;
+
+                for (int ll = 0; ll <= kx4; ll++) {
+                    int sx4 = mirror_boundary(start_idx4 + ll, nx4);
+                    sp += c[off123 + sx4] * w123 * wx4[ll];
+                }
+            }
+        }
+      }
+    *z = sp;
+}
+
+CUDA_CALLABLE_MEMBER
+void quadvariate_bspline_evaluation_subroutine(
+    double* z,
+    const double* c,
+    int nx2,
+    int nx3,
+    int nx4,
+    int kx1,
+    int kx2,
+    int kx3,
+    int kx4,
+    int lx1,
+    int lx2,
+    int lx3,
+    int lx4,
+    const double* wx1,
+    const double* wx2,
+    const double* wx3,
+    const double* wx4
+  )
+{
+    // Evaluate the spline at the given point using the provided basis function values and coefficients.
+
+    // Arguments:
+    // z output value of spline at (x1,x2,x3, x4)
+    // c coefficients array of B-spline
+    // nx2 number of coefficients in x2 direction
+    // nx3 number of coefficients in x3 direction
+    // nx4 number of coefficients in x4 direction
+    // kx1 degree of B-spline in x1 direction
+    // kx2 degree of B-spline in x2 direction
+    // kx3 degree of B-spline in x3 direction
+    // kx4 degree of B-spline in x4 direction
+    // lx1 index of left knot in x1 direction
+    // lx2 index of left knot in x2 direction
+    // lx3 index of left knot in x3 direction
+    // lx4 index of left knot in x4 direction
+    // wx1 precomputed basis function values in x1 direction
+    // wx2 precomputed basis function values in x2 direction
+    // wx3 precomputed basis function values in x3 direction
+    // wx4 precomputed basis function values in x4 direction
+    int i1, j1, k1, kk1, kx1_1, kx2_1, kx3_1, kx4_1, l1, l2, l3, l4, nkx2_1, nkx3_1, nkx4_1;
+    double sp;
+
+    kx1_1 = kx1 + 1; // degree + 1 gives number of nonzero basis functions
+    kx2_1 = kx2 + 1; // degree + 1 gives number of nonzero basis functions
+    kx3_1 = kx3 + 1; // degree + 1 gives number of nonzero basis functions
+    kx4_1 = kx4 + 1; // degree + 1 gives number of nonzero basis functions
+
+    nkx2_1 = nx2 - kx2_1; // stride to move to next row of coefficients
+    nkx3_1 = nx3 - kx3_1; // stride to move to next column of coefficients
+    nkx4_1 = nx4 - kx4_1; // stride to move to next column of coefficients
+
+    l1 = (( lx1 * nkx2_1 + lx2 ) * nkx3_1 + lx3) * nkx4_1 + lx4;
+    sp = 0;
+    for (i1 = 0; i1 < kx1_1; i1++) {
+        l2 = l1;
+        for (j1 = 0; j1 < kx2_1; j1++) {
+        l3 = l2;
+        for (k1 = 0; k1 < kx3_1; k1++) {
+          l4= l3;
+          for (kk1 = 0; kk1 < kx4_1; kk1++) {
+              sp += c[l4++] * wx1[i1] * wx2[j1] * wx3[k1] * wx4[kk1];
+          }
+          l3 += nkx4_1;
+        }
+        l2 += nkx3_1* nkx4_1;
+        }
+      l1 += nkx2_1 * nkx3_1 * nkx4_1;
+    }
+    *z = sp;
+}
+
+CUDA_KERNEL
+void interp4D_quadvariate_fp_bspline(
+  double* z, 
+  const double* tx1, int nx1, const double* tx2, int nx2,
+  const double* tx3, int nx3, const double* tx4, int nx4, 
+  double* c, const int* grid_indices, int num_grid_indices,
+  int kx1, int kx2, int kx3, int kx4,
+  const double* x1, int mx1, const double* x2, int mx2, 
+  const double* x3, int mx3, const double* x4, int mx4,
+  size_t len_indiv_c)
+{
+  // Kernel for constructing a quadcubic B-spline interpolant for each of the selected modes and evaluating it at the given points.
+  // This uses the FITPACK algorithm for choosing knots, but generalized to 4D
+  //
+  // Arguments:
+  // z output array of interpolated values at points (x1,x2,x3,x4)
+  // tx1 array of knot values in x1 direction
+  // nx1 number of knots in x1 direction
+  // tx2 array of knot values in x2 direction
+  // nx2 number of knots in x2 direction
+  // tx3 array of knot values in x3 direction
+  // nx3 number of knots in x3 direction
+  // tx4 array of knot values in x4 direction
+  // nx4 number of knots in x4 direction
+  // c array of B-spline coefficients for each mode, stored contiguously by mode
+  // grid_indices array of indices of selected grids
+  // num_grid_indices number of selected grids
+  // total_num_grid_modes total number of modes across all grids
+  // kx1 degree of B-spline in x1 direction
+  // kx2 degree of B-spline in x2 direction
+  // kx3 degree of B-spline in x3 direction
+  // kx4 degree of B-spline in x4 direction
+  // x1 array of x1 coordinates of points to evaluate
+  // mx1 number of points in x1 direction (must be the same as mx2 and mx3 and mx4)
+  // x2 array of x2 coordinates of points to evaluate
+  // mx2 number of points in x2 direction (must be the same as mx1 and mx3 and mx4)
+  // x3 array of x3 coordinates of points to evaluate
+  // mx3 number of points in x3 direction (must be the same as mx1 and mx2 and mx4)
+  // x4 array of x4 coordinates of points to evaluate
+  // mx4 number of points in x4 direction (must be the same as mx1 and mx2 and mx3)
+  // len_indiv_c number of coefficients for each individual mode
+
+  #ifdef __CUDACC__
+  extern __shared__  unsigned char shared_mem[];
+  double *shared_mem_in = (double*) shared_mem;
+  #else
+  double* shared_mem_in = new double[nx1 + nx2 + nx3 + nx4];
+  #endif
+
+  double *tx1_shared = &shared_mem_in[0];
+  double *tx2_shared = &shared_mem_in[nx1];
+  double *tx3_shared = &shared_mem_in[nx1 + nx2];
+  double *tx4_shared = &shared_mem_in[nx1 + nx2+ nx3];
+
+  #ifdef __CUDACC__
+  int start_block = blockIdx.y;
+  int block_inc = gridDim.y;
+
+  int start_thread = threadIdx.x;
+  int thread_inc = blockDim.x;
+
+  int full_loop_start = threadIdx.x + blockDim.x * blockIdx.x;
+  int full_loop_inc = blockDim.x * gridDim.x;
+  #else
+  int start_block = 0;
+  int block_inc = 1;
+
+  int start_thread = 0;
+  int thread_inc = 1;
+
+  int full_loop_start = 0;
+  int full_loop_inc = 1;
+  #endif
+
+  for (int c_i = start_block; c_i < num_grid_indices; c_i += block_inc)
+  {
+    for (int i = start_thread; i < nx1; i += thread_inc)
+    {
+      tx1_shared[i] = tx1[i];
+    }
+    for (int i = start_thread; i < nx2; i += thread_inc)
+    {
+      tx2_shared[i] = tx2[i];
+    }
+    for (int i = start_thread; i < nx3; i += thread_inc)
+    {
+      tx3_shared[i] = tx3[i];
+    }
+    for (int i = start_thread; i < nx4; i += thread_inc)
+    {
+      tx4_shared[i] = tx4[i];
+    }
+    CUDA_SYNC_THREADS;
+    const double* c_mode = compute_mode_ptr(c, grid_indices[c_i], len_indiv_c);
+
+    for (int i = full_loop_start; i < mx1; i += full_loop_inc)
+    {
+      int lx1;
+      int lx2;
+      int lx3;
+      int lx4;
+      double wx[MAX_WEIGHTS_SIZE] = {0.};
+      double wy[MAX_WEIGHTS_SIZE] = {0.};
+      double wz[MAX_WEIGHTS_SIZE] = {0.};
+      double wu[MAX_WEIGHTS_SIZE] = {0.};
+
+      precompute_domain_idx_and_basis_values_subroutine(
+        tx1_shared,
+        nx1,
+        kx1,
+        x1[i],
+        &lx1,
+        wx);
+
+      precompute_domain_idx_and_basis_values_subroutine(
+        tx2_shared,
+        nx2,
+        kx2,
+        x2[i],
+        &lx2,
+        wy);
+      
+      precompute_domain_idx_and_basis_values_subroutine(
+        tx3_shared,
+        nx3,
+        kx3,
+        x3[i],
+        &lx3,
+        wz);
+
+      precompute_domain_idx_and_basis_values_subroutine(
+        tx4_shared,
+        nx4,
+        kx4,
+        x4[i],
+        &lx4,
+        wu);
+
+      double z_i;
+      quadvariate_bspline_evaluation_subroutine(
+          &z_i,
+          c_mode,
+          nx2,
+          nx3,
+          nx4,
+          kx1,
+          kx2,
+          kx3,
+          kx4,
+          lx1,
+          lx2,
+          lx3,
+          lx4,
+          wx,
+          wy,
+          wz,
+          wu
+        );
+
+      z[c_i * mx1 + i] = z_i;
+    }
+  }
+
+  #ifdef __CUDACC__
+  #else
+  delete[] shared_mem_in;
+  #endif
+}
+
+CUDA_KERNEL
+void interp4D_mirror_uniform_bspline(
+       double* z, int nx1, int nx2, int nx3, int nx4, 
+       const double* c, const int* grid_indices, int num_grid_indices,
+       int kx1, int kx2, int kx3, int kx4, 
+       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x3, int mx3, const double* x4, int mx4,
+       size_t len_indiv_c,
+       double x1_min, double dx1, double x2_min, double dx2, 
+       double x3_min, double dx3, double x4_min, double dx4)
+{
+  #ifdef __CUDACC__
+  int start_block = blockIdx.y;
+  int block_inc = gridDim.y;
+  int full_loop_start = threadIdx.x + blockDim.x * blockIdx.x;
+  int full_loop_inc = blockDim.x * gridDim.x;
+  #else
+  int start_block = 0;
+  int block_inc = 1;
+  int full_loop_start = 0;
+  int full_loop_inc = 1;
+  #endif
+
+  for (int c_i = start_block; c_i < num_grid_indices; c_i += block_inc)
+  {
+    const double* c_mode = compute_mode_ptr(c, grid_indices[c_i], len_indiv_c);
+
+    for (int i = full_loop_start; i < mx1; i += full_loop_inc)
+    {
+      double z_i;
+      uniform_quadvariate_bspline_evaluation_subroutine(
+          &z_i,
+          c_mode,
+          nx1, nx2, nx3, nx4,
+          kx1, kx2, kx3, kx4, 
+          x1[i], x2[i], x3[i], x4[i],
+          x1_min, dx1,
+          x2_min, dx2,
+          x3_min, dx3,
+          x4_min, dx4
+      );
+
       z[c_i * mx1 + i] = z_i;
     }
   }

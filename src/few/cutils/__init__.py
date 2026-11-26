@@ -74,6 +74,10 @@ class BackendMethods:
     interp3D_mirror_uniform: typing.Callable[(...), None]
     interp3D_nak_uniform: typing.Callable[(...), None]
     interp3D_clamped_uniform: typing.Callable[(...), None]
+    interp4D_quadvariate_bspline: typing.Callable[(...), None]
+    interp4D_mirror_uniform: typing.Callable[(...), None]
+    interp4D_nak_uniform: typing.Callable[(...), None]
+    interp4D_clamped_uniform: typing.Callable[(...), None]
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
     get_fd_bin_ranges_wrap: typing.Callable[(...), None]
@@ -102,6 +106,10 @@ class Backend:
     interp3D_mirror_uniform: typing.Callable[(...), None]
     interp3D_nak_uniform: typing.Callable[(...), None]
     interp3D_clamped_uniform: typing.Callable[(...), None]
+    interp4D_quadvariate_bspline: typing.Callable[(...), None]
+    interp4D_mirror_uniform: typing.Callable[(...), None]
+    interp4D_nak_uniform: typing.Callable[(...), None]
+    interp4D_clamped_uniform: typing.Callable[(...), None]
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
     get_fd_bin_ranges_wrap: typing.Callable[(...), None]
@@ -147,6 +155,10 @@ class Backend:
         self.interp3D_mirror_uniform = methods.interp3D_mirror_uniform
         self.interp3D_nak_uniform = methods.interp3D_nak_uniform
         self.interp3D_clamped_uniform = methods.interp3D_clamped_uniform
+        self.interp4D_quadvariate_bspline = methods.interp4D_quadvariate_bspline
+        self.interp4D_mirror_uniform = methods.interp4D_mirror_uniform
+        self.interp4D_nak_uniform = methods.interp4D_nak_uniform
+        self.interp4D_clamped_uniform = methods.interp4D_clamped_uniform
         self.interpolate_arrays_wrap = methods.interpolate_arrays_wrap
         self.get_waveform_wrap = methods.get_waveform_wrap
         self.get_fd_bin_ranges_wrap = methods.get_fd_bin_ranges_wrap
@@ -230,6 +242,10 @@ class CpuBackend(Backend):
             interp3D_mirror_uniform=few_backend_cpu.pyAmpInterp.interp3D_mirror_uniform,
             interp3D_nak_uniform=few_backend_cpu.pyAmpInterp.interp3D_nak_uniform,
             interp3D_clamped_uniform=few_backend_cpu.pyAmpInterp.interp3D_clamped_uniform,
+            interp4D_quadvariate_bspline=few_backend_cpu.pyAmpInterp.interp4D_quadvariate_bspline,
+            interp4D_mirror_uniform=few_backend_cpu.pyAmpInterp.interp4D_mirror_uniform,
+            interp4D_nak_uniform=few_backend_cpu.pyAmpInterp.interp4D_nak_uniform,
+            interp4D_clamped_uniform=few_backend_cpu.pyAmpInterp.interp4D_clamped_uniform,
             interpolate_arrays_wrap=few_backend_cpu.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cpu.pyinterp.get_waveform_wrap,
             get_fd_bin_ranges_wrap=few_backend_cpu.pyinterp.get_fd_bin_ranges_wrap,
@@ -571,6 +587,10 @@ class _CudaMajorBackend(_CudaBackend):
             interp3D_mirror_uniform=pyAmpInterp.interp3D_mirror_uniform,
             interp3D_nak_uniform=pyAmpInterp.interp3D_nak_uniform,
             interp3D_clamped_uniform=pyAmpInterp.interp3D_clamped_uniform,
+            interp4D_quadvariate_bspline=pyAmpInterp.interp4D_quadvariate_bspline,
+            interp4D_mirror_uniform=pyAmpInterp.interp4D_mirror_uniform,
+            interp4D_nak_uniform=pyAmpInterp.interp4D_nak_uniform,
+            interp4D_clamped_uniform=pyAmpInterp.interp4D_clamped_uniform,
             interpolate_arrays_wrap=pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=pyinterp.get_waveform_wrap,
             get_fd_bin_ranges_wrap=pyinterp.get_fd_bin_ranges_wrap,
