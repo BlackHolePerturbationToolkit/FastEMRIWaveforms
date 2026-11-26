@@ -674,7 +674,7 @@ CUDA_CALLABLE_MEMBER inline void td_sum_modes(const TDSumModes<Real> &modes, int
 
     if (DERIV)
     {
-      // replace A by dA/dt - i A dPhi/dt (see the notes above TD_SUM_THREADS)
+      // replace A by dA/dt - i A dPhi/dt
       const Real damp_re = (re.y + pt.s * (Real(2) * re.z + Real(3) * pt.s * re.w)) * pt.inv_h;
       const Real damp_im = (im.y + pt.s * (Real(2) * im.z + Real(3) * pt.s * im.w)) * pt.inv_h;
       const Real dphase = (Real)id.m * pt.dPhi_phi + (Real)id.k * pt.dPhi_theta + (Real)id.n * pt.dPhi_r;
@@ -888,8 +888,8 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
                   bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds,
                   bool single_precision, bool time_derivative, int dev)
 {
-  // single_precision selects Real = float for the summation after the base phase reduction (see
-  // the notes above TD_SUM_THREADS), on both the CPU and the GPU.
+  // single_precision selects Real = float for the summation after the base phase reduction
+  // on both the CPU and the GPU.
 #ifdef __CUDACC__
   cudaSetDevice(dev);
 #endif
