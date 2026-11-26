@@ -1041,10 +1041,9 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
         x3 = x3.ravel()
 
         if x1.size == 0 or x2.size == 0 or x3.size == 0:
-            if not self.complex_output:
-                shape= (mx1, self.coeff.shape[1]) # second dimension of coeffs is the number of modes
-                return self.xp.zeros(shape, dtype=x1.dtype) 
-            return np.zeros(shape, dtype=x1.dtype)
+            n_modes = self.num_grids if grid_indices is None else len(grid_indices)
+            dtype = self.xp.complex128 if self.complex_output else self.xp.float64
+            return self.xp.zeros((0, n_modes), dtype=dtype)
 
         nx1 = tx1.shape[0]
         nx2 = tx2.shape[0]
@@ -1436,10 +1435,10 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
 
         if complex_output:
             _c = self.xp.asarray(coefficients)
-            assert _c.ndim == 3, "Coefficients must be a 4D array with shape (Ns, 2, Nc1*Nc2*Nc3*Nc4)."
+            assert _c.ndim == 3, "Coefficients must be a 3D array with shape (Ns, 2, Nc1*Nc2*Nc3*Nc4)."
             assert _c.shape[1] == 2
             assert _c.shape[2] == nc, (
-                f"For bc={bc!r} with nx1={nx1}, nx2={nx2}, nx3={nx3}, nx={nx4}, expected {nc} "
+                f"For bc={bc!r} with nx1={nx1}, nx2={nx2}, nx3={nx3}, nx4={nx4}, expected {nc} "
                 f"coefficients per mode, got {_c.shape[2]}."
             )
             self.coeff = _c
