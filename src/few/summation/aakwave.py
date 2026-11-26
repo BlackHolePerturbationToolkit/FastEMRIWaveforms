@@ -61,20 +61,8 @@ class AAKSummation(InterpolatedTDSummationBase):
         mich=False,
         dt=None,
         t_out=None,
-        time_derivative: bool = False,
         **kwargs,
     ):
-        """
-        Sum the waveform from the trajectory and mode data.
-
-        Note that the optional argument time_derivative is not supported by this summation module.
-        """
-    
-        if time_derivative:
-            raise NotImplementedError(
-                "time_derivative is not supported by AAKSummation; use LMKNInterpolatedTDModeSum."
-            )
-        
         # pull trajectory data off self.trajectory_result rather than taking it positionally
         res = self.trajectory_result
         t = np.ascontiguousarray(res.t, dtype=np.float64)
