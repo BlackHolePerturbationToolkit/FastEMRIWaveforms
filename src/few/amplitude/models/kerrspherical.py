@@ -60,6 +60,8 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
     mode_builder_kwargs = dict(lmax=10, kmax=25)
     mode_transform = SignedInclinationModeTransform()
 
+    shareable = True  # read-only once the interpolants are loaded
+
     def __init__(self, *args, **kwargs):
         # The Kerr spherical model is not released yet and its data file is not in the file
         # registry. Remove this guard (and restore the registry entry) to enable the model.

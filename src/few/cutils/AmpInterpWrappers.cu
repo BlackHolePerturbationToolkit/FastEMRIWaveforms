@@ -1,6 +1,29 @@
 #include "AmpInterpWrappers.hh"
 
+#ifdef __CUDACC__
+#include <mutex>
+#endif
+
 #define NUM_THREADS 256
+
+#ifdef __CUDACC__
+// Make sure `kernel` may be launched with `bytes` of dynamic shared memory. The limit is only
+// ever raised: host threads may launch the same kernel concurrently with different sizes (e.g.
+// models with different numbers of knots), and lowering it between another thread's setting and
+// that thread's launch would make the launch fail.
+template <typename Kernel>
+static void raise_dynamic_shared_memory_limit(Kernel kernel, size_t bytes)
+{
+  static std::mutex mutex;
+  std::lock_guard<std::mutex> lock(mutex);
+  cudaFuncAttributes attributes;
+  gpuErrchk(cudaFuncGetAttributes(&attributes, kernel));
+  if ((size_t)attributes.maxDynamicSharedSizeBytes < bytes)
+  {
+    gpuErrchk(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)bytes));
+  }
+}
+#endif
 
 // ========================================================
 // ========================================================
@@ -18,7 +41,7 @@ void interp1D_univariate_fp_bspline_wrap(
        double* z, const double* tx1, int nx1,
        double* c, const int* grid_indices, int num_grid_indices,
        int kx1, const double* x1, int mx1,
-       size_t len_indiv_c)
+       size_t len_indiv_c, void *stream)
 {
   if (num_grid_indices < 1)
   {
@@ -34,11 +57,11 @@ void interp1D_univariate_fp_bspline_wrap(
 
   #ifdef __CUDACC__
   auto shared_memory_size = nx1 * sizeof(double);
-  gpuErrchk(cudaFuncSetAttribute(interp1D_univariate_fp_bspline, cudaFuncAttributeMaxDynamicSharedMemorySize, shared_memory_size));
+  raise_dynamic_shared_memory_limit(interp1D_univariate_fp_bspline, shared_memory_size);
 
   int num_blocks = (mx1 + NUM_THREADS - 1) / NUM_THREADS;
   dim3 grid(num_blocks, num_grid_indices);
-  interp1D_univariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size>>>(
+  interp1D_univariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size, (cudaStream_t)stream>>>(
     z, tx1, nx1, c, grid_indices, num_grid_indices,
     kx1, x1, mx1, len_indiv_c
   );
@@ -61,7 +84,7 @@ void interp1D_mirror_uniform_bspline_wrap(
        const double* c, const int* grid_indices, int num_grid_indices,
        int kx1, const double* x1, int mx1,
        size_t len_indiv_c,
-       double x1_min, double dx1)
+       double x1_min, double dx1, void *stream)
 {
   if (num_grid_indices < 1)
   {
@@ -80,7 +103,7 @@ void interp1D_mirror_uniform_bspline_wrap(
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
   dim3 grid(num_blocks, num_grid_indices);
 
-  interp1D_mirror_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp1D_mirror_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, c, grid_indices, num_grid_indices,
     kx1, x1, mx1, len_indiv_c, x1_min, dx1
   );
@@ -130,7 +153,7 @@ void interp2D_bivariate_fp_bspline_wrap(
 
   #ifdef __CUDACC__
   auto shared_memory_size = (nx1 + nx2) * sizeof(double);
-  gpuErrchk(cudaFuncSetAttribute(interp2D_bivariate_fp_bspline, cudaFuncAttributeMaxDynamicSharedMemorySize, shared_memory_size));
+  raise_dynamic_shared_memory_limit(interp2D_bivariate_fp_bspline, shared_memory_size);
 
   int num_blocks = (mx1 + NUM_THREADS - 1) / NUM_THREADS;
   dim3 grid(num_blocks, num_grid_indices);
@@ -157,7 +180,7 @@ void interp2D_mirror_uniform_bspline_wrap(
   const double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
   size_t len_indiv_c,
-  double x1_min, double dx1, double x2_min, double dx2)
+  double x1_min, double dx1, double x2_min, double dx2, void *stream)
 {
   if (mx1 != mx2)
   {
@@ -180,7 +203,7 @@ void interp2D_mirror_uniform_bspline_wrap(
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
   dim3 grid(num_blocks, num_grid_indices);
 
-  interp2D_mirror_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp2D_mirror_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, nx2, c, grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, len_indiv_c,
     x1_min, dx1, x2_min, dx2
@@ -214,7 +237,7 @@ void interp3D_bivariate_bspline_plus_linear_wrap(
     const int* grid_indices, int num_grid_indices,
     int kx1, int kx2, const double* x1, int mx1,
     const double* x2, int mx2, const double* x3, int mx3,
-    int total_num_grid_modes, size_t len_indiv_c)
+    int total_num_grid_modes, size_t len_indiv_c, void *stream)
 {
   if (mx1 != mx2 || mx1 != mx3)
   {
@@ -239,14 +262,11 @@ void interp3D_bivariate_bspline_plus_linear_wrap(
   #ifdef __CUDACC__
   auto shared_memory_size = nx1 * sizeof(double) + nx2 * sizeof(double);
 
-  gpuErrchk(cudaFuncSetAttribute(
-    interp3D_bivariate_bspline_plus_linear,
-    cudaFuncAttributeMaxDynamicSharedMemorySize,
-    shared_memory_size));
+  raise_dynamic_shared_memory_limit(interp3D_bivariate_bspline_plus_linear, shared_memory_size);
 
   int num_blocks = std::ceil((mx1 + NUM_THREADS - 1) / NUM_THREADS);
   dim3 grid(num_blocks, num_grid_indices);
-  interp3D_bivariate_bspline_plus_linear<<<grid, NUM_THREADS, shared_memory_size>>>(
+  interp3D_bivariate_bspline_plus_linear<<<grid, NUM_THREADS, shared_memory_size, (cudaStream_t)stream>>>(
     z,
     tx1, nx1, tx2, nx2, tx3, nx3, c,
     grid_indices, num_grid_indices,
@@ -276,7 +296,7 @@ void interp3D_trivariate_fp_bspline_wrap(
   double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, int kx3, const double* x1, int mx1,
   const double* x2, int mx2, const double* x3, int mx3,
-  size_t len_indiv_c)
+  size_t len_indiv_c, void *stream)
 {
   if (mx1 != mx2 || mx1 != mx3)
   {
@@ -301,14 +321,11 @@ void interp3D_trivariate_fp_bspline_wrap(
   #ifdef __CUDACC__
   auto shared_memory_size = (nx1 + nx2 + nx3) * sizeof(double);
 
-  gpuErrchk(cudaFuncSetAttribute(
-    interp3D_trivariate_fp_bspline,
-    cudaFuncAttributeMaxDynamicSharedMemorySize,
-    shared_memory_size));
+  raise_dynamic_shared_memory_limit(interp3D_trivariate_fp_bspline, shared_memory_size);
 
   int num_blocks = std::ceil((mx1 + NUM_THREADS - 1) / NUM_THREADS);
   dim3 grid(num_blocks, num_grid_indices);
-  interp3D_trivariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size>>>(
+  interp3D_trivariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size, (cudaStream_t)stream>>>(
     z,
     tx1, nx1, tx2, nx2, tx3, nx3, c,
     grid_indices, num_grid_indices,
@@ -339,7 +356,7 @@ void interp3D_mirror_uniform_bspline_wrap(
        int kx1, int kx2, int kx3,
        const double* x1, int mx1, const double* x2, int mx2, const double* x3, int mx3,
        size_t len_indiv_c,
-       double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3)
+       double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3, void *stream)
 {
   if (mx1 != mx2 || mx1 != mx3)
   {
@@ -363,7 +380,7 @@ void interp3D_mirror_uniform_bspline_wrap(
   dim3 grid(num_blocks, num_grid_indices);
 
   // No dynamic shared memory initialization needed
-  interp3D_mirror_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp3D_mirror_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, nx2, nx3, c,
     grid_indices, num_grid_indices,
     kx1, kx2, kx3,
@@ -397,7 +414,7 @@ void interp4D_quadvariate_fp_bspline_wrap(
     int kx1, int kx2, int kx3, int kx4,
     const double* x1, int mx1, const double* x2, int mx2,
     const double* x3, int mx3, const double* x4, int mx4,
-    size_t len_indiv_c)
+    size_t len_indiv_c, void *stream)
   {
     if (mx1 != mx2 || mx1 != mx3 || mx1 != mx4)
     {
@@ -422,14 +439,11 @@ void interp4D_quadvariate_fp_bspline_wrap(
     #ifdef __CUDACC__
     auto shared_memory_size = (nx1 + nx2 + nx3 + nx4) * sizeof(double);
 
-    gpuErrchk(cudaFuncSetAttribute(
-      interp4D_quadvariate_fp_bspline,
-      cudaFuncAttributeMaxDynamicSharedMemorySize,
-      shared_memory_size));
+    raise_dynamic_shared_memory_limit(interp4D_quadvariate_fp_bspline, shared_memory_size);
 
      int num_blocks = std::ceil((mx1 + NUM_THREADS - 1) / NUM_THREADS);
     dim3 grid(num_blocks, num_grid_indices);
-    interp4D_quadvariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size>>>(
+    interp4D_quadvariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size, (cudaStream_t)stream>>>(
       z,
       tx1, nx1, tx2, nx2, tx3, nx3, tx4, nx4, c,
       grid_indices, num_grid_indices,
@@ -462,7 +476,7 @@ void interp4D_mirror_uniform_bspline_wrap(
        const double* x3, int mx3, const double* x4, int mx4, 
        size_t len_indiv_c,
        double x1_min, double dx1, double x2_min, double dx2, 
-       double x3_min, double dx3, double x4_min, double dx4)
+       double x3_min, double dx3, double x4_min, double dx4, void *stream)
 {
   if (mx1 != mx2 || mx1 != mx3 || mx1 != mx4)
   {
@@ -486,7 +500,7 @@ void interp4D_mirror_uniform_bspline_wrap(
   dim3 grid(num_blocks, num_grid_indices);
 
   // No dynamic shared memory initialization needed
-  interp4D_mirror_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp4D_mirror_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, nx2, nx3, nx4, c,
     grid_indices, num_grid_indices,
     kx1, kx2, kx3, kx4, 
@@ -522,7 +536,7 @@ void interp1D_nak_uniform_bspline_wrap(
        int kx1, const double* x1, int mx1,
        size_t len_indiv_c,
        double x1_min, double dx1,
-       bool extrapolate)
+       bool extrapolate, void *stream)
 {
   if (num_grid_indices < 1)
     throw std::invalid_argument("num_grid_indices must be at least 1.");
@@ -534,7 +548,7 @@ void interp1D_nak_uniform_bspline_wrap(
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
   dim3 grid(num_blocks, num_grid_indices);
-  interp1D_nak_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp1D_nak_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, c, grid_indices, num_grid_indices,
     kx1, x1, mx1, len_indiv_c, x1_min, dx1, extrapolate
   );
@@ -554,7 +568,7 @@ void interp2D_nak_uniform_bspline_wrap(
        int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
        size_t len_indiv_c,
        double x1_min, double dx1, double x2_min, double dx2,
-       bool extrapolate)
+       bool extrapolate, void *stream)
 {
   if (mx1 != mx2)
     throw std::invalid_argument("mx1 and mx2 must be the same value.");
@@ -568,7 +582,7 @@ void interp2D_nak_uniform_bspline_wrap(
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
   dim3 grid(num_blocks, num_grid_indices);
-  interp2D_nak_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp2D_nak_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, nx2, c, grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, len_indiv_c,
     x1_min, dx1, x2_min, dx2, extrapolate
@@ -591,7 +605,7 @@ void interp3D_nak_uniform_bspline_wrap(
        const double* x1, int mx1, const double* x2, int mx2, const double* x3, int mx3,
        size_t len_indiv_c,
        double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3,
-       bool extrapolate)
+       bool extrapolate, void *stream)
 {
   if (mx1 != mx2 || mx1 != mx3)
     throw std::invalid_argument("mx1, mx2, and mx3 must all be the same value.");
@@ -605,7 +619,7 @@ void interp3D_nak_uniform_bspline_wrap(
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
   dim3 grid(num_blocks, num_grid_indices);
-  interp3D_nak_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp3D_nak_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, nx2, nx3, c, grid_indices, num_grid_indices,
     kx1, kx2, kx3,
     x1, mx1, x2, mx2, x3, mx3,
@@ -634,7 +648,7 @@ void interp4D_nak_uniform_bspline_wrap(
        size_t len_indiv_c,
        double x1_min, double dx1, double x2_min, double dx2, 
        double x3_min, double dx3, double x4_min, double dx4,
-       bool extrapolate)
+       bool extrapolate, void *stream)
 {
   if (mx1 != mx2 || mx1 != mx3 || mx1 != mx4)
     throw std::invalid_argument("mx1, mx2, mx3, and mx4 must all be the same value.");
@@ -648,7 +662,7 @@ void interp4D_nak_uniform_bspline_wrap(
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
   dim3 grid(num_blocks, num_grid_indices);
-  interp4D_nak_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp4D_nak_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, nx2, nx3, nx4, c, grid_indices, num_grid_indices,
     kx1, kx2, kx3, kx4,
     x1, mx1, x2, mx2, x3, mx3, x4, mx4,
@@ -682,7 +696,7 @@ void interp1D_clamped_uniform_bspline_wrap(
        int kx1, const double* x1, int mx1,
        size_t len_indiv_c,
        double x1_min, double dx1,
-       bool extrapolate)
+       bool extrapolate, void *stream)
 {
   if (num_grid_indices < 1)
     throw std::invalid_argument("num_grid_indices must be at least 1.");
@@ -694,7 +708,7 @@ void interp1D_clamped_uniform_bspline_wrap(
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
   dim3 grid(num_blocks, num_grid_indices);
-  interp1D_clamped_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp1D_clamped_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, c, grid_indices, num_grid_indices,
     kx1, x1, mx1, len_indiv_c, x1_min, dx1, extrapolate
   );
@@ -714,7 +728,7 @@ void interp2D_clamped_uniform_bspline_wrap(
        int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
        size_t len_indiv_c,
        double x1_min, double dx1, double x2_min, double dx2,
-       bool extrapolate)
+       bool extrapolate, void *stream)
 {
   if (mx1 != mx2)
     throw std::invalid_argument("mx1 and mx2 must be the same value.");
@@ -728,7 +742,7 @@ void interp2D_clamped_uniform_bspline_wrap(
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
   dim3 grid(num_blocks, num_grid_indices);
-  interp2D_clamped_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp2D_clamped_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, nx2, c, grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, len_indiv_c,
     x1_min, dx1, x2_min, dx2, extrapolate
@@ -751,7 +765,7 @@ void interp3D_clamped_uniform_bspline_wrap(
        const double* x1, int mx1, const double* x2, int mx2, const double* x3, int mx3,
        size_t len_indiv_c,
        double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3,
-       bool extrapolate)
+       bool extrapolate, void *stream)
 {
   if (mx1 != mx2 || mx1 != mx3)
     throw std::invalid_argument("mx1, mx2, and mx3 must all be the same value.");
@@ -765,7 +779,7 @@ void interp3D_clamped_uniform_bspline_wrap(
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
   dim3 grid(num_blocks, num_grid_indices);
-  interp3D_clamped_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp3D_clamped_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, nx2, nx3, c, grid_indices, num_grid_indices,
     kx1, kx2, kx3,
     x1, mx1, x2, mx2, x3, mx3,
@@ -794,7 +808,7 @@ void interp4D_clamped_uniform_bspline_wrap(
        size_t len_indiv_c,
        double x1_min, double dx1, double x2_min, double dx2, 
        double x3_min, double dx3, double x4_min, double dx4,
-       bool extrapolate)
+       bool extrapolate, void *stream)
 {
   if (mx1 != mx2 || mx1 != mx3 || mx1 != mx4)
     throw std::invalid_argument("mx1, mx2, mx3, and mx4 must all be the same value.");
@@ -808,7 +822,7 @@ void interp4D_clamped_uniform_bspline_wrap(
   int num_threads = NUM_THREADS;
   int num_blocks = (mx1 + num_threads - 1) / num_threads;
   dim3 grid(num_blocks, num_grid_indices);
-  interp4D_clamped_uniform_bspline<<<grid, num_threads, 0>>>(
+  interp4D_clamped_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, nx2, nx3, nx4, c, grid_indices, num_grid_indices,
     kx1, kx2, kx3, kx4,
     x1, mx1, x2, mx2, x3, mx3, x4, mx4,

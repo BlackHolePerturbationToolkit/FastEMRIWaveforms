@@ -998,7 +998,6 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
 
     evaluates_parameters_on_host = True  # the coordinate maps run in NumPy
     checks_domain_when_evaluating = True  # see _grid_coordinates
-    shareable = True  # read-only once the interpolants are loaded
 
     def __init__(
         self,

@@ -38,6 +38,8 @@ class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
     default_filename = "ZNAmps_l10_m10_n55_DS2Outer.h5"
     mode_builder_kwargs = dict(lmax=10, nmax=55)
 
+    shareable = True  # read-only once the interpolants are loaded
+
     def _load_interpolants(self, file_path: str) -> None:
         self.interp_dict = {}
         for region_ref in ["A", "B"]:

@@ -50,6 +50,8 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
 
     """
 
+    shareable = False  # resizes its work buffers (temp_mats, buffer_length) while evaluating
+
     def attributes_RomanAmplitude(self):
         """
         attributes:
