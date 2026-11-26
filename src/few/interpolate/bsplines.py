@@ -22,6 +22,21 @@ def _contiguous_with_flat_view(xp, coeff: xp_ndarray) -> "tuple[xp_ndarray, xp_n
     coeff = xp.ascontiguousarray(coeff)
     return coeff, coeff.reshape(-1)
 
+
+def _broadcast_eval_points(xp, *xs) -> "tuple[tuple, list[xp_ndarray]]":
+    """Broadcast evaluation coordinates and flatten them for the kernels.
+
+    Each input is cast to float64 (the kernels read ``double*``) and promoted to at
+    least 1-D, so scalar inputs give shape ``(1,)``. The inputs are broadcast together
+    following NumPy rules and returned as contiguous 1-D arrays, since the kernels
+    take raw pointers and ignore strides.
+
+    Returns:
+        (shape, flat): the broadcast shape, and a list of flat contiguous arrays.
+    """
+    xs = xp.broadcast_arrays(*(xp.atleast_1d(xp.asarray(x, dtype=xp.float64)) for x in xs))
+    return xs[0].shape, [xp.ascontiguousarray(x.ravel()) for x in xs]
+
 class StackedCubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of cubic B-splines coefficients to interpolate many complex functions sampled on the same 1D grids.
 
@@ -1005,54 +1020,40 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
         self,
         x1: Union[float, xp_ndarray],
         x2: Union[float, xp_ndarray],
-        x3: float,
+        x3: Union[float, xp_ndarray],
         *args,
         grid_indices: Optional[xp_ndarray] = None,
         **kwargs,
     ) -> xp_ndarray:
         """
-        Evaluate the spline at given positions (x1, x2) for single value of x3.
+        Evaluate the spline at the given positions (x1, x2, x3).
 
         Args:
-            x1: First interpolation parameter.
-            x2: Second interpolation parameter.
-            x3: Third interpolation parameter.
+            x1: First interpolation parameter. Scalar or array.
+            x2: Second interpolation parameter. Scalar or array.
+            x3: Third interpolation parameter. Scalar or array.
+                ``x1``-``x3`` are broadcast against each other following NumPy
+                rules and cast to float64.
             grid_indices: Array indices of grids to be interpolated (optional; defaults to all grids).
         Returns:
-            Complex interpolated values at the requested points.
+            Interpolated values with shape ``(*S, len(grid_indices))``, where ``S`` is
+            the broadcast shape of the inputs (scalars count as shape ``(1,)``).
+            Complex if ``complex_output=True``, otherwise float64.
         """
-        x1 = self.xp.asarray(x1)
-        x2 = self.xp.asarray(x2)
-        x3 = self.xp.asarray(x3)
-
-        if x3.size == 1:
-            x3 = self.xp.ones_like(x1) * x3
+        shape, (x1, x2, x3) = _broadcast_eval_points(self.xp, x1, x2, x3)
+        mx1 = mx2 = mx3 = x1.shape[0]
 
         tx1, tx2, tx3 = self.knots
         kx1 = kx2 = 3
 
-        # # standard Numpy broadcasting
-        # if x1.shape != x2.shape != x3.shape:
-        #     x1, x2, x3 = np.broadcast_arrays(x1, x2, x3)
-
-        shape = x1.shape
-        x1 = x1.ravel()
-        x2 = x2.ravel()
-        x3 = x3.ravel()
-
-        if x1.size == 0 or x2.size == 0 or x3.size == 0:
+        if mx1 == 0:
             n_modes = self.num_grids if grid_indices is None else len(grid_indices)
             dtype = self.xp.complex128 if self.complex_output else self.xp.float64
-            return self.xp.zeros((0, n_modes), dtype=dtype)
+            return self.xp.zeros(shape + (n_modes,), dtype=dtype)
 
         nx1 = tx1.shape[0]
         nx2 = tx2.shape[0]
         nx3 = tx3.shape[0]
-        mx1 = x1.shape[0]
-        mx2 = x2.shape[0]
-        mx3 = x3.shape[0]
-
-        assert mx1 == mx2 == mx3, "Input arrays must all have the same shape. Currently x1, x2, and x3 have shapes {}, {}, and {}, respectively.".format(x1.shape, x2.shape, x3.shape)
 
         c_in = self.coeff_flatten
         len_indiv_c = self.len_indiv_c
@@ -1079,9 +1080,10 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            return z[:, 0] + 1j * z[:, 1]
+            out = z[:, 0] + 1j * z[:, 1]
         else:
-            return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
+            out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
+        return out.reshape(shape + (len(mode_gi),))
 
 class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of tricubic B-splines coefficients to interpolate many functions sampled on the same uniform 3D grid.
@@ -1238,26 +1240,22 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
         Evaluate the tricubic spline at the given coordinates.
 
         Args:
-            x1: Evaluation coordinate(s) in the :math:`x1` direction. Scalar or
-                array; must be broadcast-compatible with ``x2`` and ``x3``.
-            x2: Evaluation coordinate(s) in the :math:`x2` direction. Scalar or
-                array; must be broadcast-compatible with ``x1`` and ``x3``.
-            x3: Evaluation coordinate(s) in the :math:`x3` direction. A scalar
-                is broadcast to match the shape of ``x1``.
-                Out-of-domain behaviour in all dimensions is controlled by
-                ``extrapolate`` (only effective for ``bc='not-a-knot'`` or
-                ``bc='clamped'``; ``bc='mirror'`` always clamps).
+            x1: Evaluation coordinate(s) in the :math:`x1` direction. Scalar or array.
+            x2: Evaluation coordinate(s) in the :math:`x2` direction. Scalar or array.
+            x3: Evaluation coordinate(s) in the :math:`x3` direction. Scalar or array.
+                ``x1``-``x3`` are broadcast against each other following NumPy rules
+                and cast to float64. Out-of-domain behaviour in all dimensions is
+                controlled by ``extrapolate`` (only effective for ``bc='not-a-knot'``
+                or ``bc='clamped'``; ``bc='mirror'`` always clamps).
             grid_indices: Indices into the stacked coefficient array selecting
                 which functions to evaluate (optional; defaults to all grids).
         Returns:
-            Complex interpolated values, shape ``(len(x1), len(grid_indices))``.
+            Interpolated values with shape ``(*S, len(grid_indices))``, where ``S`` is
+            the broadcast shape of the inputs (scalars count as shape ``(1,)``).
+            Complex if ``complex_output=True``, otherwise float64.
         """
-        x1 = self.xp.asarray(x1)
-        x2 = self.xp.asarray(x2)
-        x3 = self.xp.asarray(x3)
-
-        if x3.size == 1:
-            x3 = self.xp.ones_like(x1) * x3
+        shape, (x1, x2, x3) = _broadcast_eval_points(self.xp, x1, x2, x3)
+        mx1 = mx2 = mx3 = x1.shape[0]
 
         kx1 = kx2 = kx3 = 3
         x1_min = self.x1_min
@@ -1270,23 +1268,10 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
         dx3 = self.dx3
         nx3 = self.nx3
 
-        # # standard Numpy broadcasting
-        # if x1.shape != x2.shape != x3.shape:
-        #     x1, x2, x3 = np.broadcast_arrays(x1, x2, x3)
-
-        shape = x1.shape
-        x1 = x1.ravel()
-        x2 = x2.ravel()
-        x3 = x3.ravel()
-
-        if x1.size == 0 or x2.size == 0 or x3.size == 0:
-            return self.xp.zeros(shape, dtype=x1.dtype)
-
-        mx1 = x1.shape[0]
-        mx2 = x2.shape[0]
-        mx3 = x3.shape[0]
-
-        assert mx1 == mx2 == mx3, "Input arrays must all have the same shape. Currently x1, x2, and x3 have shapes {}, {}, and {}, respectively.".format(x1.shape, x2.shape, x3.shape)
+        if mx1 == 0:
+            n_modes = self.num_grids if grid_indices is None else len(grid_indices)
+            dtype = self.xp.complex128 if self.complex_output else self.xp.float64
+            return self.xp.zeros(shape + (n_modes,), dtype=dtype)
 
         c_in = self.coeff_flatten
         len_indiv_c = self.len_indiv_c
@@ -1320,9 +1305,10 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            return z[:, 0] + 1j * z[:, 1]
+            out = z[:, 0] + 1j * z[:, 1]
         else:
-            return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
+            out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
+        return out.reshape(shape + (len(mode_gi),))
 
 class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of quadcubic B-splines coefficients to interpolate many functions sampled on the same uniform 4D grid.
@@ -1490,32 +1476,23 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
         Evaluate the quadcubic spline at the given coordinates.
 
         Args:
-            x1: Evaluation coordinate(s) in the :math:`x1` direction. Scalar or
-                array; must be broadcast-compatible with ``x2`` and ``x3``.
-            x2: Evaluation coordinate(s) in the :math:`x2` direction. Scalar or
-                array; must be broadcast-compatible with ``x1`` and ``x3``.
-            x3: Evaluation coordinate(s) in the :math:`x3` direction. A scalar
-                is broadcast to match the shape of ``x1``.
-            x4: Evaluation coordinate(s) in the :math:`x4` direction. A scalar
-                is broadcast to match the shape of ``x1``.
-                Out-of-domain behaviour in all dimensions is controlled by
-                ``extrapolate`` (only effective for ``bc='not-a-knot'`` or
-                ``bc='clamped'``; ``bc='mirror'`` always clamps).
+            x1: Evaluation coordinate(s) in the :math:`x1` direction. Scalar or array.
+            x2: Evaluation coordinate(s) in the :math:`x2` direction. Scalar or array.
+            x3: Evaluation coordinate(s) in the :math:`x3` direction. Scalar or array.
+            x4: Evaluation coordinate(s) in the :math:`x4` direction. Scalar or array.
+                ``x1``-``x4`` are broadcast against each other following NumPy rules
+                and cast to float64. Out-of-domain behaviour in all dimensions is
+                controlled by ``extrapolate`` (only effective for ``bc='not-a-knot'``
+                or ``bc='clamped'``; ``bc='mirror'`` always clamps).
             grid_indices: Indices into the stacked coefficient array selecting
                 which functions to evaluate (optional; defaults to all grids).
         Returns:
-            Complex interpolated values, shape ``(len(x1), len(grid_indices))``.
+            Interpolated values with shape ``(*S, len(grid_indices))``, where ``S`` is
+            the broadcast shape of the inputs (scalars count as shape ``(1,)``).
+            Complex if ``complex_output=True``, otherwise float64.
         """
-        x1 = self.xp.asarray(x1)
-        x2 = self.xp.asarray(x2)
-        x3 = self.xp.asarray(x3)
-        x4 = self.xp.asarray(x4)
-
-        if x3.size == 1:
-            x3 = self.xp.ones_like(x1) * x3
-
-        if x4.size == 1:
-            x4 = self.xp.ones_like(x1) * x4
+        shape, (x1, x2, x3, x4) = _broadcast_eval_points(self.xp, x1, x2, x3, x4)
+        mx1 = mx2 = mx3 = mx4 = x1.shape[0]
 
         kx1 = kx2 = kx3 = kx4 = 3
         x1_min = self.x1_min
@@ -1531,27 +1508,10 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
         dx4 = self.dx4
         nx4 = self.nx4
 
-        # # standard Numpy broadcasting
-        # if x1.shape != x2.shape != x3.shape:
-        #     x1, x2, x3 = np.broadcast_arrays(x1, x2, x3)
-
-        shape = x1.shape
-        x1 = x1.ravel()
-        x2 = x2.ravel()
-        x3 = x3.ravel()
-        x4 = x4.ravel()
-        if x1.size == 0 or x2.size == 0 or x3.size == 0 or x4.size == 0:
+        if mx1 == 0:
             n_modes = self.num_grids if grid_indices is None else len(grid_indices)
             dtype = self.xp.complex128 if self.complex_output else self.xp.float64
-            return self.xp.zeros((0, n_modes), dtype=dtype)
-
-
-        mx1 = x1.shape[0]
-        mx2 = x2.shape[0]
-        mx3 = x3.shape[0]
-        mx4 = x4.shape[0]
-
-        assert mx1 == mx2 == mx3 == mx4, "Input arrays must all have the same shape. Currently x1, x2, x3, and x4 have shapes {}, {}, {}, and {}, respectively.".format(x1.shape, x2.shape, x3.shape, x4.shape)
+            return self.xp.zeros(shape + (n_modes,), dtype=dtype)
 
         c_in = self.coeff_flatten
         len_indiv_c = self.len_indiv_c
@@ -1585,9 +1545,10 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            return z[:, 0] + 1j * z[:, 1]
+            out = z[:, 0] + 1j * z[:, 1]
         else:
-            return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
+            out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
+        return out.reshape(shape + (len(mode_gi),))
 
 
 
