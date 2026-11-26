@@ -294,8 +294,13 @@ class FileRegistry(pydantic.BaseModel):
         if registry_path is None:
             registry_path = pathlib.Path(__file__).parent / "registry.yml"
 
-        with open(registry_path, "r") as f:
-            registry = yaml.load(f, Loader=Loader)
+        try:
+            with open(registry_path, "r") as f:
+                registry = yaml.load(f, Loader=Loader)
+        except (OSError, yaml.YAMLError) as e:
+            raise InvalidInputFile(
+                "{} could not be read as a registry.".format(registry_path)
+            ) from e
 
         with open(pathlib.Path(__file__).parent / "registry.schema.json", "r") as f:
             schema = json.load(f)

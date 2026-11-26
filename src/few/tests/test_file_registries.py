@@ -58,12 +58,12 @@ def registries(tmp_path):
 @pytest.fixture
 def clean_globals():
     """Reset FEW globals (and runtime registrations) before and after the test."""
-    saved = list(few_globals._REGISTERED_FILE_REGISTRIES)
-    few_globals._REGISTERED_FILE_REGISTRIES.clear()
+    saved = few.clear_file_registries()
     few_globals.reset(quiet=True)
     yield
-    few_globals._REGISTERED_FILE_REGISTRIES[:] = saved
+    few.clear_file_registries()
     few_globals.reset(quiet=True)
+    few.register_file_registry(*saved)
 
 
 def test_registry_must_define_its_repositories(tmp_path):

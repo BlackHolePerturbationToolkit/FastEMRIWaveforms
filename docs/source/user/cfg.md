@@ -114,7 +114,8 @@ Every registry must define all the repositories its files refer to. When registr
 
 - a repository whose name is already used by another registry for a different URL pattern is renamed internally;
 - a file declared in several registries must, in each pair of registries declaring it, have at least one checksum
-  algorithm in common and the same checksum value for every algorithm in common (otherwise an error is raised)
+  algorithm in common and the same checksum value for every algorithm in common (otherwise an error is raised);
+  the merged entry gets the union of their checksums, of their repositories and of their tags.
 
 Registries are identified by their path: several registries may share a file name (e.g. `registry.yml`) as long
 as they are stored in different places, while registering the same path twice has no effect.
