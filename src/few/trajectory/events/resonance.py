@@ -26,8 +26,10 @@ from ...parameters.coordinates import PEX, StateCoordinates, get_state_coordinat
 if TYPE_CHECKING:
     from few.odeint.integrate import Integrate
 
-INACTIVE_RESONANCE_DISTANCE = 1.0
-"""Distance reported for resonances that have already been triggered."""
+REARM_FACTOR = 2.0
+"""Sets how far a resonance must move back into the region it came from, after being crossed,
+before it is treated as never crossed again. This is measured in units of the larger of two values:
+the distance to resonance just after the jump, and the frequency width of the resonance."""
 
 FREQUENCY_DERIVATIVE_METHODS = ("finite_difference", "dense_output")
 """The methods available to compute the time derivative of the resonant frequency; see
@@ -114,8 +116,12 @@ class ResonanceBase(EventGroupBase, ABC):
     Each resonance is described by a row of integer indices ``kappa``, and is crossed when the
     linear combination ``kappa @ f`` of the frequencies ``f`` returned by
     :meth:`get_frequencies` passes through zero. On crossing, :meth:`action` applies the jumps
-    returned by :meth:`resonance_jumps` to the state vector and disables that resonance, so
-    that it cannot be triggered again during the same integration.
+    returned by :meth:`resonance_jumps` to the state vector.
+
+    While transient self-force resonances are only encountered once, more exotic resonances
+    (e.g. dynamical tidal perturber) may lead to multiple crossings per integration.
+    A repeated resonance crossing is applied only if it goes the opposite way to the last crossing
+    of that resonance (see :attr:`last_crossing_direction`).
 
     Subclasses must define :attr:`jump_coordinates` and implement
     :meth:`resonance_jump_amplitudes`. They may also override :attr:`num_frequencies`,
@@ -190,8 +196,15 @@ class ResonanceBase(EventGroupBase, ABC):
             )
 
         self.resonance_indices = resonance_indices
-        self.active = np.ones(self.num_resonances, dtype=bool)
-        """Which resonances can still be triggered. Reset at the start of each integration."""
+        self.last_crossing_direction = np.zeros(self.num_resonances, dtype=int)
+        """For each resonance, the sign of ``kappa @ f`` just after its last crossing: +1 if it
+        was crossed from below, -1 if from above. 0 means it has not been crossed, or has been
+        reset (see :meth:`get_distances_to_events`). A crossing in the same direction as the
+        last one is ignored. Reset at the start of each integration."""
+
+        self.rearm_distance = np.zeros(self.num_resonances)
+        """For each crossed resonance, how far ``kappa @ f`` must move back past zero
+        before :attr:`last_crossing_direction` is reset."""
 
         self.crossings: list[ResonanceCrossing] = []
         """The resonances crossed during the last integration, in the order they were crossed."""
@@ -227,7 +240,8 @@ class ResonanceBase(EventGroupBase, ABC):
                 f"Resonance events ({self.name}) are not yet supported for backwards integration."
             )
         # every resonance can be triggered again in a new integration
-        self.active = np.ones(self.num_resonances, dtype=bool)
+        self.last_crossing_direction = np.zeros(self.num_resonances, dtype=int)
+        self.rearm_distance = np.zeros(self.num_resonances)
         self.crossings = []
         super().initialise(t0, y0, spline_info, integrator)
 
@@ -370,11 +384,45 @@ class ResonanceBase(EventGroupBase, ABC):
         integrator: "Integrate",
     ) -> np.ndarray:
         frequencies = self.get_frequencies(t, y, spline_info, integrator)
-        return np.where(
-            self.active,
-            self.resonance_indices @ frequencies,
-            INACTIVE_RESONANCE_DISTANCE,
+        return self.resonance_indices @ frequencies
+
+    def get_sign_changes(self) -> np.ndarray:
+        """
+        The resonances crossed in the last step, leaving out repeat crossings: those in the
+        same direction as the previous crossing of the same resonance. A repeat crossing can
+        happen only because the jump moved the state back across the resonance (see
+        :class:`ResonanceBase`).
+        """
+        changed = super().get_sign_changes()
+        direction = np.sign(self.distances_to_events[changed])
+        return changed[direction != self.last_crossing_direction[changed]]
+
+    def get_distances_to_events(
+        self,
+        t,
+        y,
+        spline_info,
+        integrator,
+        update_previous=True,
+        indices=None,
+    ):
+        """
+        As :meth:`EventGroupBase.get_distances_to_events`. In addition, at the end of each step
+        it resets the record of the last crossing for any resonance whose ``kappa @ f`` has
+        moved well back into the region it was crossed from without crossing again. Here "well
+        back" means beyond :attr:`rearm_distance`. This covers the case where, after the jump,
+        the trajectory moves away from the resonance instead of crossing it again. A later
+        crossing in the original direction is then real, and is applied.
+        """
+        distances = super().get_distances_to_events(
+            t, y, spline_info, integrator, update_previous, indices
         )
+        if update_previous and indices is None:
+            reset = (self.last_crossing_direction != 0) & (
+                self.last_crossing_direction * distances < -self.rearm_distance
+            )
+            self.last_crossing_direction[reset] = 0
+        return distances
 
     def resonant_frequency_derivative(
         self,
@@ -606,8 +654,8 @@ class ResonanceBase(EventGroupBase, ABC):
         idx: int = 0,
     ) -> np.ndarray:
         """
-        Apply the jumps of resonance `idx` to the state vector, and disable it so that it is
-        not triggered again during this integration.
+        Apply the jumps of resonance `idx` to the state vector, and record the direction of the
+        crossing, so that a repeat crossing caused by the jump is ignored.
         """
         kappa = self.resonance_indices[idx]
         crossing = ResonanceCrossing(
@@ -637,8 +685,17 @@ class ResonanceBase(EventGroupBase, ABC):
         jumps = self.resonance_jumps(crossing, values, integrator)
         y_new = self.apply_jumps(y, jumps, values, integrator)
 
+        # the side of the resonance the trajectory is on after the crossing: the distance at the
+        # end of the step in which it was found (fixed by the sign change)
+        direction = int(np.sign(self.distances_to_events[idx]))
+        if direction == 0:
+            direction = int(np.sign(crossing.frequency_derivative))
+        distance_after_jump = kappa @ self.get_frequencies(t, y_new, None, integrator)
+        width = np.sqrt(abs(crossing.frequency_derivative) / (2 * np.pi))
+        self.last_crossing_direction[idx] = direction
+        self.rearm_distance[idx] = REARM_FACTOR * max(abs(distance_after_jump), width)
+
         self.crossings.append(crossing)
-        self.active[idx] = False
         return y_new
 
 
