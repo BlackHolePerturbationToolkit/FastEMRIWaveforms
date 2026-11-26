@@ -445,8 +445,12 @@ def test_unknown_jump_name_raises():
 class RecordingTidalResonance(TidalResonanceBase):
     jump_coordinates = "elq"
 
+    def __init__(self, *args, **kwargs):
+        self.values = []
+        super().__init__(*args, **kwargs)
+
     def resonance_jump_amplitudes(self, crossing, values, integrator, harmonics):
-        self.values = dict(values)
+        self.values.append(dict(values))
         return {}
 
 
@@ -469,15 +473,22 @@ def test_tidal_resonance():
     traj = EvolveTrajectory(model=PN5, events=[event])
     traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
 
-    model = traj.model
-    y = np.array([event.values[name] for name in model.state_vector_labels])
-    f_r = model(y)[model.state_element_index("Phi_r")] / (2 * np.pi)
-    np.testing.assert_allclose(f_r, f_tidal, rtol=1e-8)
+    # f_r rises to a maximum and then falls towards the separatrix, so it passes through the
+    # constant tidal frequency twice: upwards, then downwards
+    assert len(event.crossings) == 2
+    assert event.crossings[0].frequency_derivative > 0
+    assert event.crossings[1].frequency_derivative < 0
 
-    # the tidal phase advances linearly from its initial value, and enters the resonant phase
-    (crossing,) = event.crossings
-    tidal_phase = 0.5 + 2 * np.pi * f_tidal * crossing.t
-    assert crossing.phase == pytest.approx(event.values["Phi_r"] - tidal_phase)
+    model = traj.model
+    for crossing, values in zip(event.crossings, event.values):
+        y = np.array([values[name] for name in model.state_vector_labels])
+        f_r = model(y)[model.state_element_index("Phi_r")] / (2 * np.pi)
+        np.testing.assert_allclose(f_r, f_tidal, rtol=1e-8)
+
+        # the tidal phase advances linearly from its initial value, and enters the resonant
+        # phase
+        tidal_phase = 0.5 + 2 * np.pi * f_tidal * crossing.t
+        assert crossing.phase == pytest.approx(values["Phi_r"] - tidal_phase)
 
 
 def test_tidal_resonance_dense_output():
@@ -503,10 +514,10 @@ def test_tidal_resonance_dense_output():
         )
         traj = EvolveTrajectory(model=PN5, events=[event])
         traj(dict(PN5_PARAMS), duration=4 * YRSID_SI)
-        (crossing,) = event.crossings
-        gammas[method] = crossing.frequency_derivative
-    assert gammas["dense_output"] == pytest.approx(
-        gammas["finite_difference"], rel=1e-5
+        assert len(event.crossings) == 2
+        gammas[method] = [c.frequency_derivative for c in event.crossings]
+    np.testing.assert_allclose(
+        gammas["dense_output"], gammas["finite_difference"], rtol=1e-5
     )
 
 
