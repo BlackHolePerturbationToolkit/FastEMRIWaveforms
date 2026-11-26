@@ -42,6 +42,8 @@ class SchwarzEccentricInterpAmplitude(AmplitudeLMKNPEXBase):
 
     interp: StackedBicubicBSplineEvaluator
 
+    shareable = True  # read-only once the interpolant is built
+
     def __init__(
         self,
         filename: Optional[str] = None,

@@ -110,7 +110,7 @@ void interp2D_bivariate_fp_bspline_wrap(
   double* z, const double* tx1, int nx1, const double* tx2, int nx2,
   double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
-  size_t len_indiv_c)
+  size_t len_indiv_c, void *stream)
 {
   if (mx1 != mx2)
   {
@@ -134,7 +134,7 @@ void interp2D_bivariate_fp_bspline_wrap(
 
   int num_blocks = (mx1 + NUM_THREADS - 1) / NUM_THREADS;
   dim3 grid(num_blocks, num_grid_indices);
-  interp2D_bivariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size>>>(
+  interp2D_bivariate_fp_bspline<<<grid, NUM_THREADS, shared_memory_size, (cudaStream_t)stream>>>(
     z, tx1, nx1, tx2, nx2, c, grid_indices, num_grid_indices,
     kx1, kx2, x1, mx1, x2, mx2, len_indiv_c
   );
@@ -826,4 +826,15 @@ void interp4D_clamped_uniform_bspline_wrap(
     x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4, extrapolate
   );
   #endif
+}
+
+// 1 if this translation unit was compiled for the GPU backend; the Cython wrappers use it to
+// decide whether to look up the caller's CUDA stream
+int amp_interp_gpu_build()
+{
+#ifdef __CUDACC__
+  return 1;
+#else
+  return 0;
+#endif
 }

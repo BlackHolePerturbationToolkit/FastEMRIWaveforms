@@ -3,7 +3,7 @@ cimport numpy as np
 from libcpp.string cimport string
 from libc.stddef cimport size_t
 
-from few.cutils.wrappers import pointer_adjust
+from few.cutils.wrappers import pointer_adjust, current_stream_ptr
 
 assert sizeof(int) == sizeof(np.int32_t)
 
@@ -98,7 +98,9 @@ cdef extern from "AmpInterpWrappers.hh":
        double* z, const double* tx1, int nx1, const double* tx2, int nx2,
        double* c, const int* grid_indices, int num_grid_indices,
        int kx1, int kx2, const double* x1, int mx1, const double* x2, int mx2,
-       size_t len_indiv_c) except+
+       size_t len_indiv_c, void *stream) except+ nogil
+
+    int amp_interp_gpu_build()
     
     void interp2D_mirror_uniform_bspline_wrap(
        double* z, int nx1, int nx2,
@@ -118,10 +120,16 @@ def interp2D(z, tx, nx, ty, ny, c, grid_indices, num_grid_indices, kx, ky, x, mx
     cdef size_t x_in = x
     cdef size_t y_in = y
 
-    interp2D_bivariate_fp_bspline_wrap(<double*> z_in, <double*> tx_in, nx, <double*> ty_in, ny, <double*> c_in,
-            <int*> grid_indices_in, num_grid_indices,
-            kx, ky, <double*> x_in, mx,
-            <double*> y_in, my, len_indiv_c)
+    cdef int nx_in = nx, ny_in = ny, num_grid_indices_in = num_grid_indices
+    cdef int kx_in = kx, ky_in = ky, mx_in = mx, my_in = my
+    cdef size_t len_indiv_c_in = len_indiv_c
+    cdef size_t stream_in = current_stream_ptr() if amp_interp_gpu_build() else 0
+
+    with nogil:
+        interp2D_bivariate_fp_bspline_wrap(<double*> z_in, <double*> tx_in, nx_in, <double*> ty_in, ny_in, <double*> c_in,
+                <int*> grid_indices_in, num_grid_indices_in,
+                kx_in, ky_in, <double*> x_in, mx_in,
+                <double*> y_in, my_in, len_indiv_c_in, <void*> stream_in)
 
 @pointer_adjust
 def interp2D_mirror_uniform(z, nx1, nx2, c, grid_indices, num_grid_indices, kx1, kx2, x1, mx1, x2, mx2, len_indiv_c, x1_min, dx1, x2_min, dx2):

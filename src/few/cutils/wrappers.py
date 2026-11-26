@@ -25,6 +25,13 @@ def obj_to_ptr(obj):
         return obj
 
 
+def current_stream_ptr() -> int:
+    """Handle of CuPy's current CUDA stream for the calling thread (0 for the legacy default
+    stream). The compiled GPU functions launch their kernels on it and synchronise only it, so
+    host threads that each use their own stream can share the GPU concurrently."""
+    return cp.cuda.get_current_stream().ptr if gpu else 0
+
+
 def wrapper(*args, **kwargs):
     """Function to convert array and C/C++ class arguments to ptrs
 

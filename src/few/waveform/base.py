@@ -8,6 +8,7 @@ from ..amplitude.ylm import ModeHarmonicGenerator
 from ..summation.lmkn import LMKNInterpolatedFDModeSum, LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
 from ..core.modules import BackendLike, ParallelModuleBase
+from ..core.sharing import get_shared_module
 from ..constants import MRSUN_SI
 from ..parameters.masses import populate_dict_with_mass_parameters
 
@@ -48,6 +49,11 @@ class WaveformModelBase(ParallelModuleBase):
         a model whose mode basis is not the standard spin-weighted spherical harmonics.
     - `trajectory_interface`: The class interfacing the trajectory model with the FEW integrator. By default, this is the
         `few.trajectory.EvolveTrajectory` class, which is designed to work with in-built trajectory models.
+
+    Threads and processes: a waveform model instance must not be called from several threads at once (its trajectory
+    generator keeps per-call state), so give each host thread its own instance. Instances share their amplitude
+    generator and its data through a process-wide cache (see `share_amplitude_generator`), so this costs little memory.
+    To hand a model to other processes without copying its GPU data, see `few.core.sharing.export_model`.
     """
 
     trajectory_generator: "TrajectoryBase"
@@ -135,6 +141,7 @@ class WaveformModelBase(ParallelModuleBase):
         amplitude_model_kwargs: dict[str, Any] | None = None,
         mode_generator_kwargs: dict[str, Any] | None = None,
         force_backend: BackendLike = None,
+        share_amplitude_generator: bool = True,
     ):
         """
         Build the trajectory, amplitude and mode generators of this model.
@@ -153,6 +160,12 @@ class WaveformModelBase(ParallelModuleBase):
                 ``harmonic_generator_kwargs`` (passed to `harmonic_generator_class`), ``mode_selector`` or
                 ``specific_modes``.
             force_backend: The backend to use, passed to every generator.
+            share_amplitude_generator: If True (default), and the amplitude model is
+                ``shareable``, take the amplitude generator from the process-wide module cache
+                (:mod:`few.core.sharing`): every waveform model in this process built with the
+                same amplitude model, ``amplitude_model_kwargs``, backend and GPU then uses one
+                amplitude generator, so its data is loaded and stored once. Set it to False for
+                a private copy, e.g. to modify the amplitude generator.
         """
         super().__init__(force_backend=force_backend)
 
@@ -166,11 +179,13 @@ class WaveformModelBase(ParallelModuleBase):
             model=self.trajectory_model, **with_backend(trajectory_model_kwargs)
         )
 
-        self.amplitude_generator = (
-            self.amplitude_model(**with_backend(amplitude_model_kwargs))
-            if self.amplitude_model is not None
-            else None
-        )
+        amplitude_kwargs = with_backend(amplitude_model_kwargs)
+        if self.amplitude_model is None:
+            self.amplitude_generator = None
+        elif share_amplitude_generator and getattr(self.amplitude_model, "shareable", False):
+            self.amplitude_generator = get_shared_module(self.amplitude_model, amplitude_kwargs)
+        else:
+            self.amplitude_generator = self.amplitude_model(**amplitude_kwargs)
 
         self.mode_generator = None
         if self.amplitude_generator is not None:

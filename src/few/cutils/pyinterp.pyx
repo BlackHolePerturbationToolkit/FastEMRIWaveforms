@@ -2,23 +2,25 @@ import numpy as np
 cimport numpy as np
 from libcpp cimport bool
 
-from few.cutils.wrappers import wrapper
+from few.cutils.wrappers import wrapper, current_stream_ptr
 
 assert sizeof(int) == sizeof(np.int32_t)
 
-cdef extern from "interpolate.hh":
+cdef extern from "interpolate.hh" nogil:
     ctypedef void* cmplx 'cmplx'
-    void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, double *B, double *upper_diag, double *diag, double *lower_diag)
+    void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, double *B, double *upper_diag, double *diag, double *lower_diag, void *stream)
 
     void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                     cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
                     bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds,
-                    bool single_precision, bool time_derivative, int dev);
+                    bool single_precision, bool time_derivative, int dev, void *stream);
 
     void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                            cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
                            bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t,
-                           bool time_derivative, int dev) except+
+                           bool time_derivative, int dev, void *stream) except+
+
+    int interpolate_gpu_build()
 
     void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
                            int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev);
@@ -27,6 +29,11 @@ cdef extern from "interpolate.hh":
                          cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
                          int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
                          double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps, double t_lo, double t_hi, bool time_derivative, int dev);
+
+
+cdef size_t _stream():
+    # the caller's CuPy stream on the GPU backend; ignored (0) on the CPU backend
+    return current_stream_ptr() if interpolate_gpu_build() else 0
 
 
 def interpolate_arrays_wrap(*args, **kwargs):
@@ -42,7 +49,12 @@ def interpolate_arrays_wrap(*args, **kwargs):
     cdef size_t diag_in = diag
     cdef size_t lower_diag_in = lower_diag
 
-    interpolate_arrays(<double *>t_arr_in, <double *>interp_array_in, ninterps, length, <double *>B_in, <double *>upper_diag_in, <double *>diag_in, <double *>lower_diag_in)
+    cdef int ninterps_in = ninterps
+    cdef int length_in = length
+    cdef size_t stream_in = _stream()
+
+    with nogil:
+        interpolate_arrays(<double *>t_arr_in, <double *>interp_array_in, ninterps_in, length_in, <double *>B_in, <double *>upper_diag_in, <double *>diag_in, <double *>lower_diag_in, <void *>stream_in)
 
 
 def get_waveform_wrap(*args, time_derivative=False, **kwargs):
@@ -83,28 +95,43 @@ def get_waveform_wrap(*args, time_derivative=False, **kwargs):
     cdef size_t custom_t_grid_in = custom_t_grid
     cdef size_t group_inds_in = group_inds
 
-    get_waveform(
-        <cmplx *>d_waveform_in,
-        <double *>t_knots_in,
-        <double *>interp_array_in,
-        <double *>phase_interp_array_in,
-        <cmplx *>ylms_in,
-        <int *>mode_inds_in,
-        <int *>dense_knot_bounds_in,
-        init_len,
-        num_teuk_modes,
-        n_out_array,
-        use_custom_t_grid,
-        <double *>custom_t_grid_in,
-        t0,
-        delta_t,
-        group_modes,
-        num_groups,
-        <int *>group_inds_in,
-        single_precision,
-        time_derivative,
-        device
-    )
+    cdef int init_len_in = init_len
+    cdef int num_teuk_modes_in = num_teuk_modes
+    cdef int n_out_array_in = n_out_array
+    cdef bool use_custom_t_grid_in = use_custom_t_grid
+    cdef double t0_in = t0
+    cdef double delta_t_in = delta_t
+    cdef bool group_modes_in = group_modes
+    cdef int num_groups_in = num_groups
+    cdef bool single_precision_in = single_precision
+    cdef bool time_derivative_in = time_derivative
+    cdef int device_in = device
+    cdef size_t stream_in = _stream()
+
+    with nogil:
+        get_waveform(
+            <cmplx *>d_waveform_in,
+            <double *>t_knots_in,
+            <double *>interp_array_in,
+            <double *>phase_interp_array_in,
+            <cmplx *>ylms_in,
+            <int *>mode_inds_in,
+            <int *>dense_knot_bounds_in,
+            init_len_in,
+            num_teuk_modes_in,
+            n_out_array_in,
+            use_custom_t_grid_in,
+            <double *>custom_t_grid_in,
+            t0_in,
+            delta_t_in,
+            group_modes_in,
+            num_groups_in,
+            <int *>group_inds_in,
+            single_precision_in,
+            time_derivative_in,
+            device_in,
+            <void *>stream_in,
+        )
 
 
 def get_waveform_half_wrap(*args, time_derivative=False, **kwargs):
@@ -140,23 +167,34 @@ def get_waveform_half_wrap(*args, time_derivative=False, **kwargs):
     cdef size_t dense_knot_bounds_in = dense_knot_bounds
     cdef size_t custom_t_grid_in = custom_t_grid
 
-    get_waveform_half(
-        <cmplx *>d_waveform_in,
-        <double *>t_knots_in,
-        <double *>interp_array_in,
-        <double *>phase_interp_array_in,
-        <cmplx *>ylms_in,
-        <int *>mode_inds_in,
-        <int *>dense_knot_bounds_in,
-        init_len,
-        num_teuk_modes,
-        use_custom_t_grid,
-        <double *>custom_t_grid_in,
-        t0,
-        delta_t,
-        time_derivative,
-        device,
-    )
+    cdef int init_len_in = init_len
+    cdef int num_teuk_modes_in = num_teuk_modes
+    cdef bool use_custom_t_grid_in = use_custom_t_grid
+    cdef double t0_in = t0
+    cdef double delta_t_in = delta_t
+    cdef bool time_derivative_in = time_derivative
+    cdef int device_in = device
+    cdef size_t stream_in = _stream()
+
+    with nogil:
+        get_waveform_half(
+            <cmplx *>d_waveform_in,
+            <double *>t_knots_in,
+            <double *>interp_array_in,
+            <double *>phase_interp_array_in,
+            <cmplx *>ylms_in,
+            <int *>mode_inds_in,
+            <int *>dense_knot_bounds_in,
+            init_len_in,
+            num_teuk_modes_in,
+            use_custom_t_grid_in,
+            <double *>custom_t_grid_in,
+            t0_in,
+            delta_t_in,
+            time_derivative_in,
+            device_in,
+            <void *>stream_in,
+        )
 
 
 def get_fd_bin_ranges_wrap(*args, **kwargs):
