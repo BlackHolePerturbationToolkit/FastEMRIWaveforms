@@ -18,4 +18,4 @@ if __name__ == "__main__":
     if options.disable:
         tags = os.environ.get("FEW_DISABLED_TAGS", "").split(";") + options.disable
         os.environ["FEW_DISABLED_TAGS"] = ";".join(tag for tag in tags if tag)
-    sys.exit(pytest.main([str(pathlib.Path(__file__).parent), *pytest_args]))
+    sys.exit(pytest.main([str(pathlib.Path(__file__).parent), "-ra", *pytest_args]))
