@@ -15,19 +15,32 @@
    user/install
 
 .. toctree::
-   :maxdepth: 4
-   :caption: Tutorial:
+   :maxdepth: 2
+   :caption: Tutorials (basic):
 
-   tutorial/trajectory/basic-operation
-   tutorial/trajectory/geodesic
-   tutorial/trajectory/event-handling
-   tutorial/trajectory/custom-models
-   tutorial/Amplitude_tutorial
-   tutorial/waveform
-   tutorial/modeselect
-   tutorial/modesummation
-   tutorial/cubicspline
-   tutorial/swsh
+   tutorial/Basic/Trajectories/generating_emri_trajectories
+   tutorial/Basic/Amplitudes/computing_mode_amplitudes
+   tutorial/Basic/Waveforms/generating_a_waveform
+   tutorial/Basic/Waveforms/time_vs_frequency_domain
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Tutorials (advanced):
+
+   tutorial/Advanced/Trajectories/custom_trajectory_models
+   tutorial/Advanced/Trajectories/event_handling
+   tutorial/Advanced/Amplitudes/custom_amplitude_models
+   tutorial/Advanced/Waveforms/custom_waveform_construction
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Tutorials (tools):
+
+   tutorial/Tools/geodesic_utilities
+   tutorial/Tools/splines
+   tutorial/Tools/mode_selection
+   tutorial/Tools/mode_summation
+   tutorial/Tools/spin_weighted_spherical_harmonics
 
 .. toctree::
    :maxdepth: 4

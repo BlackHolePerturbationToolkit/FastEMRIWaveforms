@@ -39,24 +39,14 @@ src_dir = root_dir / "examples"
 trg_dir = root_dir / "docs" / "source" / "tutorial"
 trg_dir.mkdir(parents=True, exist_ok=True)
 
-trg_dir_traj = trg_dir / "trajectory"
-trg_dir_traj.mkdir(parents=True, exist_ok=True)
-
-for example in (
-    "trajectory/basic-operation",
-    "trajectory/event-handling",
-    "trajectory/custom-models",
-    "Amplitude_tutorial",
-    "modeselect",
-    "modesummation",
-    "cubicspline",
-    "swsh",
-    "utility",
-    "waveform",
-):
-    filename = example + ".ipynb"
-    if not (trg_dir / filename).is_file():
-        os.symlink(src_dir / filename, trg_dir / filename)
+# Mirror every notebook of examples/ (Basic/, Advanced/, Tools/) as a symlink under the tutorial directory
+for notebook in sorted(src_dir.rglob("*.ipynb")):
+    if ".ipynb_checkpoints" in notebook.parts:
+        continue
+    link = trg_dir / notebook.relative_to(src_dir)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if not link.is_symlink() and not link.exists():
+        os.symlink(notebook, link)
 try:
     os.symlink(src_dir / "files", trg_dir / "files", target_is_directory=True)
 except FileExistsError:

@@ -66,6 +66,27 @@ DEFAULT_MODEL_SPECIFICATION = {
 
 
 def get_model(specification: dict):
+    """Return the waveform model matching the requested specification.
+
+    The specification may contain ``eccentric``, ``precessing``, and
+    ``spin_spin`` boolean keys; omitted keys default to ``False``. Available
+    combinations are defined by :data:`DEFAULT_MODEL_SPECIFICATION`.
+
+    Example:
+        >>> DEFAULT_MODEL_SPECIFICATION["eccentric"]["non_precessing"]["no_spin_spin"]
+        <class ...>
+        >>> model = get_model({"eccentric": True})
+
+    Args:
+        specification: Model options, with optional ``eccentric``,
+            ``precessing``, and ``spin_spin`` flags.
+
+    Returns:
+        The waveform model class registered for the requested options.
+
+    Raises:
+        ValueError: If no model is available for the requested combination.
+    """
     eccentric = specification.get("eccentric", False)
     precessing = specification.get("precessing", False)
     spin_spin = specification.get("spin_spin", False)
