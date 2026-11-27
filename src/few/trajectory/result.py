@@ -357,10 +357,20 @@ class TrajectoryResult[Citable]:
         return coeffs
 
     def new_spline_knots(self, t_new: np.ndarray) -> TrajectoryResult:
-        """TODO: docs
+        """
+        Insert additional knots t_new into the trajectory spline without changing the solution it represents. New knots that coincide with existing ones are ignored.
+
+        Args:
+            t_new: Times at which to insert new spline knots. Must be finite, one-dimensional
+                and lie within the time interval spanned by ``t``.
+
+        Returns:
+            A new TrajectoryResult with the merged knots as its time array, the state vector
+            evaluated at all knots, and the corresponding refined spline coefficients. Initial
+            conditions, labels, ``t_max`` and event trigger locations are copied over.
         """
         if self.spline_coeffs is None:
-            raise ValueError("No dense-output spline coefficients available to refine.")
+            raise ValueError("No spline coefficients available to refine.")
         if self.t.size < 2:
             raise ValueError("At least two trajectory knots are required.")
         direction = 1 if self.t[-1] > self.t[0] else -1
