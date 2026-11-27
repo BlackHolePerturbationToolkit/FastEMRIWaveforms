@@ -317,23 +317,27 @@ def evaluate_dense_output_given_coefficients(
 
 
 def rescale_spline_coefficients_to_new_interval(
-    spline_coeffs: np.ndarray, s_new: float
+    spline_coeffs: np.ndarray, s_new: float | np.ndarray
 ):
-    assert spline_coeffs.ndim == 2
+    assert spline_coeffs.ndim in (2,3)
+
+    s_new = np.asarray(s_new)
+    if s_new.ndim > 0:
+        s_new = s_new[..., None]
 
     # Extract the coefficients of the spline over the last time step
-    rcont2 = spline_coeffs[:, -7]
-    rcont3 = spline_coeffs[:, -6]
-    rcont4 = spline_coeffs[:, -5]
-    rcont5 = spline_coeffs[:, -4]
-    rcont6 = spline_coeffs[:, -3]
-    rcont7 = spline_coeffs[:, -2]
-    rcont8 = spline_coeffs[:, -1]
+    rcont2 = spline_coeffs[..., -7]
+    rcont3 = spline_coeffs[..., -6]
+    rcont4 = spline_coeffs[..., -5]
+    rcont5 = spline_coeffs[..., -4]
+    rcont6 = spline_coeffs[..., -3]
+    rcont7 = spline_coeffs[..., -2]
+    rcont8 = spline_coeffs[..., -1]
 
     spline_coeffs = spline_coeffs.copy()
 
     # Update the spline info (computed in by Niels in the Mathematica FEW_splines.nb)
-    spline_coeffs[:, -7] = s_new * (
+    spline_coeffs[..., -7] = s_new * (
         rcont2
         - (-1 + s_new)
         * (
@@ -346,7 +350,7 @@ def rescale_spline_coefficients_to_new_interval(
             )
         )
     )
-    spline_coeffs[:, -6] = s_new**2 * (
+    spline_coeffs[..., -6] = s_new**2 * (
         rcont3
         + (-1 + s_new)
         * (
@@ -355,7 +359,7 @@ def rescale_spline_coefficients_to_new_interval(
             * (rcont5 + s_new * (rcont6 - (-1 + s_new) * (rcont7 + rcont8 * s_new)))
         )
     )
-    spline_coeffs[:, -5] = s_new**3 * (
+    spline_coeffs[..., -5] = s_new**3 * (
         rcont4
         + (-1 + s_new)
         * (
@@ -366,16 +370,16 @@ def rescale_spline_coefficients_to_new_interval(
             * (rcont7 * (-1 + 4 * s_new) + rcont8 * s_new * (-2 + 5 * s_new))
         )
     )
-    spline_coeffs[:, -4] = s_new**4 * (
+    spline_coeffs[..., -4] = s_new**4 * (
         rcont5
         - (-1 + s_new)
         * (-2 * rcont6 + (-1 + s_new) * (3 * rcont7 - rcont8 + 4 * rcont8 * s_new))
     )
-    spline_coeffs[:, -3] = s_new**5 * (
+    spline_coeffs[..., -3] = s_new**5 * (
         rcont6 - 3 * (-1 + s_new) * (rcont7 + rcont8 * (-1 + 2 * s_new))
     )
-    spline_coeffs[:, -2] = (rcont7 + 3 * rcont8 * (-1 + s_new)) * s_new**6
-    spline_coeffs[:, -1] = rcont8 * s_new**7
+    spline_coeffs[..., -2] = (rcont7 + 3 * rcont8 * (-1 + s_new)) * s_new**6
+    spline_coeffs[..., -1] = rcont8 * s_new**7
 
     return spline_coeffs
 
@@ -412,6 +416,42 @@ def extend_spline_coefficients_to_final_interval(spline_coeffs: np.ndarray) -> N
         - spline_coeffs[-2, :, 7]
     )
 
+def reverse_spline_coefficients(spline_coeffs: np.ndarray) -> np.ndarray:
+    """TODO: add docstring"""
+    new_spline_coeffs = (
+        spline_coeffs.copy()
+    )  # np.roll(spline_coeffs.copy(), axis=0, shift=10)
+    new_spline_coeffs[..., 0] = spline_coeffs[..., 0] + spline_coeffs[..., 1]
+    new_spline_coeffs[..., 1] = -spline_coeffs[..., 1]
+    new_spline_coeffs[..., 2] = spline_coeffs[..., 2] + spline_coeffs[..., 3]
+    new_spline_coeffs[..., 3] = -spline_coeffs[..., 3]
+    new_spline_coeffs[..., 4] = spline_coeffs[..., 4] + spline_coeffs[..., 5]
+    new_spline_coeffs[..., 5] = -spline_coeffs[..., 5]
+    new_spline_coeffs[..., 6] = spline_coeffs[..., 6] + spline_coeffs[..., 7]
+    new_spline_coeffs[..., 7] = -spline_coeffs[..., 7]
+
+    return new_spline_coeffs
+
+def split_spline_coefficients(spline_coeffs, frac):
+    """TODO: add docstring"""
+    frac = np.atleast_1d(np.asarray(frac, dtype=float))
+    if not np.all((0 < frac) & (frac < 1)):
+        raise ValueError("New spline knots must be between 0 and 1")
+
+    edges = np.concatenate(([0.], frac, [1.]))
+    a, b = edges[:-1], edges[1:]
+
+    coeffs_batch = np.broadcast_to(
+        spline_coeffs, (len(a), *spline_coeffs.shape)
+    )
+
+    #For a subinterval [a,b], the polynomial P(a+(b-a)*u)
+    new_spline_coefs = rescale_spline_coefficients_to_new_interval(coeffs_batch, b)
+    new_spline_coefs = reverse_spline_coefficients(new_spline_coefs)
+    new_spline_coefs = rescale_spline_coefficients_to_new_interval(new_spline_coefs, (b - a) / b)
+    new_spline_coefs = reverse_spline_coefficients(new_spline_coefs)
+
+    return new_spline_coefs
 
 class DOPR853:
     """

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
@@ -10,6 +11,8 @@ from ..odeint.dopr853 import (
     dense_output_at_indices,
     evaluate_dense_output_given_coefficients,
     extend_spline_coefficients_to_final_interval,
+    reverse_spline_coefficients,
+    split_spline_coefficients,
 )
 from ..core.citations import REFERENCE
 from .conversions import (
@@ -353,6 +356,83 @@ class TrajectoryResult[Citable]:
 
         return coeffs
 
+    def new_spline_knots(self, t_new: np.ndarray) -> TrajectoryResult:
+        """
+        Insert additional knots t_new into the trajectory spline without changing the solution it represents. New knots that coincide with existing ones are ignored.
+
+        Args:
+            t_new: Times at which to insert new spline knots. Must be finite, one-dimensional
+                and lie within the time interval spanned by ``t``.
+
+        Returns:
+            A new TrajectoryResult with the merged knots as its time array, the state vector
+            evaluated at all knots, and the corresponding refined spline coefficients. Initial
+            conditions, labels, ``t_max`` and event trigger locations are copied over.
+        """
+        if self.spline_coeffs is None:
+            raise ValueError("No spline coefficients available to refine.")
+        if self.t.size < 2:
+            raise ValueError("At least two trajectory knots are required.")
+        direction = 1 if self.t[-1] > self.t[0] else -1
+        if not np.all(direction * np.diff(self.t) > 0):
+            raise ValueError("Original trajectory knots must be strictly monotonic.")
+        t_new = np.atleast_1d(np.asarray(t_new, dtype=float))
+        if t_new.ndim != 1 or not np.all(np.isfinite(t_new)):
+            raise ValueError("New spline knots must be a finite one-dimensional array.")
+        if np.any((t_new < self.t.min()) | (t_new > self.t.max())):
+            raise ValueError("New spline knots must lie within the trajectory interval.")
+
+        # Remove existing knots and duplicates
+        new_times = np.sort(np.setdiff1d(t_new, self.t))
+        if direction < 0:
+            new_times = new_times[::-1]
+
+        interval_indices = np.searchsorted(
+            direction * self.t, direction * new_times, side="right"
+        ) - 1
+        new_times_by_interval = np.split(
+            new_times,
+            np.searchsorted(interval_indices, np.arange(1, self.t.size - 1)),
+        )
+
+        fractions_by_interval = [
+            (times - start) / (end - start)
+            for times, start, end in zip(
+                new_times_by_interval, self.t[:-1], self.t[1:]
+            )
+        ]
+
+        coefficients_by_interval = [
+            split_spline_coefficients(coeffs, fractions)
+            if fractions.size else coeffs[None, ...].copy()
+            for coeffs, fractions in zip(
+                self.spline_coeffs[:-1], fractions_by_interval
+            )
+        ]
+
+        new_t = np.sort(np.concatenate((self.t, new_times)))
+        if direction < 0:
+            new_t = new_t[::-1].copy()
+        new_coeffs = np.concatenate(
+            [*coefficients_by_interval, self.spline_coeffs[-1:].copy()], axis=0
+        )
+        if new_times.size:
+            extend_spline_coefficients_to_final_interval(new_coeffs)
+
+        original_indices = np.searchsorted(direction * new_t, direction * self.t)
+        new_coeffs[original_indices, :, 0] = self.state_vector.T
+
+        return TrajectoryResult(
+            initial_conditions=deepcopy(self.initial_conditions),
+            state_vector_labels=self.state_vector_labels.copy(),
+            phase_labels=self.phase_labels.copy(),
+            t=new_t,
+            state_vector=new_coeffs[:, :, 0].T.copy(),
+            t_max=self.t_max,
+            event_trigger_locations=deepcopy(self.event_trigger_locations),
+            spline_coeffs=new_coeffs,
+        )
+
     def __add__(self, other: TrajectoryResult) -> TrajectoryResult:
         """
         Add two TrajectoryResults together by concatenating their trajectories in time.
@@ -473,18 +553,7 @@ def convert_to_forwards_result(traj_result: TrajectoryResult) -> TrajectoryResul
         #         traj_result.state_vector[idx, -1] + traj_result.state_vector[idx, 0]
         #     )
 
-        new_spline_coeffs = (
-            spline_coeffs.copy()
-        )  # np.roll(spline_coeffs.copy(), axis=0, shift=10)
-        new_spline_coeffs[:, :, 0] = spline_coeffs[:, :, 0] + spline_coeffs[:, :, 1]
-        new_spline_coeffs[:, :, 1] = -spline_coeffs[:, :, 1]
-        new_spline_coeffs[:, :, 2] = spline_coeffs[:, :, 2] + spline_coeffs[:, :, 3]
-        new_spline_coeffs[:, :, 3] = -spline_coeffs[:, :, 3]
-        new_spline_coeffs[:, :, 4] = spline_coeffs[:, :, 4] + spline_coeffs[:, :, 5]
-        new_spline_coeffs[:, :, 5] = -spline_coeffs[:, :, 5]
-        new_spline_coeffs[:, :, 6] = spline_coeffs[:, :, 6] + spline_coeffs[:, :, 7]
-        new_spline_coeffs[:, :, 7] = -spline_coeffs[:, :, 7]
-        spline_coeffs = new_spline_coeffs
+        spline_coeffs = reverse_spline_coefficients(spline_coeffs)
 
         # Update the final interval with the new continuation coefficients
         extend_spline_coefficients_to_final_interval(spline_coeffs)
