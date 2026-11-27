@@ -23,6 +23,11 @@ class LMKNInterpolatedModeSumBase(SummationBase):
     On initialisation, this class builds cubic spline interpolants of the mode amplitudes and
     collects the 8-coefficient phase splines of the trajectory. Subclasses supply the output
     domain and the `sum` method.
+
+    The amplitude splines (`spline`) may store the modes in a different order from
+    `mode_result` due to internal sorting for improved mode-sum efficiency.
+    See `mode_order` for the new ordering relative to `mode_result.modes_arr`, and
+    `spline_modes_arr` for the new (l, m, k, n) labels these correspond to.
     """
 
     def __init__(self, *args, **kwargs):
@@ -60,6 +65,24 @@ class LMKNInterpolatedModeSumBase(SummationBase):
     def _apply_mode_order(self, arr: "xp_ndarray") -> "xp_ndarray":
         """Reorder the leading (per-mode) axis of `arr` into summation order."""
         return arr if self._mode_order is None else arr[self._mode_order]
+
+    @property
+    def mode_order(self) -> "xp_ndarray":
+        """Indices into `mode_result.modes_arr` giving the order of the modes in `spline` (and in
+        the summation kernels), which may differ from the order `mode_result` stores them in.
+
+        Row `i` of `spline` interpolates the real part of the amplitude of mode
+        `mode_result.modes_arr[mode_order[i]]`, and row `i + num_modes` its imaginary part.
+        """
+        if self._mode_order is None:
+            return self.xp.arange(self.mode_result.modes_arr.shape[0])
+        return self._mode_order
+
+    @property
+    def spline_modes_arr(self) -> "xp_ndarray":
+        """`(l, m, k, n)` indices of the modes in the order of the rows of `spline`, i.e.
+        `mode_result.modes_arr[mode_order]`, with shape `(num_modes, 4)`."""
+        return self._apply_mode_order(self.xp.asarray(self.mode_result.modes_arr))
 
     @classmethod
     def supported_backends(cls):
