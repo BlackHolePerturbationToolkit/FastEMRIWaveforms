@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 import numpy as np
 
+from ...core.globals import get_logger
 from ...odeint.base import EventGroupBase
 from ...odeint.dopr853 import evaluate_single_dense_output_given_coefficients
 from ...parameters.coordinates import PEX, StateCoordinates, get_state_coordinates
@@ -234,10 +235,15 @@ class ResonanceBase(EventGroupBase, ABC):
     def initialise(self, t0, y0, spline_info, integrator):
         # The jumps are triggered where the incoming trajectory reaches resonance, which does
         # not invert under time reversal: the outgoing trajectory reaches resonance elsewhere,
-        # at a different resonant phase, so subtracting the jump there does not undo it.
+        # at a different resonant phase, so subtracting the jump there does not exactly undo
+        # it. The mismatch enters at higher order in the mass ratio than the jump itself.
         if integrator.integrate_backwards:
-            raise NotImplementedError(
-                f"Resonance events ({self.name}) are not yet supported for backwards integration."
+            get_logger().warning(
+                "Resonance events (%s) are applied during backwards integration by subtracting "
+                "the jump evaluated at the resonance reached by the backwards trajectory. This "
+                "does not exactly invert the forwards evolution: forwards-backwards symmetry is "
+                "broken at higher order in the mass ratio.",
+                self.name,
             )
         # every resonance can be triggered again in a new integration
         self.last_crossing_direction = np.zeros(self.num_resonances, dtype=int)
@@ -654,8 +660,9 @@ class ResonanceBase(EventGroupBase, ABC):
         idx: int = 0,
     ) -> np.ndarray:
         """
-        Apply the jumps of resonance `idx` to the state vector, and record the direction of the
-        crossing, so that a repeat crossing caused by the jump is ignored.
+        Apply the jumps of resonance `idx` to the state vector (subtracting them when integrating
+        backwards), and record the direction of the crossing, so that a repeat crossing caused
+        by the jump is ignored.
         """
         kappa = self.resonance_indices[idx]
         crossing = ResonanceCrossing(
@@ -683,13 +690,19 @@ class ResonanceBase(EventGroupBase, ABC):
         }
 
         jumps = self.resonance_jumps(crossing, values, integrator)
+        if integrator.integrate_backwards:
+            # crossing the resonance in reverse: the state before the resonance is the state
+            # after it, less the jump (to leading order in the mass ratio; see initialise)
+            jumps = {name: -jump for name, jump in jumps.items()}
         y_new = self.apply_jumps(y, jumps, values, integrator)
 
         # the side of the resonance the trajectory is on after the crossing: the distance at the
         # end of the step in which it was found (fixed by the sign change)
         direction = int(np.sign(self.distances_to_events[idx]))
         if direction == 0:
-            direction = int(np.sign(crossing.frequency_derivative))
+            direction = int(
+                np.sign(integrator.direction * crossing.frequency_derivative)
+            )
         distance_after_jump = kappa @ self.get_frequencies(t, y_new, None, integrator)
         width = np.sqrt(abs(crossing.frequency_derivative) / (2 * np.pi))
         self.last_crossing_direction[idx] = direction

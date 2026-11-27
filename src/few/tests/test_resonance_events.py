@@ -390,12 +390,37 @@ def test_amplitude_shape_checked():
         event.resonance_jumps(CROSSING, {"nu": 0.1}, None)
 
 
-@pytest.mark.parametrize("direction", ["backwards", "both"])
-def test_backwards_integration_raises(direction):
-    event = FixedJumpResonance(PN5_RESONANCES, {})
+def test_backwards_integration_subtracts_jumps(caplog):
+    jumps = {"E": -1e-5, "L": 2e-5, "Q": -3e-4}
+
+    # integrate forwards past both resonances (crossed between 2.8 and 2.9 yr) but stopping
+    # short of the plunge (at ~2.94 yr), then backwards from the end point
+    forwards = FixedJumpResonance(PN5_RESONANCES, jumps)
+    traj = EvolveTrajectory(model=PN5, events=[forwards])
+    result = traj(dict(PN5_PARAMS), duration=2.9 * YRSID_SI)
+    assert len(forwards.calls) == 2
+
+    final = dict(zip(result.state_vector_labels, result.state_vector[:, -1]))
+    end = dict(PN5_PARAMS, **{k: v for k, v in final.items() if k not in PHASES})
+    event = FixedJumpResonance(PN5_RESONANCES, jumps)
     traj = EvolveTrajectory(model=PN5, events=[event])
-    with pytest.raises(NotImplementedError, match="backwards integration"):
-        traj(dict(PN5_PARAMS), duration=4 * YRSID_SI, integration_direction=direction)
+    with caplog.at_level("WARNING"):
+        traj(end, duration=result.t[-1], integration_direction="backwards")
+    assert "forwards-backwards symmetry" in caplog.text
+
+    # the resonances are crossed in reverse order, each once, with the jumps subtracted
+    assert [list(c.kappa) for c, _ in event.calls] == PN5_RESONANCES[::-1].tolist()
+    assert event.last_crossing_direction.all()
+    for idx, (crossing, values) in zip((1, 0), event.calls):
+        assert crossing.index == idx
+        _, y_after = event.trigger_locations[idx][0]
+        before = np.array([values[name] for name in ELQ.orbital_names])
+        np.testing.assert_allclose(
+            _elq(traj.model, y_after) - before,
+            [-jumps["E"], -jumps["L"], -jumps["Q"]],
+            rtol=1e-6,
+            atol=1e-12,
+        )
 
 
 def test_pex_jumps_applied_to_elq_model():
