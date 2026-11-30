@@ -463,6 +463,11 @@ class ModeResult(ModeResultOptional, ModeHarmonicResultReduced, AmplitudeResult,
     selection, for polarisations) and `selection_weights` (selection alone, for bare
     amplitudes; None means all-ones). Selection is encoded by zeroing entries, so
     neither array can be recovered from the other.
+
+    `estimated_mode_snr` and `sort_by_snr_indices` may be deferred (:class:`Lazy`): when a fixed
+    list of modes is used without a threshold, no selection needs them, so they are only computed
+    if read.
     """
-    # no need to define extended functionality here, as the ModeResultOptional dataclass is inherited and provides the optional fields. We just need to inherit from it.
-    pass
+
+    estimated_mode_snr = LazyField()
+    sort_by_snr_indices = LazyField()
