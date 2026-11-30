@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Union
 from cmath import exp
 
@@ -31,6 +31,8 @@ class AmplitudeResultOptional:
     m_zero_mask: Optional[xp_ndarray] = None
     l_arr: Optional[xp_ndarray] = None
     m_arr: Optional[xp_ndarray] = None
+    modes_arr: Optional[xp_ndarray] = field(default=None, repr=False)
+    minus_frequency_modes_arr: Optional[xp_ndarray] = field(default=None, repr=False)
 
 @dataclass
 class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, ParallelResultBase, AmplitudeResultBase):
@@ -52,6 +54,10 @@ class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, Para
         m_zero_mask: Mask for m=0 modes (optional).
         l_arr: Array of l mode indices (optional).
         m_arr: Array of m mode indices (optional).
+        modes_arr: `modes` as an array of shape (number of modes, number of mode indices)
+            (optional; built from `modes` if not given).
+        minus_frequency_modes_arr: `minus_frequency_modes` as such an array (optional; built
+            from `minus_frequency_modes` if not given).
         mass_distance_amplitude_scale_factor: The scale factor, recorded whenever ``m1``, ``m2`` and
             ``distance`` are available (even if not applied); None if it could not be computed (optional).
     """
@@ -62,7 +68,8 @@ class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, Para
         self.xp = self.backend.xp
         """Array module associated with the backend."""
 
-        self.modes_arr = self.xp.array(list(self.modes.values())).T
+        if self.modes_arr is None:
+            self.modes_arr = self.xp.array(list(self.modes.values())).T
         """Array of mode indices. Shape (number of modes, number of mode indices). For example, if mode indices are (l,m,k,n), then shape is (number of modes, 4)."""
         
         if self.l_arr is None:
@@ -77,7 +84,8 @@ class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, Para
 
         # TODO: double check indexing of amplitudes and modes
         if self.minus_frequency_modes is not None:
-            self.minus_frequency_modes_arr = self.xp.array(list(self.minus_frequency_modes.values())).T
+            if self.minus_frequency_modes_arr is None:
+                self.minus_frequency_modes_arr = self.xp.array(list(self.minus_frequency_modes.values())).T
             if self.minus_frequency_mode_prefactors is None:
                 self.minus_frequency_mode_prefactors = self.xp.ones(self.minus_frequency_modes_arr.shape[0], dtype=self.amplitudes.dtype)
 

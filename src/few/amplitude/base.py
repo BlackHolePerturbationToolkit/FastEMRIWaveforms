@@ -16,6 +16,47 @@ from ..trajectory.result import TrajectoryResult
 
 
 @dataclass
+class ModeLayout:
+    """The mode half of a :class:`ModeTransformResult`: everything that depends only on the
+    requested modes and the orbit orientation, not on the parameter values.
+
+    - ``modes``: the requested modes, shape ``(num_modes, num_mode_labels)`` (e.g. l, m, k, n).
+    - ``mode_indices``: indices selecting those modes' grids for evaluation.
+    - ``prefactors``: per-mode complex factor applied to the evaluated amplitudes.
+    - ``conjugate_mask``: per-mode boolean; where True the evaluated amplitude is conjugated.
+
+    It is computed once per mode list and orientation when the caller supplies a cache (see
+    ``mode_layout_cache`` in :meth:`AmplitudeBase.get_amplitudes_from_model_parameters`), so the
+    host-side analysis below is done once and later calls need no device synchronisation:
+
+    - ``trivial_prefactors``: whether every prefactor is 1 (the multiplication is skipped).
+    - ``conjugate_columns``: integer indices of the conjugated modes, or None if there are none.
+    - ``extras``: per-family derived data (e.g. the mode dictionaries of the result), filled in
+      by the amplitude family on first use.
+    """
+
+    modes: xp_ndarray
+    mode_indices: xp_ndarray
+    prefactors: xp_ndarray
+    conjugate_mask: xp_ndarray
+    trivial_prefactors: Optional[bool] = None
+    conjugate_columns: Optional[xp_ndarray] = None
+    extras: Optional[dict] = None
+
+    def finalise(self, xp) -> "ModeLayout":
+        """Do the host-side analysis of the layout (one device synchronisation)."""
+        if self.trivial_prefactors is None:
+            # int32, as the interpolation kernels take them, so no conversion is needed per call
+            self.mode_indices = xp.asarray(self.mode_indices, dtype=xp.int32)
+            prefactors, conjugate_mask = _to_host(self.prefactors, self.conjugate_mask)
+            self.trivial_prefactors = bool(np.all(prefactors == 1))
+            columns = np.flatnonzero(conjugate_mask)
+            self.conjugate_columns = xp.asarray(columns) if columns.size else None
+            self.extras = {}
+        return self
+
+
+@dataclass
 class ModeTransformResult:
     """Result of mapping a requested configuration onto the grid's evaluation representation.
 
@@ -28,6 +69,7 @@ class ModeTransformResult:
     - ``mode_indices``: indices selecting those modes' grids for evaluation.
     - ``prefactors``: per-mode complex factor applied to the evaluated amplitudes.
     - ``conjugate_mask``: per-mode boolean; where True the evaluated amplitude is conjugated.
+    - ``layout``: the :class:`ModeLayout` the mode fields come from, if available.
     """
 
     a: xp_ndarray
@@ -38,6 +80,18 @@ class ModeTransformResult:
     mode_indices: xp_ndarray
     prefactors: xp_ndarray
     conjugate_mask: xp_ndarray
+    layout: Optional[ModeLayout] = None
+
+    @classmethod
+    def from_parts(cls, a, p, e, x, layout: ModeLayout) -> "ModeTransformResult":
+        return cls(
+            a=a, p=p, e=e, x=x, modes=layout.modes, mode_indices=layout.mode_indices,
+            prefactors=layout.prefactors, conjugate_mask=layout.conjugate_mask, layout=layout,
+        )
+
+
+def _to_host(*arrays):
+    return tuple(arr.get() if hasattr(arr, "get") else np.asarray(arr) for arr in arrays)
 
 
 class ModeTransform(ABC):
@@ -46,9 +100,30 @@ class ModeTransform(ABC):
     model's grid actually stores (e.g. flipping retrograde orbits to positive ``x``, or vice
     versa keeping the signed spin as-is). Declared as a class attribute on the amplitude model
     that uses it.
+
+    It works in two halves, so that the mode half can be computed once and reused:
+    :meth:`reduce_parameters` maps the parameters and returns the orientation of the orbit (+1 or
+    -1, shared by the whole input), and :meth:`transform_modes` maps the modes for an orientation.
     """
 
     @abstractmethod
+    def reduce_parameters(self, xp, a, p, e, x) -> tuple:
+        """Return the transformed ``(a, p, e, x)`` and the orientation (+1 or -1) of the input.
+        `xp` is the array module of the parameters (NumPy when they are kept on the host)."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def transform_modes(
+        self,
+        xp,
+        mode_library: ModeLibrary,
+        specific_modes_arr: Optional[xp_ndarray],
+        orientation: int,
+    ) -> ModeLayout:
+        """Return the :class:`ModeLayout` of the requested modes (all modes if None) for an input
+        of the given orientation. `xp` is the array module of the model's backend."""
+        raise NotImplementedError
+
     def apply(
         self,
         xp,
@@ -61,7 +136,20 @@ class ModeTransform(ABC):
     ) -> "ModeTransformResult":
         """Apply the symmetry, returning the transformed evaluation parameters plus the
         requested modes, their grid indices, per-mode prefactors and conjugate mask."""
-        raise NotImplementedError
+        a, p, e, x, orientation = self.reduce_parameters(xp, a, p, e, x)
+        layout = self.transform_modes(xp, mode_library, specific_modes_arr, orientation)
+        return ModeTransformResult.from_parts(a, p, e, x, layout)
+
+    @staticmethod
+    def _check_modes(mode_library: ModeLibrary, specific_modes_arr):
+        if specific_modes_arr is None:
+            # all of the m >= 0 modes
+            specific_modes_arr = mode_library.mode_arr_no_mask
+        assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
+        assert specific_modes_arr.shape[1] == mode_library.num_mode_labels, (
+            f"specific_modes_arr must have shape (num_modes, {mode_library.num_mode_labels})."
+        )
+        return specific_modes_arr
 
 
 class PositiveInclinationModeTransform(ModeTransform):
@@ -87,16 +175,7 @@ class PositiveInclinationModeTransform(ModeTransform):
 
     symmetry = RetrogradeSpinFlip()
 
-    def apply(
-        self,
-        xp,
-        mode_library: ModeLibrary,
-        a: Union[float, xp_ndarray],
-        p: Union[float, xp_ndarray],
-        e: Union[float, xp_ndarray],
-        x: Union[float, xp_ndarray],
-        specific_modes_arr: Optional[xp_ndarray] = None,
-    ) -> "ModeTransformResult":
+    def reduce_parameters(self, xp, a, p, e, x) -> tuple:
         a_in, p, e, x_in, s = self.symmetry.reduce(a, p, e, xp.ones_like(p) * x, xp=xp)
         a_in = xp.ones(p.size) * a_in
 
@@ -105,14 +184,11 @@ class PositiveInclinationModeTransform(ModeTransform):
         num_flipped = int(flipped.sum())
         if num_flipped not in (0, flipped.size):
             raise ValueError("Inputs must be all prograde (x > 0) or all retrograde (x < 0).")
-        m_mode_sign = -1 if num_flipped else 1
+        return a_in, p, e, x_in, (-1 if num_flipped else 1)
 
-        if specific_modes_arr is None:
-            # Generate all of the m >= 0 modes
-            specific_modes_arr = mode_library.mode_arr_no_mask
-
-        assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
-        assert specific_modes_arr.shape[1] == mode_library.num_mode_labels, f"specific_modes_arr must have shape (num_modes, {mode_library.num_mode_labels})."
+    def transform_modes(self, xp, mode_library, specific_modes_arr, orientation) -> ModeLayout:
+        specific_modes_arr = self._check_modes(mode_library, specific_modes_arr)
+        m_mode_sign = orientation
 
         if m_mode_sign < 0 and int(mode_library.maximum_mode_numbers[2]) != 0:
             raise NotImplementedError(
@@ -138,11 +214,7 @@ class PositiveInclinationModeTransform(ModeTransform):
         # conjugates these modes (conjugate_mask)
         prefactors[negative_m_mask & sign_mask] *= -1
 
-        return ModeTransformResult(
-            a=a_in,
-            p=p,
-            e=e,
-            x=x_in,
+        return ModeLayout(
             modes=specific_modes_arr,
             mode_indices=mode_indices,
             prefactors=prefactors,
@@ -156,24 +228,11 @@ class SignedInclinationModeTransform(ModeTransform):
     by models whose grid already covers both prograde and retrograde orbits via the sign of
     ``x``."""
 
-    def apply(
-        self,
-        xp,
-        mode_library: ModeLibrary,
-        a: Union[float, xp_ndarray],
-        p: Union[float, xp_ndarray],
-        e: Union[float, xp_ndarray],
-        x: Union[float, xp_ndarray],
-        specific_modes_arr: Optional[xp_ndarray] = None,
-    ) -> "ModeTransformResult":
-        a_in = xp.ones(p.size) * a
-        x_in = xp.ones_like(p) * x
+    def reduce_parameters(self, xp, a, p, e, x) -> tuple:
+        return xp.ones(p.size) * a, p, e, xp.ones_like(p) * x, 1
 
-        if specific_modes_arr is None:
-            specific_modes_arr = mode_library.mode_arr_no_mask
-
-        assert specific_modes_arr.ndim == 2, "specific_modes_arr must be a 2D array."
-        assert specific_modes_arr.shape[1] == mode_library.num_mode_labels
+    def transform_modes(self, xp, mode_library, specific_modes_arr, orientation) -> ModeLayout:
+        specific_modes_arr = self._check_modes(mode_library, specific_modes_arr)
 
         mode_indices = mode_library.get_mode_indices(specific_modes_arr)
         negative_m_mask = specific_modes_arr[:, 1] < 0
@@ -182,11 +241,7 @@ class SignedInclinationModeTransform(ModeTransform):
         sign_mask = (specific_modes_arr[:, 0] + specific_modes_arr[:, 2]) % 2 == 1
         prefactors[negative_m_mask & sign_mask] *= -1
 
-        return ModeTransformResult(
-            a=a_in,
-            p=p,
-            e=e,
-            x=x_in,
+        return ModeLayout(
             modes=specific_modes_arr,
             mode_indices=mode_indices,
             prefactors=prefactors,
@@ -304,6 +359,7 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
             parameters: dict,
             specific_modes: Optional[Union[list, xp_ndarray]] = None,
             require_mass_distance_amplitude_scaling: Optional[bool] = None,
+            mode_layout_cache: Optional[dict] = None,
         ) -> AmplitudeResult:
         """Template driving amplitude generation, shared by all amplitude families.
 
@@ -316,6 +372,12 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
         - :meth:`_apply_mode_symmetry` / :meth:`_assemble_result` — the *mode* concern (e.g. the
           ``(l, m, k, n)`` sign/conjugate rules of :class:`AmplitudeLMKNBase`).
         - :meth:`_evaluate_amplitudes` — the concrete interpolant.
+
+        Args:
+            mode_layout_cache: Optional dict owned by the caller, in which the mode bookkeeping
+                (:class:`ModeLayout`) of `specific_modes` is kept between calls. Pass the same
+                dict only with the same `specific_modes` (e.g. a mode generator passes one for its
+                default modes).
         """
         require_mass_distance_amplitude_scaling = self._set_require_mass_distance_amplitude_scaling(
             require_mass_distance_amplitude_scaling
@@ -339,7 +401,7 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
             specific_modes = self.xp.asarray(specific_modes)
 
         transform = self._adjust_parameters_and_mode_indices(
-            *eval_params, specific_modes_arr=specific_modes
+            *eval_params, specific_modes_arr=specific_modes, mode_layout_cache=mode_layout_cache
         )
 
         amps = self._evaluate_amplitudes_from_transform(transform)
@@ -499,9 +561,54 @@ class AmplitudeLMKNBase(AmplitudeBase):
     def _apply_mode_symmetry(self, amps: xp_ndarray, transform: "ModeTransformResult") -> xp_ndarray:
         """Apply the ``(l, m, k, n)`` per-mode prefactors and conjugate the modes recovered by
         the negative-``m`` symmetry."""
-        amps = amps * transform.prefactors[self.xp.newaxis, :]
-        amps[:, transform.conjugate_mask] = self.xp.conj(amps[:, transform.conjugate_mask])
+        layout = transform.layout
+        if layout is None:
+            amps = amps * transform.prefactors[self.xp.newaxis, :]
+            amps[:, transform.conjugate_mask] = self.xp.conj(amps[:, transform.conjugate_mask])
+            return amps
+        # with a finalised layout, skip the no-op steps and index by integer columns (no syncs);
+        # `amps` is freshly evaluated, so it is updated in place
+        if not layout.trivial_prefactors:
+            amps *= layout.prefactors[self.xp.newaxis, :]
+        if layout.conjugate_columns is not None:
+            columns = layout.conjugate_columns
+            amps[:, columns] = self.xp.conj(amps[:, columns])
         return amps
+
+    def _mode_fields(self, transform: "ModeTransformResult") -> dict:
+        """The mode fields of the result (keyword arguments of :class:`AmplitudeResult`): the
+        mode dictionary, the minus-frequency mode dictionary and prefactors, and the array forms
+        and masks derived from them. They depend only on the modes, so they are kept in the
+        layout when it is reused between calls."""
+        layout = transform.layout
+        if layout is not None and "lmkn_fields" in layout.extras:
+            return layout.extras["lmkn_fields"]
+        xp = self.xp
+        modes = transform.modes
+        modes_out = {
+            key: modes[:, i] for i, key in enumerate(self.mode_library.mode_labels)
+        }
+        conj_modes_dict = {
+            key: (1 if key == "l" else -1) * modes[:, i]
+            for i, key in enumerate(self.mode_library.mode_labels)
+        }
+        # modes where the (-1)^(l+k) factor for (m,k,n) -> (-m,-k,-n) at m<0 is -1
+        conj_mask = (modes_out["l"] + modes_out["k"]) % 2 == 1
+        conj_phase = xp.where(conj_mask, -1.0 + 0.0j, 1.0 + 0.0j).astype(xp.complex128)
+        modes_arr = xp.array(list(modes_out.values())).T
+        fields = dict(
+            modes=modes_out,
+            modes_arr=modes_arr,
+            l_arr=modes_arr[:, 0],
+            m_arr=modes_arr[:, 1],
+            m_zero_mask=modes_out["m"] == 0,
+            minus_frequency_modes=conj_modes_dict,
+            minus_frequency_modes_arr=xp.array(list(conj_modes_dict.values())).T,
+            minus_frequency_mode_prefactors=conj_phase,
+        )
+        if layout is not None:
+            layout.extras["lmkn_fields"] = fields
+        return fields
 
     def _assemble_result(
             self,
@@ -514,36 +621,22 @@ class AmplitudeLMKNBase(AmplitudeBase):
         """Package ``(l, m, k, n)`` amplitudes, including the minus-``m`` frequency bookkeeping
         (``(l, m, k, n) -> (l, -m, -k, -n)`` with the ``(-1)^(l+k)`` prefactor) and the mode
         frequencies."""
-        modes = transform.modes
-        modes_out = {
-            key: modes[:, i] for i, key in enumerate(self.mode_library.mode_labels)
-        }
-
-        conj_modes_dict = {
-            key: (1 if key == "l" else -1) * modes[:, i]
-            for i, key in enumerate(self.mode_library.mode_labels)
-        }
-        conj_phase = self.xp.ones(transform.mode_indices.shape[0], dtype=self.xp.complex128)
-        # modes where the (-1)^(l+k) factor for (m,k,n) -> (-m,-k,-n) at m<0 is -1
-        conj_mask = (modes_out["l"] + modes_out["k"]) % 2 == 1
-        conj_phase[conj_mask] *= -1
+        mode_fields = self._mode_fields(transform)
 
         which_frequency_modes = "plus_m" if specific_modes is None else "all"
 
         t = parameters.get("t", None)
-        mode_frequencies = self.get_mode_frequencies(parameters, modes_out)
+        mode_frequencies = self.get_mode_frequencies(parameters, mode_fields["modes"])
 
         return AmplitudeResult(
-            modes=modes_out,
             amplitudes=amps,
             frame=self.output_frame,
             t=t,
             mode_frequencies=mode_frequencies,
             which_frequency_modes=which_frequency_modes,
-            minus_frequency_modes=conj_modes_dict,
-            minus_frequency_mode_prefactors=conj_phase,
             mass_distance_amplitude_scale_factor=mass_distance_amplitude_scale_factor,
             backend=self.backend,
+            **mode_fields,
         )
 
 
@@ -621,7 +714,8 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
             p: Union[float, xp_ndarray],
             e: Union[float, xp_ndarray],
             x: Union[float, xp_ndarray],
-            specific_modes_arr: Optional[xp_ndarray] = None
+            specific_modes_arr: Optional[xp_ndarray] = None,
+            mode_layout_cache: Optional[dict] = None,
         ) -> "ModeTransformResult":
         """
         Transform parameters and mode indices as needed for evaluation (e.g. mapping retrograde
@@ -635,11 +729,23 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
             x: Cosine of orbital inclination.
             specific_modes_arr: Indices of modes to be generated. If None, all modes are generated.
                 Otherwise must be a 2D array of (l, m, k, n) values. Defualts to None.
+            mode_layout_cache: Optional caller-owned dict keeping the mode layout of
+                `specific_modes_arr` per orbit orientation between calls.
 
         Returns:
             Transformed a, p, e, x, prefactors, modes, mode indices, and conjugate mask.
         """
-        return self.mode_transform.apply(self.xp, self.mode_library, a, p, e, x, specific_modes_arr)
+        a, p, e, x, orientation = self.mode_transform.reduce_parameters(
+            self.xp, a, p, e, x
+        )
+        layout = None if mode_layout_cache is None else mode_layout_cache.get(orientation)
+        if layout is None:
+            layout = self.mode_transform.transform_modes(
+                self.xp, self.mode_library, specific_modes_arr, orientation
+            ).finalise(self.xp)
+            if mode_layout_cache is not None:
+                mode_layout_cache[orientation] = layout
+        return ModeTransformResult.from_parts(a, p, e, x, layout)
 
     def get_model_parameters(
         self, 
