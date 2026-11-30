@@ -439,21 +439,22 @@ def darwin_phases_to_boyer_lindquist_phases(
 
 
 @jit(signature_or_function="(float64, UniTuple(float64, 11))")
-def _qr_root_func(qr: float, args: tuple) -> float:
+def _dT_root_func(dT: float, args: tuple) -> float:
     """
-    Residual Phi_r(qr) - Phi_r along the line qz(qr) on which Phi_theta is matched.
+    Residual dT - DeltaT(qr(dT), qz(dT)) for the bounded coordinate-time correction dT.
 
-    From Phi_r = qr + Omega_r dT and Phi_theta = qz + Omega_theta dT, eliminating dT gives
-    qz = Phi_theta + (Omega_theta / Omega_r) (qr - Phi_r). Since Omega_theta / Omega_r =
-    Upsilon_theta / Upsilon_r, this line is a Mino-time geodesic, along which
-    Phi_r = Omega_r t(lambda) + const is strictly increasing (dt/dlambda > 0).
+    From Phi_r = qr + Omega_r dT and Phi_theta = qz + Omega_theta dT, the Mino-time phases
+    are reconstructed as qr = Phi_r - Omega_r dT and qz = Phi_theta - Omega_theta dT, so
+    they never depend on differences of (possibly large, unwrapped) radial phases.
 
-    The residual is therefore monotonic in qr with a single root.
+    Varying dT moves (qr, qz) along a Mino-time geodesic, since Omega_theta / Omega_r =
+    Upsilon_theta / Upsilon_r. The derivative of the residual is (dt/dlambda) / Gamma > 0,
+    so it is strictly increasing in dT with a single root.
     """
     Phi_theta, Phi_r, a, p, e, x, En, L, Q, Omega_theta, Omega_r = args
-    qz = Phi_theta + (Omega_theta / Omega_r) * (qr - Phi_r)
-    dT = DeltaT(a, p, e, x, En, L, Q, qr, qz)
-    return qr + Omega_r * dT - Phi_r
+    qr = Phi_r - Omega_r * dT
+    qz = Phi_theta - Omega_theta * dT
+    return dT - DeltaT(a, p, e, x, En, L, Q, qr, qz)
 
 
 _ROOT_TOL = 1e-14
@@ -477,8 +478,10 @@ def boyer_lindquist_phases_to_mino_phases(
     Convert Boyer-Lindquist coordinate phases to Mino-time phases by root finding.
 
     The two-dimensional inversion for (qr, qz) is reduced to a one-dimensional, monotonic
-    problem in qr (see :func:`_qr_root_func`), which is solved with the bracketed Brent
-    method :func:`few.numerics.roots._brentq_jit` to near machine precision.
+    problem for the bounded coordinate-time correction dT (see :func:`_dT_root_func`),
+    which is solved with the bracketed Brent method
+    :func:`few.numerics.roots._brentq_jit` to near machine precision. All three Mino-time
+    phases are then reconstructed from dT directly.
 
     Based on the method of P. Lynch and O. Burke (2025)
     """
@@ -486,36 +489,36 @@ def boyer_lindquist_phases_to_mino_phases(
         a, p, e, x
     )
 
-    # f(qr) = (qr - Phi_r) + Omega_r dT, with dT bounded and periodic, so the root lies
-    # within |f(Phi_r)|-ish of Phi_r. Expand a bracket around Phi_r until the sign changes.
+    # cast so the tuple matches the fixed float64 signature of the residual
     args = (
         float(Phi_theta), float(Phi_r), float(a), float(p), float(e), float(x),
         float(En), float(L), float(Q), float(Omega_theta), float(Omega_r),
     )  # fmt: skip
 
-    f0 = _qr_root_func(Phi_r, args)
-    if f0 == 0.0:
-        qr = Phi_r
+    # g(0) = -DeltaT(Phi_r, Phi_theta), and DeltaT is bounded, so the root lies within
+    # |g(0)|-ish of zero. Expand a bracket around zero until the sign changes.
+    g0 = _dT_root_func(0.0, args)
+    if g0 == 0.0:
+        dT = 0.0
     else:
-        width = 1.5 * abs(f0) + 1e-3
+        width = 1.5 * abs(g0) + 1e-3
         bracketed = False
         for _ in range(_BRACKET_MAXITER):
-            lo = Phi_r - width
-            hi = Phi_r + width
-            flo = _qr_root_func(lo, args)
-            fhi = _qr_root_func(hi, args)
-            if flo <= 0.0 <= fhi:
+            lo = -width
+            hi = width
+            glo = _dT_root_func(lo, args)
+            ghi = _dT_root_func(hi, args)
+            if glo <= 0.0 <= ghi:
                 bracketed = True
                 break
             width *= 2
         if not bracketed:
-            raise RuntimeError("Failed to bracket the Mino-time radial phase")
-        qr = _brentq_jit(_qr_root_func, lo, hi, args, _ROOT_TOL)
+            raise RuntimeError("Failed to bracket the coordinate-time correction")
+        dT = _brentq_jit(_dT_root_func, lo, hi, args, _ROOT_TOL)
 
-    qz = Phi_theta + (Omega_theta / Omega_r) * (qr - Phi_r)
-    Dt = DeltaT(a, p, e, x, En, L, Q, qr, qz)
-
-    qphi = Phi_phi - Omega_phi * Dt
+    qr = Phi_r - Omega_r * dT
+    qz = Phi_theta - Omega_theta * dT
+    qphi = Phi_phi - Omega_phi * dT
     return qr, qz, qphi
 
 
@@ -568,10 +571,19 @@ def boyer_lindquist_phases_to_darwin_phases(
 
     Based on the method of P. Lynch and O. Burke (2025)
     """
-    a, p, e, x, Phi_phi, Phi_theta, Phi_r = (
-        np.ascontiguousarray(v, dtype=np.float64)
-        for v in (a, p, e, x, Phi_phi, Phi_theta, Phi_r)
-    )
+    names = ("a", "p", "e", "x", "Phi_phi", "Phi_theta", "Phi_r")
+    arrays = [
+        np.asarray(v, dtype=np.float64) for v in (a, p, e, x, Phi_phi, Phi_theta, Phi_r)
+    ]
+    # The JIT kernel indexes every input up to len(Phi_phi) without bounds checking
+    for name, arr in zip(names, arrays):
+        if arr.ndim != 1:
+            raise ValueError(f"{name} must be a 1-D array, got shape {arr.shape}")
+    lengths = {name: len(arr) for name, arr in zip(names, arrays)}
+    if len(set(lengths.values())) != 1:
+        raise ValueError(f"All inputs must have the same length, got {lengths}")
+    a, p, e, x, Phi_phi, Phi_theta, Phi_r = (np.ascontiguousarray(v) for v in arrays)
+
     psi_out = np.zeros_like(Phi_phi)
     chi_out = np.zeros_like(Phi_phi)
     phi_out = np.zeros_like(Phi_phi)
