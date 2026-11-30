@@ -657,7 +657,8 @@ class BoyerLindquistOrbit:
             result: The trajectory to convert.
             model: The ODE model that produced ``result`` (for an
                 :class:`~few.trajectory.EvolveTrajectory` instance ``traj``, this is
-                ``traj.model``). Its parameters are set from ``result.initial_conditions``.
+                ``traj.model``). Its parameters are temporarily set from
+                ``result.initial_conditions``, and its state is restored before returning.
             t: Time points at which to sample the orbit. These must lie within the time span of
                 ``result``.
 
@@ -671,16 +672,23 @@ class BoyerLindquistOrbit:
                 f"Requested times must lie within the span of the trajectory, [{t_lo}, {t_hi}]."
             )
 
-        model.set_parameters(dict(result.initial_conditions))
-        a = float(model.parameters.get("chi1", 0.0))
-
         state_vector = result.interpolate_solution(t).state_vector
 
-        p, e, x = (
-            np.broadcast_to(np.asarray(v, dtype=np.float64), t.shape).copy()
-            for v in model.get_pex(state_vector)
-        )
-        Phi_phi, Phi_theta, Phi_r = model.boyer_lindquist_angles(state_vector)
+        # set_parameters replaces the model parameters and resets its caches. Snapshot the
+        # instance state so the model is returned to the caller unchanged, even on error.
+        saved_state = model.__dict__.copy()
+        try:
+            model.set_parameters(dict(result.initial_conditions))
+            a = float(model.parameters.get("chi1", 0.0))
+
+            p, e, x = (
+                np.broadcast_to(np.asarray(v, dtype=np.float64), t.shape).copy()
+                for v in model.get_pex(state_vector)
+            )
+            Phi_phi, Phi_theta, Phi_r = model.boyer_lindquist_angles(state_vector)
+        finally:
+            model.__dict__.clear()
+            model.__dict__.update(saved_state)
 
         psi, chi, phi = boyer_lindquist_phases_to_darwin_phases(
             np.full_like(t, a), p, e, x, Phi_phi, Phi_theta, Phi_r
