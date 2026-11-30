@@ -52,6 +52,17 @@ inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=t
    }
 }
 
+// Host-device synchronisation after a kernel launch, for debugging only. The kernels run on the
+// default stream, so later work (including CuPy operations and copies to the host) is already
+// ordered after them; a synchronisation after every launch only stalls the host. Define
+// FEW_SYNC_AFTER_KERNELS when compiling to restore it, so that a failing kernel is reported at
+// its own launch site rather than at the next CUDA call.
+#ifdef FEW_SYNC_AFTER_KERNELS
+#define gpuDebugSync() gpuErrchk(cudaDeviceSynchronize())
+#else
+#define gpuDebugSync()
+#endif
+
 #endif
 
 typedef struct tagInterpContainer{
