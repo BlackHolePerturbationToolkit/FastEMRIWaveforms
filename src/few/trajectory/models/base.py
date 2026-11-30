@@ -217,7 +217,9 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
             # reuse the cached separatrix only if it was computed at this (e, x)
             "p_sep": self.p_sep_cache if (e, x) == self._p_sep_cache_ex else None,
         }
-        return self.model_parameters.domain.interval(name, canonical, inner_edges=inner_edges)
+        return self.model_parameters.domain.interval(
+            name, canonical, inner_edges=inner_edges
+        )
 
     def get_min_p(self, e: float, x: float) -> float:
         """
@@ -303,6 +305,15 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         supported = getattr(fallback, "conventions", None)
         convention = getattr(self, "_fallback_convention", None)
         return supported is None or convention is None or convention in supported
+
+    @property
+    def flux_outer_edge_margin(self) -> float:
+        """The margin beyond the outer grid edges within which the flux is set to the value
+        at the edge: the :attr:`outer_edge_margin` set by the integrator, unless a fallback takes
+        over beyond the outer edges, in which case it is zero so that the fallback is used there."""
+        if self.fallback_covers_outer_edges:
+            return 0.0
+        return self.outer_edge_margin
 
     def distance_to_backward_boundary(self, state_vector: np.ndarray) -> float:
         """

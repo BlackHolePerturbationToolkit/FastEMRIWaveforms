@@ -129,6 +129,12 @@ class ODEBase(ABC):
             parameters, names=self.model_parameters.static_names, domain=False
         )
 
+    outer_edge_margin: float = 0.0
+    """How far beyond an outer edge of its domain the model may be evaluated, by clamping onto
+    the edge (see :data:`~few.numerics.tolerance.OUTER_EDGE_MARGIN`). Set by the integrator for
+    the duration of an integration: nonzero when integrating backwards, so the step crossing the
+    backward boundary can complete and the boundary event locate the crossing, zero otherwise."""
+
     @property
     def fallback_covers_outer_edges(self) -> bool:
         """

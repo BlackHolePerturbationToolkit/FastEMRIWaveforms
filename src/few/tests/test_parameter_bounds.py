@@ -13,20 +13,20 @@ needed so ``import few`` resolves the current package layout).
 import numpy as np
 import pytest
 
-from few.trajectory.geodesic import get_separatrix
+from few.parameters.mappings.kerreccentric import DELTAPMIN as DELTAPMIN_ECC
+from few.parameters.mappings.kerrspherical import DELTAPMIN as DELTAPMIN_SPH
 from few.parameters.models import (
     KerrEccentricModelParameters,
     KerrSphericalModelParameters,
-    SchwarzEccentricModelParameters,
     PN5ModelParameters,
+    SchwarzEccentricModelParameters,
 )
-from few.parameters.mappings.kerreccentric import DELTAPMIN as DELTAPMIN_ECC
-from few.parameters.mappings.kerrspherical import DELTAPMIN as DELTAPMIN_SPH
-
+from few.trajectory.geodesic import get_separatrix
 
 # ---------------------------------------------------------------------------------------
 # min_p: the two levels and their relationship
 # ---------------------------------------------------------------------------------------
+
 
 def test_kerreccentric_min_p_levels():
     mp = KerrEccentricModelParameters(kind="trajectory", state_vector_coordinates="pex")
@@ -52,12 +52,16 @@ def test_kerrspherical_min_p_levels():
 
 
 def test_schwarzeccentric_min_p_levels():
-    mp = SchwarzEccentricModelParameters(kind="trajectory", state_vector_coordinates="pex")
+    mp = SchwarzEccentricModelParameters(
+        kind="trajectory", state_vector_coordinates="pex"
+    )
     e = 0.3
     grid = mp.min_p(e, apply_edge_buffer=False)
     domain = mp.min_p(e, apply_edge_buffer=True)
     # grid edge is defined relative to the Schwarzschild separatrix 6 + 2e via the map
-    assert grid == pytest.approx(mp.domain.mapping._pmin_of_p_sep(6.0 + 2.0 * e), abs=1e-9)
+    assert grid == pytest.approx(
+        mp.domain.mapping._pmin_of_p_sep(6.0 + 2.0 * e), abs=1e-9
+    )
     assert domain == pytest.approx(grid + mp.domain.edge_buffer, abs=1e-12)
     assert grid >= 6.0 + 2.0 * e
 
@@ -70,7 +74,9 @@ def test_schwarzeccentric_max_e_inverts_min_p(apply_edge_buffer):
     emax = domain.mapping.EMAX_SCHW
     for e in (0.0, 0.1, 0.4, 0.7):
         p = domain.min_p(e, apply_edge_buffer=apply_edge_buffer)
-        assert domain.max_e(p, apply_edge_buffer=apply_edge_buffer) == pytest.approx(e, abs=1e-12)
+        assert domain.max_e(p, apply_edge_buffer=apply_edge_buffer) == pytest.approx(
+            e, abs=1e-12
+        )
     for p in (6.5, 7.0, 7.5, 8.0, 20.0):
         e = domain.max_e(p, apply_edge_buffer=apply_edge_buffer)
         assert e <= emax
@@ -99,9 +105,18 @@ def test_pn5_min_p_levels():
 @pytest.mark.parametrize(
     "factory, args",
     [
-        (KerrEccentricModelParameters, dict(kind="trajectory", state_vector_coordinates="pex")),
-        (KerrSphericalModelParameters, dict(kind="trajectory", state_vector_coordinates="pex")),
-        (SchwarzEccentricModelParameters, dict(kind="trajectory", state_vector_coordinates="pex")),
+        (
+            KerrEccentricModelParameters,
+            dict(kind="trajectory", state_vector_coordinates="pex"),
+        ),
+        (
+            KerrSphericalModelParameters,
+            dict(kind="trajectory", state_vector_coordinates="pex"),
+        ),
+        (
+            SchwarzEccentricModelParameters,
+            dict(kind="trajectory", state_vector_coordinates="pex"),
+        ),
     ],
 )
 def test_domain_edge_is_grid_edge_plus_buffer(factory, args):
@@ -131,10 +146,11 @@ def test_kerreccentric_max_e_inverts_min_p(kind, apply_edge_buffer):
 # trajectory termination: a plunging inspiral stops at the domain-of-validity edge
 # ---------------------------------------------------------------------------------------
 
+
 def test_kerreccentric_terminates_at_domain_edge():
+    from few.constants import YRSID_SI
     from few.trajectory.interface import EvolveTrajectory
     from few.trajectory.models import KerrEccentric0PAFluxPEX
-    from few.constants import YRSID_SI
 
     chi1 = 0.9
     out = EvolveTrajectory(model=KerrEccentric0PAFluxPEX)(
@@ -149,6 +165,7 @@ def test_kerreccentric_terminates_at_domain_edge():
 # check_bounds: gates in/out of the domain
 # ---------------------------------------------------------------------------------------
 
+
 def test_kerreccentric_check_bounds_gates_domain():
     mp = KerrEccentricModelParameters(kind="amplitude")
     # well inside the domain -> passes
@@ -162,6 +179,7 @@ def test_kerreccentric_check_bounds_gates_domain():
 # retrograde orbits: the domain, the trajectory and the restrictions
 # ---------------------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("kind", ["trajectory", "amplitude"])
 def test_kerreccentric_retrograde_domain_is_flipped_spin(kind):
     """(chi1, x=-1) is the prograde orbit of spin -chi1, so the domain must agree."""
@@ -171,18 +189,24 @@ def test_kerreccentric_retrograde_domain_is_flipped_spin(kind):
     retro = mp.domain.contains(dict(chi1=0.5, p=p, e=e, x=-np.ones(10)))
     pro = mp.domain.contains(dict(chi1=-0.5, p=p, e=e, x=np.ones(10)))
     assert np.array_equal(retro, pro)
-    assert mp.min_p(0.3, -1.0, 0.5) == pytest.approx(mp.min_p(0.3, 1.0, -0.5), abs=1e-12)
-    assert mp.max_e(10.0, -1.0, 0.5) == pytest.approx(mp.max_e(10.0, 1.0, -0.5), abs=1e-12)
+    assert mp.min_p(0.3, -1.0, 0.5) == pytest.approx(
+        mp.min_p(0.3, 1.0, -0.5), abs=1e-12
+    )
+    assert mp.max_e(10.0, -1.0, 0.5) == pytest.approx(
+        mp.max_e(10.0, 1.0, -0.5), abs=1e-12
+    )
 
 
 @pytest.mark.parametrize("use_rhs_kernel", [True, False])
 def test_kerreccentric_retrograde_trajectory_is_flipped_spin(use_rhs_kernel):
     """Retrograde evolves as the flipped-spin prograde orbit, with Phi_phi (odd) negated."""
+    from few.constants import YRSID_SI
     from few.trajectory.interface import EvolveTrajectory
     from few.trajectory.models import KerrEccentric0PAFluxPEX
-    from few.constants import YRSID_SI
 
-    traj = EvolveTrajectory(model=KerrEccentric0PAFluxPEX, use_rhs_kernel=use_rhs_kernel)
+    traj = EvolveTrajectory(
+        model=KerrEccentric0PAFluxPEX, use_rhs_kernel=use_rhs_kernel
+    )
     base = dict(m1=1e6, m2=10.0, p=10.0, e=0.3)
     retro = traj(dict(base, chi1=0.5, x=-1.0), duration=0.5 * YRSID_SI)
     pro = traj(dict(base, chi1=-0.5, x=1.0), duration=0.5 * YRSID_SI)
@@ -195,12 +219,14 @@ def test_kerreccentric_retrograde_trajectory_is_flipped_spin(use_rhs_kernel):
 @pytest.mark.parametrize("use_rhs_kernel", [True, False])
 def test_kerreccentric_elq_retrograde_restores_ldot(use_rhs_kernel):
     """In the EL convention Ldot is odd, so L itself must come out negated."""
+    from few.constants import YRSID_SI
     from few.trajectory.geodesic import get_kerr_geo_constants_of_motion
     from few.trajectory.interface import EvolveTrajectory
     from few.trajectory.models import KerrEccentric0PAFluxELQ
-    from few.constants import YRSID_SI
 
-    traj = EvolveTrajectory(model=KerrEccentric0PAFluxELQ, use_rhs_kernel=use_rhs_kernel)
+    traj = EvolveTrajectory(
+        model=KerrEccentric0PAFluxELQ, use_rhs_kernel=use_rhs_kernel
+    )
     E_r, L_r, _ = get_kerr_geo_constants_of_motion(0.5, 10.0, 0.3, -1.0)
     E_p, L_p, _ = get_kerr_geo_constants_of_motion(-0.5, 10.0, 0.3, 1.0)
     retro = traj(dict(m1=1e6, m2=10.0, chi1=0.5, E=E_r, L=L_r), duration=0.5 * YRSID_SI)
@@ -220,17 +246,20 @@ def test_restricted_and_implicit_parameters_raise():
             dict(chi1=0.5, p=8.0, e=0.3, x=0.7)
         )
     with pytest.raises(ValueError):  # a circular trajectory implicitly assumes e = 0
-        KerrSphericalModelParameters(kind="trajectory").check_implicit_parameters(dict(e=0.3))
+        KerrSphericalModelParameters(kind="trajectory").check_implicit_parameters(
+            dict(e=0.3)
+        )
 
 
 # ---------------------------------------------------------------------------------------
 # the outer edge: a fallback extends the model beyond it, otherwise it is a boundary
 # ---------------------------------------------------------------------------------------
 
+
 def _evolve(model, fallback, params, duration, direction="forwards", **kwargs):
+    from few.constants import YRSID_SI
     from few.trajectory.interface import EvolveTrajectory
     from few.trajectory.models import PN5Fallback
-    from few.constants import YRSID_SI
 
     if fallback:
         kwargs["fallback"] = PN5Fallback
@@ -270,7 +299,12 @@ def test_backward_integration_stops_at_the_outer_edge_without_a_fallback():
         _evolve(KerrEccentric0PAFluxPEX, False, start, 1e5, "backwards")
     # ... or a clean stop, at the edge
     out = _evolve(
-        KerrEccentric0PAFluxPEX, False, start, 1e5, "backwards", error_on_backward_boundary=False
+        KerrEccentric0PAFluxPEX,
+        False,
+        start,
+        1e5,
+        "backwards",
+        error_on_backward_boundary=False,
     )
     assert np.max(out.p) == pytest.approx(200.0, abs=1e-6)
 
@@ -310,17 +344,80 @@ def test_outer_max_e_drops_only_the_inner_edge_coupling(factory):
             continue
         outer = domain.outer_max_e(p, 1.0, chi1)
         assert outer >= domain.max_e(p, 1.0, chi1, apply_edge_buffer=False) - 1e-12
-        assert domain.interval("e", dict(chi1=chi1, p=p, x=1.0), inner_edges=False)[1] == outer
+        assert (
+            domain.interval("e", dict(chi1=chi1, p=p, x=1.0), inner_edges=False)[1]
+            == outer
+        )
     p_far = 40.0
     assert domain.outer_max_e(p_far, 1.0, chi1) == pytest.approx(
         domain.max_e(p_far, 1.0, chi1, apply_edge_buffer=False)
     )
 
 
+@pytest.mark.parametrize("use_rhs_kernel", [True, False])
+@pytest.mark.parametrize(
+    "model_name, params",
+    [
+        ("KerrEccentric0PAFluxPEX", dict(chi1=0.5, p=20.0, e=0.6)),
+        ("KerrEccentric0PAFluxPEX", dict(chi1=0.5, p=190.0, e=0.1)),
+        ("SchwarzEccentric0PAFluxPEX", dict(chi1=0.0, p=14.0, e=0.6)),
+    ],
+)
+def test_backward_integration_crosses_the_outer_edge_cleanly(
+    model_name, params, use_rhs_kernel
+):
+    """A backward integration reaching an outer edge (in e or p) stops on it, without creeping up
+    to it: the step crossing the edge may evaluate the flux slightly beyond it (clamped onto the
+    edge, see OUTER_EDGE_MARGIN), so the boundary event locates the crossing in one step. The
+    margin applies for the integration only."""
+    from few.constants import YRSID_SI
+    from few.trajectory import models
+    from few.trajectory.interface import EvolveTrajectory
+
+    traj = EvolveTrajectory(
+        model=getattr(models, model_name),
+        use_rhs_kernel=use_rhs_kernel,
+        error_on_backward_boundary=False,
+    )
+    out = traj(
+        dict(m1=1e6, m2=10.0, **params),
+        duration=1e5 * YRSID_SI,
+        integration_direction="backwards",
+    )
+    far = int(np.argmax(np.abs(out.t)))
+    p, e, chi1 = out.p[far], out.e[far], params["chi1"]
+    domain = traj.model.model_parameters.domain
+    on_e_edge = e == pytest.approx(domain.outer_max_e(p, 1.0, chi1), abs=1e-8)
+    on_p_edge = p == pytest.approx(domain.max_p(e, 1.0, chi1), abs=1e-6)
+    assert on_e_edge or on_p_edge
+    # creeping up to the edge by halving failed steps took ~30-80 failures here
+    assert traj.integrator.bad_num_total < 25
+    assert traj.model.outer_edge_margin == 0.0
+
+
+@pytest.mark.parametrize("chi1", [-0.999, -0.7, 0.0, 0.5, 0.9])
+@pytest.mark.parametrize("apply_edge_buffer", [True, False])
+def test_kerreccentric_max_e_respects_the_separatrix(chi1, apply_edge_buffer):
+    """max_e inverts min_p: min_p(max_e(p)) never lies above p. Deep below the separatrix of
+    EMAX, where the grid's w = 1 edge alone would allow EMAX, the separatrix must still limit e."""
+    domain = KerrEccentricModelParameters(kind="trajectory").domain
+    buffer = domain.edge_buffer if apply_edge_buffer else 0.0
+    p_lo = get_separatrix(chi1, 0.0, 1.0) + DELTAPMIN_ECC + buffer + 1e-4
+    p_hi = get_separatrix(chi1, 0.9, 1.0) + 0.5
+    for p in np.linspace(p_lo, p_hi, 40):
+        e = domain.max_e(p, 1.0, chi1, apply_edge_buffer=apply_edge_buffer)
+        assert (
+            domain.min_p(e, 1.0, chi1, apply_edge_buffer=apply_edge_buffer) <= p + 1e-9
+        )
+        assert get_separatrix(chi1, e, 1.0) + DELTAPMIN_ECC + buffer <= p + 1e-9
+
+
 def test_backward_integration_continues_past_the_outer_edge_with_a_fallback():
     from few.trajectory.models import KerrEccentric0PAFluxPEX
 
-    out = _evolve(KerrEccentric0PAFluxPEX, True, dict(chi1=0.5, p=190.0, e=0.1), 1e5, "backwards")
+    out = _evolve(
+        KerrEccentric0PAFluxPEX, True, dict(chi1=0.5, p=190.0, e=0.1), 1e5, "backwards"
+    )
     assert np.max(out.p) > 200.0
 
 
@@ -347,6 +444,7 @@ def test_unsupported_fallback_convention_does_not_extend_the_model():
 # ---------------------------------------------------------------------------------------
 # the PN5 fallback on equatorial orbits: retrograde and negative spin
 # ---------------------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("p, e", [(30.0, 0.2), (60.0, 0.4), (150.0, 0.1)])
 @pytest.mark.parametrize("a, Y", [(0.5, 1.0), (0.5, -1.0), (-0.5, 1.0), (0.9, -1.0)])

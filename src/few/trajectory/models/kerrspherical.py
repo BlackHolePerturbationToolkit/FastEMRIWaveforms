@@ -16,7 +16,12 @@ from ...parameters.mappings.kerrspherical import _kerrspherical_flux_forward_map
 from ...parameters.models import KerrSphericalModelParameters
 from ..geodesic import get_fundamental_frequencies, get_separatrix
 from .base import InspiralPEXBase, InterpolantWithOptionalFallback
-from .kernels import BOUNDS_OK, BOUNDS_OUT_FALLBACK, BOUNDS_OUT_NO_FALLBACK
+from .kernels import (
+    BOUNDS_OK,
+    BOUNDS_OUT_FALLBACK,
+    BOUNDS_OUT_NO_FALLBACK,
+    _clamp_to_outer_edge,
+)
 
 
 @jit
@@ -188,12 +193,17 @@ class KerrSpherical0PAFluxInterpolant(InterpolantWithOptionalFallback):
         x: float,
         p_sep: Optional[float] = None,
         convention: str = "pex",
+        outer_margin: float = 0.0,
     ) -> tuple[float, float]:
+        """The fluxes ``(pdot, xdot)`` at ``(a, p, x)``. Beyond an outer grid edge by at most
+        ``outer_margin`` (grid units) they are evaluated on the edge."""
         if p_sep is None:
             p_sep = get_separatrix(a, e, x)
 
         splines = self.get_kernel_data()
-        status, y1dot, y2dot = _kerrspherical_flux_core(a, p, x, p_sep, *splines)
+        status, y1dot, y2dot = _kerrspherical_flux_core(
+            a, p, x, p_sep, outer_margin, *splines
+        )
         self._raise_for_status(status)
         return y1dot, y2dot
 
@@ -227,13 +237,19 @@ def _kerrspherical_flux_bounds_status(u, y, z):
 
 
 @jit
-def _kerrspherical_flux_core(a, p, x, p_sep, pdotA, xdotA, pdotB, xdotB):
+def _kerrspherical_flux_core(a, p, x, p_sep, outer_margin, pdotA, xdotA, pdotB, xdotB):
     """The KerrSpherical flux algorithm (``pex`` convention), written once for both the Python
     interpolant and any jitted RHS kernel: forward-map -> grid-bounds -> PN-scaled spline eval.
 
-    Operates on packed tricubic splines and returns ``(status, pdot, xdot)`` (pre-``nu``)."""
+    Operates on packed tricubic splines and returns ``(status, pdot, xdot)`` (pre-``nu``). Beyond
+    an outer edge (``u`` or ``y`` above one) by at most ``outer_margin``, the spline is evaluated
+    on the edge."""
     u, _, y, z, in_region_A = _kerrspherical_flux_forward_map(a, p, 0.0, x, p_sep)
     status = _kerrspherical_flux_bounds_status(u, y, z)
+    if status == BOUNDS_OUT_FALLBACK and outer_margin > 0.0:
+        u = _clamp_to_outer_edge(u, 1.0, outer_margin)
+        y = _clamp_to_outer_edge(y, 1.0, outer_margin)
+        status = _kerrspherical_flux_bounds_status(u, y, z)
     if status != BOUNDS_OK:
         return status, 0.0, 0.0
 
@@ -319,6 +335,7 @@ class _KerrSpherical0PAFluxBase(InspiralPEXBase):
             x,
             p_sep=p_sep,
             convention="pex",
+            outer_margin=self.flux_outer_edge_margin,
             fallback_args=(a, p, e, x),
             fallback_kwargs={"convention": self._fallback_convention, "p_sep": p_sep},
         )

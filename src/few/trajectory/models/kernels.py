@@ -16,7 +16,6 @@ built by :mod:`few.numerics.splines`, and are evaluated with that module's wrapp
 
 import numpy as np
 
-from ...odeint.base import RHS_KERNEL_FAILURE, RHS_KERNEL_SUCCESS
 from ...core.jit import jit
 
 SEPARATRIX_TOL = 1e-13
@@ -34,11 +33,22 @@ BOUNDS_OUT_FALLBACK = 1
 BOUNDS_OUT_NO_FALLBACK = 2
 """Below an inner grid edge (e.g. the separatrix); no fallback is permitted."""
 
+
+@jit
+def _clamp_to_outer_edge(value, edge, margin):
+    """Clamp ``value`` onto the outer (upper) ``edge`` if it lies beyond it by at most ``margin``;
+    otherwise return it unchanged, so the bounds test still reports it as beyond the edge."""
+    if edge < value <= edge + margin:
+        return edge
+    return value
+
+
 @jit
 def _fill_nan(ydot):
     """Invalidate the derivative array so that a caller ignoring the status rejects the step."""
     for i in range(ydot.shape[0]):
         ydot[i] = np.nan
+
 
 def _flux_kernel_supported(model) -> bool:
     """Whether the flux model `model` can be evaluated by a JIT-compiled kernel.

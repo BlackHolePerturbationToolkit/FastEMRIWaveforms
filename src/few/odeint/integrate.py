@@ -7,6 +7,7 @@ from scipy.optimize import brentq
 
 # Python imports
 from ..core.globals import get_logger
+from ..numerics.tolerance import OUTER_EDGE_MARGIN
 from .base import ODEBase
 from .dopr853 import (
     DEFAULT_PREDICTIVE_STEP_SIZE,
@@ -287,7 +288,9 @@ class Integrate:
 
         # a start on a terminal surface (e.g. exactly on the domain edge) is already the end
         if self.events and any(
-            ev.is_terminal and ev.stops_when_started_on_surface and ev.started_on_surface()
+            ev.is_terminal
+            and ev.stops_when_started_on_surface
+            and ev.started_on_surface()
             for ev in self.events
         ):
             get_logger().info(
@@ -980,12 +983,22 @@ class Integrate:
 
         # Update model const_args
         self.model.set_parameters(const_args)
-        self.refresh_rhs_kernel_args()
+        # a backward integration may step slightly beyond an outer edge of the model's domain
+        # (evaluated on the edge), so the step crossing the backward boundary can complete and
+        # the boundary event locate the crossing; reset afterwards, so that the model evaluated
+        # directly is unaffected
+        backwards = kwargs.get("integrate_backwards", False)
+        self.model.outer_edge_margin = OUTER_EDGE_MARGIN if backwards else 0.0
+        try:
+            self.refresh_rhs_kernel_args()
 
-        # update settings, reset counters and tune initial step size
-        self.initialize_integrator(t0, y0, **kwargs)
+            # update settings, reset counters and tune initial step size
+            self.initialize_integrator(t0, y0, **kwargs)
 
-        # run integration
-        self.integrate(t0, y0)
+            # run integration
+            self.integrate(t0, y0)
+        finally:
+            self.model.outer_edge_margin = 0.0
+            self.refresh_rhs_kernel_args()
 
         return (self.t.copy(), self.y.copy())

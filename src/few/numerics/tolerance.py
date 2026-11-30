@@ -37,6 +37,12 @@ GRID_ATOL = 1e-10
 arguments (see the module docstring). Grid coordinates are ``O(1)``, so this is a few orders of
 magnitude above :data:`EDGE_ATOL` to absorb the conditioning of the maps."""
 
+OUTER_EDGE_MARGIN = 1e-3
+"""How far (in grid units) a backward integration may step beyond an outer grid edge, when no fallback
+is defined: within this margin a flux is evaluated at the edge (the coordinate clamped onto it) rather than
+failing. This lets the step that crosses the outer edge complete, so that the backward boundary event can
+locate the crossing on the step's dense output."""
+
 
 # Scalar helpers come in two flavours with identical semantics: a plain-Python one for Python
 # callers (calling a numba dispatcher from Python costs several times a bare comparison, and some
@@ -53,7 +59,9 @@ def within(value, lo, hi):
     ``nan`` is never within."""
     # edge_tol inlined: this sits on the per-step path when bounds are checked every step
     return (
-        lo - EDGE_ATOL - EDGE_RTOL * abs(lo) <= value <= hi + EDGE_ATOL + EDGE_RTOL * abs(hi)
+        lo - EDGE_ATOL - EDGE_RTOL * abs(lo)
+        <= value
+        <= hi + EDGE_ATOL + EDGE_RTOL * abs(hi)
     )
 
 

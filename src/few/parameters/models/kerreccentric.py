@@ -9,8 +9,8 @@ the grid tuning of the shared domain and in which parameters they declare.
 
 from typing import Optional
 
-from ...trajectory.geodesic import _get_separatrix_kernel_inner
 from ...core.jit import jit_no_cache
+from ...trajectory.geodesic import _get_separatrix_kernel_inner
 from ..base import ParameterRole, VacuumGRModelParameters
 from ..coordinates import ELQ, PEX
 from ..domains import TwoRegionGridDomain
@@ -79,8 +79,8 @@ class KerrEccentricDomain(TwoRegionGridDomain):
         return edge + buffer
 
     def max_e(self, p, x, chi1, p_sep=None, *, apply_edge_buffer=True):
-        from ...trajectory.geodesic import get_separatrix
         from ...numerics.roots import _brentq_jit
+        from ...trajectory.geodesic import get_separatrix
 
         # max_e inverts min_p: the domain-of-validity edge sits `buffer` inside the grid edge, so
         # the grid edge is inverted at p - buffer
@@ -96,11 +96,10 @@ class KerrEccentricDomain(TwoRegionGridDomain):
             )
 
         emax = self._max_e_w_edge(p, x, chi1, apply_edge_buffer=apply_edge_buffer)
-        if emax == self.mapping.EMAX:
-            return emax
-        # below the separatrix, the max e is limited by the separatrix itself
-        if get_separatrix(chi1, emax, x) > p_grid:
-            emax = _brentq_jit(_emax_sep, 0, emax, (chi1, p_grid - sep_buffer, x), TOLERANCE)
+        if get_separatrix(chi1, emax, x) + sep_buffer > p_grid:
+            emax = _brentq_jit(
+                _emax_sep, 0, emax, (chi1, p_grid - sep_buffer, x), TOLERANCE
+            )
         return emax
 
     def outer_max_e(self, p, x, chi1, p_sep=None):
@@ -148,7 +147,9 @@ class KerrEccentricModelParameters(VacuumGRModelParameters):
         self.state = PEX if state_vector_coordinates == "pex" else ELQ
         # bounded=False (out-of-grid fallback in place) -> no domain, no state bounds enforced
         self.domain = (
-            KerrEccentricDomain(tuning=tuning, edge_buffer=edge_buffer) if bounded else None
+            KerrEccentricDomain(tuning=tuning, edge_buffer=edge_buffer)
+            if bounded
+            else None
         )
 
         super().__init__(self._declare(kind, state_vector_coordinates))
@@ -163,7 +164,9 @@ class KerrEccentricModelParameters(VacuumGRModelParameters):
                 self.from_template("p", role=STATE),
                 self.from_template("e", role=STATE),
                 # prograde (+1) or retrograde (-1): held fixed along an equatorial inspiral
-                self.from_template("x", role=STATIC, default=1.0, restricted_to=(-1.0, 1.0)),
+                self.from_template(
+                    "x", role=STATIC, default=1.0, restricted_to=(-1.0, 1.0)
+                ),
             ]
         else:  # elq
             orbital = [
