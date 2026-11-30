@@ -38,6 +38,8 @@ class SpecificModeHarmonics:
     inverse: np.ndarray
     l_arr: xp_ndarray
     m_arr: xp_ndarray
+    unit_harmonics: xp_ndarray
+    """All-ones harmonics in the same layout, returned when sky averaging."""
 
 class SpinWeightedSphericalHarmonics(ParallelModuleBase):
     r"""Spin-weighted Spherical Harmonics
@@ -181,6 +183,8 @@ class ModeHarmonicGenerator(ParallelModuleBase):
         self._unique_l_host = _host(self.mode_library.unique_l)
         self._unique_m_host = _host(self.mode_library.unique_m)
         self._inverse_lm_host = _host(self.mode_library.inverse_lm)
+        # the harmonics of every mode when sky averaging (all ones)
+        self._unit_harmonics = self.xp.ones(self._inverse_lm_host.size, dtype=self.xp.complex128)
 
     @classmethod
     def supported_backends(cls):
@@ -235,6 +239,7 @@ class ModeHarmonicGenerator(ParallelModuleBase):
             inverse=inverse.reshape(-1),
             l_arr=self.xp.asarray(l_arr),
             m_arr=self.xp.asarray(m_arr),
+            unit_harmonics=self.xp.ones(inverse.size, dtype=self.xp.complex128),
         )
 
     def __call__(self,
@@ -242,6 +247,7 @@ class ModeHarmonicGenerator(ParallelModuleBase):
             specific_modes: Optional[xp_ndarray] = None,
             override_angle_conventions: Optional[bool] = False,
             prepared: Optional["SpecificModeHarmonics"] = None,
+            sky_average: bool = False,
         ) -> ModeHarmonicResult:
         """
         Call method for generating the spherical harmonics for the waveform modes.
@@ -254,27 +260,37 @@ class ModeHarmonicGenerator(ParallelModuleBase):
                 Has no effect when source-frame angles are supplied (``psi = 0``).
             prepared: Bookkeeping of `specific_modes` from :meth:`prepare_specific_modes`. Only
                 the harmonics of those modes are then evaluated, with no per-call index lookups.
+            sky_average: If True, skip evaluating the harmonics and return all ones in their place
+                (as the mode selector uses when sky averaging); the angles and polarization angle
+                are still returned. Defaults to False.
         """
         theta, phi, polarization_angle = self._extract_source_angles(parameters, override_angle_conventions=override_angle_conventions)
         if prepared is not None:
-            return ModeHarmonicResult(
-                harmonics=self.xp.asarray(
+            if sky_average:
+                harmonics = prepared.unit_harmonics
+            else:
+                harmonics = self.xp.asarray(
                     self.generator(
                         prepared.unique_l, prepared.unique_m, theta, phi, to_device=False
                     )[prepared.inverse]
-                ),
+                )
+            return ModeHarmonicResult(
+                harmonics=harmonics,
                 l_arr=prepared.l_arr,
                 m_arr=prepared.m_arr,
                 theta=theta,
                 phi=phi,
                 polarization_angle=polarization_angle,
             )
-        # laid out on the host, then copied to the device once
-        ylms = self.xp.asarray(
-            self.generator(
-                self._unique_l_host, self._unique_m_host, theta, phi, to_device=False
-            )[self._inverse_lm_host]
-        )
+        if sky_average:
+            ylms = self._unit_harmonics
+        else:
+            # laid out on the host, then copied to the device once
+            ylms = self.xp.asarray(
+                self.generator(
+                    self._unique_l_host, self._unique_m_host, theta, phi, to_device=False
+                )[self._inverse_lm_host]
+            )
 
         # TODO: this is a bit inefficient since it generates all the ylms and then filters, but it is simpler to implement and 
         # the number of modes is not huge, so should be fine for now. Can optimize later if needed.

@@ -341,6 +341,17 @@ class ModeGenerator(ParallelModuleBase):
 
         return self.get_mode_result(amplitude_result, harmonic_result, **mode_selector_kwargs)
 
+    def _selector_sky_averages(self, mode_selector_kwargs: dict) -> bool:
+        """Whether the mode selector will sky average (and so not use the harmonics themselves),
+        for the built-in harmonic generator and mode selector."""
+        if not (
+            isinstance(self.harmonic_generator, ModeHarmonicGenerator)
+            and isinstance(self.mode_selector, ModeSelector)
+        ):
+            return False
+        sky_average = mode_selector_kwargs.get("sky_average")
+        return bool(self.mode_selector.sky_average if sky_average is None else sky_average)
+
     def _call_with_default_modes(
         self, parameters, require_mass_distance_amplitude_scaling, override_angle_conventions,
         mode_selector_kwargs,
@@ -357,6 +368,9 @@ class ModeGenerator(ParallelModuleBase):
         )
         if plan is not None and plan.harmonics is not None:
             harmonic_kwargs["prepared"] = plan.harmonics
+        if self._selector_sky_averages(mode_selector_kwargs):
+            # the selector replaces the harmonics by ones, so they need not be evaluated
+            harmonic_kwargs["sky_average"] = True
         harmonic_result = self.harmonic_generator(parameters, **harmonic_kwargs)
 
         amplitude_kwargs = dict(
