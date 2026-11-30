@@ -100,11 +100,13 @@ class ModeGenerator(ParallelModuleBase):
 
         assert self.xp.all(self.m_arr >= 0), "ModeGenerator only supports m >= 0."
 
+        if specific_modes is not None:
+            self._check_specific_modes(specific_modes)
+            specific_modes = self._order_specific_modes(specific_modes)
         self.specific_modes = specific_modes
-        """Optional[xp_ndarray]: Default 2D array of mode-index tuples to use, or None to filter by power."""
-
-        if self.specific_modes is not None:
-            self._check_specific_modes(self.specific_modes)
+        """Optional[xp_ndarray]: Default 2D array of mode-index tuples to use, or None to filter by
+        power. The modes are reordered with the m = 0 modes first (see
+        :meth:`_order_specific_modes`)."""
 
         self.require_mass_distance_amplitude_scaling = (
             require_mass_distance_amplitude_scaling
@@ -113,6 +115,16 @@ class ModeGenerator(ParallelModuleBase):
         )
         """Optional[bool]: Default forwarded to the amplitude generator. If None, set to True. 
             If True, amplitudes are scaled by (m1 * m2) / (m1 + m2) / distance."""
+
+    def _order_specific_modes(self, specific_modes) -> xp_ndarray:
+        """`specific_modes` as an array with the m = 0 modes first, the order otherwise kept.
+
+        The mode selector lays the harmonics out as ``[modes | minus-m partners]`` and finds the
+        partner of each mode on the assumption that the m = 0 modes (their own partners) come
+        first; any other order would pair modes with the wrong harmonics."""
+        modes = specific_modes.get() if hasattr(specific_modes, "get") else np.asarray(specific_modes)
+        order = np.argsort(modes[:, 1] != 0, kind="stable")
+        return self.xp.asarray(modes[order])
 
     @classmethod
     def supported_backends(cls):
@@ -152,6 +164,7 @@ class ModeGenerator(ParallelModuleBase):
             specific_modes = self.specific_modes
         else:
             self._check_specific_modes(specific_modes)
+            specific_modes = self._order_specific_modes(specific_modes)
 
         return specific_modes
 
