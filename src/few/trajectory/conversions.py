@@ -9,9 +9,8 @@ from math import atan2, cos, floor, pi, sin, sqrt
 from typing import TypeAlias
 
 import numpy as np
-from scipy.optimize import brentq
 
-from ..core.jit import jit
+from ..core.jit import jit, jit_no_cache
 from ..numerics.elliptic import (
     EllipE,
     EllipEinc,
@@ -24,6 +23,7 @@ from ..numerics.elliptic import (
     Jacobi_am,
     Jacobi_sn,
 )
+from ..numerics.roots import _brentq_jit
 from .geodesic import (
     _KerrGeoConstantsOfMotion_kernel_inner,
     _KerrGeoCoordinateFrequencies_kernel_inner,
@@ -438,21 +438,8 @@ def darwin_phases_to_boyer_lindquist_phases(
     return Phi_phi, Phi_theta, Phi_r
 
 
-@jit
-def _qr_root_func(
-    qr: float,
-    Phi_theta: float,
-    Phi_r: float,
-    a: float,
-    p: float,
-    e: float,
-    x: float,
-    En: float,
-    L: float,
-    Q: float,
-    Omega_theta: float,
-    Omega_r: float,
-) -> float:
+@jit(signature_or_function="(float64, UniTuple(float64, 11))")
+def _qr_root_func(qr: float, args: tuple) -> float:
     """
     Residual Phi_r(qr) - Phi_r along the line qz(qr) on which Phi_theta is matched.
 
@@ -463,16 +450,17 @@ def _qr_root_func(
 
     The residual is therefore monotonic in qr with a single root.
     """
+    Phi_theta, Phi_r, a, p, e, x, En, L, Q, Omega_theta, Omega_r = args
     qz = Phi_theta + (Omega_theta / Omega_r) * (qr - Phi_r)
     dT = DeltaT(a, p, e, x, En, L, Q, qr, qz)
     return qr + Omega_r * dT - Phi_r
 
 
-_ROOT_XTOL = 1e-14
-_ROOT_RTOL = 4 * np.finfo(np.float64).eps
-_ROOT_MAXITER = 200
+_ROOT_TOL = 1e-14
+_BRACKET_MAXITER = 64
 
 
+@jit_no_cache
 def boyer_lindquist_phases_to_mino_phases(
     a: float,
     p: float,
@@ -489,8 +477,8 @@ def boyer_lindquist_phases_to_mino_phases(
     Convert Boyer-Lindquist coordinate phases to Mino-time phases by root finding.
 
     The two-dimensional inversion for (qr, qz) is reduced to a one-dimensional, monotonic
-    problem in qr, which is solved with a bracketed Brent
-    method to near machine precision.
+    problem in qr (see :func:`_qr_root_func`), which is solved with the bracketed Brent
+    method :func:`few.numerics.roots._brentq_jit` to near machine precision.
 
     Based on the method of P. Lynch and O. Burke (2025)
     """
@@ -498,36 +486,31 @@ def boyer_lindquist_phases_to_mino_phases(
         a, p, e, x
     )
 
-    args = (Phi_theta, Phi_r, a, p, e, x, En, L, Q, Omega_theta, Omega_r)
-
     # f(qr) = (qr - Phi_r) + Omega_r dT, with dT bounded and periodic, so the root lies
     # within |f(Phi_r)|-ish of Phi_r. Expand a bracket around Phi_r until the sign changes.
-    f0 = _qr_root_func(Phi_r, *args)
+    args = (
+        float(Phi_theta), float(Phi_r), float(a), float(p), float(e), float(x),
+        float(En), float(L), float(Q), float(Omega_theta), float(Omega_r),
+    )  # fmt: skip
+
+    f0 = _qr_root_func(Phi_r, args)
     if f0 == 0.0:
         qr = Phi_r
     else:
         width = 1.5 * abs(f0) + 1e-3
-        for _ in range(64):
-            lo, hi = Phi_r - width, Phi_r + width
-            flo = _qr_root_func(lo, *args)
-            fhi = _qr_root_func(hi, *args)
+        bracketed = False
+        for _ in range(_BRACKET_MAXITER):
+            lo = Phi_r - width
+            hi = Phi_r + width
+            flo = _qr_root_func(lo, args)
+            fhi = _qr_root_func(hi, args)
             if flo <= 0.0 <= fhi:
+                bracketed = True
                 break
             width *= 2
-        else:
-            raise RuntimeError(
-                "Failed to bracket the Mino-time radial phase for "
-                f"(a, p, e, x, Phi_theta, Phi_r) = {(a, p, e, x, Phi_theta, Phi_r)}"
-            )
-        qr = brentq(
-            _qr_root_func,
-            lo,
-            hi,
-            args=args,
-            xtol=_ROOT_XTOL,
-            rtol=_ROOT_RTOL,
-            maxiter=_ROOT_MAXITER,
-        )
+        if not bracketed:
+            raise RuntimeError("Failed to bracket the Mino-time radial phase")
+        qr = _brentq_jit(_qr_root_func, lo, hi, args, _ROOT_TOL)
 
     qz = Phi_theta + (Omega_theta / Omega_r) * (qr - Phi_r)
     Dt = DeltaT(a, p, e, x, En, L, Q, qr, qz)
@@ -536,6 +519,7 @@ def boyer_lindquist_phases_to_mino_phases(
     return qr, qz, qphi
 
 
+@jit_no_cache
 def _boyer_lindquist_phases_to_darwin_phases_inner(
     a: float,
     p: float,
@@ -558,6 +542,18 @@ def _boyer_lindquist_phases_to_darwin_phases_inner(
     return psi, chi, phi
 
 
+@jit_no_cache
+def _boyer_lindquist_phases_to_darwin_phases_kernel(
+    a, p, e, x, Phi_phi, Phi_theta, Phi_r, psi_out, chi_out, phi_out
+):
+    for i in range(len(Phi_phi)):
+        psi_out[i], chi_out[i], phi_out[i] = (
+            _boyer_lindquist_phases_to_darwin_phases_inner(
+                a[i], p[i], e[i], x[i], Phi_phi[i], Phi_theta[i], Phi_r[i]
+            )
+        )
+
+
 def boyer_lindquist_phases_to_darwin_phases(
     a: Float64Arr,
     p: Float64Arr,
@@ -572,15 +568,16 @@ def boyer_lindquist_phases_to_darwin_phases(
 
     Based on the method of P. Lynch and O. Burke (2025)
     """
+    a, p, e, x, Phi_phi, Phi_theta, Phi_r = (
+        np.ascontiguousarray(v, dtype=np.float64)
+        for v in (a, p, e, x, Phi_phi, Phi_theta, Phi_r)
+    )
     psi_out = np.zeros_like(Phi_phi)
     chi_out = np.zeros_like(Phi_phi)
     phi_out = np.zeros_like(Phi_phi)
 
-    for i in range(len(Phi_phi)):
-        psi_out[i], chi_out[i], phi_out[i] = (
-            _boyer_lindquist_phases_to_darwin_phases_inner(
-                a[i], p[i], e[i], x[i], Phi_phi[i], Phi_theta[i], Phi_r[i]
-            )
-        )
+    _boyer_lindquist_phases_to_darwin_phases_kernel(
+        a, p, e, x, Phi_phi, Phi_theta, Phi_r, psi_out, chi_out, phi_out
+    )
 
     return psi_out, chi_out, phi_out
