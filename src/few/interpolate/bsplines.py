@@ -1054,7 +1054,8 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
         mode_gi, flat_gi = _grid_index_arrays(self, grid_indices)
         total_num_grid_modes = 2 * self.num_grids if self.complex_output else self.num_grids
 
-        z = self.xp.zeros(len(flat_gi) * mx1)
+        # the kernel writes every element, so the output need not be zeroed first
+        z = self.xp.empty(len(flat_gi) * mx1)
 
         self.interp3D(
             z, tx1, nx1, tx2, nx2, tx3, nx3, c_in,
