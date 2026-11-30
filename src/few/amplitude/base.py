@@ -383,6 +383,17 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
     """Frame the amplitudes are produced in ('source' or 'detector'). Most models are
     source-frame; override this class attribute for a detector-frame model."""
 
+    evaluates_parameters_on_host: bool = False
+    """Whether the model maps its evaluation parameters on the host (e.g. a NumPy coordinate map
+    ahead of a GPU interpolation kernel). If True, the parameters are kept on the host until that
+    map (bounds checks and symmetry reductions included) rather than being moved to the device
+    and back."""
+
+    @property
+    def parameter_xp(self):
+        """Array module of the evaluation parameters (see `evaluates_parameters_on_host`)."""
+        return np if self.evaluates_parameters_on_host else self.xp
+
     def get_amplitudes_from_model_parameters(
             self,
             parameters: dict,
@@ -416,8 +427,9 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
             parameters, required=require_mass_distance_amplitude_scaling
         )
 
+        xp_params = self.parameter_xp
         eval_params = tuple(
-            self.xp.atleast_1d(v) for v in self.get_model_parameters(parameters)
+            xp_params.atleast_1d(v) for v in self.get_model_parameters(parameters)
         )
         lengths = [len(v) for v in eval_params]
         non_one_lengths = {length for length in lengths if length > 1}
@@ -775,7 +787,7 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
             Transformed a, p, e, x, prefactors, modes, mode indices, and conjugate mask.
         """
         a, p, e, x, orientation = self.mode_transform.reduce_parameters(
-            self.xp, a, p, e, x
+            self.parameter_xp, a, p, e, x
         )
         layout = None if mode_layout_cache is None else mode_layout_cache.get(orientation)
         if layout is None:
@@ -805,8 +817,10 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
         values = self.model_parameters.values_in_order(
             parameters, names=self.evaluation_labels
         )
+        if self.evaluates_parameters_on_host:
+            values = self._to_host(*values)
         self.model_parameters.check_bounds(
-            dict(zip(self.evaluation_labels, values)), xp=self.xp
+            dict(zip(self.evaluation_labels, values)), xp=self.parameter_xp
         )
         return values
 
@@ -868,6 +882,8 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
 
     mode_builder_kwargs: dict
     """Keyword arguments passed to :class:`ModeBuilder` to enumerate this model's modes."""
+
+    evaluates_parameters_on_host = True  # the coordinate maps run in NumPy
 
     def __init__(
         self,
