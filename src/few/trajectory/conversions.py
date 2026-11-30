@@ -5,12 +5,12 @@ Derived from the work of P. Lynch and O. Burke: https://github.com/Philip-Lynch/
 Based upon their work presented in https://iopscience.iop.org/article/10.1088/1361-6382/adf02b
 """
 
-from math import acos, asin, cos, floor, pi, sin, sqrt
+from math import atan2, cos, floor, pi, sin, sqrt
 from typing import TypeAlias
 
 import numpy as np
-from scipy.optimize import root
 
+from ..core.jit import jit, jit_no_cache
 from ..numerics.elliptic import (
     EllipE,
     EllipEinc,
@@ -23,7 +23,7 @@ from ..numerics.elliptic import (
     Jacobi_am,
     Jacobi_sn,
 )
-from ..core.jit import jit
+from ..numerics.roots import _brentq_jit
 from .geodesic import (
     _KerrGeoConstantsOfMotion_kernel_inner,
     _KerrGeoCoordinateFrequencies_kernel_inner,
@@ -34,12 +34,11 @@ from .geodesic import (
 Float64Arr: TypeAlias = np.ndarray[tuple[int], np.dtype[np.float64]]
 """Type alias for a 1D array of float64 values, used for type hinting in function signatures."""
 
+
 @jit
 def unsignedfmod(x, y):
-    if x >= 0:
-        return x % y
-    else:
-        return 2 * np.pi + x % y
+    """Floating-point modulus with the result in [0, y) for y > 0 (Python semantics)."""
+    return x % y
 
 
 @jit
@@ -250,31 +249,45 @@ def DeltaPhi(
 
 
 @jit
+def _radial_darwin_ratio(e: float, r1: float, r2: float, r3: float) -> float:
+    """
+    Ratio K such that tan(psi / 2) = K tan(am(u_r | k_r)), with u_r = K(k_r) qr / pi
+
+    Follows from r(qr) (Eq. 16 of Van de Meent 2020) and r = p / (1 + e cos psi):
+    1 - cos psi and 1 + cos psi are proportional to sn^2 and cn^2 respectively.
+    """
+    return sqrt((1 + e) * (r2 - r3) / ((1 - e) * (r1 - r3)))
+
+
+@jit
+def _rescale_half_angle(theta: float, K: float) -> float:
+    """
+    Return the angle Theta with tan(Theta) = K tan(theta)
+    """
+    s = sin(theta)
+    c = cos(theta)
+    return theta + atan2((K - 1) * s * c, c * c + K * s * s)
+
+
+@jit
 def RadialMinoPhaseToDarwinPhase(
     a: float, p: float, e: float, En: float, Q: float, qr: float
 ) -> float:
     """
     Analytically convert radial Mino-time phase to Darwin phase.
 
-    Based on the method of P. Lynch and O. Burke (2025)
+    Based on the method of P. Lynch and O. Burke (2025), written in terms of the Jacobi
+    amplitude so that it is exact (to round-off) at periapsis and apoapsis.
     """
     # Radial phases are equivalent in circular orbit limit
     if e == 0:
         return qr
 
-    mod = unsignedfmod(qr, 2 * np.pi)
-    bulk = qr - mod
+    r1, r2, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, Q)
+    kr = ((r1 - r2) * (r3 - r4)) / ((r1 - r3) * (r2 - r4))
 
-    r = RadialMinoTimeSol(a, p, e, En, Q, qr)
-
-    psi = acos((p / r - 1) / e)
-
-    if mod - np.pi <= 0:
-        remainder = psi
-    else:
-        remainder = 2 * np.pi - psi
-
-    return bulk + remainder
+    am_r = Jacobi_am(EllipK(kr**0.5) * qr / np.pi, kr)
+    return 2 * _rescale_half_angle(am_r, _radial_darwin_ratio(e, r1, r2, r3))
 
 
 @jit
@@ -284,31 +297,18 @@ def RadialDarwinPhaseToMinoPhase(
     """
     Analytically convert radial Darwin phase to Mino-time phase.
 
-    Based on the method of P. Lynch and O. Burke (2025)
+    Based on the method of P. Lynch and O. Burke (2025), written in terms of the Jacobi
+    amplitude so that it is exact (to round-off) at periapsis and apoapsis.
     """
-    # Radial phases are equivilent in circular orbit limit
+    # Radial phases are equivalent in circular orbit limit
     if e == 0:
         return psi
 
     r1, r2, r3, r4 = _KerrGeoRadialRoots(a, p, e, En, Q)
-
     kr = ((r1 - r2) * (r3 - r4)) / ((r1 - r3) * (r2 - r4))
 
-    r = RadialQuasiKeplerianSol(p, e, psi)
-
-    kpsi = sqrt(((r - r2) * (r1 - r3)) / ((r - r3) * (r1 - r2)))
-
-    qr = (np.pi / EllipK(kr**0.5)) * EllipF(asin(kpsi), kr**0.5)
-
-    mod = unsignedfmod(psi, 2 * np.pi)
-    bulk = psi - mod
-
-    if mod - np.pi <= 0:
-        remainder = qr
-    else:
-        remainder = 2 * np.pi - qr
-
-    return bulk + remainder
+    am_r = _rescale_half_angle(psi / 2, 1 / _radial_darwin_ratio(e, r1, r2, r3))
+    return np.pi * EllipF(am_r, kr**0.5) / EllipK(kr**0.5)
 
 
 @jit
@@ -318,26 +318,19 @@ def PolarMinoPhaseToDarwinPhase(
     """
     Analytically convert polar Mino-time phase to Darwin phase.
 
+    Since z = zm sn(u_z | k_z) = zm cos(chi) (Eq. 17 of Van de Meent 2020), chi is the
+    Jacobi amplitude shifted by pi/2; evaluating it directly avoids acos at the turning points.
+
     Based on the method of P. Lynch and O. Burke (2025)
     """
-    # Polar phases are equivalent in equatorial plane
-    if x == 1:
+    # Polar phases are equivalent in equatorial plane (prograde or retrograde)
+    if x * x == 1:
         return qz
 
-    mod = unsignedfmod(qz, 2 * np.pi)
-    bulk = qz - mod
-    zm = (1 - x**2) ** 0.5
+    zm, zp = _KerrGeoPolarRoots(a, x, En, L, Q)
+    kz = (a**2 * (1 - En**2) * zm**2) / zp**2
 
-    z = PolarMinoTimeSol(a, x, En, L, Q, qz)
-
-    chi = acos(z / zm)
-
-    if mod - np.pi <= 0:
-        remainder = chi
-    else:
-        remainder = 2 * np.pi - chi
-
-    return bulk + remainder
+    return Jacobi_am(2 * (qz + np.pi / 2) * EllipK(kz**0.5) / np.pi, kz) - np.pi / 2
 
 
 @jit
@@ -346,30 +339,18 @@ def PolarDarwinPhaseToMinoPhase(
 ) -> float:
     """
     Analytically convert polar Darwin phase to Mino-time phase.
+    Inverse of :func:`PolarMinoPhaseToDarwinPhase`.
 
     Based on the method of P. Lynch and O. Burke (2025)
     """
-    # Polar phases are equivalent in equatorial plane
-    if x == 1:  # TODO: retrograde?
+    # Polar phases are equivalent in equatorial plane (prograde or retrograde)
+    if x * x == 1:
         return chi
 
     zm, zp = _KerrGeoPolarRoots(a, x, En, L, Q)
-
     kz = (a**2 * (1 - En**2) * zm**2) / zp**2
 
-    qz = -(
-        (np.pi * EllipF(asin(cos(chi)), kz**0.5)) / (2 * EllipK(kz**0.5)) - np.pi / 2
-    )
-
-    mod = unsignedfmod(chi, 2 * np.pi)
-    bulk = chi - mod
-
-    if mod - np.pi <= 0:
-        remainder = qz
-    else:
-        remainder = 2 * np.pi - qz
-
-    return bulk + remainder
+    return np.pi * EllipF(chi + np.pi / 2, kz**0.5) / (2 * EllipK(kz**0.5)) - np.pi / 2
 
 
 @jit
@@ -457,29 +438,30 @@ def darwin_phases_to_boyer_lindquist_phases(
     return Phi_phi, Phi_theta, Phi_r
 
 
-@jit
-def _qrqz_root_func(
-    q,
-    Phi_theta: float,
-    Phi_r: float,
-    a: float,
-    p: float,
-    e: float,
-    x: float,
-    En: float,
-    L: float,
-    Q: float,
-    Omega_theta: float,
-    Omega_r: float,
-):
-    qr, qz = q
-    dT = DeltaT(a, p, e, x, En, L, Q, qr, qz)
+@jit(signature_or_function="(float64, UniTuple(float64, 11))")
+def _dT_root_func(dT: float, args: tuple) -> float:
+    """
+    Residual dT - DeltaT(qr(dT), qz(dT)) for the bounded coordinate-time correction dT.
 
-    f0 = qr + Omega_r * dT - Phi_r
-    f1 = qz + Omega_theta * dT - Phi_theta
-    return (f0, f1)
+    From Phi_r = qr + Omega_r dT and Phi_theta = qz + Omega_theta dT, the Mino-time phases
+    are reconstructed as qr = Phi_r - Omega_r dT and qz = Phi_theta - Omega_theta dT, so
+    they never depend on differences of (possibly large, unwrapped) radial phases.
+
+    Varying dT moves (qr, qz) along a Mino-time geodesic, since Omega_theta / Omega_r =
+    Upsilon_theta / Upsilon_r. The derivative of the residual is (dt/dlambda) / Gamma > 0,
+    so it is strictly increasing in dT with a single root.
+    """
+    Phi_theta, Phi_r, a, p, e, x, En, L, Q, Omega_theta, Omega_r = args
+    qr = Phi_r - Omega_r * dT
+    qz = Phi_theta - Omega_theta * dT
+    return dT - DeltaT(a, p, e, x, En, L, Q, qr, qz)
 
 
+_ROOT_TOL = 1e-14
+_BRACKET_MAXITER = 64
+
+
+@jit_no_cache
 def boyer_lindquist_phases_to_mino_phases(
     a: float,
     p: float,
@@ -495,24 +477,52 @@ def boyer_lindquist_phases_to_mino_phases(
     """
     Convert Boyer-Lindquist coordinate phases to Mino-time phases by root finding.
 
+    The two-dimensional inversion for (qr, qz) is reduced to a one-dimensional, monotonic
+    problem for the bounded coordinate-time correction dT (see :func:`_dT_root_func`),
+    which is solved with the bracketed Brent method
+    :func:`few.numerics.roots._brentq_jit` to near machine precision. All three Mino-time
+    phases are then reconstructed from dT directly.
+
     Based on the method of P. Lynch and O. Burke (2025)
     """
     Omega_phi, Omega_theta, Omega_r = _KerrGeoCoordinateFrequencies_kernel_inner(
         a, p, e, x
     )
 
-    qr, qz = root(
-        _qrqz_root_func,
-        (Phi_r, Phi_theta),
-        args=(Phi_theta, Phi_r, a, p, e, x, En, L, Q, Omega_theta, Omega_r),
-    ).x
+    # cast so the tuple matches the fixed float64 signature of the residual
+    args = (
+        float(Phi_theta), float(Phi_r), float(a), float(p), float(e), float(x),
+        float(En), float(L), float(Q), float(Omega_theta), float(Omega_r),
+    )  # fmt: skip
 
-    Dt = DeltaT(a, p, e, x, En, L, Q, qr, qz)
+    # g(0) = -DeltaT(Phi_r, Phi_theta), and DeltaT is bounded, so the root lies within
+    # |g(0)|-ish of zero. Expand a bracket around zero until the sign changes.
+    g0 = _dT_root_func(0.0, args)
+    if g0 == 0.0:
+        dT = 0.0
+    else:
+        width = 1.5 * abs(g0) + 1e-3
+        bracketed = False
+        for _ in range(_BRACKET_MAXITER):
+            lo = -width
+            hi = width
+            glo = _dT_root_func(lo, args)
+            ghi = _dT_root_func(hi, args)
+            if glo <= 0.0 <= ghi:
+                bracketed = True
+                break
+            width *= 2
+        if not bracketed:
+            raise RuntimeError("Failed to bracket the coordinate-time correction")
+        dT = _brentq_jit(_dT_root_func, lo, hi, args, _ROOT_TOL)
 
-    qphi = Phi_phi - Omega_phi * Dt
+    qr = Phi_r - Omega_r * dT
+    qz = Phi_theta - Omega_theta * dT
+    qphi = Phi_phi - Omega_phi * dT
     return qr, qz, qphi
 
 
+@jit_no_cache
 def _boyer_lindquist_phases_to_darwin_phases_inner(
     a: float,
     p: float,
@@ -534,6 +544,19 @@ def _boyer_lindquist_phases_to_darwin_phases_inner(
     phi = AzimuthalMinoPhaseToCoordinate(a, p, e, x, En, L, Q, qr, qz, qphi)
     return psi, chi, phi
 
+
+@jit_no_cache
+def _boyer_lindquist_phases_to_darwin_phases_kernel(
+    a, p, e, x, Phi_phi, Phi_theta, Phi_r, psi_out, chi_out, phi_out
+):
+    for i in range(len(Phi_phi)):
+        psi_out[i], chi_out[i], phi_out[i] = (
+            _boyer_lindquist_phases_to_darwin_phases_inner(
+                a[i], p[i], e[i], x[i], Phi_phi[i], Phi_theta[i], Phi_r[i]
+            )
+        )
+
+
 def boyer_lindquist_phases_to_darwin_phases(
     a: Float64Arr,
     p: Float64Arr,
@@ -548,15 +571,25 @@ def boyer_lindquist_phases_to_darwin_phases(
 
     Based on the method of P. Lynch and O. Burke (2025)
     """
+    names = ("a", "p", "e", "x", "Phi_phi", "Phi_theta", "Phi_r")
+    arrays = [
+        np.asarray(v, dtype=np.float64) for v in (a, p, e, x, Phi_phi, Phi_theta, Phi_r)
+    ]
+    # The JIT kernel indexes every input up to len(Phi_phi) without bounds checking
+    for name, arr in zip(names, arrays):
+        if arr.ndim != 1:
+            raise ValueError(f"{name} must be a 1-D array, got shape {arr.shape}")
+    lengths = {name: len(arr) for name, arr in zip(names, arrays)}
+    if len(set(lengths.values())) != 1:
+        raise ValueError(f"All inputs must have the same length, got {lengths}")
+    a, p, e, x, Phi_phi, Phi_theta, Phi_r = (np.ascontiguousarray(v) for v in arrays)
+
     psi_out = np.zeros_like(Phi_phi)
     chi_out = np.zeros_like(Phi_phi)
     phi_out = np.zeros_like(Phi_phi)
 
-    for i in range(len(Phi_phi)):
-        psi_out[i], chi_out[i], phi_out[i] = (
-            _boyer_lindquist_phases_to_darwin_phases_inner(
-                a[i], p[i], e[i], x[i], Phi_phi[i], Phi_theta[i], Phi_r[i]
-            )
-        )
+    _boyer_lindquist_phases_to_darwin_phases_kernel(
+        a, p, e, x, Phi_phi, Phi_theta, Phi_r, psi_out, chi_out, phi_out
+    )
 
     return psi_out, chi_out, phi_out
