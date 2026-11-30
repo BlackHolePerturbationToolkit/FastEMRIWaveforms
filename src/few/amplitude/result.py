@@ -5,22 +5,7 @@ from cmath import exp
 from ..core.modules import ParallelResultBase
 from ..core.globals import get_backend
 from ..core.modules import xp_ndarray
-
-
-class Lazy:
-    """A deferred value: ``fn(*args)``, evaluated when the result field holding it is first read.
-
-    Result fields declared with :class:`LazyField` accept either a value or a `Lazy`; the latter
-    is evaluated once, on first access, and replaced by its value. `fn` and `args` should be
-    picklable (module-level functions and arrays) so that results stay picklable.
-    """
-
-    def __init__(self, fn, *args):
-        self.fn = fn
-        self.args = args
-
-    def __call__(self):
-        return self.fn(*self.args)
+from ..core.lazy import Lazy, LazyField
 
 
 class LazyModeQuantity(Lazy):
@@ -39,30 +24,6 @@ class LazyModeQuantity(Lazy):
         return LazyModeQuantity(
             self.fn, self.args, {key: value[indices] for key, value in self.modes.items()}
         )
-
-
-class LazyField:
-    """Data descriptor for a dataclass field that may be given as a :class:`Lazy` value."""
-
-    def __set_name__(self, owner, name):
-        self.key = "_lazy_" + name
-
-    def __get__(self, obj, objtype=None):
-        if obj is None:
-            return None  # the field's class-level default
-        value = obj.__dict__.get(self.key)
-        if isinstance(value, Lazy):
-            value = value()
-            obj.__dict__[self.key] = value
-        return value
-
-    def __set__(self, obj, value):
-        obj.__dict__[self.key] = value
-
-
-def peek_lazy(obj, name: str):
-    """The stored value of lazy field `name` of `obj`, without evaluating it if it is deferred."""
-    return obj.__dict__.get("_lazy_" + name)
 
 
 @dataclass
@@ -464,7 +425,7 @@ class ModeResult(ModeResultOptional, ModeHarmonicResultReduced, AmplitudeResult,
     amplitudes; None means all-ones). Selection is encoded by zeroing entries, so
     neither array can be recovered from the other.
 
-    `estimated_mode_snr` and `sort_by_snr_indices` may be deferred (:class:`Lazy`): when a fixed
+    `estimated_mode_snr` and `sort_by_snr_indices` may be deferred (:class:`~few.core.lazy.Lazy`): when a fixed
     list of modes is used without a threshold, no selection needs them, so they are only computed
     if read.
     """

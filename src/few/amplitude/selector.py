@@ -6,7 +6,8 @@ from ..amplitude.result import AmplitudeResult, ModeHarmonicResult
 from ..amplitude.library import ModeLibrary
 from ..core.modules import ParallelModuleBase
 from ..core.modules import BackendLike, xp_ndarray
-from .result import ModeResult, Lazy, LazyModeQuantity, peek_lazy
+from ..core.lazy import Lazy, peek_lazy
+from .result import ModeResult, LazyModeQuantity
 
 
 class _DeferredModeSNR:
