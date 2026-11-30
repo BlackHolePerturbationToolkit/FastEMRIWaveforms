@@ -18,6 +18,9 @@ import numpy as np
 
 from ...core.jit import jit
 
+# re-exported for the model kernels (kerreccentric, schwarzeccentric), which import them from here
+from ...odeint.base import RHS_KERNEL_FAILURE, RHS_KERNEL_SUCCESS  # noqa: F401
+
 SEPARATRIX_TOL = 1e-13
 """Root-finding tolerance used for separatrix evaluations, matching `get_separatrix`."""
 
