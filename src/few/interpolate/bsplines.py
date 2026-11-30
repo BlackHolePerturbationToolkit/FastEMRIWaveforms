@@ -62,6 +62,15 @@ def _grid_index_arrays(evaluator, grid_indices) -> "tuple[xp_ndarray, xp_ndarray
         evaluator.__dict__["_grid_index_cache"] = (grid_indices, mode_gi, flat_gi)
     return mode_gi, flat_gi
 
+
+def _complex_from_parts(xp, real, imag) -> xp_ndarray:
+    """``real + 1j * imag`` as a new C-contiguous complex array, written through the real and
+    imaginary views of the output rather than via a complex temporary."""
+    out = xp.empty(real.shape, dtype=xp.complex128)
+    out.real[...] = real
+    out.imag[...] = imag
+    return out
+
 class StackedCubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of cubic B-splines coefficients to interpolate many complex functions sampled on the same 1D grids.
 
@@ -181,7 +190,7 @@ class StackedCubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            return z[:, 0] + 1j * z[:, 1]
+            return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
 
@@ -355,7 +364,7 @@ class StackedUniformCubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            return z[:, 0] + 1j * z[:, 1]
+            return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
 
@@ -497,7 +506,7 @@ class StackedBicubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            return z[:, 0] + 1j * z[:, 1]
+            return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
 
@@ -698,7 +707,7 @@ class StackedUniformBicubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            return z[:, 0] + 1j * z[:, 1]
+            return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
 
@@ -1065,7 +1074,7 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            out = z[:, 0] + 1j * z[:, 1]
+            out = _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
         return out.reshape(shape + (len(mode_gi),))
@@ -1282,7 +1291,7 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            out = z[:, 0] + 1j * z[:, 1]
+            out = _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
         return out.reshape(shape + (len(mode_gi),))
@@ -1514,7 +1523,7 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            out = z[:, 0] + 1j * z[:, 1]
+            out = _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
         return out.reshape(shape + (len(mode_gi),))
