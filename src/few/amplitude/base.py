@@ -280,10 +280,11 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
         return tuple(arr.get() if hasattr(arr, "get") else arr for arr in arrays)
 
     def __getattr__(self, name):
-        # Only called when normal attribute lookup fails
-        if hasattr(self.mode_library, name):
-            return getattr(self.mode_library, name)
-        raise AttributeError(f"'AmplitudeBase' has no attribute '{name}'")
+        if not (name.startswith("__") and name.endswith("__")):
+            mode_library = self.__dict__.get("mode_library")
+            if mode_library is not None and hasattr(mode_library, name):
+                return getattr(mode_library, name)
+        raise AttributeError(f"'{type(self).__name__}' has no attribute '{name}'")
 
     @classmethod
     def supported_backends(cls):
