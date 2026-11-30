@@ -1,5 +1,7 @@
 from typing import Optional, Union
 
+import numpy as np
+
 from ...core.citations import REFERENCE
 from ...core.modules import (
     xp_ndarray,
@@ -88,29 +90,8 @@ class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
             An array of complex mode amplitudes.
         """
         u, w, y, z, region_mask = self._grid_coordinates(a, p, e, x)
-        z_check = z[0].item()
-
-        region_mask = self.xp.asarray(region_mask)
-        u = self.xp.asarray(u)
-        w = self.xp.asarray(w)
-        z = self.xp.asarray(z)
-
-        if mode_indices is not None:
-            num_modes_eval = len(mode_indices)
-        else:
-            num_modes_eval = self.num_modes
-
-        amps = self.xp.zeros(
-            (region_mask.size, num_modes_eval), dtype=self.xp.complex128
+        # evaluated at the spin coordinate of the first point (a trajectory has a single spin)
+        z = np.full(u.shape, z[0])
+        return self._evaluate_regions(
+            region_mask, (w, u, z), (self.interp_dict["A"], self.interp_dict["B"]), mode_indices
         )
-        if self.xp.any(region_mask):
-            amps[region_mask, :] = self.interp_dict["A"](
-                w[region_mask], u[region_mask], z_check, grid_indices=mode_indices
-            )
-
-        if self.xp.any(~region_mask):
-            amps[~region_mask, :] = self.interp_dict["B"](
-                w[~region_mask], u[~region_mask], z_check, grid_indices=mode_indices
-            )
-
-        return amps

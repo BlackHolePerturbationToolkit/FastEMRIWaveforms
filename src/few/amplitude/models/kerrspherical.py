@@ -126,31 +126,6 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
             An array of complex mode amplitudes.
         """
         u, w, y, z, region_mask = self._grid_coordinates(a, p, e, x)
-
-        u = self.xp.asarray(u)
-        y = self.xp.asarray(y)
-        z = self.xp.asarray(z)
-        in_region_A = self.xp.asarray(region_mask)
-
-        if mode_indices is not None:
-            num_modes_eval = len(mode_indices)
-        else:
-            num_modes_eval = self.num_modes
-
-        amps = self.xp.zeros((y.size, num_modes_eval), dtype=self.xp.complex128)
-
-        for interpolant, region_select in (
-            (self.interp_A, in_region_A),
-            (self.interp_B, self.xp.logical_not(in_region_A)),
-        ):
-            if not self.xp.any(region_select):
-                continue
-
-            amps[region_select] = interpolant(
-                y[region_select],
-                u[region_select],
-                z[region_select],
-                grid_indices=mode_indices,
-            )
-
-        return amps
+        return self._evaluate_regions(
+            region_mask, (y, u, z), (self.interp_A, self.interp_B), mode_indices
+        )
