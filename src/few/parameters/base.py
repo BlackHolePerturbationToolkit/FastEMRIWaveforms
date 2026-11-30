@@ -236,7 +236,9 @@ class ModelParameters(Citable):
             raise NotImplementedError(
                 f"{type(self).__name__} has no domain and does not define the edges of {name}."
             )
-        interval = self.domain.interval(name, context, apply_edge_buffer=apply_edge_buffer)
+        interval = self.domain.interval(
+            name, context, apply_edge_buffer=apply_edge_buffer
+        )
         if interval is None:
             raise NotImplementedError(
                 f"The domain of {type(self).__name__} ({type(self.domain).__name__}) does not "
@@ -247,22 +249,30 @@ class ModelParameters(Citable):
     def min_p(self, e, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The innermost semi-latus rectum, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("p", 0, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
+        return self._domain_edge(
+            "p", 0, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer
+        )
 
     def max_p(self, e, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The outermost semi-latus rectum, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("p", 1, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
+        return self._domain_edge(
+            "p", 1, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer
+        )
 
     def min_e(self, p, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The smallest eccentricity, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("e", 0, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
+        return self._domain_edge(
+            "e", 0, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer
+        )
 
     def max_e(self, p, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The largest eccentricity, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("e", 1, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
+        return self._domain_edge(
+            "e", 1, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer
+        )
 
     def _to_canonical(self, values: Mapping[str, float]) -> dict:
         """Map values onto the domain's canonical coordinates via the state adapter."""
@@ -487,7 +497,9 @@ class ModelParameters(Citable):
 
     # -- bounds ----------------------------------------------------------------------
 
-    def parameter_values(self, values: Optional[Mapping[str, float]] = None) -> dict[str, float]:
+    def parameter_values(
+        self, values: Optional[Mapping[str, float]] = None
+    ) -> dict[str, float]:
         """
         Build the mapping passed to dynamic bounds callables.
 
@@ -579,7 +591,9 @@ class ModelParameters(Citable):
             domain: Whether to additionally run the coupled :attr:`domain` test.
             xp: Array namespace used for the array-valued path.
         """
-        merged = self.parameter_values(parameter_values if parameter_values is not None else values)
+        merged = self.parameter_values(
+            parameter_values if parameter_values is not None else values
+        )
         if names is None:
             names = [name for name in self.names if _lookup(values, name) is not None]
 
@@ -593,7 +607,9 @@ class ModelParameters(Citable):
         # path hands partial state, in which case the joint test is skipped)
         if domain and self.domain is not None:
             canonical = self._to_canonical(merged)
-            if all(canonical.get(name) is not None for name in self.domain.canonical_names):
+            if all(
+                canonical.get(name) is not None for name in self.domain.canonical_names
+            ):
                 self.domain.check(canonical, apply_edge_buffer=apply_edge_buffer, xp=xp)
 
     def check_domain_intervals(
@@ -623,9 +639,16 @@ class ModelParameters(Citable):
         canonical = self._to_canonical(self.parameter_values(values))
         if any(canonical.get(name) is None for name in self.domain.canonical_names):
             return
+        owner = self.domain.inner_edge_coordinate
         for name in self.domain.constrains:
+            # an upper edge coupled to the inner edge (a max_e inverting min_p) is the same
+            # surface as the inner edge's owner's: check it once, there, so one tolerance applies
             lo, hi = self.domain.interval(
-                name, canonical, apply_edge_buffer=apply_edge_buffer, outer_edges=outer_edges
+                name,
+                canonical,
+                apply_edge_buffer=apply_edge_buffer,
+                outer_edges=outer_edges,
+                inner_edges=(owner is None or name == owner),
             )
             value = canonical[name]
             if not within(value, lo, hi):

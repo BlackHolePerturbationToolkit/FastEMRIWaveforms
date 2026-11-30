@@ -41,6 +41,12 @@ class Domain(ABC):
     constrains: tuple[str, ...] = ()
     """Canonical names for which this domain supplies an interval via :meth:`interval`."""
 
+    inner_edge_coordinate: Optional[str] = None
+    """The coordinate corresponding to the inner edge, if any. Another coordinate's edge
+    may be coupled to it (e.g. a ``max_e`` that inverts ``min_p``), making it the same surface;
+    scalar checks test the surface once, in this coordinate, so that one tolerance applies.
+    ``None``: test every coordinate against its full interval."""
+
     @abstractmethod
     def contains(
         self,
@@ -111,6 +117,7 @@ class PEXDomain(Domain):
 
     canonical_names = ("chi1", "p", "e", "x")
     constrains = ("p", "e")
+    inner_edge_coordinate = "p"
 
     symmetry: ParameterSymmetry = ParameterSymmetry()
     """Symmetry mapping physical points onto the region the edges/grid are expressed in."""
@@ -147,7 +154,15 @@ class PEXDomain(Domain):
         inner-edge coupling. A family whose ``max_e`` inverts ``min_p`` must override this."""
         return self.max_e(p, x, chi1, p_sep=p_sep, apply_edge_buffer=False)
 
-    def interval(self, name, context, *, apply_edge_buffer=True, outer_edges=True, inner_edges=True):
+    def interval(
+        self,
+        name,
+        context,
+        *,
+        apply_edge_buffer=True,
+        outer_edges=True,
+        inner_edges=True,
+    ):
         chi1, _, _, x, _ = self.symmetry.reduce(
             context.get("chi1", 0.0), None, None, context.get("x", 1.0)
         )
@@ -164,18 +179,42 @@ class PEXDomain(Domain):
             max_e = self.max_e
         if name == "p":
             lo = (
-                self.min_p(context.get("e"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer)
+                self.min_p(
+                    context.get("e"),
+                    x,
+                    chi1,
+                    p_sep=p_sep,
+                    apply_edge_buffer=apply_edge_buffer,
+                )
                 if inner_edges
                 else 0.0
             )
             return (
                 lo,
-                max_p(context.get("e"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer),
+                max_p(
+                    context.get("e"),
+                    x,
+                    chi1,
+                    p_sep=p_sep,
+                    apply_edge_buffer=apply_edge_buffer,
+                ),
             )
         if name == "e":
             return (
-                self.min_e(context.get("p"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer),
-                max_e(context.get("p"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer),
+                self.min_e(
+                    context.get("p"),
+                    x,
+                    chi1,
+                    p_sep=p_sep,
+                    apply_edge_buffer=apply_edge_buffer,
+                ),
+                max_e(
+                    context.get("p"),
+                    x,
+                    chi1,
+                    p_sep=p_sep,
+                    apply_edge_buffer=apply_edge_buffer,
+                ),
             )
         return None
 
@@ -185,7 +224,11 @@ class PEXDomain(Domain):
         p = canonical["p"]
         e = canonical["e"]
         p_lo, p_hi = self.interval("p", canonical, apply_edge_buffer=apply_edge_buffer)
-        e_lo, e_hi = self.interval("e", canonical, apply_edge_buffer=apply_edge_buffer)
+        # e's upper edge without its coupling to the inner edge: that surface is p's inner
+        # edge, already tested (with p's tolerance) by the p interval
+        e_lo, e_hi = self.interval(
+            "e", canonical, apply_edge_buffer=apply_edge_buffer, inner_edges=False
+        )
         return within_array(p, p_lo, p_hi, xp=xp) & within_array(e, e_lo, e_hi, xp=xp)
 
 
