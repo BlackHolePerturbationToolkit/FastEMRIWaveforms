@@ -132,6 +132,7 @@ class LMKNInterpolatedTDModeSum(
         dt: float | None = None,
         t_out: "xp_ndarray | None" = None,
         precision: str = "single",
+        time_derivative: bool = False,
         **kwargs,
     ):
         r"""Construct waveform with desired output cadence from interpolation data constructed
@@ -150,6 +151,8 @@ class LMKNInterpolatedTDModeSum(
                 performs the rest of the summation (e.g. mode amplitudes, complex exponentials) in single
                 precision, which achieves relative errors of ~1e-6 (mismatches of ~1e-13) against "double".
                 Use "double" for high-accuracy comparisons or numerical derivatives.
+            time_derivative: If True, return the time derivative of the waveform instead of the
+                waveform itself. Default is False.
             **kwargs: For flexibility, not used in this module.
         """
         if precision not in ("single", "double"):
@@ -197,6 +200,7 @@ class LMKNInterpolatedTDModeSum(
             group_inds,
             precision == "single",
             device,
+            time_derivative=bool(time_derivative),
         )
 
         if unsorted:
@@ -337,6 +341,7 @@ class LMKNInterpolatedFDModeSum(
         f_out: "xp_ndarray | None" = None,
         polish_steps: int = 1,
         duration: float | None = None,
+        time_derivative: bool = False,
         **kwargs,
     ):
         r"""Construct the frequency-domain waveform with the stationary-phase approximation.
@@ -357,6 +362,8 @@ class LMKNInterpolatedFDModeSum(
             duration: End time of the window on the trajectory's clock (as for the time-domain
                 sum, which samples up to the last multiple of `dt` before it). The window ends at
                 `min(duration, end of trajectory)`; defaults to the end of the trajectory.
+            time_derivative: If True, return the Fourier transform of the time derivative of the
+                waveform instead of that of the waveform itself. Default is False.
             **kwargs: For flexibility, not used in this module.
         """
         if isinstance(polish_steps, bool) or not isinstance(
@@ -452,6 +459,7 @@ class LMKNInterpolatedFDModeSum(
             t_lo,
             t_hi,
             self._device,
+            time_derivative=bool(time_derivative),
         )
 
         # Pass B fills in the plus-m term at the bins pass A's mirror write could not reach
@@ -488,6 +496,7 @@ class LMKNInterpolatedFDModeSum(
                 t_lo,
                 t_hi,
                 self._device,
+                time_derivative=bool(time_derivative),
             )
             self.out[..., grid.unpaired_inds] += buffer
 
@@ -522,6 +531,7 @@ class LMKNDirectTDModeSum(SummationBase):
         self,
         /,
         t_out: None = None,
+        time_derivative: bool = False,
         **kwargs,
     ):
         r"""Direct summation module.
@@ -531,9 +541,16 @@ class LMKNDirectTDModeSum(SummationBase):
 
         Arguments:
             t_out: Ignored. Added for flexibility, but not used in this module as no interpolation is performed.
+            time_derivative: Not supported, as this module fits no amplitude splines to take
+                derivatives of. Must be False.
             **kwargs: For flexibility, not used in this module.
 
         """
+        if time_derivative:
+            raise NotImplementedError(
+                "time_derivative is not supported by LMKNDirectTDModeSum; use LMKNInterpolatedTDModeSum."
+            )
+
         if self.mode_groups is not None:
             raise NotImplementedError(
                 "Mode grouping is not implemented for LMKNDirectTDModeSum."

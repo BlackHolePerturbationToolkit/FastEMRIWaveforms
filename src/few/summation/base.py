@@ -4,8 +4,8 @@ from typing import TYPE_CHECKING, Tuple
 
 import numpy as np
 
-from ..core.modules import BackendLike, ParallelModuleBase, xp_ndarray
 from ..core.globals import get_logger
+from ..core.modules import BackendLike, ParallelModuleBase, xp_ndarray
 
 if TYPE_CHECKING:
     from ..amplitude.generator import ModeResult
@@ -47,8 +47,12 @@ class SummationBase(ParallelModuleBase):
         self.output_frame = output_frame
 
         # define transformation flags based on output frame and mode result frame
-        self.apply_polarization_angle = self.mode_result is not None and self.output_frame != self.mode_result.frame
-        self.apply_mass_distance_amplitude_scaling = False if self.output_frame == 'source' else True
+        self.apply_polarization_angle = (
+            self.mode_result is not None and self.output_frame != self.mode_result.frame
+        )
+        self.apply_mass_distance_amplitude_scaling = (
+            False if self.output_frame == "source" else True
+        )
 
         self.num_pts: int = 0
         """Number of points in the output waveform."""
@@ -225,7 +229,9 @@ class SummationBase(ParallelModuleBase):
             )
 
         if self.apply_harmonics:
-            return self.mode_result.get_angular_harmonics(apply_polarization_angle=self.apply_polarization_angle)
+            return self.mode_result.get_angular_harmonics(
+                apply_polarization_angle=self.apply_polarization_angle
+            )
 
         weights = self.mode_result.selection_weights
         if weights is None:
@@ -281,7 +287,11 @@ class SummationBase(ParallelModuleBase):
 
         output = {}
         for row, label in enumerate(to_host(self.mode_group_labels)):
-            key = int(label[0]) if len(label) == 1 else tuple(int(index) for index in label)
+            key = (
+                int(label[0])
+                if len(label) == 1
+                else tuple(int(index) for index in label)
+            )
             if key in output:
                 output[key] += out[row]
             else:
@@ -380,7 +390,9 @@ class SummationBase(ParallelModuleBase):
             self.num_mode_groups = None
 
         self._allocate_output_memory(out=out)
-        self.sum(*args, t0=t0, dt=dt, t_out=t_out, f_out=f_out, duration=duration, **kwargs)
+        self.sum(
+            *args, t0=t0, dt=dt, t_out=t_out, f_out=f_out, duration=duration, **kwargs
+        )
         return self.out
 
 
@@ -414,7 +426,7 @@ class InterpolatedTDSummationBase(SummationBase):
 
         unsorted = False
         inverse_sort_order = None
-        
+
         # Set up custom grid and knot boundary indices for interpolation in the kernel.
         # dense_knot_boundary_inds[i] is the first output sample of knot segment i; samples
         # before the first knot or after the last are skipped by the kernel and left as zero
@@ -453,6 +465,10 @@ class InterpolatedTDSummationBase(SummationBase):
                 unsorted = True
                 inverse_sort_order = self.xp.argsort(t_out_order)
                 custom_t_grid = custom_t_grid[t_out_order]
+
+            # the kernel reads the grid through a raw pointer, so a strided view (e.g. t[::-1])
+            # must be copied into contiguous memory
+            custom_t_grid = self.xp.ascontiguousarray(custom_t_grid)
 
             u_grid = direction * custom_t_grid
             dense_knot_boundary_inds = self.xp.searchsorted(

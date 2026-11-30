@@ -13,7 +13,7 @@ cdef extern from "interpolate.hh":
     void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                     cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
                     bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds,
-                    bool single_precision, int dev);
+                    bool single_precision, bool time_derivative, int dev);
 
     void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
                            int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev);
@@ -21,7 +21,7 @@ cdef extern from "interpolate.hh":
     void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                          cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
                          int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
-                         double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps, double t_lo, double t_hi, int dev);
+                         double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps, double t_lo, double t_hi, bool time_derivative, int dev);
 
 
 def interpolate_arrays_wrap(*args, **kwargs):
@@ -40,7 +40,9 @@ def interpolate_arrays_wrap(*args, **kwargs):
     interpolate_arrays(<double *>t_arr_in, <double *>interp_array_in, ninterps, length, <double *>B_in, <double *>upper_diag_in, <double *>diag_in, <double *>lower_diag_in)
 
 
-def get_waveform_wrap(*args, **kwargs):
+def get_waveform_wrap(*args, time_derivative=False, **kwargs):
+    """Time-domain mode sum. With ``time_derivative=True``, sums the time derivative of the
+    waveform instead (each mode amplitude A replaced by dA/dt - i A dPhi/dt)."""
 
     targs, kwargs = wrapper(*args, **kwargs)
 
@@ -95,6 +97,7 @@ def get_waveform_wrap(*args, **kwargs):
         num_groups,
         <int *>group_inds_in,
         single_precision,
+        time_derivative,
         device
     )
 
@@ -143,7 +146,9 @@ def get_fd_bin_ranges_wrap(*args, **kwargs):
     )
 
 
-def get_waveform_fd_wrap(*args, **kwargs):
+def get_waveform_fd_wrap(*args, time_derivative=False, **kwargs):
+    """Frequency-domain (stationary-phase) mode sum. With ``time_derivative=True``, transforms the
+    time derivative of the waveform instead (each mode amplitude A replaced by dA/dt - i A dPhi/dt)."""
 
     targs, kwargs = wrapper(*args, **kwargs)
 
@@ -208,5 +213,6 @@ def get_waveform_fd_wrap(*args, **kwargs):
         polish_steps,
         t_lo,
         t_hi,
+        time_derivative,
         device
     )
