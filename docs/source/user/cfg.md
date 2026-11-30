@@ -103,6 +103,46 @@ It defines these data repositories and then, for each file, lists the repositori
 A default `registry.yml` file is embedded with each version of `few` but one can provide a custom registry by setting its path
 through the `file_registry_path` option.
 
+#### `file_extra_registry_paths`
+
+Supplementary registries can be declared in addition to the main registry, provided as a ";"-separated list of paths.
+Files and repositories they define are merged with those of the main registry, so a file is looked up in all registries
+before being located or downloaded. The main registry (by default the one embedded with `few`) is always loaded.
+All registries share the same storage and download directories.
+
+Every registry must define all the repositories its files refer to. When registries are merged,
+
+- a repository whose name is already used by another registry for a different URL pattern is renamed internally;
+- a file declared in several registries must, in each pair of registries declaring it, have at least one checksum
+  algorithm in common and the same checksum value for every algorithm in common (otherwise an error is raised);
+  the merged entry gets the union of their checksums, of their repositories and of their tags.
+
+Registries are identified by their path: several registries may share a file name (e.g. `registry.yml`) as long
+as they are stored in different places, while registering the same path twice has no effect.
+
+Supplementary registries can also be registered at runtime, which lets a model ship its own registry alongside its
+code (recommended for ``few`` extensions):
+
+```python
+import pathlib
+import few
+
+few.register_file_registry(pathlib.Path(__file__).parent / "my_model_registry.yml")
+
+# later, e.g. when the model is built
+data_path = few.get_file_manager().get_file("my_model_data.h5")
+```
+
+`register_file_registry` does not initialize `few`, so it is safe to call at import time, before the user configures
+`few` with `few.get_config_setter()`. Registrations persist across resets of the configuration
+(`few.get_config_setter(reset=True)`): they are applied to every file manager, after the registries already given in the
+config.
+
+A registry can be unregistered with `few.unregister_file_registry(path)`: it is no longer applied to file managers
+built afterwards, and is removed from the current file manager (unless it is also listed in the configuration).
+`FileManager.add_registry(path)` and `FileManager.remove_registry(path)` act on an existing file manager only, and
+their effect is lost if the configuration is reset.
+
 #### `file_integrity_check`
 
 By default, the first time a file is requested to the `FileManager`, its integrity is checked and cached so that future request to that
@@ -133,6 +173,7 @@ General configuration options:
 | `log_format` | `log-format` | `FEW_LOG_FORMAT` | `--log-format` | Any format string supported by [`logging.Formatter`](https://docs.python.org/3/library/logging.html#logging.Formatter) |  |
 | `enabled_backends` | `enabled-backends` | `FEW_ENABLED_BACKENDS` | `--enable-backend` | `cpu`, `cuda12x`, `cuda13x` | ";"-separated list of values. The CLI parameter can be used multiple time for each enabled backend. |
 | `file_registry_path` | `file-registry` | `FEW_FILE_REGISTRY` | `--file-registry` | Path to a `registry.yml` file |  |
+| `file_extra_registry_paths` | `file-extra-registries` | `FEW_FILE_EXTRA_REGISTRIES` | `--extra-file-registry` | ";"-separated list of registry files | (1) |
 | `file_storage_path` | `file-storage-dir` | `FEW_FILE_STORAGE_DIR` | `--storage-dir` | Absolute path, or relative to current working directory | Directory must already exist |
 | `file_download_path` | `file-download-dir` | `FEW_FILE_DOWNLOAD_DIR` | `--download-dir` | Absolute path, or relative to the storage directory |  |
 | `file_allow_download` | `file-allow-download` | `FEW_FILE_ALLOW_DOWNLOAD` | `--(no-)file-download` | Truthy (`yes`, `true`, `on`, `1`) or Falsy (`no`, `false`, `off`, `0`) value |  |

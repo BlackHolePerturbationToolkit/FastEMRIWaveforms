@@ -12,7 +12,10 @@ import rich.progress
 
 from .. import exceptions
 from ..config import Configuration
-from .registry import File, FileRegistry
+from .registry import File, FileRegistry, RegistryStack
+
+DEFAULT_REGISTRY_PATH = pathlib.Path(__file__).parent / "registry.yml"
+"""Path to the default registry embedded with FEW."""
 
 
 class FileIntegrityCheckMode(enum.Enum):
@@ -135,19 +138,93 @@ class FileCacheEntry(pydantic.BaseModel):
 class FileManager:
     """File manager: handles file download and integrity checks."""
 
-    _registry: FileRegistry
+    _registries: RegistryStack
     _options: FileManagerOptions
     _cache: typing.Dict[str, FileCacheEntry]
 
     def __init__(self, config: typing.Optional[Configuration] = None):
+        """
+        Build a file manager.
+
+        Its registry merges the main registry (``config.file_registry_path``, or
+        the default registry embedded with FEW) and the supplementary registries
+        listed in ``config.file_extra_registry_paths``.
+        """
         if config is None:
             from few import get_config
 
             config = get_config()
 
-        self._registry = FileRegistry.load_and_validate(config.file_registry_path)
+        self._registries = RegistryStack(
+            DEFAULT_REGISTRY_PATH
+            if config.file_registry_path is None
+            else config.file_registry_path
+        )
         self._options = FileManagerOptions.from_config(config)
         self._cache = dict()
+
+        for registry_path in config.file_extra_registry_paths or []:
+            self.add_registry(registry_path)
+
+    @property
+    def _registry(self) -> FileRegistry:
+        return self._registries.registry
+
+    def add_registry(self, registry_path: os.PathLike) -> FileManager:
+        """
+        Register a supplementary file registry.
+
+        The registry must define all the repositories its files refer to.
+        Its files and repositories become known to the file manager, in addition
+        to those already registered (see :meth:`FileRegistry.merge`). An
+        InvalidInputFile exception is raised, and the file manager left
+        unchanged, if the registry is incompatible with registered ones.
+
+        Downloaded files are stored in the same download directory regardless
+        of the registry declaring them.
+
+        Note that registries added with this method are lost if FEW globals are
+        reset; use :func:`few.register_file_registry` to register a registry
+        which persists across resets.
+
+        Returns the file manager itself to allow chaining.
+        """
+        from ..globals import get_logger
+
+        get_logger().debug(f"Adding file registry '{registry_path}'.")
+        self._registries.add(registry_path)
+        return self
+
+    def remove_registry(self, registry_path: os.PathLike) -> FileManager:
+        """
+        Unregister a supplementary file registry.
+
+        The merged registry is rebuilt from the remaining registries (in their
+        registration order). Removing a registry which is not registered has no
+        effect. The main registry cannot be removed (ValueError).
+
+        Note that this only affects this file manager: to also prevent a
+        registry from being added to file managers built after a reset of FEW
+        globals, use :func:`few.unregister_file_registry`.
+
+        Returns the file manager itself to allow chaining.
+        """
+        from ..globals import get_logger
+
+        if self._registries.remove(registry_path):
+            get_logger().debug(f"Removed file registry '{registry_path}'.")
+            known_files = self._registry.file_mapping
+            self._cache = {
+                name: entry
+                for name, entry in self._cache.items()
+                if name in known_files
+            }
+        return self
+
+    @property
+    def registry_paths(self) -> typing.List[pathlib.Path]:
+        """Resolved paths of the registries known by this file manager (main registry first)."""
+        return self._registries.paths
 
     @property
     def storage_dir(self) -> pathlib.Path:
@@ -166,7 +243,7 @@ class FileManager:
 
     @property
     def registry(self) -> FileRegistry:
-        """Get the registry of this file manager"""
+        """Get the registry of this file manager (merge of all registered registries)"""
         return self._registry
 
     def _try_add_local_file_to_cache(

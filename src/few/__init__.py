@@ -30,12 +30,15 @@ except (ModuleNotFoundError, ImportError):
 
 from . import amplitude, core, cutils, numerics, summation, trajectory, utils, waveform
 from .core.globals import (
+    clear_file_registries,
     get_backend,
     get_config,
     get_config_setter,
     get_file_manager,
     get_logger,
     has_backend,
+    register_file_registry,
+    unregister_file_registry,
 )
 
 __all__ = [
@@ -56,6 +59,9 @@ __all__ = [
     "get_backend",
     "get_file_manager",
     "has_backend",
+    "register_file_registry",
+    "unregister_file_registry",
+    "clear_file_registries",
 ]
 
 

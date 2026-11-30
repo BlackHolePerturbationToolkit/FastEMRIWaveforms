@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import enum
 import os
+import pathlib
 from typing import Dict, Iterator, List, Optional
 
 import pydantic
@@ -84,6 +85,46 @@ class File(pydantic.BaseModel):
             ) from ExceptionGroup(errors)
 
 
+def _check_common_checksum_algorithm(
+    name: str, first: List[Checksum], second: List[Checksum]
+):
+    """Raise InvalidInputFile if two checksum lists have no algorithm in common."""
+    if not {c.algorithm for c in first} & {c.algorithm for c in second}:
+        raise InvalidInputFile(
+            "Cannot merge registries: entries of file '{}' have no checksum "
+            "algorithm in common ({} and {}), so they cannot be checked to "
+            "describe the same file.".format(
+                name,
+                sorted(c.algorithm.value for c in first),
+                sorted(c.algorithm.value for c in second),
+            )
+        )
+
+
+def _merge_checksums(
+    name: str, first: List[Checksum], second: List[Checksum]
+) -> List[Checksum]:
+    """
+    Union of two checksum lists, which must have at least one algorithm in
+    common and agree on their common algorithms.
+    """
+    _check_common_checksum_algorithm(name, first, second)
+    merged = list(first)
+    values = {c.algorithm: c.value.lower() for c in first}
+    for checksum in second:
+        if (value := values.get(checksum.algorithm)) is None:
+            merged.append(checksum)
+            values[checksum.algorithm] = checksum.value.lower()
+        elif value != checksum.value.lower():
+            raise InvalidInputFile(
+                "Cannot merge registries: file '{}' is defined with conflicting "
+                "{} checksums ('{}' and '{}').".format(
+                    name, checksum.algorithm.value, value, checksum.value
+                )
+            )
+    return merged
+
+
 class FileRegistry(pydantic.BaseModel):
     """Representation of the file registry."""
 
@@ -162,8 +203,83 @@ class FileRegistry(pydantic.BaseModel):
                 tags.add(tag)
         return sorted(tags)
 
+    def check_checksums_overlap(self, other: FileRegistry):
+        """
+        Raise InvalidInputFile if a file defined in both registries has entries
+        with no checksum algorithm in common.
+        """
+        file_mapping = self.file_mapping
+        for file in other.files:
+            if (existing := file_mapping.get(file.name)) is not None:
+                _check_common_checksum_algorithm(
+                    file.name, existing.checksums, file.checksums
+                )
+
+    def merge(self, other: FileRegistry) -> FileRegistry:
+        """
+        Build a new registry combining the entries of this registry and another one.
+
+        The result does not depend on the merge order:
+
+        - A repository of ``other`` with the same URL pattern as a repository of
+          this registry is identified with it, whatever their names.
+        - A repository of ``other`` whose name is already used by a repository of
+          this registry with a different URL pattern is renamed in the result
+          (and so are references to it from the files of ``other``).
+        - A file defined in both registries must have at least one checksum
+          algorithm in common in both entries, and the same checksum value for
+          every algorithm both entries define, otherwise an InvalidInputFile
+          exception is raised.
+        """
+        repositories = [repo.model_copy() for repo in self.repositories]
+        name_by_url = {repo.url_pattern: repo.name for repo in repositories}
+        used_names = {repo.name for repo in repositories} | {
+            repo.name for repo in other.repositories
+        }
+
+        # Map repository names of ``other`` to their names in the merged registry
+        renamed: Dict[str, str] = {}
+        for repo in other.repositories:
+            if (existing_name := name_by_url.get(repo.url_pattern)) is not None:
+                renamed[repo.name] = existing_name
+                continue
+            new_name = repo.name
+            if new_name in self.repository_mapping:
+                index = 1
+                while (new_name := "{}_{}".format(repo.name, index)) in used_names:
+                    index += 1
+                used_names.add(new_name)
+            renamed[repo.name] = new_name
+            name_by_url[repo.url_pattern] = new_name
+            repositories.append(Repository(name=new_name, url_pattern=repo.url_pattern))
+
+        files = [file.model_copy(deep=True) for file in self.files]
+        file_mapping = {file.name: file for file in files}
+        for file in other.files:
+            file_repositories = [renamed[name] for name in file.repositories]
+            if (existing := file_mapping.get(file.name)) is None:
+                new_file = file.model_copy(deep=True)
+                new_file.repositories = file_repositories
+                files.append(new_file)
+                file_mapping[new_file.name] = new_file
+                continue
+            existing.checksums = _merge_checksums(
+                file.name, existing.checksums, file.checksums
+            )
+            existing.repositories += [
+                name for name in file_repositories if name not in existing.repositories
+            ]
+            existing.tags += [tag for tag in file.tags if tag not in existing.tags]
+
+        return FileRegistry(repositories=repositories, files=files)
+
     @staticmethod
     def load_and_validate(registry_path: Optional[os.PathLike] = None) -> FileRegistry:
+        """
+        Load a registry YAML file and validate it.
+
+        If registry_path is None, the default registry embedded with FEW is loaded.
+        """
         import json
         import pathlib
 
@@ -178,8 +294,13 @@ class FileRegistry(pydantic.BaseModel):
         if registry_path is None:
             registry_path = pathlib.Path(__file__).parent / "registry.yml"
 
-        with open(registry_path, "r") as f:
-            registry = yaml.load(f, Loader=Loader)
+        try:
+            with open(registry_path, "r") as f:
+                registry = yaml.load(f, Loader=Loader)
+        except (OSError, yaml.YAMLError) as e:
+            raise InvalidInputFile(
+                "{} could not be read as a registry.".format(registry_path)
+            ) from e
 
         with open(pathlib.Path(__file__).parent / "registry.schema.json", "r") as f:
             schema = json.load(f)
@@ -193,4 +314,81 @@ class FileRegistry(pydantic.BaseModel):
                 "{} is not a valid registry.".format(registry_path)
             ) from e
 
-        return FileRegistry(**registry)
+        try:
+            return FileRegistry.model_validate(registry)
+        except (pydantic.ValidationError, InvalidInputFile) as e:
+            raise InvalidInputFile(
+                "{} is not a valid registry.".format(registry_path)
+            ) from e
+
+
+class RegistryStack:
+    """
+    Ordered set of registries (main registry first).
+    """
+
+    _paths: List[pathlib.Path]
+    _loaded: Dict[pathlib.Path, FileRegistry]
+    _merged: FileRegistry
+
+    def __init__(self, main_registry_path: os.PathLike):
+        path = pathlib.Path(main_registry_path).resolve()
+        self._merged = FileRegistry.load_and_validate(path)
+        self._paths = [path]
+        self._loaded = {path: self._merged}
+
+    @property
+    def registry(self) -> FileRegistry:
+        """Merge of all the registries of the stack."""
+        return self._merged
+
+    @property
+    def paths(self) -> List[pathlib.Path]:
+        """Resolved paths of the registries (main registry first)."""
+        return list(self._paths)
+
+    def add(self, registry_path: os.PathLike) -> bool:
+        """
+        Add a registry, return False if it was already in the stack.
+
+        Raise InvalidInputFile (leaving the stack unchanged) if the registry is
+        invalid or incompatible with the registries of the stack.
+        """
+        path = pathlib.Path(registry_path).resolve()
+        if path in self._loaded:
+            return False
+        registry = FileRegistry.load_and_validate(path)
+        try:
+            for loaded in self._loaded.values():
+                loaded.check_checksums_overlap(registry)
+            merged = self._merged.merge(registry)
+        except InvalidInputFile as e:
+            raise InvalidInputFile(
+                "Registry '{}' is incompatible with already registered "
+                "registries.".format(path)
+            ) from e
+        self._merged = merged
+        self._paths.append(path)
+        self._loaded[path] = registry
+        return True
+
+    def remove(self, registry_path: os.PathLike) -> bool:
+        """
+        Remove a registry, return False if it was not in the stack.
+
+        Raise ValueError when trying to remove the main registry.
+        """
+        path = pathlib.Path(registry_path).resolve()
+        if path not in self._loaded:
+            return False
+        if path == self._paths[0]:
+            raise ValueError("Cannot remove the main file registry '{}'.".format(path))
+        remaining = [p for p in self._paths if p != path]
+        merged = self._loaded[remaining[0]]
+        for other in remaining[1:]:
+            # Cannot fail: these registries were already merged successfully
+            merged = merged.merge(self._loaded[other])
+        self._merged = merged
+        self._paths = remaining
+        del self._loaded[path]
+        return True

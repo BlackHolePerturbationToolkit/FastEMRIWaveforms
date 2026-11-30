@@ -155,7 +155,6 @@
             "items": {
                 "$ref": "#/$defs/repository"
             },
-            "minItems": 1,
             "type": "array"
         }
     },
