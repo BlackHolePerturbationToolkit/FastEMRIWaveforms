@@ -941,10 +941,12 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
             mode_indices: Grid indices of the modes to evaluate (all if None).
 
         Everything about the split is decided on the host, so on a GPU there is no
-        synchronisation: the points are ordered region by region and copied to the device in
-        one transfer (plus one for the order, if both regions are populated), and the results
-        are scattered back with integer indices rather than with boolean masks, whose
-        device-side indexing synchronises."""
+        synchronisation: the points are copied to the device in one transfer, and each region's
+        results are written back by slice when its points are contiguous (the usual case: along
+        an inspiral the close region A is the tail of the trajectory). Otherwise the points are
+        ordered region by region and the results scattered back with integer indices (one more
+        transfer, for the order), rather than with boolean masks, whose device-side indexing
+        synchronises."""
         groups = [
             (interpolant, np.flatnonzero(select))
             for interpolant, select in zip(interpolants, (region_mask, ~region_mask))
@@ -960,10 +962,19 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
             points = xp.asarray(np.stack(coordinates).astype(np.float64, copy=False))
             return groups[0][0](*points, grid_indices=mode_indices)
 
+        amps = xp.empty((region_mask.size, num_modes), dtype=xp.complex128)  # every row is set
+
+        if all(index[-1] - index[0] + 1 == index.size for _, index in groups):
+            # each region is a contiguous block of points: write the results back by slice
+            points = xp.asarray(np.stack(coordinates).astype(np.float64, copy=False))
+            for interpolant, index in groups:
+                block = slice(int(index[0]), int(index[-1]) + 1)
+                amps[block] = interpolant(*points[:, block], grid_indices=mode_indices)
+            return amps
+
         order = np.concatenate([index for _, index in groups])
         points = xp.asarray(np.stack([c[order] for c in coordinates]).astype(np.float64, copy=False))
         order = xp.asarray(order)
-        amps = xp.empty((region_mask.size, num_modes), dtype=xp.complex128)  # every row is set
         start = 0
         for interpolant, index in groups:
             stop = start + index.size
