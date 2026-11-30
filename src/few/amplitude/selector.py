@@ -6,7 +6,7 @@ from ..amplitude.result import AmplitudeResult, ModeHarmonicResult
 from ..amplitude.library import ModeLibrary
 from ..core.modules import ParallelModuleBase
 from ..core.modules import BackendLike, xp_ndarray
-from .result import ModeResult
+from .result import ModeResult, LazyModeQuantity, peek_lazy
 
 
 class ModeSelector(ParallelModuleBase):
@@ -267,8 +267,12 @@ class ModeSelector(ParallelModuleBase):
 
         estimated_mode_snr_out = self.xp.sqrt(mode_snr2_ests[keep_modes])
 
-        mode_frequencies_out = amplitude_result.mode_frequencies
-        if mode_frequencies_out is not None:
+        # mode frequencies that are still deferred are narrowed to the kept modes, so they are
+        # only ever computed for those
+        mode_frequencies_out = peek_lazy(amplitude_result, "mode_frequencies")
+        if isinstance(mode_frequencies_out, LazyModeQuantity):
+            mode_frequencies_out = mode_frequencies_out.select(keep_modes)
+        elif mode_frequencies_out is not None:
             mode_frequencies_out = mode_frequencies_out[:, keep_modes]
 
         frame = amplitude_result.frame

@@ -11,7 +11,8 @@ from ..parameters.definitions import COMMON_DEFINITIONS
 from ..parameters.symmetries import RetrogradeSpinFlip
 from ..parameters.containers import parameter_getter
 from .library import ModeBuilder, ModeLibrary
-from .result import AmplitudeResult
+from .result import AmplitudeResult, LazyModeQuantity
+from ..core.globals import get_backend
 from ..trajectory.result import TrajectoryResult
 
 
@@ -92,6 +93,34 @@ class ModeTransformResult:
 
 def _to_host(*arrays):
     return tuple(arr.get() if hasattr(arr, "get") else np.asarray(arr) for arr in arrays)
+
+
+def _combine_mode_frequencies(xp, frequencies: list, modes: list) -> xp_ndarray:
+    """``sum_i frequencies[i][:, None] * modes[i][None, :]``: the frequency of each mode at each
+    time sample. The (host) frequencies are moved to the device of `xp`."""
+    mode_frequencies = xp.zeros((len(frequencies[0]), len(modes[0])), dtype=xp.float64)
+    for f_i, mode_i in zip(frequencies, modes):
+        f_i, mode_i = xp.asarray(f_i), xp.asarray(mode_i)
+        mode_frequencies += f_i[:, None] * mode_i[None, :]
+    return mode_frequencies
+
+
+def _lmkn_mode_frequencies(backend_name, source, phase_labels, mode_frequency_labels, modes):
+    """Mode frequencies of `modes` (dict of mode-number arrays) from `source`: a trajectory (the
+    fundamental frequencies are the derivatives of its phases), a list of fundamental frequency
+    arrays, or None (frequencies unavailable, returns None). Module-level so that deferred mode
+    frequencies (:class:`~few.amplitude.result.LazyModeQuantity`) stay picklable."""
+    if source is None:
+        return None
+    if isinstance(source, TrajectoryResult):
+        frequencies = [
+            source.get(lbl, order=1, default=0.0, cast_to_npoint_array=True) / (2 * np.pi)
+            for lbl in phase_labels
+        ]
+    else:
+        frequencies = source
+    xp = get_backend(backend_name).xp
+    return _combine_mode_frequencies(xp, frequencies, [modes[lbl] for lbl in mode_frequency_labels])
 
 
 class ModeTransform(ABC):
@@ -525,38 +554,48 @@ class AmplitudeLMKNBase(AmplitudeBase):
         Subfunction for evaluating mode frequencies. This function can be implemented in child classes if the mode frequencies are needed for the amplitude calculation.
 
         Args:
-            parameters: Dictionary or TrajectoryResult object containing the orbital parameters and frequencies.
-            m_arr: Array of m values for each mode.
-            k_arr: Array of k values for each mode.
-            n_arr: Array of n values for each mode.
+            frequencies: The fundamental frequencies, one array (over time samples) per entry
+                of `mode_frequency_labels`.
+            modes: The mode numbers multiplying them, one array (over modes) per entry of
+                `mode_frequency_labels`.
 
         Returns:
-            Array of mode frequencies or None if not implemented.
+            Array of mode frequencies, shape (number of time samples, number of modes).
         """
-        mode_frequencies = self.xp.zeros((len(frequencies[0]), len(modes[0])), dtype=self.xp.float64)
-        for f_i, mode_i in zip(frequencies, modes):
-            # trajectory frequencies live on the host; bring them to the backend's device
-            f_i, mode_i = self.xp.asarray(f_i), self.xp.asarray(mode_i)
-            mode_frequencies += f_i[:, None] * mode_i[None, :]
+        return _combine_mode_frequencies(self.xp, frequencies, modes)
 
-        return mode_frequencies
+    def _mode_frequency_source(self, parameters: Union[dict, TrajectoryResult]):
+        """What the fundamental frequencies are computed from: the trajectory itself (they are
+        derived from its phase splines only when needed), or a snapshot of the frequencies
+        supplied in a dictionary; None if they are not available."""
+        if isinstance(parameters, TrajectoryResult):
+            return parameters
+        frequencies = [parameters.get(lbl, None) for lbl in self.frequency_labels]
+        if any(freq is None for freq in frequencies):
+            return None  # frequencies not supplied; mode frequencies are unavailable
+        return frequencies
 
     def get_mode_frequencies(
         self,
         parameters: Union[dict, TrajectoryResult],
         modes: dict,
     ):
-        if isinstance(parameters, TrajectoryResult):
-            TWOPI = 2 * self.xp.pi
-            frequencies_out = [parameters.get(lbl, order = 1, default = 0.0, cast_to_npoint_array=True) / TWOPI for lbl in self.phase_labels]
-        else:
-            frequencies_out = [parameters.get(lbl, None) for lbl in self.frequency_labels]
-            if any(freq is None for freq in frequencies_out):
-                return None  # frequencies not supplied; mode frequencies are unavailable
+        """Frequencies of `modes` (dict of mode-number arrays) at each sample of `parameters`, or
+        None if the fundamental frequencies are not available."""
+        return _lmkn_mode_frequencies(
+            self.backend_name, self._mode_frequency_source(parameters), self.phase_labels,
+            self.mode_frequency_labels, modes,
+        )
 
-        modes_out = [modes[lbl] for lbl in self.mode_frequency_labels]
-
-        return self._evaluate_mode_frequencies(frequencies_out, modes_out)
+    def _deferred_mode_frequencies(self, parameters, modes: dict) -> LazyModeQuantity:
+        """Mode frequencies of `modes`, computed only if they are read; mode selection narrows
+        them to the kept modes first (see :meth:`LazyModeQuantity.select`)."""
+        return LazyModeQuantity(
+            _lmkn_mode_frequencies,
+            (self.backend_name, self._mode_frequency_source(parameters), self.phase_labels,
+             self.mode_frequency_labels),
+            {lbl: modes[lbl] for lbl in self.mode_frequency_labels},
+        )
 
     def _apply_mode_symmetry(self, amps: xp_ndarray, transform: "ModeTransformResult") -> xp_ndarray:
         """Apply the ``(l, m, k, n)`` per-mode prefactors and conjugate the modes recovered by
@@ -626,7 +665,7 @@ class AmplitudeLMKNBase(AmplitudeBase):
         which_frequency_modes = "plus_m" if specific_modes is None else "all"
 
         t = parameters.get("t", None)
-        mode_frequencies = self.get_mode_frequencies(parameters, mode_fields["modes"])
+        mode_frequencies = self._deferred_mode_frequencies(parameters, mode_fields["modes"])
 
         return AmplitudeResult(
             amplitudes=amps,

@@ -6,6 +6,65 @@ from ..core.modules import ParallelResultBase
 from ..core.globals import get_backend
 from ..core.modules import xp_ndarray
 
+
+class Lazy:
+    """A deferred value: ``fn(*args)``, evaluated when the result field holding it is first read.
+
+    Result fields declared with :class:`LazyField` accept either a value or a `Lazy`; the latter
+    is evaluated once, on first access, and replaced by its value. `fn` and `args` should be
+    picklable (module-level functions and arrays) so that results stay picklable.
+    """
+
+    def __init__(self, fn, *args):
+        self.fn = fn
+        self.args = args
+
+    def __call__(self):
+        return self.fn(*self.args)
+
+
+class LazyModeQuantity(Lazy):
+    """A deferred per-mode array, ``fn(*args, modes)`` with `modes` a dict of per-mode index arrays
+    (e.g. ``{"m": ..., "k": ..., "n": ...}``). :meth:`select` defers a subset of the modes, so a
+    quantity is only ever computed for the modes that are kept."""
+
+    def __init__(self, fn, args: tuple, modes: dict):
+        super().__init__(fn, *args)
+        self.modes = modes
+
+    def __call__(self):
+        return self.fn(*self.args, self.modes)
+
+    def select(self, indices) -> "LazyModeQuantity":
+        return LazyModeQuantity(
+            self.fn, self.args, {key: value[indices] for key, value in self.modes.items()}
+        )
+
+
+class LazyField:
+    """Data descriptor for a dataclass field that may be given as a :class:`Lazy` value."""
+
+    def __set_name__(self, owner, name):
+        self.key = "_lazy_" + name
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return None  # the field's class-level default
+        value = obj.__dict__.get(self.key)
+        if isinstance(value, Lazy):
+            value = value()
+            obj.__dict__[self.key] = value
+        return value
+
+    def __set__(self, obj, value):
+        obj.__dict__[self.key] = value
+
+
+def peek_lazy(obj, name: str):
+    """The stored value of lazy field `name` of `obj`, without evaluating it if it is deferred."""
+    return obj.__dict__.get("_lazy_" + name)
+
+
 @dataclass
 class AmplitudeResultBase:
     modes: dict
@@ -60,7 +119,11 @@ class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, Para
             from `minus_frequency_modes` if not given).
         mass_distance_amplitude_scale_factor: The scale factor, recorded whenever ``m1``, ``m2`` and
             ``distance`` are available (even if not applied); None if it could not be computed (optional).
+        mode_frequencies: Frequencies of each mode at each time sample (optional). May be given as a
+            :class:`LazyModeQuantity`, in which case they are computed when first read.
     """
+
+    mode_frequencies = LazyField()
 
     def __post_init__(self):
         if self.backend is None:
