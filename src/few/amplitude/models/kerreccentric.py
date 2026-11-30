@@ -87,14 +87,7 @@ class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
         Returns:
             An array of complex mode amplitudes.
         """
-        a_host, p_host, e_host, x_host = self._to_host(a, p, e, x)
-        u, w, y, z, region_mask = self.model_parameters.domain.forward_map(
-            a_host,
-            p_host,
-            e_host,
-            x_host,
-            return_mask=True,
-        )
+        u, w, y, z, region_mask = self._grid_coordinates(a, p, e, x)
         z_check = z[0].item()
 
         region_mask = self.xp.asarray(region_mask)

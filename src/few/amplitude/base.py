@@ -798,6 +798,11 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
                 mode_layout_cache[orientation] = layout
         return ModeTransformResult.from_parts(a, p, e, x, layout)
 
+    checks_domain_when_evaluating: bool = False
+    """Whether the model runs the coupled domain test itself while evaluating, reusing the grid
+    coordinates it computes anyway (see :meth:`GridRegionAmplitudeBase._grid_coordinates`). If
+    True, :meth:`get_model_parameters` checks only the per-parameter bounds."""
+
     def get_model_parameters(
         self, 
         parameters: dict
@@ -820,7 +825,8 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
         if self.evaluates_parameters_on_host:
             values = self._to_host(*values)
         self.model_parameters.check_bounds(
-            dict(zip(self.evaluation_labels, values)), xp=self.parameter_xp
+            dict(zip(self.evaluation_labels, values)), xp=self.parameter_xp,
+            domain=not self.checks_domain_when_evaluating,
         )
         return values
 
@@ -884,6 +890,7 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
     """Keyword arguments passed to :class:`ModeBuilder` to enumerate this model's modes."""
 
     evaluates_parameters_on_host = True  # the coordinate maps run in NumPy
+    checks_domain_when_evaluating = True  # see _grid_coordinates
 
     def __init__(
         self,
@@ -908,6 +915,15 @@ class GridRegionAmplitudeBase(AmplitudeLMKNPEXBase):
         self.filename = self.default_filename if filename is None else filename
         self.downsample_Z = downsample_Z
         self._load_interpolants(get_file_manager().get_file(self.filename))
+
+    def _grid_coordinates(self, a, p, e, x) -> tuple:
+        """The unit-cube grid coordinates ``(u, w, y, z)`` and the region-A mask of the points
+        (all on the host), raising :class:`ValueError` if any point lies outside the domain.
+
+        The forward map is the costly part of the domain test, so the test is run here on the
+        coordinates the interpolants need anyway, rather than in :meth:`get_model_parameters`
+        (see `checks_domain_when_evaluating`)."""
+        return self.model_parameters.domain.checked_forward_map(*self._to_host(a, p, e, x))
 
     def _load_interpolants(self, file_path: str) -> None:
         """Build this model's interpolants from ``file_path``, store any grid metadata, and
