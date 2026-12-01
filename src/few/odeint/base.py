@@ -3,13 +3,13 @@ Contains the ODEBase baseclass that handles evaluating the ODE
 """
 
 from abc import ABC, abstractmethod
-from typing import Callable, Optional, Tuple, overload
+from typing import Callable, Optional, overload
 
 import numpy as np
 
-from ..parameters.base import ParameterRole, ModelParameters
-from ..parameters.definitions import COMMON_DEFINITIONS
 from ..core.citations import Citable
+from ..parameters.base import ModelParameters, ParameterRole
+from ..parameters.definitions import COMMON_DEFINITIONS
 
 RHS_KERNEL_SUCCESS = 1
 """Status code returned by a jitted RHS kernel for a successful step."""
@@ -189,7 +189,9 @@ class ODEBase(ABC):
         )
 
     def check_state_element_bounds(
-        self, state_vector: np.ndarray | dict[str, float], apply_edge_buffer: bool = True
+        self,
+        state_vector: np.ndarray | dict[str, float],
+        apply_edge_buffer: bool = True,
     ):
         """
         Check every state vector component against the bounds declared by `model_parameters`,
@@ -471,9 +473,23 @@ class EventGroupBase(Citable):
 
     - `distance_to_events(t, y, spline_info, integrator)`: Returns an array describing the distance to the
         location of each event in the group. Used to monitor event status and root-find to the point at which the condition
-        is satisfied. If two events are satisfied under identical conditions, only the first will be triggered.
+        is satisfied.
     - `action(t, y, spline_info, integrator, idx)`: Given the input time and system state, returns a new system state.
         This allows for the state to be modified at the location of event `idx`, as well as any other desired operations.
+
+    Events come in three kinds, which determine how the integrator treats them:
+
+    - Modifying events (the default) change the system state or anything else the
+      integration depends on (e.g. model parameters). The integrator places a trajectory node on trigger.
+    - Terminal events (`is_terminal`) stop the integration with a node placement.
+    - Passive events (`is_passive`) only observe the trajectory (e.g. logging). Their action
+      must return the state unchanged, and must not alter anything else the integration depends
+      on. No node is placed by the integrator.
+
+    Events that occur at the same point (to within the root-finding tolerance with adaptive
+    stepping, or within the same step with fixed stepping) are all applied, provided that their order
+    is independent: any number of passive events, together with either a single modifying event or any
+    number of terminal events. Passive events are applied first. Any other combination raises an error.
     """
 
     def __init__(self):
@@ -507,6 +523,20 @@ class EventGroupBase(Citable):
 
         Returns:
             True if the event group is terminal, False otherwise.
+        """
+        return False
+
+    @property
+    def is_passive(self) -> bool:
+        """
+        Whether this event group is passive (i.e., only observes the trajectory, as for logging).
+
+        The action of a passive event must return the state unchanged, and must not alter
+        anything else that the integration depends on (such as model parameters).
+        Passive events cannot be terminal.
+
+        Returns:
+            True if the event group is passive, False otherwise.
         """
         return False
 
@@ -603,7 +633,7 @@ class EventGroupBase(Citable):
         spline_info: tuple | None,
         integrator: object,
         idx: int = 0,
-    ) -> Tuple[float, np.ndarray]:
+    ) -> Optional[np.ndarray]:
         """
         The action associated with the event `idx` of the group, modifying the state
         vector. The user should implement this method when defining a new event group.
@@ -624,7 +654,8 @@ class EventGroupBase(Citable):
             spline_coeffs: Spline coefficients corresponding to the current step, for evaluating dense output.
 
         Returns:
-            new state vector
+            New state vector. An action that does not change the state (e.g. one that only logs)
+            may return None, which leaves the state as it is.
         """
         return y
 
@@ -635,7 +666,7 @@ class EventGroupBase(Citable):
         spline_info: tuple | None,
         integrator: object,
         idx: int = 0,
-    ) -> Tuple[float, np.ndarray]:
+    ) -> np.ndarray:
         """
         Apply the action of the event, storing the state at the event in
         `self.trigger_locations`.
@@ -646,11 +677,14 @@ class EventGroupBase(Citable):
             spline_info: Tuple of information for dense output evaluation, or None where no dense
                 output is available (with fixed stepping, and at initialisation).
             integrator: The integrator object, providing access to additional state variables.
-            **kwargs: Additional keyword arguments for the action method, for flexibility.
+            idx: Index of the event in the group to apply.
 
         Returns:
-            (new time, new position)
+            New state vector (the input state if the action returned None).
         """
-        y = self.action(t, y, spline_info, integrator, idx=idx)
-        self.trigger_locations[idx].append([t.copy(), y.copy()])
-        return y
+        y_new = self.action(t, y, spline_info, integrator, idx=idx)
+        if y_new is None:
+            # an action that returns nothing (e.g. one that only logs) leaves the state as it is
+            y_new = y
+        self.trigger_locations[idx].append([t.copy(), y_new.copy()])
+        return y_new
