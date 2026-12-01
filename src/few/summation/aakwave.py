@@ -41,8 +41,32 @@ class AAKSummation(InterpolatedTDSummationBase):
         SummationBase.__init__(
             self, trajectory_result, mode_result, output_frame, **kwargs, force_backend=force_backend
         )
+        self._check_observer_angles(trajectory_result.initial_conditions)
 
         self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
+
+    @staticmethod
+    def _check_observer_angles(initial_conditions: dict) -> None:
+        """Raise if the observer-frame angles the AAK kernel needs are not all given.
+        Needed as the AAK doesn't trigger the normal angular parameter checks, as it
+        doesn't have a dedicated amplitude module.
+        """
+        missing = [
+            name for name in ("alpha", "delta", "thetazS", "phizS") if name not in initial_conditions
+        ]
+        if not missing:
+            return
+        message = (
+            "The AAK waveform needs the observer-frame angles (alpha, delta, thetazS, phizS); "
+            f"missing: {missing}."
+        )
+        given_source = [name for name in ("theta", "phi") if name in initial_conditions]
+        if given_source:
+            message += (
+                f" Source-frame angles {given_source} were given, but AAK does not support "
+                "source-frame viewing angles."
+            )
+        raise ValueError(message)
 
     @property
     def waveform_generator(self):
