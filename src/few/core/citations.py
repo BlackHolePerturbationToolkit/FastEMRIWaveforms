@@ -79,10 +79,12 @@ class ArticleReference(ReferenceABC):
     journal: Optional[str] = None
     year: int
     month: Optional[int] = None
-    issue: Optional[int] = None
+    volume: Optional[Union[int, str]] = None
+    issue: Optional[Union[int, str]] = None
     publisher: Optional[Publisher] = None
-    pages: Optional[int] = None
-    start: Optional[int] = None
+    pages: Optional[Union[int, str]] = None
+    start: Optional[Union[int, str]] = None
+    end: Optional[Union[int, str]] = None
     issn: Optional[str] = None
     doi: Optional[str] = None
     identifiers: Optional[List[Identifier]] = None
@@ -141,6 +143,8 @@ class ArticleReference(ReferenceABC):
         lines.append(format_line("title", "{" + self.title + "}"))
         if self.journal is not None:
             lines.append(format_line("journal", self.journal))
+        if self.volume is not None:
+            lines.append(format_line("volume", str(self.volume)))
         lines.append(format_line("year", str(self.year)))
         if self.month is not None:
             lines.append(format_line("month", str(self.month)))
@@ -153,8 +157,8 @@ class ArticleReference(ReferenceABC):
                 format_line(
                     "pages",
                     str(self.start)
-                    if self.pages is None
-                    else "{}--{}".format(self.start, self.start + self.pages),
+                    if self.end is None
+                    else "{}--{}".format(self.start, self.end),
                 )
             )
         if self.issn is not None:
@@ -249,6 +253,7 @@ class REFERENCE(enum.Enum):
     FD = "Speri:2023jte"
     KERR_ECC_EQ = "Chapman-Bird:2025xtd"
     ANGLE_CONVERSION = "Lynch:2024hco"
+    CIRC_1PAT1R = "Mathews:2025txc"
 
     def __str__(self) -> str:
         return str(self.value)

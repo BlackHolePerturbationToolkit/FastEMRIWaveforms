@@ -1,21 +1,19 @@
 name: Citations
-
+# Pull requests check feature branches; pushes are only checked on master so a
+# push to a branch with an open PR does not run the job twice.
 on:
   push:
-    paths:
+    branches: [master]
+    paths: &citation-inputs
       - "CITATION.cff"
       - "PAPERS.bib"
       - "src/few/core/citations.py"
+      - "src/few/core/cff_1_2_0.schema.json"
+      - "src/few/core/exceptions.py"
       - ".github/scripts/generate_bibliography.py"
       - ".github/workflows/citations.yml"
   pull_request:
-    paths:
-      - "CITATION.cff"
-      - "PAPERS.bib"
-      - "src/few/core/citations.py"
-      - ".github/scripts/generate_bibliography.py"
-      - ".github/workflows/citations.yml"
-
+    paths: *citation-inputs
 jobs:
   papers-bib:
     name: PAPERS.bib matches CITATION.cff
