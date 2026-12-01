@@ -1,15 +1,16 @@
 from typing import Optional, Union
 
-from ..base import GridRegionAmplitudeBase
-from ...parameters.models import KerrEccentricModelParameters
-from ...interpolate.bsplines import (
-    StackedLinearBicubicBSplineEvaluator,
-)
+from ...core.citations import REFERENCE
 from ...core.modules import (
     xp_ndarray,
 )
-from ...core.citations import REFERENCE
+from ...interpolate.bsplines import (
+    StackedLinearBicubicBSplineEvaluator,
+)
+from ...parameters.models import KerrEccentricModelParameters
+from ..base import GridRegionAmplitudeBase
 from .common import load_region_amplitude_data
+
 
 class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
     """Calculate waveform mode amplitudes in the Kerr eccentric equatorial regime with a bicubic spline + linear
@@ -41,6 +42,9 @@ class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
             w_knots, u_knots, z_knots, coeffs = load_region_amplitude_data(
                 file_path, region_ref=region_ref
             )
+            # FEW v3 adopts a new polarisation convention under which these self-force amplitudes
+            # carry the opposite overall sign to the stored data, so flip the sign after loading.
+            coeffs *= -1
             self.interp_dict[region_ref] = self.build_with_same_backend(
                 StackedLinearBicubicBSplineEvaluator,
                 args=[w_knots, u_knots, z_knots, coeffs],
@@ -48,8 +52,12 @@ class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
 
         num_modes_A = self.interp_dict["A"].num_grids
         num_modes_B = self.interp_dict["B"].num_grids
-        assert num_modes_A == num_modes_B, "Number of modes in region A and region B must be the same."
-        assert num_modes_A == self.num_modes, "Number of modes in region A must match the number of modes specified by the mode indices."
+        assert num_modes_A == num_modes_B, (
+            "Number of modes in region A and region B must be the same."
+        )
+        assert num_modes_A == self.num_modes, (
+            "Number of modes in region A must match the number of modes specified by the mode indices."
+        )
         self.z_values = self.xp.asarray(z_knots)
 
     @classmethod
@@ -58,16 +66,16 @@ class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
         return [REFERENCE.KERR_ECC_EQ] + super().module_references()
 
     def _evaluate_amplitudes(
-            self,
-            a: Union[float, xp_ndarray],
-            p: Union[float, xp_ndarray],
-            e: Union[float, xp_ndarray],
-            x: Union[float, xp_ndarray],
-            mode_indices: Optional[Union[list, xp_ndarray]] = None,
-        ) -> xp_ndarray:
+        self,
+        a: Union[float, xp_ndarray],
+        p: Union[float, xp_ndarray],
+        e: Union[float, xp_ndarray],
+        x: Union[float, xp_ndarray],
+        mode_indices: Optional[Union[list, xp_ndarray]] = None,
+    ) -> xp_ndarray:
         """
         Subfunction for evaluating waveform mode amplitudes for a given set of parameters (a,p,e,x). This function must be implemented in child classes.
-        
+
         Args:
             a: Dimensionless spin parameter of MBH.
             p: Dimensionless semi-latus rectum.
@@ -81,7 +89,11 @@ class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
         """
         a_host, p_host, e_host, x_host = self._to_host(a, p, e, x)
         u, w, y, z, region_mask = self.model_parameters.domain.forward_map(
-            a_host, p_host, e_host, x_host, return_mask=True,
+            a_host,
+            p_host,
+            e_host,
+            x_host,
+            return_mask=True,
         )
         z_check = z[0].item()
 
@@ -94,7 +106,7 @@ class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
             num_modes_eval = len(mode_indices)
         else:
             num_modes_eval = self.num_modes
-        
+
         amps = self.xp.zeros(
             (region_mask.size, num_modes_eval), dtype=self.xp.complex128
         )
