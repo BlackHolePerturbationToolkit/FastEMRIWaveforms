@@ -213,19 +213,29 @@ class LMKNInterpolatedTDModeSum(
             dt: Time spacing between observations in seconds. Ignored if t_out is provided.
             t_out: Custom output time nodes, for time-domain output. Time nodes out of the interpolation
             domain will be filled with zeroes.
-            precision: Floating-point precision of the mode summation, "single" (default) or
-                "double". The trajectory phases are always evaluated in double precision, but "single"
+            precision: Floating-point precision of the mode summation, "single" (default), "double"
+                or "half". The trajectory phases are always evaluated in double precision, but "single"
                 performs the rest of the summation (e.g. mode amplitudes, complex exponentials) in single
                 precision, which achieves relative errors of ~1e-6 (mismatches of ~1e-13) against "double".
                 Use "double" for high-accuracy comparisons or numerical derivatives.
+                "half" (gpu-only) merges the modes over l and evaluates the sum as a matrix product on fp16 tensor
+                cores (fp32 accumulation), with relative errors of ~5e-4 (mismatches of ~3e-8) against
+                "double". Its cost scales with the range of n times the number of distinct (m, k), so it
+                is fastest relative to "single" for eccentric waveforms with many modes.
+                Does not support mode grouping.
             time_derivative: If True, return the time derivative of the waveform instead of the
                 waveform itself. Default is False.
             **kwargs: For flexibility, not used in this module.
         """
-        if precision not in ("single", "double"):
+        if precision not in ("single", "double", "half"):
             raise ValueError(
-                f"precision must be 'single' or 'double', got {precision!r}."
+                f"precision must be 'single', 'double' or 'half', got {precision!r}."
             )
+        if precision == "half":
+            if not self.backend.uses_gpu:
+                raise ValueError("precision='half' is only available on GPU backends.")
+            if self.mode_groups is not None:
+                raise ValueError("precision='half' does not support mode grouping.")
 
         if len(self.t_knots) < 2:
             # Just leave the output array empty as there are no spline segments
@@ -241,6 +251,20 @@ class LMKNInterpolatedTDModeSum(
             inverse_sort_order,
             device,
         ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
+
+        if precision == "half":
+            self._sum_half(
+                t0,
+                dt,
+                dense_knot_boundary_inds,
+                custom_t_grid,
+                use_custom_t_grid,
+                device,
+                time_derivative=bool(time_derivative),
+            )
+            if unsorted:
+                self.out[:] = self.out[inverse_sort_order]
+            return
 
         group_modes, num_groups, group_inds = self._kernel_grouping_args()
 
@@ -275,6 +299,43 @@ class LMKNInterpolatedTDModeSum(
                 self.out[:] = self.out[:, inverse_sort_order]
             else:
                 self.out[:] = self.out[inverse_sort_order]
+
+
+    def _sum_half(
+        self,
+        t0,
+        dt,
+        dense_knot_boundary_inds,
+        custom_t_grid,
+        use_custom_t_grid,
+        device,
+        time_derivative: bool = False,
+    ):
+        """Half-precision (tensor-core) summation into `self.out`.
+
+        The summation plan (from the mode indices) and the scratch space are built by
+        `get_waveform_half`. With `time_derivative`, the prep kernel replaces the amplitudes
+        by the cubic Hermite interpolants of `dA/dt - i A dPhi/dt` on each knot interval.
+        """
+        self.backend.get_waveform_half_wrap(
+            self.out.reshape(-1),
+            self.t_knots,
+            self.spline.interp_array,
+            self.xp.asarray(self.phase_interp_array),
+            self.xp.ascontiguousarray(
+                self.xp.asarray(self._ordered_summation_weights, dtype=np.complex128)
+            ),
+            self._mode_inds,
+            dense_knot_boundary_inds,
+            len(self.trajectory_result),
+            self.spline.ninterps // 2,
+            use_custom_t_grid,
+            custom_t_grid,
+            t0,
+            dt,
+            device,
+            time_derivative=bool(time_derivative),
+        )
 
 
 class LMKNInterpolatedFDModeSum(

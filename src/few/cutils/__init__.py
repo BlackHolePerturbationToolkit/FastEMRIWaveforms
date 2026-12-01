@@ -80,6 +80,7 @@ class BackendMethods:
     interp4D_clamped_uniform: typing.Callable[(...), None]
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
+    get_waveform_half_wrap: typing.Callable[(...), None]
     get_fd_bin_ranges_wrap: typing.Callable[(...), None]
     get_waveform_fd_wrap: typing.Callable[(...), None]
     neural_layer_wrap: typing.Callable[(...), None]
@@ -112,6 +113,7 @@ class Backend:
     interp4D_clamped_uniform: typing.Callable[(...), None]
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
+    get_waveform_half_wrap: typing.Callable[(...), None]
     get_fd_bin_ranges_wrap: typing.Callable[(...), None]
     get_waveform_fd_wrap: typing.Callable[(...), None]
     neural_layer_wrap: typing.Callable[(...), None]
@@ -161,6 +163,7 @@ class Backend:
         self.interp4D_clamped_uniform = methods.interp4D_clamped_uniform
         self.interpolate_arrays_wrap = methods.interpolate_arrays_wrap
         self.get_waveform_wrap = methods.get_waveform_wrap
+        self.get_waveform_half_wrap = methods.get_waveform_half_wrap
         self.get_fd_bin_ranges_wrap = methods.get_fd_bin_ranges_wrap
         self.get_waveform_fd_wrap = methods.get_waveform_fd_wrap
         self.neural_layer_wrap = methods.neural_layer_wrap
@@ -248,6 +251,7 @@ class CpuBackend(Backend):
             interp4D_clamped_uniform=few_backend_cpu.pyAmpInterp.interp4D_clamped_uniform,
             interpolate_arrays_wrap=few_backend_cpu.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cpu.pyinterp.get_waveform_wrap,
+            get_waveform_half_wrap=few_backend_cpu.pyinterp.get_waveform_half_wrap,
             get_fd_bin_ranges_wrap=few_backend_cpu.pyinterp.get_fd_bin_ranges_wrap,
             get_waveform_fd_wrap=few_backend_cpu.pyinterp.get_waveform_fd_wrap,
             neural_layer_wrap=few_backend_cpu.pymatmul.neural_layer_wrap,
@@ -593,6 +597,7 @@ class _CudaMajorBackend(_CudaBackend):
             interp4D_clamped_uniform=pyAmpInterp.interp4D_clamped_uniform,
             interpolate_arrays_wrap=pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=pyinterp.get_waveform_wrap,
+            get_waveform_half_wrap=pyinterp.get_waveform_half_wrap,
             get_fd_bin_ranges_wrap=pyinterp.get_fd_bin_ranges_wrap,
             get_waveform_fd_wrap=pyinterp.get_waveform_fd_wrap,
             neural_layer_wrap=pymatmul.neural_layer_wrap,

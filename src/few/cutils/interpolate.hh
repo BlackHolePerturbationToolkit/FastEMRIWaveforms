@@ -31,6 +31,12 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
                   bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds,
                   bool single_precision, bool time_derivative, int dev);
 
+// half-precision (tensor-core) summed TD waveform, GPU only; see the notes above TD_HALF_MT in interpolate.cu
+void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
+                       cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
+                       bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool time_derivative,
+                       int dev);
+
 void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
                        int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev);
 
