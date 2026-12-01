@@ -57,7 +57,7 @@ class AAKSummation(InterpolatedTDSummationBase):
             name for name in observer if name not in initial_conditions
         ]
         given_source = [p.name for p in SOURCE_ANGLES if p.name in initial_conditions]
-        if not missing and given_source:
+        if not missing and not given_source:
             return
         message = f"The AAK waveform needs the observer-frame angles ({', '.join(observer)})"
         if missing:
