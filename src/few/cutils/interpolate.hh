@@ -38,13 +38,13 @@ void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array,
                        int dev, void *stream);
 
 void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
-                       int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev);
+                       int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev, void *stream);
 
 void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                      cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
                      int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
                      double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps,
-                     double t_lo, double t_hi, bool time_derivative, int dev);
+                     double t_lo, double t_hi, bool time_derivative, int dev, void *stream);
 
 
 int interpolate_gpu_build();

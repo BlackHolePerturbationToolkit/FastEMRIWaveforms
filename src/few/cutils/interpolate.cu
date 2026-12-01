@@ -285,10 +285,19 @@ void fit_wrap(int m, int n, double *a, double *b, double *c, double *d_in, void 
   size_t bufferSizeInBytes;
   void *pBuffer;
 
-  // one cuSPARSE handle per host thread, created on first use
-  static thread_local cusparseHandle_t handle = nullptr;
-  if (handle == nullptr)
-    CUSPARSE_CALL(cusparseCreate(&handle));
+  // one cuSPARSE handle per host thread and device (a handle is tied to the device it was
+  // created on), created on first use
+  static thread_local std::map<int, cusparseHandle_t> handles;
+  int dev;
+  gpuErrchk(cudaGetDevice(&dev));
+  auto it = handles.find(dev);
+  if (it == handles.end())
+  {
+    cusparseHandle_t new_handle;
+    CUSPARSE_CALL(cusparseCreate(&new_handle));
+    it = handles.emplace(dev, new_handle).first;
+  }
+  cusparseHandle_t handle = it->second;
   CUSPARSE_CALL(cusparseSetStream(handle, s));
 
   CUSPARSE_CALL(cusparseDgtsv2StridedBatch_bufferSizeExt(handle, m, a, b, c, d_in, n, m, &bufferSizeInBytes));
@@ -2082,18 +2091,21 @@ void fd_bin_ranges(int *bin_start, int *bin_end, const double *t_knots, const do
 }
 
 void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
-                       int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev)
+                       int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev,
+                       void *stream)
 {
 #ifdef __CUDACC__
   cudaSetDevice(dev);
+  // on the caller's stream, as in make_waveform_impl
+  cudaStream_t s = (cudaStream_t)stream;
   const int total = num_modes * (n_knots - 1);
   int num_blocks = (total + FD_NUM_THREADS - 1) / FD_NUM_THREADS;
   if (num_blocks < 1)
     num_blocks = 1;
-  fd_bin_ranges<<<num_blocks, FD_NUM_THREADS>>>(bin_start, bin_end, t_knots, phase_interp_array, mode_inds,
-                                                n_knots, num_modes, f_grid, n_f, sign, t_lo, t_hi);
-  cudaDeviceSynchronize();
+  fd_bin_ranges<<<num_blocks, FD_NUM_THREADS, 0, s>>>(bin_start, bin_end, t_knots, phase_interp_array, mode_inds,
+                                                      n_knots, num_modes, f_grid, n_f, sign, t_lo, t_hi);
   gpuErrchk(cudaGetLastError());
+  gpuErrchk(cudaStreamSynchronize(s));
 #else
   fd_bin_ranges(bin_start, bin_end, t_knots, phase_interp_array, mode_inds, n_knots, num_modes, f_grid, n_f, sign, t_lo, t_hi);
 #endif
@@ -2433,18 +2445,20 @@ void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, dou
                      cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
                      int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
                      double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps,
-                     double t_lo, double t_hi, bool time_derivative, int dev)
+                     double t_lo, double t_hi, bool time_derivative, int dev, void *stream)
 {
 #ifdef __CUDACC__
   cudaSetDevice(dev);
+  // on the caller's stream, as in make_waveform_impl
+  cudaStream_t s = (cudaStream_t)stream;
   const int mode_blocks = num_modes < 65535 ? num_modes : 65535;
   dim3 grid(n_knots - 1, mode_blocks);
-  make_waveform_fd<<<grid, FD_NUM_THREADS>>>(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
+  make_waveform_fd<<<grid, FD_NUM_THREADS, 0, s>>>(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
                                              bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,
                                              sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps, t_lo, t_hi,
                                              time_derivative);
-  cudaDeviceSynchronize();
   gpuErrchk(cudaGetLastError());
+  gpuErrchk(cudaStreamSynchronize(s));
 #else
   make_waveform_fd(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
                    bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,

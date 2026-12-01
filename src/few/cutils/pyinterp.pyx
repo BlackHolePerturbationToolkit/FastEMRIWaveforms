@@ -23,12 +23,12 @@ cdef extern from "interpolate.hh" nogil:
     int interpolate_gpu_build()
 
     void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
-                           int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev);
+                           int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev, void *stream);
 
     void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                          cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
                          int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
-                         double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps, double t_lo, double t_hi, bool time_derivative, int dev);
+                         double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps, double t_lo, double t_hi, bool time_derivative, int dev, void *stream);
 
 
 cdef size_t _stream():
@@ -224,21 +224,32 @@ def get_fd_bin_ranges_wrap(*args, **kwargs):
     cdef size_t mode_inds_in = mode_inds
     cdef size_t f_grid_in = f_grid
 
-    get_fd_bin_ranges(
-        <int *>bin_start_in,
-        <int *>bin_end_in,
-        <double *>t_knots_in,
-        <double *>phase_interp_array_in,
-        <int *>mode_inds_in,
-        n_knots,
-        num_modes,
-        <double *>f_grid_in,
-        n_f,
-        sign,
-        t_lo,
-        t_hi,
-        device
-    )
+    cdef int n_knots_in = n_knots
+    cdef int num_modes_in = num_modes
+    cdef int n_f_in = n_f
+    cdef double sign_in = sign
+    cdef double t_lo_in = t_lo
+    cdef double t_hi_in = t_hi
+    cdef int device_in = device
+    cdef size_t stream_in = _stream()
+
+    with nogil:
+        get_fd_bin_ranges(
+            <int *>bin_start_in,
+            <int *>bin_end_in,
+            <double *>t_knots_in,
+            <double *>phase_interp_array_in,
+            <int *>mode_inds_in,
+            n_knots_in,
+            num_modes_in,
+            <double *>f_grid_in,
+            n_f_in,
+            sign_in,
+            t_lo_in,
+            t_hi_in,
+            device_in,
+            <void *>stream_in,
+        )
 
 
 def get_waveform_fd_wrap(*args, time_derivative=False, **kwargs):
@@ -285,29 +296,46 @@ def get_waveform_fd_wrap(*args, time_derivative=False, **kwargs):
     cdef size_t mirror_inds_in = mirror_inds
     cdef size_t group_inds_in = group_inds
 
-    get_waveform_fd(
-        <cmplx *>waveform_in,
-        <double *>t_knots_in,
-        <double *>interp_array_in,
-        <double *>phase_interp_array_in,
-        <cmplx *>weights_in,
-        <int *>mode_inds_in,
-        <int *>bin_start_in,
-        <int *>bin_end_in,
-        n_knots,
-        num_modes,
-        n_out_array,
-        <double *>f_grid_in,
-        <int *>mirror_inds_in,
-        sign,
-        write_conjugate,
-        write_mirror,
-        group_modes,
-        num_groups,
-        <int *>group_inds_in,
-        polish_steps,
-        t_lo,
-        t_hi,
-        time_derivative,
-        device
-    )
+    cdef int n_knots_in = n_knots
+    cdef int num_modes_in = num_modes
+    cdef int n_out_array_in = n_out_array
+    cdef double sign_in = sign
+    cdef bool write_conjugate_in = write_conjugate
+    cdef bool write_mirror_in = write_mirror
+    cdef bool group_modes_in = group_modes
+    cdef int num_groups_in = num_groups
+    cdef int polish_steps_in = polish_steps
+    cdef double t_lo_in = t_lo
+    cdef double t_hi_in = t_hi
+    cdef bool time_derivative_in = time_derivative
+    cdef int device_in = device
+    cdef size_t stream_in = _stream()
+
+    with nogil:
+        get_waveform_fd(
+            <cmplx *>waveform_in,
+            <double *>t_knots_in,
+            <double *>interp_array_in,
+            <double *>phase_interp_array_in,
+            <cmplx *>weights_in,
+            <int *>mode_inds_in,
+            <int *>bin_start_in,
+            <int *>bin_end_in,
+            n_knots_in,
+            num_modes_in,
+            n_out_array_in,
+            <double *>f_grid_in,
+            <int *>mirror_inds_in,
+            sign_in,
+            write_conjugate_in,
+            write_mirror_in,
+            group_modes_in,
+            num_groups_in,
+            <int *>group_inds_in,
+            polish_steps_in,
+            t_lo_in,
+            t_hi_in,
+            time_derivative_in,
+            device_in,
+            <void *>stream_in,
+        )
