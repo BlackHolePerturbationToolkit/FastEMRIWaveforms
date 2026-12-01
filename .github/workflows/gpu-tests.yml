@@ -46,6 +46,9 @@ jobs:
           EOF
           echo "BASH_ENV=$RUNNER_TEMP/ci-env.sh" >> "$GITHUB_ENV"
           echo "FEW_CI_CACHE=${FEW_CI_CACHE:-$HOME/few-ci-cache}" >> "$GITHUB_ENV"
+          # Keep Numba's compiled functions between runs (see "Stabilise source
+          # timestamps" below), rather than recompiling them all in every run.
+          echo "NUMBA_CACHE_DIR=${FEW_CI_CACHE:-$HOME/few-ci-cache}/numba" >> "$GITHUB_ENV"
       - name: Show GPU and toolchain
         run: |
           nvidia-smi
@@ -60,6 +63,23 @@ jobs:
           python -m pip install '.[testing]' \
             --config-settings=cmake.define.FEW_WITH_GPU=ON \
             --config-settings=cmake.define.FEW_CUDA_ARCH=89
+      - name: Stabilise source timestamps for the Numba cache
+        # Numba discards a cached function when its source file's (mtime, size)
+        # changes, and the checkout and install give every file a new mtime.
+        # Derive the mtime of each installed source file from its
+        # contents instead: unchanged files then reuse their cached compilations.
+        working-directory: ${{ runner.temp }}
+        run: |
+          python - <<'EOF'
+          import hashlib, importlib.util, os, pathlib
+          root = pathlib.Path(importlib.util.find_spec("few").origin).parent
+          for path in root.rglob("*.py"):
+              digest = hashlib.sha256(path.read_bytes()).digest()
+              # a deterministic time between 2001 and 2033
+              stamp = 1_000_000_000 + int.from_bytes(digest[:4], "big") % 1_000_000_000
+              os.utime(path, (stamp, stamp))
+          print(f"set content-derived mtimes under {root}")
+          EOF
       - name: Check that the GPU backend is usable
         # GPU tests are skipped (not failed) when no GPU backend is found, so
         # fail loudly here rather than report a green run that tested nothing.
