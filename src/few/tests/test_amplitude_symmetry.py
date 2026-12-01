@@ -47,10 +47,10 @@ def test_spin_flip_transform_refuses_a_family_with_polar_modes():
     from few.amplitude.library import ModeBuilder, ModeLibrary
     from few.amplitude.models.kerrspherical import KerrSphericalInterpAmplitude
 
-    # The spherical model itself is not available (no data), but its mode library is.
     library = ModeLibrary(
         mode_numbers=ModeBuilder()(**KerrSphericalInterpAmplitude.mode_builder_kwargs),
         mode_labels=["l", *KerrSphericalInterpAmplitude.mode_frequency_labels],
+        force_backend="cpu",
     )
     transform = PositiveInclinationModeTransform()
     p = np.linspace(6.0, 9.0, 4)
@@ -69,8 +69,13 @@ def test_kerrspherical_needs_no_spin_flip():
     from few.parameters.models import KerrSphericalModelParameters
 
     # Checked on the class and its parameters: the model itself is not available (no data).
-    assert isinstance(KerrSphericalInterpAmplitude.mode_transform, SignedInclinationModeTransform)
-    assert KerrSphericalInterpAmplitude.model_parameters_class is KerrSphericalModelParameters
+    assert isinstance(
+        KerrSphericalInterpAmplitude.mode_transform, SignedInclinationModeTransform
+    )
+    assert (
+        KerrSphericalInterpAmplitude.model_parameters_class
+        is KerrSphericalModelParameters
+    )
     parameters = KerrSphericalModelParameters(kind="amplitude")
     assert parameters["chi1"].bounds[0] == 0
     with pytest.raises(ValueError, match="chi1"):
@@ -97,7 +102,9 @@ def test_retrograde_waveform_equals_the_frame_rotated_prograde_waveform():
         )
         # double precision: the two descriptions of the system round differently in single (~1e-7)
         return _to_host(
-            generator.get_polarisations(dt=10.0, output_frame="source", precision="double")
+            generator.get_polarisations(
+                dt=10.0, output_frame="source", precision="double"
+            )
         )
 
     theta = 0.7
