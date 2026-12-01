@@ -12,7 +12,7 @@ import numpy as np
 
 def obj_to_ptr(obj):
     if gpu and isinstance(obj, cp.ndarray):
-        return obj.data.mem.ptr
+        return obj.data.ptr
 
     if isinstance(obj, np.ndarray):
         return obj.__array_interface__["data"][0]

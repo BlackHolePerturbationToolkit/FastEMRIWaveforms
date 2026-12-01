@@ -106,7 +106,7 @@ def _freeze(value: Any) -> Hashable:
 def _device_id(backend) -> Optional[str]:
     """PCI bus id of the current GPU (stable across processes, unlike the device index), or None
     on the CPU backend."""
-    if not backend.uses_gpu:
+    if not backend.uses_cuda:
         return None
     return backend.xp.cuda.Device().pci_bus_id
 
@@ -230,9 +230,62 @@ def _is_ours(cls: type) -> bool:
     return any(c.__module__.partition(".")[0] == _PACKAGE for c in cls.__mro__)
 
 
-def _large_array_holders(root: Any, min_bytes: int) -> set[int]:
-    """ids of the objects from which a CuPy array of at least `min_bytes` can be reached.
+def _children(obj, cp) -> list:
+    """The objects the export search descends into from `obj`: container items, and the instance
+    attributes of FEW objects (not those of other libraries, e.g. compiled kernels)."""
+    cls = type(obj)  # not isinstance(), which even a dead weak proxy answers with an error
+    if issubclass(cls, cp.ndarray):
+        return []
+    if issubclass(cls, dict):
+        return list(obj.values())
+    if issubclass(cls, (list, tuple, set, frozenset)):
+        return list(obj)
+    if _is_ours(cls):
+        # read the instance dict directly
+        try:
+            attrs = object.__getattribute__(obj, "__dict__")
+        except AttributeError:
+            return []
+        return list(attrs.values()) if isinstance(attrs, dict) else []
+    return []
+
+
+def _is_shareable(obj) -> bool:
+    """Whether `obj` is a module that declares itself read-only once built (``shareable = True``,
+    e.g. an interpolated amplitude model)."""
+    return _is_ours(type(obj)) and getattr(type(obj), "shareable", False) is True
+
+
+def _shared_arrays(root: Any, min_bytes: int) -> dict[int, Any]:
+    """The CuPy arrays of at least `min_bytes` to export through CUDA IPC (by id): those held by
+    shareable modules, which are read-only once built.
+
+    Other large arrays (e.g. work buffers a module overwrites on every call) are not shared:
+    importing processes would all write to the same device memory. They are copied instead, so
+    each importer gets its own.
     """
+    import cupy as cp
+
+    shared: dict[int, Any] = {}
+    seen: set[tuple[int, bool]] = set()
+    stack = [(root, False)]
+    while stack:
+        obj, inside = stack.pop()
+        if (id(obj), inside) in seen:
+            continue
+        seen.add((id(obj), inside))
+        inside = inside or _is_shareable(obj)
+        if issubclass(type(obj), cp.ndarray):
+            if inside and obj.nbytes >= min_bytes:
+                shared[id(obj)] = obj  # keep it referenced, so that its id stays unique
+            continue
+        stack.extend((child, inside) for child in _children(obj, cp))
+    return shared
+
+
+def _shared_array_holders(root: Any, shared: dict[int, Any]) -> set[int]:
+    """ids of the objects from which a shared array can be reached. They are pickled by state:
+    reconstructing them would load or allocate the shared data again."""
     import cupy as cp
 
     found: dict[int, bool] = {}
@@ -242,22 +295,7 @@ def _large_array_holders(root: Any, min_bytes: int) -> set[int]:
         if key in found:
             return found[key]
         found[key] = False  # also breaks cycles
-        cls = type(obj)  # not isinstance(), which even a dead weak proxy answers with an error
-        if issubclass(cls, cp.ndarray):
-            holds = obj.nbytes >= min_bytes
-        elif issubclass(cls, dict):
-            holds = any([visit(v) for v in obj.values()])
-        elif issubclass(cls, (list, tuple, set, frozenset)):
-            holds = any([visit(v) for v in obj])
-        elif _is_ours(cls):
-            # read the instance dict directly, not through the class's own attribute lookup
-            try:
-                attrs = object.__getattribute__(obj, "__dict__")
-            except AttributeError:
-                attrs = None
-            holds = isinstance(attrs, dict) and any([visit(v) for v in attrs.values()])
-        else:
-            holds = False
+        holds = key in shared or any([visit(child) for child in _children(obj, cp)])
         found[key] = holds
         return holds
 
@@ -265,19 +303,29 @@ def _large_array_holders(root: Any, min_bytes: int) -> set[int]:
     return {key for key, holds in found.items() if holds}
 
 
+def _large_array_holders(root: Any, min_bytes: int) -> set[int]:
+    """ids of the objects from which a shared CuPy array (see :func:`_shared_arrays`) of at least
+    `min_bytes` can be reached."""
+    return _shared_array_holders(root, _shared_arrays(root, min_bytes))
+
+
 class _ExportPickler(pickle.Pickler):
-    def __init__(self, file, min_bytes: int, holders: set[int]):
+    def __init__(self, file, shared: dict[int, Any], holders: set[int], cp: Any = None):
         super().__init__(file, protocol=pickle.HIGHEST_PROTOCOL)
-        self.min_bytes = min_bytes
+        self.shared = shared  # id -> array, of the arrays to export through CUDA IPC
         self.holders = holders
+        self.cp = cp  # None without CuPy: nothing is shared, everything is pickled as usual
         self.handles: dict[int, tuple[bytes, int]] = {}  # allocation base -> (handle, size)
         self.devices: set[int] = set()
         self.shared_bytes = 0
 
     def reducer_override(self, obj):
-        import cupy as cp
-
-        if isinstance(obj, cp.ndarray) and obj.nbytes >= self.min_bytes:
+        if isinstance(obj, Backend):
+            # backends hold compiled modules, which cannot be pickled; they are looked up again
+            # by name (e.g. in the arguments recorded by modules pickled by state)
+            return get_backend, (obj.name,)
+        cp = self.cp
+        if cp is not None and id(obj) in self.shared and isinstance(obj, cp.ndarray):
             device = obj.device
             with device:
                 if device.id not in self.devices:
@@ -314,12 +362,15 @@ class _ExportPickler(pickle.Pickler):
 
 def export_model(model: Any, min_bytes: int = 1 << 20) -> bytes:
     """Serialise `model` (e.g. a waveform model) for :func:`import_model` in other processes,
-    without copying its large GPU arrays.
+    without copying its large, read-only GPU arrays.
 
-    Every CuPy array of at least `min_bytes` is replaced by a CUDA IPC handle to its device
-    memory, which importing processes map instead of allocating their own copy. Modules holding
-    such arrays are serialised by state; everything else is pickled as usual (FEW modules that
-    pickle by reconstruction, such as trajectory generators, are rebuilt by the importer).
+    Every CuPy array of at least `min_bytes` held by a shareable module (one declaring
+    ``shareable = True``, i.e. read-only once built, such as an interpolated amplitude model) is
+    replaced by a CUDA IPC handle to its device memory, which importing processes map instead of
+    allocating their own copy. Other arrays, which their modules may overwrite, are copied, so that
+    each importer has its own. Modules holding shared arrays (and the objects leading to them) are
+    serialised by state; everything else is pickled as usual (FEW modules that pickle by
+    reconstruction, such as trajectory generators, are rebuilt by the importer).
 
     Requirements:
 
@@ -329,8 +380,6 @@ def export_model(model: Any, min_bytes: int = 1 << 20) -> bytes:
       (use the ``spawn`` or ``forkserver`` start method), and must use the same GPU (selected
       before importing; it is checked by PCI bus id).
     * CUDA IPC is only available on Linux.
-
-    NumPy arrays (e.g. models on the CPU backend) are pickled as usual, i.e. copied.
 
     Parameters:
         model: The object to export.
@@ -342,13 +391,14 @@ def export_model(model: Any, min_bytes: int = 1 << 20) -> bytes:
     if not sys.platform.startswith("linux"):
         raise NotImplementedError("CUDA IPC, used by export_model, is only available on Linux.")
     try:
-        import cupy  # noqa: F401
+        import cupy as cp
     except ImportError:
-        holders: set[int] = set()
+        cp, shared, holders = None, {}, set()
     else:
-        holders = _large_array_holders(model, min_bytes)
+        shared = _shared_arrays(model, min_bytes)
+        holders = _shared_array_holders(model, shared)
     buffer = io.BytesIO()
-    _ExportPickler(buffer, min_bytes, holders).dump(model)
+    _ExportPickler(buffer, shared, holders, cp).dump(model)
     return buffer.getvalue()
 
 
