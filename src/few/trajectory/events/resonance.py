@@ -242,7 +242,8 @@ class ResonanceBase(EventGroupBase, ABC):
                 "Resonance events (%s) are applied during backwards integration by subtracting "
                 "the jump evaluated at the resonance reached by the backwards trajectory. This "
                 "does not exactly invert the forwards evolution: forwards-backwards symmetry is "
-                "broken at higher order in the mass ratio.",
+                "broken to the same order in the mass ratio (albeit with a suppressed coefficient). "
+                "This is currently supported to allow for this to be investigated further.",
                 self.name,
             )
         # every resonance can be triggered again in a new integration
