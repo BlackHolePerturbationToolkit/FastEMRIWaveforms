@@ -5,7 +5,7 @@ import numpy as np
 from scipy.interpolate import RectBivariateSpline
 
 from ...core.citations import REFERENCE
-from ...core.globals import get_file_manager, get_logger
+from ...core.globals import get_file_manager
 from ...core.modules import (
     BackendLike,
     xp_ndarray,
@@ -38,11 +38,10 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
 
 
     args:
-        buffer_length (int, optional): Number of points to initialize for
-            buffers. This allows the user to limit memory usage. However, if the
-            user requests more length, a warning will be thrown and the
-            buffer_length will be increased accordingly and arrays reallocated.
-            Default is 1000.
+        buffer_length (int, optional): Deprecated and unused: the work buffers of the network
+            are now allocated per call (from the array module's memory pool), so that one
+            instance can be evaluated from several threads at once. Accepted for backwards
+            compatibility.
         **kwargs (dict, optional): Keyword arguments for the base classes:
             :class:`few.amplitude.base.AmplitudeLMKNPEXBase`,
             :class:`few.core.modules.ParallelModuleBase`.
@@ -50,7 +49,7 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
 
     """
 
-    shareable = False  # resizes its work buffers (temp_mats, buffer_length) while evaluating
+    shareable = True  # read-only once the weights are loaded: work buffers are allocated per call
 
     def attributes_RomanAmplitude(self):
         """
@@ -64,8 +63,6 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
             num_stored_modes (int): number of stored complex waveform modes in the data file.
             transform_factor_inv (double): Inverse of the scalar transform factor.
                 For this model, that is 1000.0.
-            buffer_length (int): This class uses buffers. This is the maximum length
-                the user expects for the input arrays.
             weights (list of xp.ndarrays): List of the weight matrices for each
                 layer of the neural network. They are flattened for entry into
                 C++ in column-major order. They have shape (dim1, dim2).
@@ -78,10 +75,6 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
                 output of neural network onto original amplitude basis.
             max_num (int): Figures out the maximum dimension of all weight matrices
                 for buffers.
-            temp_mats (len-2 list of double xp.ndarrays): List that holds
-                temporary matrices for neural network evaluation. Each layer switches
-                between which is the input and output to properly interface with
-                cBLAS/cuBLAS.
             run_relu_arr  (1D int xp.ndarray): Array holding information about
                 whether each layer will run the relu activation. All layers have
                 value 1, except for the last layer with value 0.
@@ -112,8 +105,6 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
 
         assert self.num_stored_modes == num_mode_amps
         self.transform_factor_inv = 1 / transform_factor
-
-        self.buffer_length = buffer_length
 
         self._initialize_weights()
 
@@ -189,14 +180,6 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
         # longest length in any dimension for buffers
         self.max_num = np.max([self.dim1, self.dim2])
 
-        # declare buffers
-        # each layer will alternate between these arrays as the input and output
-        # of the layer. The input is multiplied by the layer weight.
-        self.temp_mats = [
-            self.xp.zeros((self.max_num * self.buffer_length,), dtype=self.xp.float64),
-            self.xp.zeros((self.max_num * self.buffer_length,), dtype=self.xp.float64),
-        ]
-
         # array for letting C++ know if the layer is activated
         self.run_relu_arr = np.ones(self.num_layers, dtype=int)
         self.run_relu_arr[-1] = 0
@@ -238,24 +221,13 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
         """
         input_len = len(p)
 
-        # check ifn input_len is greater than the buffer_length attribute
-        # if so reset the buffers and update the attribute
-        if input_len > self.buffer_length:
-            get_logger().warning(
-                "Input length %u is larger than initial buffer_length (%u). Reallocating preallocated arrays for this size.",
-                input_len,
-                self.buffer_length,
-            )
-            self.buffer_length = input_len
-
-            self.temp_mats = [
-                self.xp.zeros(
-                    (self.max_num * self.buffer_length,), dtype=self.xp.float64
-                ),
-                self.xp.zeros(
-                    (self.max_num * self.buffer_length,), dtype=self.xp.float64
-                ),
-            ]
+        # work buffers: each layer alternates between these as its input and output. They are
+        # allocated per call (rather than kept on the instance) so that concurrent calls from
+        # several threads do not share them
+        temp_mats = [
+            self.xp.empty((self.max_num * input_len,), dtype=self.xp.float64),
+            self.xp.empty((self.max_num * input_len,), dtype=self.xp.float64),
+        ]
 
         # the input is (y, e)
         y = schwarzecc_p_to_y(p, e, use_gpu=self.backend.uses_cupy)
@@ -264,7 +236,7 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
         input = self.xp.concatenate([y, e])
 
         # fill first temporary matrix
-        self.temp_mats[0][: 2 * input_len] = input
+        temp_mats[0][: 2 * input_len] = input
 
         # setup arrays
         # waveform mode amplitudes (final output)
@@ -282,8 +254,8 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
             zip(self.weights, self.bias, self.run_relu_arr)
         ):
             # set temporary input and output matrix
-            mat_in = self.temp_mats[i % 2]
-            mat_out = self.temp_mats[(i + 1) % 2]
+            mat_in = temp_mats[i % 2]
+            mat_out = temp_mats[(i + 1) % 2]
 
             # get shape information
             m = len(p)
@@ -311,7 +283,8 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
 
         # norm with respect to the flux interpolated by the bicubic spline
         if renormalize_amps:
-            amp_norm = self.amp_norm_spline.ev(y, e)
+            # the norm spline is a SciPy (host) spline
+            amp_norm = self.xp.asarray(self.amp_norm_spline.ev(*self._to_host(y, e)))
             amp_for_norm = self.xp.sum(
                 self.xp.abs(
                     self.xp.concatenate(
