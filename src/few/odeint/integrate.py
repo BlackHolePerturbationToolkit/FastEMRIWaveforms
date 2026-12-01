@@ -451,6 +451,19 @@ class Integrate:
                     # The event is at the start of the step, to within rounding. Place it a
                     # coincidence tolerance after the start rather than exactly on it, which
                     # would make a node segment of zero length.
+                    # This is assumed from the cached and re-evaluated distances at the start
+                    # disagreeing in sign; their size is not checked, so a stale cached distance
+                    # would also land here. Log both so that case can be spotted.
+                    get_logger().debug(
+                        "Event %s[%d] taken to be at the start of the step (t = %.17g): cached "
+                        "distance there %.6g, re-evaluated %.6g, distance at end of step %.6g",
+                        event_group.name,
+                        ii,
+                        t_prev,
+                        event_group.previous_distances_to_events[ii],
+                        distance_at_start,
+                        event_group.distances_to_events[ii],
+                    )
                     t_cross = t_prev + self.direction * min(
                         self._event_coincidence_tolerance(t_prev, dT), 0.5 * abs(dT)
                     )
