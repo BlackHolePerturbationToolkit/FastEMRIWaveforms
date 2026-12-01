@@ -10,6 +10,7 @@ attribute.
 
 import abc
 import enum
+import os
 from typing import Iterable, List, Optional, Union
 
 from pydantic import BaseModel
@@ -78,10 +79,12 @@ class ArticleReference(ReferenceABC):
     journal: Optional[str] = None
     year: int
     month: Optional[int] = None
-    issue: Optional[int] = None
+    volume: Optional[Union[int, str]] = None
+    issue: Optional[Union[int, str]] = None
     publisher: Optional[Publisher] = None
-    pages: Optional[int] = None
-    start: Optional[int] = None
+    pages: Optional[Union[int, str]] = None
+    start: Optional[Union[int, str]] = None
+    end: Optional[Union[int, str]] = None
     issn: Optional[str] = None
     doi: Optional[str] = None
     identifiers: Optional[List[Identifier]] = None
@@ -140,6 +143,8 @@ class ArticleReference(ReferenceABC):
         lines.append(format_line("title", "{" + self.title + "}"))
         if self.journal is not None:
             lines.append(format_line("journal", self.journal))
+        if self.volume is not None:
+            lines.append(format_line("volume", str(self.volume)))
         lines.append(format_line("year", str(self.year)))
         if self.month is not None:
             lines.append(format_line("month", str(self.month)))
@@ -152,8 +157,8 @@ class ArticleReference(ReferenceABC):
                 format_line(
                     "pages",
                     str(self.start)
-                    if self.pages is None
-                    else "{}--{}".format(self.start, self.start + self.pages),
+                    if self.end is None
+                    else "{}--{}".format(self.start, self.end),
                 )
             )
         if self.issn is not None:
@@ -248,7 +253,7 @@ class REFERENCE(enum.Enum):
     FD = "Speri:2023jte"
     KERR_ECC_EQ = "Chapman-Bird:2025xtd"
     ANGLE_CONVERSION = "Lynch:2024hco"
-    KERR_SPHERICAL = "Nasipak:2026###"
+    CIRC_1PAT1R = "Mathews:2025txc"
 
     def __str__(self) -> str:
         return str(self.value)
@@ -270,20 +275,30 @@ class CitationRegistry:
         return self.registry.values()
 
 
-def build_citation_registry() -> CitationRegistry:
-    """Read the package CITATION.cff and build the corresponding registry."""
+def build_citation_registry(
+    citation_cff_path: Optional[Union[str, "os.PathLike[str]"]] = None,
+) -> CitationRegistry:
+    """Read a CITATION.cff file and build the corresponding registry.
+
+    Args:
+        citation_cff_path: Path to the CITATION.cff file to read. Defaults to the
+            file shipped with the installed package (or the repository root for
+            editable installs).
+    """
     import json
     import pathlib
 
     import jsonschema
     import yaml
 
-    from few import __file__ as _few_root_file
-    from few import _is_editable as is_editable
+    if citation_cff_path is None:
+        from few import __file__ as _few_root_file
+        from few import _is_editable as is_editable
 
-    few_root = pathlib.Path(_few_root_file).parent
-    cff_root = few_root.parent.parent if is_editable else few_root
-    citation_cff_path = cff_root / "CITATION.cff"
+        few_root = pathlib.Path(_few_root_file).parent
+        cff_root = few_root.parent.parent if is_editable else few_root
+        citation_cff_path = cff_root / "CITATION.cff"
+    citation_cff_path = pathlib.Path(citation_cff_path)
 
     with open(citation_cff_path, "rt") as fid:
         cff = yaml.safe_load(fid)

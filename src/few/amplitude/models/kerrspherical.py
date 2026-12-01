@@ -2,7 +2,6 @@ from typing import Optional, Union
 
 import h5py
 
-from ...core.citations import REFERENCE
 from ...core.modules import (
     xp_ndarray,
 )
@@ -97,11 +96,6 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
             "Number of modes in region A must match the number of modes specified by the mode indices."
         )
         self.z_values = self.xp.asarray(z_knots)
-
-    @classmethod
-    def module_references(cls) -> list[REFERENCE]:
-        """Return citations related to this module"""
-        return [REFERENCE.KERR_SPHERICAL] + super().module_references()
 
     def _evaluate_amplitudes(
         self,
