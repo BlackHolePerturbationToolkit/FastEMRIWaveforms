@@ -50,8 +50,19 @@ the reason shown in the summary at the end of the run. Tags are disabled with th
 backends tested are those FEW selects by default: set `FEW_ENABLED_BACKENDS` (see
 [Configuration](../user/cfg.md)) to choose them, e.g. `FEW_ENABLED_BACKENDS="cpu" pytest`.
 
-The model tests build each model once per test module, so running them for the large amplitude
-models (several GB each) needs a corresponding amount of memory.
+The model tests build each model once per test module, so running them for the large amplitude models needs a corresponding amount of memory.
+
+### Heavy and stock tests
+
+Some tests are opt-in, and skipped (with the reason shown in the summary) unless requested:
+
+| Marker | Tests | Enable with |
+| --- | --- | --- |
+| `heavy` | Expensive tests (long runtime or large memory) whose code paths are covered more cheaply in the default run | `--run-heavy` |
+| `stock` | The stock model regression tests in `tests/models/stock/` (disabled for now) | `--run-stock` |
+
+`--run-all` enables both. The continuous integration runs the default selection. To select tests
+by marker, use `-m`, e.g. `pytest -m heavy --run-heavy` runs only the heavy tests.
 
 ## Adding tests
 
@@ -100,6 +111,15 @@ def test_equatorial_reflection(waveform, waveform_case, h):
         pytest.skip("not an equatorial model")
     ...
 ```
+
+If a test is expensive, mark it `@pytest.mark.heavy`. If it is expensive for some cases only,
+and the cheaper cases already exercise the same code, name it in the `heavy_tests` of those
+cases instead: it is then heavy for those cases alone. Building a model can take seconds, so
+prefer the module's model (e.g. `trajectory.model`) over building a new one, unless a fresh model
+is what the test is about.
+
+Waveform comparisons tighter than ~1e-6 must request `precision="double"` where the mode
+summation offers it (the default sum is single precision): see `_double` in `test_waveform.py`.
 
 Compare floating-point outputs with tolerances relative to their scale (e.g. that of the
 accumulated phase, or the peak strain), and bring backend arrays to the host with
