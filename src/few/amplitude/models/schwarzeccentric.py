@@ -1,21 +1,23 @@
-import h5py
-from typing import Optional, Union
-from scipy.interpolate import RectBivariateSpline
-import numpy as np
 from copy import deepcopy
+from typing import Optional, Union
 
-from ..base import AmplitudeLMKNPEXBase
-from ...parameters.mappings.schwarzeccentric import schwarzecc_p_to_y
-from ...parameters.models import SchwarzEccentricModelParameters
-from ...interpolate.bsplines import (
-    StackedBicubicBSplineEvaluator,
-)
+import h5py
+import numpy as np
+from scipy.interpolate import RectBivariateSpline
+
+from ...core.globals import get_file_manager
 from ...core.modules import (
     BackendLike,
     xp_ndarray,
 )
-from ...core.globals import get_file_manager
+from ...interpolate.bsplines import (
+    StackedBicubicBSplineEvaluator,
+)
+from ...parameters.mappings.schwarzeccentric import schwarzecc_p_to_y
+from ...parameters.models import SchwarzEccentricModelParameters
+from ..base import AmplitudeLMKNPEXBase
 from ..library import ModeBuilder
+
 
 class SchwarzEccentricInterpAmplitude(AmplitudeLMKNPEXBase):
     """Calculate waveform mode amplitudes in the Schwarzschild eccentric regime with a bicubic spline interpolation.
@@ -48,11 +50,12 @@ class SchwarzEccentricInterpAmplitude(AmplitudeLMKNPEXBase):
     ):
         mode_builder = ModeBuilder()
         mode_numbers = mode_builder(lmax=10, nmax=30)
-        AmplitudeLMKNPEXBase.__init__(self, 
-            mode_numbers=mode_numbers, 
+        AmplitudeLMKNPEXBase.__init__(
+            self,
+            mode_numbers=mode_numbers,
             model_parameters=SchwarzEccentricModelParameters(kind="amplitude"),
             force_backend=force_backend,
-            **kwargs
+            **kwargs,
         )
         if filename is None:
             self.filename = "Teuk_amps_a0.0_lmax_10_nmax_30_new.h5"
@@ -81,6 +84,9 @@ class SchwarzEccentricInterpAmplitude(AmplitudeLMKNPEXBase):
                     key2 = format_string2.format(n)
                     tmp = f[key1 + "/" + key2][:]
                     tmp2 = tmp[:, 0] + 1j * tmp[:, 1]
+                    # FEW v3 adopts a new polarisation convention under which these self-force amplitudes
+                    # carry the opposite overall sign to the stored data, so flip the sign after loading.
+                    tmp2 = -tmp2
                     data[savestring.format(l, m, n)] = tmp2.T
 
             # create the coefficients file
@@ -124,13 +130,13 @@ class SchwarzEccentricInterpAmplitude(AmplitudeLMKNPEXBase):
                 tck_last_entry[i, 1] = spl2D[mode][1].tck[2]
 
         self.interp = self.build_with_same_backend(
-                StackedBicubicBSplineEvaluator,
-                args=[
-                    example_spl.tck[0],
-                    example_spl.tck[1],
-                    tck_last_entry.copy(),
-                ],
-            )
+            StackedBicubicBSplineEvaluator,
+            args=[
+                example_spl.tck[0],
+                example_spl.tck[1],
+                tck_last_entry.copy(),
+            ],
+        )
 
         assert self.num_stored_modes == self.interp.num_grids
 
@@ -140,16 +146,16 @@ class SchwarzEccentricInterpAmplitude(AmplitudeLMKNPEXBase):
         return self.backend.interp2D
 
     def _evaluate_amplitudes(
-            self,
-            a: Union[float, xp_ndarray],
-            p: Union[float, xp_ndarray],
-            e: Union[float, xp_ndarray],
-            x: Union[float, xp_ndarray],
-            mode_indices: Optional[xp_ndarray] = None,
-        ) -> xp_ndarray:
+        self,
+        a: Union[float, xp_ndarray],
+        p: Union[float, xp_ndarray],
+        e: Union[float, xp_ndarray],
+        x: Union[float, xp_ndarray],
+        mode_indices: Optional[xp_ndarray] = None,
+    ) -> xp_ndarray:
         """
         Subfunction for evaluating waveform mode amplitudes for a given set of parameters (a,p,e,x). This function must be implemented in child classes.
-    
+
         Args:
             a: Dimensionless spin parameter of MBH.
             p: Dimensionless semi-latus rectum.

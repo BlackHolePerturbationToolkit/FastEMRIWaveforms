@@ -1,18 +1,20 @@
-import h5py
 from typing import Optional, Union
-from scipy.interpolate import RectBivariateSpline
-import numpy as np
 
-from ..base import AmplitudeLMKNPEXBase
-from ...parameters.mappings.schwarzeccentric import schwarzecc_p_to_y
-from ...parameters.models import SchwarzEccentricModelParameters
+import h5py
+import numpy as np
+from scipy.interpolate import RectBivariateSpline
+
+from ...core.citations import REFERENCE
+from ...core.globals import get_file_manager, get_logger
 from ...core.modules import (
     BackendLike,
     xp_ndarray,
 )
-from ...core.globals import get_file_manager, get_logger
+from ...parameters.mappings.schwarzeccentric import schwarzecc_p_to_y
+from ...parameters.models import SchwarzEccentricModelParameters
+from ..base import AmplitudeLMKNPEXBase
 from ..library import ModeBuilder
-from ...core.citations import REFERENCE
+
 
 class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
     """Calculate waveform mode amplitudes with a ROMAN.
@@ -88,10 +90,11 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
     def __init__(self, buffer_length=1000, force_backend: BackendLike = None, **kwargs):
         mode_builder = ModeBuilder()
         mode_numbers = mode_builder(lmax=10, nmax=30)
-        AmplitudeLMKNPEXBase.__init__(self, 
-            mode_numbers=mode_numbers, 
+        AmplitudeLMKNPEXBase.__init__(
+            self,
+            mode_numbers=mode_numbers,
             model_parameters=SchwarzEccentricModelParameters(kind="amplitude"),
-            force_backend=force_backend
+            force_backend=force_backend,
         )
         # check if user has the necessary data
         # if not, the data will automatically download
@@ -176,6 +179,10 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
 
             # get the post network transform matrix
             self.transform_matrix = self.xp.asarray(fp["reduced_basis"])
+            # FEW v3 adopts a new polarisation convention under which these self-force amplitudes
+            # carry the opposite overall sign to the stored data, so flip the sign after loading.
+            # The amplitudes are linear in this reduced basis, so negating it negates them.
+            self.transform_matrix *= -1
 
         # longest length in any dimension for buffers
         self.max_num = np.max([self.dim1, self.dim2])
@@ -193,16 +200,16 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
         self.run_relu_arr[-1] = 0
 
     def _evaluate_amplitudes(
-            self, 
-            a: Union[float, xp_ndarray], 
-            p: Union[float, xp_ndarray], 
-            e: Union[float, xp_ndarray], 
-            x: Union[float, xp_ndarray], 
-            *args, 
-            mode_indices: Optional[xp_ndarray] = None,
-            renormalize_amps: Optional[bool] = True, 
-            **kwargs
-        ) -> xp_ndarray:
+        self,
+        a: Union[float, xp_ndarray],
+        p: Union[float, xp_ndarray],
+        e: Union[float, xp_ndarray],
+        x: Union[float, xp_ndarray],
+        *args,
+        mode_indices: Optional[xp_ndarray] = None,
+        renormalize_amps: Optional[bool] = True,
+        **kwargs,
+    ) -> xp_ndarray:
         """Calculate waveform mode amplitudes for Schwarzschild eccentric.
 
         This function takes the inputs the trajectory in :math:`(p,e)` as arrays

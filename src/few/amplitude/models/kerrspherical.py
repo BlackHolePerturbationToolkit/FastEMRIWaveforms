@@ -1,30 +1,33 @@
-import h5py
 from typing import Optional, Union
 
+import h5py
+
+from ...core.citations import REFERENCE
 from ...core.modules import (
     xp_ndarray,
 )
+from ...interpolate.bsplines import StackedLinearBicubicBSplineEvaluator
 from ...parameters.models import KerrSphericalModelParameters
 from ..base import GridRegionAmplitudeBase, SignedInclinationModeTransform
-from ...interpolate.bsplines import StackedLinearBicubicBSplineEvaluator
-from ...core.citations import REFERENCE
+
 
 def load_region_amplitude_data_spherical(
-        file_path: str,
-        region_ref: str,
-    ):
+    file_path: str,
+    region_ref: str,
+):
     region_name = "region" + region_ref
     coeffs_name = "CoeffsRegion" + region_ref
 
     with h5py.File(file_path, "r") as f:
-            region = f[region_name]
-            coeffs = region[coeffs_name][()]
+        region = f[region_name]
+        coeffs = region[coeffs_name][()]
 
-            u_knots = region["u_knots"][()]
-            y_knots = region["y_knots"][()]
-            z_knots = region["z_knots"][()]
+        u_knots = region["u_knots"][()]
+        y_knots = region["y_knots"][()]
+        z_knots = region["z_knots"][()]
 
     return u_knots, y_knots, z_knots, coeffs
+
 
 class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
     """Calculate Teukolsky amplitudes in the Kerr spherical regime with a bicubic spline + linear
@@ -66,12 +69,20 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
         )
 
     def _load_interpolants(self, file_path: str) -> None:
-        u_knots, y_knots, z_knots, coeffsA = load_region_amplitude_data_spherical(file_path, region_ref="A")
+        u_knots, y_knots, z_knots, coeffsA = load_region_amplitude_data_spherical(
+            file_path, region_ref="A"
+        )
+        # FEW v3 adopts a new polarisation convention under which these self-force amplitudes
+        # carry the opposite overall sign to the stored data, so flip the sign after loading.
+        coeffsA *= -1
         self.interp_A = self.build_with_same_backend(
             StackedLinearBicubicBSplineEvaluator,
             args=[u_knots, y_knots, z_knots, coeffsA],
         )
-        u_knots, y_knots, z_knots, coeffsB = load_region_amplitude_data_spherical(file_path, region_ref="B")
+        u_knots, y_knots, z_knots, coeffsB = load_region_amplitude_data_spherical(
+            file_path, region_ref="B"
+        )
+        coeffsB *= -1  # v3 polarisation sign flip, as for region A above
         self.interp_B = self.build_with_same_backend(
             StackedLinearBicubicBSplineEvaluator,
             args=[u_knots, y_knots, z_knots, coeffsB],
@@ -79,8 +90,12 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
 
         num_modes_A = self.interp_A.num_grids
         num_modes_B = self.interp_B.num_grids
-        assert num_modes_A == num_modes_B, "Number of modes in region A and region B must be the same."
-        assert num_modes_A == self.num_modes, "Number of modes in region A must match the number of modes specified by the mode indices."
+        assert num_modes_A == num_modes_B, (
+            "Number of modes in region A and region B must be the same."
+        )
+        assert num_modes_A == self.num_modes, (
+            "Number of modes in region A must match the number of modes specified by the mode indices."
+        )
         self.z_values = self.xp.asarray(z_knots)
 
     @classmethod
@@ -89,16 +104,16 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
         return [REFERENCE.KERR_SPHERICAL] + super().module_references()
 
     def _evaluate_amplitudes(
-            self,
-            a: Union[float, xp_ndarray],
-            p: Union[float, xp_ndarray],
-            e: Union[float, xp_ndarray],
-            x: Union[float, xp_ndarray],
-            mode_indices: Optional[Union[list, xp_ndarray]] = None,
-        ) -> xp_ndarray:
+        self,
+        a: Union[float, xp_ndarray],
+        p: Union[float, xp_ndarray],
+        e: Union[float, xp_ndarray],
+        x: Union[float, xp_ndarray],
+        mode_indices: Optional[Union[list, xp_ndarray]] = None,
+    ) -> xp_ndarray:
         """
         Subfunction for evaluating Teukolsky amplitudes for a given set of parameters (a,p,e,x). This function must be implemented in child classes.
-    
+
         Args:
             a: Dimensionless spin parameter of MBH.
             p: Dimensionless semi-latus rectum.
@@ -112,7 +127,11 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
         """
         a_host, p_host, e_host, x_host = self._to_host(a, p, e, x)
         u, w, y, z, region_mask = self.model_parameters.domain.forward_map(
-            a_host, p_host, e_host, x_host, return_mask=True,
+            a_host,
+            p_host,
+            e_host,
+            x_host,
+            return_mask=True,
         )
 
         u = self.xp.asarray(u)
@@ -125,9 +144,7 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
         else:
             num_modes_eval = self.num_modes
 
-        amps = self.xp.zeros(
-            (y.size, num_modes_eval), dtype=self.xp.complex128
-        )
+        amps = self.xp.zeros((y.size, num_modes_eval), dtype=self.xp.complex128)
 
         for interpolant, region_select in (
             (self.interp_A, in_region_A),
