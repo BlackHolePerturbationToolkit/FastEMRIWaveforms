@@ -6,6 +6,8 @@ Below is a list of those who have contributed code or data to the releases of FE
 - FEW v3.0 (Refactoring)
 	* [Abhishek Tiwari](https://github.com/Abhi210) </br>
 		Port of AAK code during refactor.
+	* Rohan Raha </br>
+		Tutorials / documentation
 
 - FEW v2.0 (Kerr eccentric equatorial waveforms added)
 	* [Ollie Burke](https://github.com/OllieBurke)
