@@ -6,6 +6,10 @@
 
 // adjust imports based on CUDA or not
 #include <vector>
+#include <algorithm>
+#include <map>
+#include <mutex>
+#include <utility>
 #include <cfloat>
 #include <stdexcept>
 
@@ -961,11 +965,16 @@ __device__ __forceinline__ unsigned short td_half_from_double(double x)
 // C[seg][n'][p][q] (complex) = sum over the scatter entries of cell (n', q). Entry kind 0 adds a_p Y+_j,
 // kind +-1 adds kind * conj(a_p) Y-_j (the sign is the conjugate mode symmetry factor). Also records the
 // largest |Re|, |Im| of each column as the bits of a positive double, which order like integers.
+//
+// With DERIV, a_p are instead the coefficients of the cubic Hermite interpolant (in s) of the derivative
+// amplitude B_j = dA_j/dt - i omega_j A_j, omega_j = m dPhi_phi/dt + k dPhi_theta/dt + n dPhi_r/dt.
+template <bool DERIV>
 __global__ void td_half_prep_c(double2 *C, unsigned long long *cmax, const double *__restrict__ interp_array,
-                               const double *__restrict__ t_knots, const cmplx *__restrict__ Ylms,
-                               const int *__restrict__ cell_offsets, const int *__restrict__ entry_mode,
-                               const int *__restrict__ entry_kind, int n_knots, int num_teuk_modes, int n_cells,
-                               int n_cols)
+                               const double *__restrict__ t_knots, const double *__restrict__ phase_interp_array,
+                               const cmplx *__restrict__ Ylms, const int *__restrict__ cell_offsets,
+                               const int *__restrict__ entry_mode, const int *__restrict__ entry_kind,
+                               const int *__restrict__ col_m, const int *__restrict__ col_k, int n_min, int n_knots,
+                               int num_teuk_modes, int n_cells, int n_cols)
 {
   const int n_segs = n_knots - 1;
   const long long idx = (long long)blockIdx.x * blockDim.x + threadIdx.x; // (seg, cell, p)
@@ -974,20 +983,87 @@ __global__ void td_half_prep_c(double2 *C, unsigned long long *cmax, const doubl
   const int p = idx & 3;
   const int cell = (idx >> 2) % n_cells;
   const int seg = (idx >> 2) / n_cells;
+  const int n_idx = cell / n_cols, q = cell % n_cols;
 
   // amplitude splines are cubics in t - t_knots[seg]; rescale to the normalised coordinate s
   const double delta_t_knot = t_knots[seg + 1] - t_knots[seg];
+  const size_t p_stride = (size_t)n_knots * 2 * num_teuk_modes;
+  const double *seg_row = interp_array + (size_t)seg * 2 * num_teuk_modes;
   double pw = 1.0;
   for (int i = 0; i < p; i++)
     pw *= delta_t_knot;
-  const double *row = interp_array + ((size_t)p * n_knots + seg) * 2 * num_teuk_modes;
+
+  // DERIV: the cell's frequency m' dPhi_phi/ds + k' dPhi_theta/ds + n' dPhi_r/ds and its s-derivative at
+  // s = 0 and s = 1 (derivatives of td_sum_eval_phase at the ends of the interval)
+  double W0 = 0.0, W1 = 0.0, dW0 = 0.0, dW1 = 0.0;
+  if (DERIV)
+  {
+    const double mkn[3] = {(double)col_m[q], (double)col_k[q], (double)(n_min + n_idx)};
+    for (int ph = 0; ph < 3; ph++)
+    {
+      double c[6];
+      for (int i = 1; i < 6; i++)
+        c[i] = phase_interp_array[(size_t)i * n_knots * 3 + (size_t)seg * 3 + ph];
+      W0 += mkn[ph] * (c[1] + c[2]);
+      W1 += mkn[ph] * (c[1] - c[2] - c[3]);
+      dW0 += mkn[ph] * 2.0 * (c[4] + c[3] - c[2]);
+      dW1 += mkn[ph] * 2.0 * (c[4] + c[5] - c[2] - 2.0 * c[3]);
+    }
+  }
 
   double re = 0.0, im = 0.0;
   for (int e = cell_offsets[cell]; e < cell_offsets[cell + 1]; e++)
   {
     const int j = entry_mode[e];
     const int kind = entry_kind[e];
-    const double ar = row[j] * pw, ai = row[num_teuk_modes + j] * pw;
+    double ar, ai;
+    if (!DERIV)
+    {
+      ar = seg_row[p * p_stride + j] * pw;
+      ai = seg_row[p * p_stride + num_teuk_modes + j] * pw;
+    }
+    else
+    {
+      // amplitude cubic in s
+      double xr[4], xi[4], hp = 1.0;
+      for (int i = 0; i < 4; i++)
+      {
+        xr[i] = seg_row[i * p_stride + j] * hp;
+        xi[i] = seg_row[i * p_stride + num_teuk_modes + j] * hp;
+        hp *= delta_t_knot;
+      }
+      // the mode's own frequency: the cell's, negated for conjugate entries
+      const double sg = kind == 0 ? 1.0 : -1.0;
+      const double w0 = sg * W0, w1 = sg * W1, dw0 = sg * dW0, dw1 = sg * dW1;
+      // A, dA/ds, d2A/ds2 at s = 0 and s = 1
+      const double A0r = xr[0], A0i = xi[0], dA0r = xr[1], dA0i = xi[1], ddA0r = 2.0 * xr[2], ddA0i = 2.0 * xi[2];
+      const double A1r = xr[0] + xr[1] + xr[2] + xr[3], A1i = xi[0] + xi[1] + xi[2] + xi[3];
+      const double dA1r = xr[1] + 2.0 * xr[2] + 3.0 * xr[3], dA1i = xi[1] + 2.0 * xi[2] + 3.0 * xi[3];
+      const double ddA1r = 2.0 * xr[2] + 6.0 * xr[3], ddA1i = 2.0 * xi[2] + 6.0 * xi[3];
+      // h B = dA/ds - i w A and its s-derivative d2A/ds2 - i (dw A + w dA/ds), at both ends
+      const double B0r = dA0r + w0 * A0i, B0i = dA0i - w0 * A0r;
+      const double B1r = dA1r + w1 * A1i, B1i = dA1i - w1 * A1r;
+      const double D0r = ddA0r + dw0 * A0i + w0 * dA0i, D0i = ddA0i - dw0 * A0r - w0 * dA0r;
+      const double D1r = ddA1r + dw1 * A1i + w1 * dA1i, D1i = ddA1i - dw1 * A1r - w1 * dA1r;
+      // cubic Hermite coefficient of power p in s, divided by h to give B in time units
+      switch (p)
+      {
+      case 0:
+        ar = B0r, ai = B0i;
+        break;
+      case 1:
+        ar = D0r, ai = D0i;
+        break;
+      case 2:
+        ar = 3.0 * (B1r - B0r) - 2.0 * D0r - D1r, ai = 3.0 * (B1i - B0i) - 2.0 * D0i - D1i;
+        break;
+      default:
+        ar = 2.0 * (B0r - B1r) + D0r + D1r, ai = 2.0 * (B0i - B1i) + D0i + D1i;
+        break;
+      }
+      ar /= delta_t_knot;
+      ai /= delta_t_knot;
+    }
     if (kind == 0)
     {
       const cmplx y = Ylms[j];
@@ -1002,7 +1078,6 @@ __global__ void td_half_prep_c(double2 *C, unsigned long long *cmax, const doubl
       im += ar * yi - ai * yr;
     }
   }
-  const int n_idx = cell / n_cols, q = cell % n_cols;
   C[(((size_t)seg * (n_cells / n_cols) + n_idx) * 4 + p) * n_cols + q] = make_double2(re, im);
   const double m = fmax(fabs(re), fabs(im));
   if (m > 0)
@@ -1251,11 +1326,136 @@ static void td_half_launch(dim3 grid, cmplx *waveform, double *t_knots, double *
 
 #endif // __CUDACC__
 
+#ifdef __CUDACC__
+
+// Host-side plan for the half-precision sum
+//
+// The kernel evaluates sum_q F2[t, q] (F1 C)[t, q], with one column q of C per distinct (m', k') (the
+// modes' (m, k) and, for m != 0, their conjugates (-m, -k), in lexicographic order) and one pair of rows
+// per n' in [n_min, n_max], symmetric so that the conjugate -n is included. Each mode is scattered into
+// cell (n, (m, k)) with its Y+ term and, for m != 0, into (-n, (-m, -k)) with its conjugate Y- term.
+struct TDHalfPlan
+{
+  // cell_offsets[n_cells + 1], entry_mode[n_entries], entry_kind[n_entries], col_m[n_cols], col_k[n_cols]
+  std::vector<int> data;
+  int n_entries, n_min, n_ksteps, nt_block, n_col_blocks, n_cols, n_cols_used;
+};
+
+static TDHalfPlan td_half_build_plan(const std::vector<int> &mode_inds, int num_modes)
+{
+  const int *l = mode_inds.data(), *m = l + num_modes, *k = m + num_modes, *n = k + num_modes;
+  TDHalfPlan plan;
+
+  std::vector<std::pair<int, int>> cols;
+  cols.reserve(2 * num_modes);
+  int n_lo = n[0], n_hi = n[0], n_entries = 0;
+  for (int j = 0; j < num_modes; j++)
+  {
+    cols.emplace_back(m[j], k[j]);
+    n_entries++;
+    if (m[j] != 0)
+    {
+      cols.emplace_back(-m[j], -k[j]);
+      n_entries++;
+    }
+    n_lo = std::min(n_lo, n[j]);
+    n_hi = std::max(n_hi, n[j]);
+  }
+  std::sort(cols.begin(), cols.end());
+  cols.erase(std::unique(cols.begin(), cols.end()), cols.end());
+
+  const int n_cols_used = (int)cols.size();
+  const int nt_total = (2 * n_cols_used + 7) / 8;
+  const int n_col_blocks = (nt_total + TD_HALF_MAX_NT - 1) / TD_HALF_MAX_NT;
+  const int nt_block = (nt_total + n_col_blocks - 1) / n_col_blocks;
+  const int n_cols = nt_block * n_col_blocks * 4;
+  const int n_min = std::min(n_lo, -n_hi);
+  const int n_range = std::max(n_hi, -n_lo) - n_min + 1;
+  const int n_ksteps = (n_range + 1) / 2; // each k-step covers two values of n'
+  const int n_cells = 2 * n_ksteps * n_cols;
+
+  auto col_of = [&](int mm, int kk)
+  { return (int)(std::lower_bound(cols.begin(), cols.end(), std::make_pair(mm, kk)) - cols.begin()); };
+
+  // entries in mode order (Y+ then the conjugate of each mode), so that a counting sort by cell leaves
+  // each cell sorted by mode
+  std::vector<int> cell(n_entries), kind(n_entries), mode(n_entries);
+  for (int j = 0, e = 0; j < num_modes; j++)
+  {
+    cell[e] = (n[j] - n_min) * n_cols + col_of(m[j], k[j]);
+    kind[e] = 0;
+    mode[e++] = j;
+    if (m[j] != 0)
+    {
+      cell[e] = (-n[j] - n_min) * n_cols + col_of(-m[j], -k[j]);
+      kind[e] = ((l[j] + k[j]) & 1) ? -1 : 1; // conjugate mode symmetry factor (-1)^(l + k)
+      mode[e++] = j;
+    }
+  }
+
+  plan.data.assign((size_t)n_cells + 1 + 2 * (size_t)n_entries + 2 * (size_t)n_cols, 0);
+  int *offsets = plan.data.data();
+  int *entry_mode = offsets + n_cells + 1;
+  int *entry_kind = entry_mode + n_entries;
+  int *col_m = entry_kind + n_entries;
+  int *col_k = col_m + n_cols;
+  for (int e = 0; e < n_entries; e++)
+    offsets[cell[e] + 1]++;
+  for (int c = 0; c < n_cells; c++)
+    offsets[c + 1] += offsets[c];
+  std::vector<int> fill(offsets, offsets + n_cells);
+  for (int e = 0; e < n_entries; e++)
+  {
+    const int pos = fill[cell[e]]++;
+    entry_mode[pos] = mode[e];
+    entry_kind[pos] = kind[e];
+  }
+  for (int q = 0; q < n_cols_used; q++)
+  {
+    col_m[q] = cols[q].first;
+    col_k[q] = cols[q].second;
+  }
+
+  plan.n_entries = n_entries;
+  plan.n_min = n_min;
+  plan.n_ksteps = n_ksteps;
+  plan.nt_block = nt_block;
+  plan.n_col_blocks = n_col_blocks;
+  plan.n_cols = n_cols;
+  plan.n_cols_used = n_cols_used;
+  return plan;
+}
+
+// Stream-ordered pool for the half-precision scratch (plan and work arrays), one per device. It keeps up to
+// TD_HALF_POOL_KEEP bytes reserved between calls, so that repeated calls do not pay for cudaMalloc.
+#define TD_HALF_POOL_KEEP (256ull << 20)
+static cudaMemPool_t td_half_pool(int dev)
+{
+  static std::mutex mutex;
+  static std::map<int, cudaMemPool_t> pools;
+  std::lock_guard<std::mutex> lock(mutex);
+  auto it = pools.find(dev);
+  if (it != pools.end())
+    return it->second;
+  cudaMemPoolProps props = {};
+  props.allocType = cudaMemAllocationTypePinned;
+  props.location.type = cudaMemLocationTypeDevice;
+  props.location.id = dev;
+  cudaMemPool_t pool;
+  gpuErrchk(cudaMemPoolCreate(&pool, &props));
+  unsigned long long keep = TD_HALF_POOL_KEEP;
+  gpuErrchk(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &keep));
+  pools[dev] = pool;
+  return pool;
+}
+
+static size_t td_half_align(size_t bytes) { return (bytes + 255) & ~(size_t)255; }
+#endif
+
 void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
-                       cmplx *d_Ylms, int *dense_knot_bounds, int n_knots, int num_teuk_modes, bool use_custom_t_grid,
-                       double *custom_t_grid, double t0, double delta_t, int *plan, int n_entries, int n_min,
-                       int n_ksteps, int nt_block, int n_col_blocks, int n_cols_used, double *C_work,
-                       unsigned long long *cmax_work, unsigned int *B_frag, float *inv_scale, int dev)
+                       cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
+                       bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool time_derivative,
+                       int dev)
 {
 #ifdef __CUDACC__
   cudaSetDevice(dev);
@@ -1263,49 +1463,74 @@ void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array,
   gpuErrchk(cudaDeviceGetAttribute(&cc_major, cudaDevAttrComputeCapabilityMajor, dev));
   if (cc_major < 8)
     throw std::invalid_argument("precision='half' needs a GPU of compute capability 8.0 or newer (tensor-core fp16 mma).");
-  if (nt_block < 1 || nt_block > TD_HALF_MAX_NT)
-    throw std::invalid_argument("nt_block must be between 1 and TD_HALF_MAX_NT.");
   if (n_knots < 2 || num_teuk_modes == 0)
     return;
-
-  // plan layout: cell_offsets[n_cells + 1], entry_mode[n_entries], entry_kind[n_entries], col_m[n_cols], col_k[n_cols]
   const int n_segs = n_knots - 1;
-  const int n_cols = nt_block * n_col_blocks * 4;
+
+  // the plan needs the mode indices on the host; the grid needs the knot bounds
+  std::vector<int> host_modes((size_t)4 * num_teuk_modes), bounds(n_knots);
+  gpuErrchk(cudaMemcpy(host_modes.data(), mode_inds, host_modes.size() * sizeof(int), cudaMemcpyDeviceToHost));
+  gpuErrchk(cudaMemcpy(bounds.data(), dense_knot_bounds, n_knots * sizeof(int), cudaMemcpyDeviceToHost));
+  const TDHalfPlan plan = td_half_build_plan(host_modes, num_teuk_modes);
+  const int n_cols = plan.n_cols, n_ksteps = plan.n_ksteps, n_entries = plan.n_entries;
   const int n_cells = 2 * n_ksteps * n_cols;
-  const int *cell_offsets = plan;
+
+  // one scratch allocation: plan, C (complex, per segment), per-column maxima, fp16 B fragments and 1 / scale
+  const size_t plan_bytes = td_half_align(plan.data.size() * sizeof(int));
+  const size_t C_bytes = td_half_align((size_t)n_segs * n_cells * 4 * sizeof(double2));
+  const size_t cmax_bytes = td_half_align((size_t)n_segs * n_cols * sizeof(unsigned long long));
+  const size_t B_bytes = td_half_align((size_t)n_segs * n_ksteps * 16 * n_cols * sizeof(unsigned int));
+  const size_t scale_bytes = td_half_align((size_t)n_segs * n_cols * sizeof(float));
+  char *scratch = nullptr;
+  gpuErrchk(cudaMallocFromPoolAsync((void **)&scratch, plan_bytes + C_bytes + cmax_bytes + B_bytes + scale_bytes,
+                                    td_half_pool(dev), 0));
+  int *d_plan = (int *)scratch;
+  double2 *C_work = (double2 *)(scratch + plan_bytes);
+  unsigned long long *cmax_work = (unsigned long long *)(scratch + plan_bytes + C_bytes);
+  uint2 *B_frag = (uint2 *)(scratch + plan_bytes + C_bytes + cmax_bytes);
+  float *inv_scale = (float *)(scratch + plan_bytes + C_bytes + cmax_bytes + B_bytes);
+
+  const int *cell_offsets = d_plan;
   const int *entry_mode = cell_offsets + n_cells + 1;
   const int *entry_kind = entry_mode + n_entries;
   const int *col_m = entry_kind + n_entries;
   const int *col_k = col_m + n_cols;
 
-  gpuErrchk(cudaMemset(cmax_work, 0, (size_t)n_segs * n_cols * sizeof(unsigned long long)));
+  gpuErrchk(cudaMemcpyAsync(d_plan, plan.data.data(), plan.data.size() * sizeof(int), cudaMemcpyHostToDevice, 0));
+  gpuErrchk(cudaMemsetAsync(cmax_work, 0, (size_t)n_segs * n_cols * sizeof(unsigned long long), 0));
   const long long n_c = (long long)n_segs * n_cells * 4;
-  td_half_prep_c<<<(unsigned int)((n_c + TD_HALF_PREP_THREADS - 1) / TD_HALF_PREP_THREADS), TD_HALF_PREP_THREADS>>>(
-      (double2 *)C_work, cmax_work, interp_array, t_knots, d_Ylms, cell_offsets, entry_mode, entry_kind, n_knots,
-      num_teuk_modes, n_cells, n_cols);
+  const unsigned int c_blocks = (unsigned int)((n_c + TD_HALF_PREP_THREADS - 1) / TD_HALF_PREP_THREADS);
+  if (time_derivative)
+    td_half_prep_c<true><<<c_blocks, TD_HALF_PREP_THREADS>>>(
+        C_work, cmax_work, interp_array, t_knots, phase_interp_array, d_Ylms, cell_offsets, entry_mode, entry_kind,
+        col_m, col_k, plan.n_min, n_knots, num_teuk_modes, n_cells, n_cols);
+  else
+    td_half_prep_c<false><<<c_blocks, TD_HALF_PREP_THREADS>>>(
+        C_work, cmax_work, interp_array, t_knots, phase_interp_array, d_Ylms, cell_offsets, entry_mode, entry_kind,
+        col_m, col_k, plan.n_min, n_knots, num_teuk_modes, n_cells, n_cols);
   gpuErrchk(cudaGetLastError());
-  const long long n_w = (long long)n_segs * n_col_blocks * n_ksteps * nt_block * 32;
+  const long long n_w = (long long)n_segs * plan.n_col_blocks * n_ksteps * plan.nt_block * 32;
   td_half_prep_frag<<<(unsigned int)((n_w + TD_HALF_PREP_THREADS - 1) / TD_HALF_PREP_THREADS), TD_HALF_PREP_THREADS>>>(
-      (uint2 *)B_frag, inv_scale, (const double2 *)C_work, cmax_work, n_segs, n_ksteps, nt_block, n_col_blocks,
-      n_cols_used);
+      B_frag, inv_scale, C_work, cmax_work, n_segs, n_ksteps, plan.nt_block, plan.n_col_blocks, plan.n_cols_used);
   gpuErrchk(cudaGetLastError());
 
   // grid sized by the busiest knot interval, as in make_waveform_impl
-  std::vector<int> bounds(n_knots);
-  gpuErrchk(cudaMemcpy(bounds.data(), dense_knot_bounds, n_knots * sizeof(int), cudaMemcpyDeviceToHost));
   constexpr int PTS = TD_HALF_WARPS * TD_HALF_MT * 16;
   int max_blocks_x = 1;
   for (int i = 0; i < n_segs; i++)
     max_blocks_x = std::max(max_blocks_x, (bounds[i + 1] - bounds[i] + PTS - 1) / PTS);
-  const dim3 grid(max_blocks_x, n_segs, n_col_blocks);
+  const dim3 grid(max_blocks_x, n_segs, plan.n_col_blocks);
 
   using Launch = void (*)(dim3, cmplx *, double *, double *, uint2 *, float *, const int *, const int *, int *, int, int,
                           int, double, double, bool, double *);
   static const Launch launches[TD_HALF_MAX_NT] = {td_half_launch<1>, td_half_launch<2>, td_half_launch<3>,
                                                   td_half_launch<4>, td_half_launch<5>, td_half_launch<6>,
                                                   td_half_launch<7>, td_half_launch<8>};
-  launches[nt_block - 1](grid, d_waveform, t_knots, phase_interp_array, (uint2 *)B_frag, inv_scale, col_m, col_k,
-                         dense_knot_bounds, n_knots, n_ksteps, n_min, t0, delta_t, use_custom_t_grid, custom_t_grid);
+  launches[plan.nt_block - 1](grid, d_waveform, t_knots, phase_interp_array, B_frag, inv_scale, col_m, col_k,
+                              dense_knot_bounds, n_knots, n_ksteps, plan.n_min, t0, delta_t, use_custom_t_grid,
+                              custom_t_grid);
+  gpuErrchk(cudaGetLastError());
+  gpuErrchk(cudaFreeAsync(scratch, 0));
   cudaDeviceSynchronize();
   gpuErrchk(cudaGetLastError());
 #else

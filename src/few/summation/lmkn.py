@@ -301,128 +301,6 @@ class LMKNInterpolatedTDModeSum(
                 self.out[:] = self.out[inverse_sort_order]
 
 
-    # maximum n-tiles (of 4 complex columns each) per kernel block; must match TD_HALF_MAX_NT in interpolate.cu
-    _HALF_MAX_NT = 8
-
-    def _half_plan(self) -> dict:
-        """Host-side plan for the half-precision sum, from the mode indices alone.
-
-        The kernel evaluates sum_q F2[t, q] (F1 C)[t, q], with one column q of C per distinct
-        `(m', k')` (the stored `(m, k)` and, for m != 0, their conjugates `(-m, -k)`) and one pair of
-        rows per `n'` in `[n_min, n_max]`, symmetric so that the conjugate `-n` is included. Each mode
-        is scattered into cell `(n, (m, k))` with its `Y+` term and, for m != 0, into `(-n, (-m, -k))`
-        with its conjugate `Y-` term. The cells are listed in CSR form (sorted by cell, then mode) and
-        packed into one int32 array with the column `(m', k')` values, as `get_waveform_half` expects.
-        """
-        # TODO: this plan depends only on the mode indices, but is rebuilt on the host for every call
-        # (copying the modes from the device, numpy work and one upload: ~0.3-0.6 ms, comparable to the
-        # whole half-precision sum for small mode sets). Build it in C++ next to the kernel launch, or
-        # cache it while the mode set is unchanged.
-        xp = self.xp
-        # spline rows (and so the kernel's mode indices) are in summation order
-        modes = self.spline_modes_arr
-        modes = modes.get() if hasattr(modes, "get") else np.asarray(modes)
-        l, m, k, n = modes.T.astype(np.int64)
-        num_modes = l.size
-
-        span = 2 * (np.abs(k).max() + 1) + 1  # (m, k) -> m * span + k keeps (m, k) lexicographic order
-        conj = np.nonzero(m != 0)[0]
-        key_plus = m * span + k
-        key_conj = -m[conj] * span - k[conj]
-        cols = np.unique(np.concatenate([key_plus, key_conj]))
-        n_cols_used = cols.size
-        nt_total = -(-2 * n_cols_used // 8)
-        n_col_blocks = -(-nt_total // self._HALF_MAX_NT)
-        nt_block = -(-nt_total // n_col_blocks)
-        n_cols = nt_block * n_col_blocks * 4
-
-        n_min = int(min(n.min(), -n.max()))
-        n_range = int(max(n.max(), -n.min())) - n_min + 1
-        n_ksteps = -(-n_range // 2)  # each k-step covers two values of n'
-        n_cells = 2 * n_ksteps * n_cols
-
-        cell = np.concatenate(
-            [
-                (n - n_min) * n_cols + np.searchsorted(cols, key_plus),
-                (-n[conj] - n_min) * n_cols + np.searchsorted(cols, key_conj),
-            ]
-        )
-        entry_mode = np.concatenate([np.arange(num_modes), conj])
-        # 0: Y+ term; +-1: conjugate Y- term with the mode symmetry factor (-1)^(l + k)
-        entry_kind = np.concatenate(
-            [np.zeros(num_modes, np.int64), np.where((l[conj] + k[conj]) & 1, -1, 1)]
-        )
-        order = np.argsort(cell * num_modes + entry_mode, kind="stable")
-        offsets = np.zeros(n_cells + 1, np.int64)
-        offsets[1:] = np.cumsum(np.bincount(cell, minlength=n_cells))
-        col_m = np.zeros(n_cols, np.int64)
-        col_k = np.zeros(n_cols, np.int64)
-        col_m[:n_cols_used] = np.floor_divide(cols + span // 2, span)
-        col_k[:n_cols_used] = cols - col_m[:n_cols_used] * span
-
-        plan = np.concatenate([offsets, entry_mode[order], entry_kind[order], col_m, col_k])
-        return dict(
-            plan=xp.asarray(plan.astype(np.int32)),
-            n_entries=int(cell.size),
-            n_min=n_min,
-            n_ksteps=n_ksteps,
-            nt_block=nt_block,
-            n_col_blocks=n_col_blocks,
-            n_cols=n_cols,
-            n_cols_used=n_cols_used,
-        )
-
-    def _half_derivative_interp_array(self) -> "xp_ndarray":
-        """Amplitude spline array for the time derivative of the waveform in the half-precision sum.
-        The chain-ruled amplitudes are replaced by cubic Hermite interpolants on each interval. 
-        """
-        xp = self.xp
-        n_knots = len(self.t_knots)
-        num_modes = self.spline.ninterps // 2
-
-        # amplitude coefficients in powers of tau = t - t_knot, shape (4, n_segs, num_modes)
-        a = self.spline.interp_array.reshape(4, n_knots, 2 * num_modes)[:, :-1]
-        a = a[..., :num_modes] + 1j * a[..., num_modes:]
-        h = xp.diff(self.t_knots)[:, None]  # (n_segs, 1)
-
-        # A, dA/dt and d2A/dt2 at tau = 0 and tau = h
-        A0, dA0, ddA0 = a[0], a[1], 2.0 * a[2]
-        A1 = a[0] + h * (a[1] + h * (a[2] + h * a[3]))
-        dA1 = a[1] + h * (2.0 * a[2] + 3.0 * h * a[3])
-        ddA1 = 2.0 * a[2] + 6.0 * h * a[3]
-
-        # phase coefficients in the nested form of td_sum_eval_phase (in s = tau / h), shape
-        # (8, n_segs, 3) for (Phi_phi, Phi_theta, Phi_r); their first and second s-derivatives at
-        # s = 0 and s = 1, converted to t-derivatives
-        c = xp.asarray(self.phase_interp_array).reshape(8, n_knots, 3)[:, :-1]
-        w0 = (c[1] + c[2]) / h
-        w1 = (c[1] - c[2] - c[3]) / h
-        dw0 = 2.0 * (c[4] + c[3] - c[2]) / h**2
-        dw1 = 2.0 * (c[4] + c[5] - c[2] - 2.0 * c[3]) / h**2
-
-        # per-mode frequencies: (n_segs, 3) @ (3, num_modes), with (m, k, n) matching the phases
-        mkn = xp.asarray(self.spline_modes_arr)[:, 1:].T.astype(np.float64)
-        om0, om1, dom0, dom1 = (w @ mkn for w in (w0, w1, dw0, dw1))
-
-        # B and dB/dt at both knots
-        B0 = dA0 - 1j * om0 * A0
-        B1 = dA1 - 1j * om1 * A1
-        D0 = ddA0 - 1j * (dom0 * A0 + om0 * dA0)
-        D1 = ddA1 - 1j * (dom1 * A1 + om1 * dA1)
-
-        # cubic Hermite coefficients in powers of tau
-        slope = (B1 - B0) / h
-        b = xp.zeros((4, n_knots, num_modes), dtype=np.complex128)
-        b[0, :-1] = B0
-        b[1, :-1] = D0
-        b[2, :-1] = (3.0 * slope - 2.0 * D0 - D1) / h
-        b[3, :-1] = (D0 + D1 - 2.0 * slope) / h**2
-
-        out = xp.empty((4, n_knots, 2 * num_modes), dtype=np.float64)
-        out[..., :num_modes] = b.real
-        out[..., num_modes:] = b.imag
-        return out.reshape(-1)
-
     def _sum_half(
         self,
         t0,
@@ -433,28 +311,21 @@ class LMKNInterpolatedTDModeSum(
         device,
         time_derivative: bool = False,
     ):
-        """Half-precision (tensor-core) summation into `self.out`; see `sum`."""
-        xp = self.xp
-        interp_array = (
-            self._half_derivative_interp_array()
-            if time_derivative
-            else self.spline.interp_array
-        )
-        plan = self._half_plan()
-        n_segs = len(self.t_knots) - 1
-        n_cols, n_ksteps = plan["n_cols"], plan["n_ksteps"]
-        # scratch: C (complex, per segment), per-column maxima, fp16 B fragments (2 halves per uint32) and 1 / scale
-        C_work = xp.empty(n_segs * 2 * n_ksteps * 4 * n_cols * 2, dtype=np.float64)
-        cmax_work = xp.empty(n_segs * n_cols, dtype=np.uint64)
-        B_frag = xp.empty(n_segs * n_ksteps * 16 * n_cols, dtype=np.uint32)
-        inv_scale = xp.empty(n_segs * n_cols, dtype=np.float32)
+        """Half-precision (tensor-core) summation into `self.out`.
 
+        The summation plan (from the mode indices) and the scratch space are built by
+        `get_waveform_half`. With `time_derivative`, the prep kernel replaces the amplitudes
+        by the cubic Hermite interpolants of `dA/dt - i A dPhi/dt` on each knot interval.
+        """
         self.backend.get_waveform_half_wrap(
             self.out.reshape(-1),
             self.t_knots,
-            interp_array,
-            xp.asarray(self.phase_interp_array),
-            xp.ascontiguousarray(xp.asarray(self._ordered_summation_weights, dtype=np.complex128)),
+            self.spline.interp_array,
+            self.xp.asarray(self.phase_interp_array),
+            self.xp.ascontiguousarray(
+                self.xp.asarray(self._ordered_summation_weights, dtype=np.complex128)
+            ),
+            self._mode_inds,
             dense_knot_boundary_inds,
             len(self.trajectory_result),
             self.spline.ninterps // 2,
@@ -462,18 +333,8 @@ class LMKNInterpolatedTDModeSum(
             custom_t_grid,
             t0,
             dt,
-            plan["plan"],
-            plan["n_entries"],
-            plan["n_min"],
-            n_ksteps,
-            plan["nt_block"],
-            plan["n_col_blocks"],
-            plan["n_cols_used"],
-            C_work,
-            cmax_work,
-            B_frag,
-            inv_scale,
             device,
+            time_derivative=bool(time_derivative),
         )
 
 

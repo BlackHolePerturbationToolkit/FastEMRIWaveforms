@@ -16,10 +16,9 @@ cdef extern from "interpolate.hh":
                     bool single_precision, bool time_derivative, int dev);
 
     void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
-                           cmplx *d_Ylms, int *dense_knot_bounds, int n_knots, int num_teuk_modes, bool use_custom_t_grid,
-                           double *custom_t_grid, double t0, double delta_t, int *plan, int n_entries, int n_min,
-                           int n_ksteps, int nt_block, int n_col_blocks, int n_cols_used, double *C_work,
-                           unsigned long long *cmax_work, unsigned int *B_frag, float *inv_scale, int dev) except+
+                           cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
+                           bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t,
+                           bool time_derivative, int dev) except+
 
     void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
                            int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev);
@@ -108,7 +107,10 @@ def get_waveform_wrap(*args, time_derivative=False, **kwargs):
     )
 
 
-def get_waveform_half_wrap(*args, **kwargs):
+def get_waveform_half_wrap(*args, time_derivative=False, **kwargs):
+    """Half-precision (tensor-core) time-domain mode sum; GPU only. The summation plan and scratch
+    space are built internally from the mode indices. With ``time_derivative=True``, sums the time
+    derivative of the waveform (with the derivative amplitudes in cubic Hermite form)."""
 
     targs, kwargs = wrapper(*args, **kwargs)
 
@@ -118,6 +120,7 @@ def get_waveform_half_wrap(*args, **kwargs):
         interp_array,
         phase_interp_array,
         ylms,
+        mode_inds,
         dense_knot_bounds,
         init_len,
         num_teuk_modes,
@@ -125,17 +128,6 @@ def get_waveform_half_wrap(*args, **kwargs):
         custom_t_grid,
         t0,
         delta_t,
-        plan,
-        n_entries,
-        n_min,
-        n_ksteps,
-        nt_block,
-        n_col_blocks,
-        n_cols_used,
-        C_work,
-        cmax_work,
-        B_frag,
-        inv_scale,
         device
     ) = targs
 
@@ -144,13 +136,9 @@ def get_waveform_half_wrap(*args, **kwargs):
     cdef size_t interp_array_in = interp_array
     cdef size_t phase_interp_array_in = phase_interp_array
     cdef size_t ylms_in = ylms
+    cdef size_t mode_inds_in = mode_inds
     cdef size_t dense_knot_bounds_in = dense_knot_bounds
     cdef size_t custom_t_grid_in = custom_t_grid
-    cdef size_t plan_in = plan
-    cdef size_t C_work_in = C_work
-    cdef size_t cmax_work_in = cmax_work
-    cdef size_t B_frag_in = B_frag
-    cdef size_t inv_scale_in = inv_scale
 
     get_waveform_half(
         <cmplx *>d_waveform_in,
@@ -158,6 +146,7 @@ def get_waveform_half_wrap(*args, **kwargs):
         <double *>interp_array_in,
         <double *>phase_interp_array_in,
         <cmplx *>ylms_in,
+        <int *>mode_inds_in,
         <int *>dense_knot_bounds_in,
         init_len,
         num_teuk_modes,
@@ -165,18 +154,8 @@ def get_waveform_half_wrap(*args, **kwargs):
         <double *>custom_t_grid_in,
         t0,
         delta_t,
-        <int *>plan_in,
-        n_entries,
-        n_min,
-        n_ksteps,
-        nt_block,
-        n_col_blocks,
-        n_cols_used,
-        <double *>C_work_in,
-        <unsigned long long *>cmax_work_in,
-        <unsigned int *>B_frag_in,
-        <float *>inv_scale_in,
-        device
+        time_derivative,
+        device,
     )
 
 
