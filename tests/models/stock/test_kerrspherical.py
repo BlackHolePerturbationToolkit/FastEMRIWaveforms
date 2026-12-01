@@ -1,6 +1,5 @@
 """KerrSpherical's treatment of retrograde orbits."""
 
-import numpy as np
 import pytest
 
 
@@ -8,12 +7,12 @@ def test_kerrspherical_needs_no_spin_flip():
     """KerrSpherical restricts a >= 0 and covers retrograde orbits with x < 0 instead."""
     from few.amplitude.base import SignedInclinationModeTransform
     from few.amplitude.models.kerrspherical import KerrSphericalInterpAmplitude
+    from few.parameters.models import KerrSphericalModelParameters
 
-    model = KerrSphericalInterpAmplitude()
-    assert isinstance(model.mode_transform, SignedInclinationModeTransform)
-    assert model.model_parameters["chi1"].bounds[0] == 0
+    # Checked on the class and its parameters: the model itself is not available (no data).
+    assert isinstance(KerrSphericalInterpAmplitude.mode_transform, SignedInclinationModeTransform)
+    assert KerrSphericalInterpAmplitude.model_parameters_class is KerrSphericalModelParameters
+    parameters = KerrSphericalModelParameters(kind="amplitude")
+    assert parameters["chi1"].bounds[0] == 0
     with pytest.raises(ValueError, match="chi1"):
-        model.get_amplitudes_from_model_parameters(
-            dict(chi1=-0.5, p=np.linspace(6.0, 9.0, 4), x=np.full(4, 0.7)),
-            require_mass_distance_amplitude_scaling=False,
-        )
+        parameters.check_bounds(dict(chi1=-0.5, p=8.0, x=0.7))

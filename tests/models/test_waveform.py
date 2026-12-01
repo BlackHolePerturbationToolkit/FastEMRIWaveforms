@@ -1,5 +1,7 @@
 """Generic tests for waveform models, run for every case in `cases.WAVEFORM_CASES`."""
 
+import inspect
+
 import numpy as np
 import pytest
 
@@ -21,9 +23,26 @@ def _generator(model, case, params=None, duration=DURATION, domain="td"):
     )
 
 
+def _double(generator, **kwargs):
+    """Add ``precision="double"`` to `kwargs` if the generator's mode summation offers a
+    choice of precision. The tests below compare waveforms to ~1e-12, well below the rounding
+    of the default single-precision sum (~1e-6); `test_single_precision_is_close_to_double`
+    covers the default."""
+    summation = generator.instantiated_summation_module
+    if "precision" in inspect.signature(summation.sum).parameters:
+        kwargs.setdefault("precision", "double")
+    return kwargs
+
+
+def _polarisations(generator, frame, **kwargs):
+    return to_host(
+        generator.get_polarisations(output_frame=frame, **_double(generator, **kwargs))
+    )
+
+
 def _h(model, case, params=None, dt=DT, duration=DURATION, frame=None):
     generator = _generator(model, case, params, duration)
-    return to_host(generator.get_polarisations(dt=dt, output_frame=frame or case.frame))
+    return _polarisations(generator, frame or case.frame, dt=dt)
 
 
 def _assert_same_signal(h, reference, rtol):
@@ -38,7 +57,7 @@ def generator(waveform, waveform_case):
 
 @pytest.fixture(scope="module")
 def h(generator, waveform_case):
-    return to_host(generator.get_polarisations(dt=DT, output_frame=waveform_case.frame))
+    return _polarisations(generator, waveform_case.frame, dt=DT)
 
 
 def test_polarisations_are_finite_and_span_the_trajectory(generator, h):
@@ -47,6 +66,18 @@ def test_polarisations_are_finite_and_span_the_trajectory(generator, h):
     assert h.shape == (int(t_end / DT) + 1,)
     assert np.all(np.isfinite(h))
     assert np.any(h != 0)
+
+
+def test_single_precision_is_close_to_double(generator, waveform_case, h):
+    """The default (single-precision) mode sum agrees with the double-precision one."""
+    if "precision" not in _double(generator):
+        pytest.skip("mode summation has no choice of precision")
+    single = to_host(
+        generator.get_polarisations(
+            dt=DT, output_frame=waveform_case.frame, precision="single"
+        )
+    )
+    _assert_same_signal(single, h, rtol=1e-5)
 
 
 def test_calling_the_model_does_not_modify_the_inputs(waveform, waveform_case):
@@ -65,7 +96,7 @@ def test_short_trajectories(waveform, waveform_case, duration):
     generator = _generator(waveform, waveform_case, duration=duration)
     t = to_host(generator.trajectory_result.t)
     assert 2 <= len(t) < MIN_SPLINE_KNOTS
-    h = to_host(generator.get_polarisations(dt=1.0, output_frame=waveform_case.frame))
+    h = _polarisations(generator, waveform_case.frame, dt=1.0)
     assert h.size == int(t[-1]) + 1
     assert np.all(np.isfinite(h)) and np.any(h != 0)
 
@@ -81,10 +112,10 @@ def test_frequency_domain_output(waveform, waveform_case):
 def test_modes_sum_to_the_polarisations(waveform, waveform_case, generator):
     if waveform.mode_generator is None or waveform_case.frame != "source":
         pytest.skip("needs source-frame output built from modes")
-    h_source = to_host(generator.get_polarisations(dt=DT, output_frame="source"))
+    h_source = _polarisations(generator, "source", dt=DT)
     for grouping in ("mode", "l", "m", "multipole"):
         modes = generator.get_modes(
-            dt=DT, group_modes_by=grouping, apply_harmonics=True
+            **_double(generator, dt=DT, group_modes_by=grouping, apply_harmonics=True)
         )
         _assert_same_signal(to_host(modes).sum(axis=0), h_source, rtol=1e-12)
 
@@ -151,6 +182,7 @@ def test_an_unknown_option_is_rejected(waveform_case):
         waveform_case.build(not_an_option=True)
 
 
+@pytest.mark.heavy  # builds a second copy of the model, amplitude data included
 def test_forced_backend_reaches_every_generator(waveform_case):
     model = waveform_case.build(force_backend="cpu")
     generators = [model, model.amplitude_generator, model.mode_generator]

@@ -5,10 +5,24 @@ from .cases import CASES
 CASE_FIXTURES = {f"{kind}_case": cases for kind, cases in CASES.items()}
 
 
-def pytest_generate_tests(metafunc):
-    for fixture, cases in CASE_FIXTURES.items():
-        if fixture in metafunc.fixturenames:
-            metafunc.parametrize(fixture, cases, ids=repr, scope="module")
+# The cases are parameters of module-scoped fixtures (rather than parametrized from
+# pytest_generate_tests) so that pytest groups the tests of each case together, and builds each
+# model once per module even for tests carrying further parameters of their own.
+
+
+@pytest.fixture(scope="module", params=CASES["trajectory"], ids=repr)
+def trajectory_case(request):
+    return request.param
+
+
+@pytest.fixture(scope="module", params=CASES["amplitude"], ids=repr)
+def amplitude_case(request):
+    return request.param
+
+
+@pytest.fixture(scope="module", params=CASES["waveform"], ids=repr)
+def waveform_case(request):
+    return request.param
 
 
 def pytest_configure(config):
@@ -22,7 +36,21 @@ def pytest_configure(config):
         )
 
 
+def _case(item):
+    params = getattr(item, "callspec", None)
+    for fixture in CASE_FIXTURES:
+        if params and fixture in params.params:
+            return params.params[fixture]
+    return None
+
+
 def pytest_collection_modifyitems(config, items):
+    # runs before the root conftest's hook (trylast), which skips the heavy tests
+    for item in items:
+        case = _case(item)
+        if case is not None and item.originalname in case.heavy_tests:
+            item.add_marker(pytest.mark.heavy)
+
     selected = set(config.getoption("model"))
     if not selected:
         return
@@ -40,9 +68,24 @@ def pytest_collection_modifyitems(config, items):
         items[:] = [item for item in items if not deselect(item)]
 
 
+@pytest.fixture(scope="session")
+def built_trajectories():
+    """Trajectory generators by case name, built on first use and shared by every test module:
+    trajectory models are small, but some take seconds to build."""
+    built = {}
+    cases = {case.name: case for case in CASES["trajectory"]}
+
+    def get(name):
+        if name not in built:
+            built[name] = cases[name].build()
+        return built[name]
+
+    return get
+
+
 @pytest.fixture(scope="module")
-def trajectory(trajectory_case):
-    return trajectory_case.build()
+def trajectory(trajectory_case, built_trajectories):
+    return built_trajectories(trajectory_case.name)
 
 
 @pytest.fixture(scope="module")

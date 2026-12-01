@@ -17,9 +17,18 @@ def result(trajectory, trajectory_case):
 
 
 def _fresh_model(trajectory, params=None):
+    """A newly built instance of the model. Building some stock models takes seconds, so the
+    tests use the module's `trajectory.model` wherever the model need not be fresh."""
     model = type(trajectory.model)()
     if params is not None:
         model.set_parameters(populate_dict_with_mass_parameters(dict(params)))
+    return model
+
+
+def _used_model(trajectory, params):
+    """The module's model, which has already run trajectories, with `params` set."""
+    model = trajectory.model
+    model.set_parameters(populate_dict_with_mass_parameters(dict(params)))
     return model
 
 
@@ -104,14 +113,13 @@ def test_fixed_steps_agree_with_the_dense_output(trajectory, trajectory_case, re
     _assert_states_close(fixed.y, result(fixed.t).y, rtol=1e-8)
 
 
-def test_rhs_kernel_matches_python_rhs(trajectory_case, result):
-    with_kernel = trajectory_case.build(use_rhs_kernel=True)
-    if not with_kernel.model.has_rhs_kernel:
+def test_rhs_kernel_matches_python_rhs(trajectory, trajectory_case, result):
+    if not trajectory.model.has_rhs_kernel:
         pytest.skip("model has no RHS kernel")
-    python = trajectory_case.build(use_rhs_kernel=False)
+    assert not trajectory.integrator.use_rhs_kernel  # `result` comes from the Python RHS
+    with_kernel = trajectory_case.build(use_rhs_kernel=True)
     a = with_kernel(dict(trajectory_case.params), duration=DURATION)
-    b = python(dict(trajectory_case.params), duration=DURATION)
-    _assert_states_close(a.y, b(a.t).y, rtol=1e-8)
+    _assert_states_close(a.y, result(a.t).y, rtol=1e-8)
 
 
 def test_pickled_trajectory_reproduces_the_original(
@@ -129,7 +137,7 @@ def test_pickled_trajectory_reproduces_the_original(
 
 def test_rhs_depends_only_on_the_state(trajectory, trajectory_case, result):
     state_a, state_b = result.y[:, 0].copy(), result.y[:, -1].copy()
-    model = _fresh_model(trajectory, trajectory_case.params)
+    model = _used_model(trajectory, trajectory_case.params)
     first = np.array(model(state_a.copy()))
     model(state_b.copy())
     assert np.array_equal(model(state_a.copy()), first)
@@ -144,7 +152,7 @@ def test_rhs_depends_only_on_the_state(trajectory, trajectory_case, result):
 def test_new_parameters_replace_the_old(trajectory, trajectory_case, result):
     other = dict(trajectory_case.params, m2=2 * trajectory_case.params["m2"])
     state = result.y[:, 0].copy()
-    model = _fresh_model(trajectory, trajectory_case.params)
+    model = _used_model(trajectory, trajectory_case.params)
     model(state.copy())
     model.set_parameters(populate_dict_with_mass_parameters(dict(other)))
     assert np.array_equal(

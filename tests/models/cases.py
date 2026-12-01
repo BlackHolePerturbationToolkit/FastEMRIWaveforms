@@ -45,6 +45,9 @@ class ModelCase:
     """Frame of the waveform output."""
     tags: frozenset = field(default_factory=frozenset)
     """Properties enabling further tests: "adiabatic" (0PA trajectory) and "equatorial"."""
+    heavy_tests: frozenset = field(default_factory=frozenset)
+    """Names of the generic tests marked 'heavy' for this case (run only with --run-heavy),
+    for expensive checks that another case already exercises in the default run."""
 
     def __repr__(self):
         return self.name
@@ -110,13 +113,15 @@ TRAJECTORY_CASES = [
         mirror=_flip("chi1", "L"),
         odd_labels=("L", "Phi_phi"),
         tags=frozenset({"adiabatic"}),
-    ),
-    ModelCase(
-        "KerrSpherical0PAFluxPEX",
-        _trajectory("KerrSpherical0PAFluxPEX"),
-        dict(MASSES, chi1=0.6, p=9.0, x=0.7),
-        invalid_params=(dict(MASSES, chi1=-0.6, p=9.0, x=0.7),),
-        tags=frozenset({"adiabatic"}),
+        # each builds a further model (seconds); KerrEccentric0PAFluxPEX runs them by default
+        heavy_tests=frozenset(
+            {
+                "test_rhs_kernel_matches_python_rhs",
+                "test_pickled_trajectory_reproduces_the_original",
+                "test_new_parameters_replace_the_old",
+                "test_using_a_model_before_setting_its_parameters_says_what_to_do",
+            }
+        ),
     ),
     ModelCase(
         "PN5",
@@ -161,12 +166,6 @@ AMPLITUDE_CASES = [
         ),
         mirror=_flip("chi1", "x"),
     ),
-    ModelCase(
-        "KerrSphericalInterpAmplitude",
-        STOCK_AMPLITUDE_OPTIONS["KerrSphericalInterpAmplitude"],
-        _points(chi1=0.6, p=np.linspace(6.0, 9.0, 6), x=0.7),
-        invalid_params=(_points(1, chi1=-0.6, p=np.array([8.0]), x=0.7),),
-    ),
 ]
 
 
@@ -187,11 +186,6 @@ WAVEFORM_CASES = [
         tags=frozenset({"equatorial"}),
     ),
     ModelCase(
-        "GSFSphericalWaveform",
-        GSFSphericalWaveform,
-        dict(MASSES, chi1=0.6, p=9.0, x=0.7, **ANGLES),
-    ),
-    ModelCase(
         "Pn5AAKWaveform",
         Pn5AAKWaveform,
         dict(
@@ -209,6 +203,35 @@ WAVEFORM_CASES = [
         frame="detector",
     ),
 ]
+
+# Cases of models that are not available yet (their data is not distributed with FEW, so
+# building them raises NotImplementedError). Kept out of CASES until the models are released.
+UNRELEASED_CASES = dict(
+    trajectory=[
+        ModelCase(
+            "KerrSpherical0PAFluxPEX",
+            _trajectory("KerrSpherical0PAFluxPEX"),
+            dict(MASSES, chi1=0.6, p=9.0, x=0.7),
+            invalid_params=(dict(MASSES, chi1=-0.6, p=9.0, x=0.7),),
+            tags=frozenset({"adiabatic"}),
+        ),
+    ],
+    amplitude=[
+        ModelCase(
+            "KerrSphericalInterpAmplitude",
+            STOCK_AMPLITUDE_OPTIONS["KerrSphericalInterpAmplitude"],
+            _points(chi1=0.6, p=np.linspace(6.0, 9.0, 6), x=0.7),
+            invalid_params=(_points(1, chi1=-0.6, p=np.array([8.0]), x=0.7),),
+        ),
+    ],
+    waveform=[
+        ModelCase(
+            "GSFSphericalWaveform",
+            GSFSphericalWaveform,
+            dict(MASSES, chi1=0.6, p=9.0, x=0.7, **ANGLES),
+        ),
+    ],
+)
 
 CASES = dict(
     trajectory=TRAJECTORY_CASES, amplitude=AMPLITUDE_CASES, waveform=WAVEFORM_CASES

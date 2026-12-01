@@ -186,7 +186,7 @@ class ShimAmplitude(AmplitudeLMKNPEXBase):
         **kwargs,
     ):
         self.scale = scale
-        mode_numbers = ModeBuilder(force_backend=force_backend)(lmax=lmax, nmax=nmax)
+        mode_numbers = ModeBuilder()(lmax=lmax, nmax=nmax)
         AmplitudeLMKNPEXBase.__init__(
             self,
             mode_numbers=mode_numbers,

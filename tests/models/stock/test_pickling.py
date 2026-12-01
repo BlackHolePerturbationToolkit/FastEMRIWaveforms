@@ -17,11 +17,7 @@ def _round_trip(obj):
 
 @pytest.mark.parametrize(
     "model_name",
-    [
-        "SchwarzEccentric0PAFluxPEX",
-        "KerrEccentric0PAFluxPEX",
-        "KerrSpherical0PAFluxPEX",
-    ],
+["SchwarzEccentric0PAFluxPEX", "KerrEccentric0PAFluxPEX"],
 )
 def test_flux_interpolant_round_trips(model_name):
     import few.trajectory.models as models

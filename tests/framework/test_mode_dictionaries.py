@@ -60,6 +60,7 @@ def test_dict_completeness():
             duration=DURATION,
             dt=DT,
             apply_harmonics=True,
+            precision="double",
         )
         np.testing.assert_allclose(
             sum(modes.values()),
