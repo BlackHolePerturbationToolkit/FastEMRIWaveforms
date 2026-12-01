@@ -15,6 +15,48 @@ from .ylm import ModeHarmonicGenerator
 from .selector import ModeSelector
 from .result import AmplitudeResult, ModeHarmonicResult, ModeResult
 
+
+class FixedModePlan:
+    """The per-call bookkeeping of a :class:`ModeGenerator`'s fixed list of modes, done once.
+
+    Holds the modes on the device, the harmonic bookkeeping of
+    :meth:`~few.amplitude.ylm.ModeHarmonicGenerator.prepare_specific_modes`, the index laying the
+    harmonics out as the mode selector returns them when every mode is kept, and the amplitude
+    model's mode layouts (filled per orbit orientation on first use).
+    """
+
+    def __init__(self, mode_generator: "ModeGenerator", specific_modes):
+        xp = mode_generator.xp
+        modes = specific_modes.get() if hasattr(specific_modes, "get") else np.asarray(specific_modes)
+        modes = modes.astype(np.int32)
+        self.modes = xp.asarray(modes)
+        self.num_modes = modes.shape[0]
+
+        num_m0 = int(np.sum(modes[:, 1] == 0))
+        self.num_harmonics = 2 * self.num_modes - num_m0
+        # as in the mode selector: each kept mode, then its minus-m partner (m = 0 modes, which
+        # come first, see ModeGenerator._order_specific_modes, are their own partner)
+        index = np.arange(self.num_modes)
+        minus = np.where(index < num_m0, index, index + self.num_modes - num_m0)
+        self.harmonic_keep = xp.asarray(np.concatenate([index, minus]))
+        # the selection weights when every mode is kept, by include_minus_modes (the minus-m
+        # block is zeroed when the minus modes are excluded)
+        ones, zeros = np.ones(self.num_modes), np.zeros(self.num_modes)
+        # the harmonics with sky averaging (all ones)
+        self.unit_harmonics = xp.ones(self.num_harmonics, dtype=xp.complex128)
+        self.selection_weights = {
+            True: xp.asarray(np.concatenate([ones, ones]), dtype=xp.complex128),
+            False: xp.asarray(np.concatenate([ones, zeros]), dtype=xp.complex128),
+        }
+
+        harmonic_generator = mode_generator.harmonic_generator
+        self.harmonics = (
+            harmonic_generator.prepare_specific_modes(modes)
+            if isinstance(harmonic_generator, ModeHarmonicGenerator)
+            else None
+        )
+        self.amplitude_layouts: dict = {}
+
 class ModeGenerator(ParallelModuleBase):
     r"""Generate the waveform modes along a trajectory.
 
@@ -100,12 +142,6 @@ class ModeGenerator(ParallelModuleBase):
 
         assert self.xp.all(self.m_arr >= 0), "ModeGenerator only supports m >= 0."
 
-        self.specific_modes = specific_modes
-        """Optional[xp_ndarray]: Default 2D array of mode-index tuples to use, or None to filter by power."""
-
-        if self.specific_modes is not None:
-            self._check_specific_modes(self.specific_modes)
-
         self.require_mass_distance_amplitude_scaling = (
             require_mass_distance_amplitude_scaling
             if require_mass_distance_amplitude_scaling is not None
@@ -113,6 +149,37 @@ class ModeGenerator(ParallelModuleBase):
         )
         """Optional[bool]: Default forwarded to the amplitude generator. If None, set to True. 
             If True, amplitudes are scaled by (m1 * m2) / (m1 + m2) / distance."""
+
+        self._all_modes_layouts: dict = {}
+        self.specific_modes = specific_modes  # checked, ordered and planned by the setter
+
+    @property
+    def specific_modes(self) -> Optional[xp_ndarray]:
+        """Default 2D array of mode-index tuples to use, or None to filter by power. The modes
+        are reordered with the m = 0 modes first (see :meth:`_order_specific_modes`)."""
+        return self._specific_modes
+
+    @specific_modes.setter
+    def specific_modes(self, specific_modes):
+        if specific_modes is not None:
+            self._check_specific_modes(specific_modes)
+            specific_modes = self._order_specific_modes(specific_modes)
+        self._specific_modes = specific_modes
+        # the per-call bookkeeping of the default modes, done once here and reused by every call
+        # that uses them
+        self._fixed_mode_plan = (
+            FixedModePlan(self, specific_modes) if specific_modes is not None else None
+        )
+
+    def _order_specific_modes(self, specific_modes) -> xp_ndarray:
+        """`specific_modes` as an array with the m = 0 modes first, the order otherwise kept.
+
+        The mode selector lays the harmonics out as ``[modes | minus-m partners]`` and finds the
+        partner of each mode on the assumption that the m = 0 modes (their own partners) come
+        first; any other order would pair modes with the wrong harmonics."""
+        modes = specific_modes.get() if hasattr(specific_modes, "get") else np.asarray(specific_modes)
+        order = np.argsort(modes[:, 1] != 0, kind="stable")
+        return self.xp.asarray(modes[order])
 
     @classmethod
     def supported_backends(cls):
@@ -152,6 +219,7 @@ class ModeGenerator(ParallelModuleBase):
             specific_modes = self.specific_modes
         else:
             self._check_specific_modes(specific_modes)
+            specific_modes = self._order_specific_modes(specific_modes)
 
         return specific_modes
 
@@ -258,9 +326,63 @@ class ModeGenerator(ParallelModuleBase):
         """
 
         specific_modes_requested = specific_modes is not None or self.specific_modes is not None
+        mode_selector_kwargs = dict(mode_selector_kwargs or {})
+        mode_selector_kwargs.setdefault("specific_modes_requested", specific_modes_requested)
+
+        if specific_modes is None:
+            # the default modes, whose bookkeeping is done once
+            return self._call_with_default_modes(
+                parameters, require_mass_distance_amplitude_scaling, override_angle_conventions,
+                mode_selector_kwargs,
+            )
+
         amplitude_result = self.get_amplitude_result(parameters, specific_modes = specific_modes, require_mass_distance_amplitude_scaling = require_mass_distance_amplitude_scaling)
         harmonic_result = self.get_harmonic_result(parameters, specific_modes = specific_modes, override_angle_conventions = override_angle_conventions)
 
-        mode_selector_kwargs = dict(mode_selector_kwargs or {})
-        mode_selector_kwargs.setdefault("specific_modes_requested", specific_modes_requested)
+        return self.get_mode_result(amplitude_result, harmonic_result, **mode_selector_kwargs)
+
+    def _selector_sky_averages(self, mode_selector_kwargs: dict) -> bool:
+        """Whether the mode selector will sky average (and so not use the harmonics themselves),
+        for the built-in harmonic generator and mode selector."""
+        if not (
+            isinstance(self.harmonic_generator, ModeHarmonicGenerator)
+            and isinstance(self.mode_selector, ModeSelector)
+        ):
+            return False
+        sky_average = mode_selector_kwargs.get("sky_average")
+        return bool(self.mode_selector.sky_average if sky_average is None else sky_average)
+
+    def _call_with_default_modes(
+        self, parameters, require_mass_distance_amplitude_scaling, override_angle_conventions,
+        mode_selector_kwargs,
+    ) -> ModeResult:
+        plan = self._fixed_mode_plan
+        if require_mass_distance_amplitude_scaling is None:
+            require_mass_distance_amplitude_scaling = self.require_mass_distance_amplitude_scaling
+
+        # The harmonics come first: they are evaluated on the host and copied to the device, and
+        # on a GPU that copy would otherwise wait for the amplitude kernels queued before it.
+        harmonic_kwargs = dict(
+            specific_modes=None if plan is None else plan.modes,
+            override_angle_conventions=override_angle_conventions,
+        )
+        if plan is not None and plan.harmonics is not None:
+            harmonic_kwargs["prepared"] = plan.harmonics
+        if self._selector_sky_averages(mode_selector_kwargs):
+            # the selector replaces the harmonics by ones, so they need not be evaluated
+            harmonic_kwargs["sky_average"] = True
+        harmonic_result = self.harmonic_generator(parameters, **harmonic_kwargs)
+
+        amplitude_kwargs = dict(
+            specific_modes=None if plan is None else plan.modes,
+            require_mass_distance_amplitude_scaling=require_mass_distance_amplitude_scaling,
+        )
+        if isinstance(self.amplitude_generator, AmplitudeBase):
+            amplitude_kwargs["mode_layout_cache"] = (
+                self._all_modes_layouts if plan is None else plan.amplitude_layouts
+            )
+        amplitude_result = self.amplitude_generator(parameters, **amplitude_kwargs)
+
+        if plan is not None and isinstance(self.mode_selector, ModeSelector):
+            mode_selector_kwargs.setdefault("fixed_mode_plan", plan)
         return self.get_mode_result(amplitude_result, harmonic_result, **mode_selector_kwargs)

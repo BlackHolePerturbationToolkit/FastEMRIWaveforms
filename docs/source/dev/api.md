@@ -33,3 +33,11 @@
     :show-inheritance:
     :inherited-members:
 ```
+
+## Deferred values
+
+```{eval-rst}
+.. automodule:: few.core.lazy
+    :members:
+    :show-inheritance:
+```

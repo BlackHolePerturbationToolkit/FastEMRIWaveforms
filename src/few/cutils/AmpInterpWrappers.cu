@@ -43,7 +43,7 @@ void interp1D_univariate_fp_bspline_wrap(
     kx1, x1, mx1, len_indiv_c
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp1D_univariate_fp_bspline(
     z, tx1, nx1, c, grid_indices, num_grid_indices,
@@ -85,7 +85,7 @@ void interp1D_mirror_uniform_bspline_wrap(
     kx1, x1, mx1, len_indiv_c, x1_min, dx1
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp1D_mirror_uniform_bspline(
     z, nx1, c, grid_indices, num_grid_indices,
@@ -139,7 +139,7 @@ void interp2D_bivariate_fp_bspline_wrap(
     kx1, kx2, x1, mx1, x2, mx2, len_indiv_c
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp2D_bivariate_fp_bspline(
     z, tx1, nx1, tx2, nx2, c, grid_indices, num_grid_indices,
@@ -186,7 +186,7 @@ void interp2D_mirror_uniform_bspline_wrap(
     x1_min, dx1, x2_min, dx2
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp2D_mirror_uniform_bspline(
     z, nx1, nx2, c, grid_indices, num_grid_indices,
@@ -254,7 +254,7 @@ void interp3D_bivariate_bspline_plus_linear_wrap(
     total_num_grid_modes, len_indiv_c
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp3D_bivariate_bspline_plus_linear(
     z,
@@ -316,7 +316,7 @@ void interp3D_trivariate_fp_bspline_wrap(
     len_indiv_c
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp3D_trivariate_fp_bspline(
     z,
@@ -372,7 +372,7 @@ void interp3D_mirror_uniform_bspline_wrap(
     x1_min, dx1, x2_min, dx2, x3_min, dx3
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp3D_mirror_uniform_bspline(
     z, nx1, nx2, nx3, c,
@@ -437,7 +437,7 @@ void interp4D_quadvariate_fp_bspline_wrap(
       len_indiv_c
     );
     gpuErrchk(cudaPeekAtLastError());
-    gpuErrchk(cudaDeviceSynchronize());
+    gpuDebugSync();
     #else
     interp4D_quadvariate_fp_bspline(
       z,
@@ -495,7 +495,7 @@ void interp4D_mirror_uniform_bspline_wrap(
     x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp4D_mirror_uniform_bspline(
     z, nx1, nx2, nx3, nx4, c,
@@ -539,7 +539,7 @@ void interp1D_nak_uniform_bspline_wrap(
     kx1, x1, mx1, len_indiv_c, x1_min, dx1, extrapolate
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp1D_nak_uniform_bspline(
     z, nx1, c, grid_indices, num_grid_indices,
@@ -574,7 +574,7 @@ void interp2D_nak_uniform_bspline_wrap(
     x1_min, dx1, x2_min, dx2, extrapolate
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp2D_nak_uniform_bspline(
     z, nx1, nx2, c, grid_indices, num_grid_indices,
@@ -613,7 +613,7 @@ void interp3D_nak_uniform_bspline_wrap(
     x1_min, dx1, x2_min, dx2, x3_min, dx3, extrapolate
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp3D_nak_uniform_bspline(
     z, nx1, nx2, nx3, c, grid_indices, num_grid_indices,
@@ -656,7 +656,7 @@ void interp4D_nak_uniform_bspline_wrap(
     x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4, extrapolate
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp4D_nak_uniform_bspline(
     z, nx1, nx2, nx3, nx4, c, grid_indices, num_grid_indices,
@@ -699,7 +699,7 @@ void interp1D_clamped_uniform_bspline_wrap(
     kx1, x1, mx1, len_indiv_c, x1_min, dx1, extrapolate
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp1D_clamped_uniform_bspline(
     z, nx1, c, grid_indices, num_grid_indices,
@@ -734,7 +734,7 @@ void interp2D_clamped_uniform_bspline_wrap(
     x1_min, dx1, x2_min, dx2, extrapolate
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp2D_clamped_uniform_bspline(
     z, nx1, nx2, c, grid_indices, num_grid_indices,
@@ -773,7 +773,7 @@ void interp3D_clamped_uniform_bspline_wrap(
     x1_min, dx1, x2_min, dx2, x3_min, dx3, extrapolate
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp3D_clamped_uniform_bspline(
     z, nx1, nx2, nx3, c, grid_indices, num_grid_indices,
@@ -816,7 +816,7 @@ void interp4D_clamped_uniform_bspline_wrap(
     x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4, extrapolate
   );
   gpuErrchk(cudaPeekAtLastError());
-  gpuErrchk(cudaDeviceSynchronize());
+  gpuDebugSync();
   #else
   interp4D_clamped_uniform_bspline(
     z, nx1, nx2, nx3, nx4, c, grid_indices, num_grid_indices,

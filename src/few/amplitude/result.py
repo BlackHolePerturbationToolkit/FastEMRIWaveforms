@@ -1,10 +1,30 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Union
 from cmath import exp
 
 from ..core.modules import ParallelResultBase
 from ..core.globals import get_backend
 from ..core.modules import xp_ndarray
+from ..core.lazy import Lazy, LazyField
+
+
+class LazyModeQuantity(Lazy):
+    """A deferred per-mode array, ``fn(*args, modes)`` with `modes` a dict of per-mode index arrays
+    (e.g. ``{"m": ..., "k": ..., "n": ...}``). :meth:`select` defers a subset of the modes, so a
+    quantity is only ever computed for the modes that are kept."""
+
+    def __init__(self, fn, args: tuple, modes: dict):
+        super().__init__(fn, *args)
+        self.modes = modes
+
+    def __call__(self):
+        return self.fn(*self.args, self.modes)
+
+    def select(self, indices) -> "LazyModeQuantity":
+        return LazyModeQuantity(
+            self.fn, self.args, {key: value[indices] for key, value in self.modes.items()}
+        )
+
 
 @dataclass
 class AmplitudeResultBase:
@@ -31,6 +51,8 @@ class AmplitudeResultOptional:
     m_zero_mask: Optional[xp_ndarray] = None
     l_arr: Optional[xp_ndarray] = None
     m_arr: Optional[xp_ndarray] = None
+    modes_arr: Optional[xp_ndarray] = field(default=None, repr=False)
+    minus_frequency_modes_arr: Optional[xp_ndarray] = field(default=None, repr=False)
 
 @dataclass
 class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, ParallelResultBase, AmplitudeResultBase):
@@ -52,9 +74,17 @@ class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, Para
         m_zero_mask: Mask for m=0 modes (optional).
         l_arr: Array of l mode indices (optional).
         m_arr: Array of m mode indices (optional).
+        modes_arr: `modes` as an array of shape (number of modes, number of mode indices)
+            (optional; built from `modes` if not given).
+        minus_frequency_modes_arr: `minus_frequency_modes` as such an array (optional; built
+            from `minus_frequency_modes` if not given).
         mass_distance_amplitude_scale_factor: The scale factor, recorded whenever ``m1``, ``m2`` and
             ``distance`` are available (even if not applied); None if it could not be computed (optional).
+        mode_frequencies: Frequencies of each mode at each time sample (optional). May be given as a
+            :class:`LazyModeQuantity`, in which case they are computed when first read.
     """
+
+    mode_frequencies = LazyField()
 
     def __post_init__(self):
         if self.backend is None:
@@ -62,7 +92,8 @@ class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, Para
         self.xp = self.backend.xp
         """Array module associated with the backend."""
 
-        self.modes_arr = self.xp.array(list(self.modes.values())).T
+        if self.modes_arr is None:
+            self.modes_arr = self.xp.array(list(self.modes.values())).T
         """Array of mode indices. Shape (number of modes, number of mode indices). For example, if mode indices are (l,m,k,n), then shape is (number of modes, 4)."""
         
         if self.l_arr is None:
@@ -77,7 +108,8 @@ class AmplitudeResult(AmplitudeResultOptional, AmplitudeResultBaseOptional, Para
 
         # TODO: double check indexing of amplitudes and modes
         if self.minus_frequency_modes is not None:
-            self.minus_frequency_modes_arr = self.xp.array(list(self.minus_frequency_modes.values())).T
+            if self.minus_frequency_modes_arr is None:
+                self.minus_frequency_modes_arr = self.xp.array(list(self.minus_frequency_modes.values())).T
             if self.minus_frequency_mode_prefactors is None:
                 self.minus_frequency_mode_prefactors = self.xp.ones(self.minus_frequency_modes_arr.shape[0], dtype=self.amplitudes.dtype)
 
@@ -392,6 +424,11 @@ class ModeResult(ModeResultOptional, ModeHarmonicResultReduced, AmplitudeResult,
     selection, for polarisations) and `selection_weights` (selection alone, for bare
     amplitudes; None means all-ones). Selection is encoded by zeroing entries, so
     neither array can be recovered from the other.
+
+    `estimated_mode_snr` and `sort_by_snr_indices` may be deferred (:class:`~few.core.lazy.Lazy`): when a fixed
+    list of modes is used without a threshold, no selection needs them, so they are only computed
+    if read.
     """
-    # no need to define extended functionality here, as the ModeResultOptional dataclass is inherited and provides the optional fields. We just need to inherit from it.
-    pass
+
+    estimated_mode_snr = LazyField()
+    sort_by_snr_indices = LazyField()

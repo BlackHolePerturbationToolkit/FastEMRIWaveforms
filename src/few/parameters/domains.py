@@ -237,7 +237,10 @@ class TwoRegionGridDomain(PEXDomain):
                 for name in ("chi1", "p", "e", "x")
             ]
         )
-        coords = self.forward_map(chi1, p, e, x)
+        return self._inside(self.forward_map(chi1, p, e, x), xp=xp)
+
+    def _inside(self, coords, xp=np):
+        """Whether the unit-cube coordinates ``coords`` (``(u, w, y, z)``) lie inside the grid."""
         edges = self.grid_edges
         inside = None
         for name, c in zip(self.grid_coordinates, coords):
@@ -246,6 +249,19 @@ class TwoRegionGridDomain(PEXDomain):
             ok = (c >= lo) & (c <= hi) & ~xp.isnan(c)
             inside = ok if inside is None else (inside & ok)
         return inside
+
+    def checked_forward_map(self, chi1, p, e, x):
+        """:meth:`forward_map` (with the region-A mask) of host arrays, raising
+        :class:`ValueError` as :meth:`check` does if any point lies outside the domain.
+
+        For evaluators that need the grid coordinates anyway: the domain test then reuses them
+        rather than mapping the points a second time."""
+        u, w, y, z, region_mask = self.forward_map(chi1, p, e, x, return_mask=True)
+        if not bool(np.all(self._inside((u, w, y, z)))):
+            raise ValueError(
+                f"Parameters lie outside the domain of {type(self).__name__}."
+            )
+        return u, w, y, z, region_mask
 
 
 class SeparatrixDomain(PEXDomain):

@@ -81,10 +81,24 @@ class ParallelModuleBase(Citable):
         else:
             self._backend_name = get_first_backend(self.supported_backends()).name
 
+    # The backend and its array module are looked up once and kept on the instance (`xp` is read
+    # on nearly every array operation). They cannot be pickled, so they are dropped from the
+    # pickled state and looked up again on first use after unpickling.
+    _UNPICKLED_CACHES = ("_backend_cache", "_xp_cache")
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        for key in self._UNPICKLED_CACHES:
+            state.pop(key, None)
+        return state
+
     @property
     def backend(self) -> Backend:
         """Access the underlying backend."""
-        return get_backend(self._backend_name)
+        backend = self.__dict__.get("_backend_cache")
+        if backend is None:
+            backend = self.__dict__["_backend_cache"] = get_backend(self._backend_name)
+        return backend
 
     @classmethod
     def supported_backends(cls) -> Sequence[str]:
@@ -116,7 +130,10 @@ class ParallelModuleBase(Citable):
     @property
     def xp(self) -> types.ModuleType:
         """Return the module providing ndarray capabilities"""
-        return self.backend.xp
+        xp = self.__dict__.get("_xp_cache")
+        if xp is None:
+            xp = self.__dict__["_xp_cache"] = self.backend.xp
+        return xp
 
     @property
     def backend_name(self) -> str:

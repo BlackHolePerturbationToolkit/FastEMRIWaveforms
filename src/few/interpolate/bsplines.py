@@ -37,6 +37,40 @@ def _broadcast_eval_points(xp, *xs) -> "tuple[tuple, list[xp_ndarray]]":
     xs = xp.broadcast_arrays(*(xp.atleast_1d(xp.asarray(x, dtype=xp.float64)) for x in xs))
     return xs[0].shape, [xp.ascontiguousarray(x.ravel()) for x in xs]
 
+
+def _grid_index_arrays(evaluator, grid_indices) -> "tuple[xp_ndarray, xp_ndarray]":
+    """The grid indices to evaluate as an int32 array, and their flat indices into the
+    coefficient array (real and imaginary parts interleaved for complex output).
+
+    They are kept for the last `grid_indices` seen (None, or an array, matched by identity), as
+    callers on a hot path pass the same array on every call (e.g. the mode indices of an
+    amplitude model's cached mode layout); this saves the small kernels building them. An array
+    passed as `grid_indices` must therefore not be modified in place between calls."""
+    cache = evaluator.__dict__.get("_grid_index_cache")
+    if cache is not None and cache[0] is grid_indices:
+        return cache[1], cache[2]
+    xp = evaluator.xp
+    if grid_indices is None:
+        mode_gi = xp.arange(evaluator.num_grids, dtype=xp.int32)
+    else:
+        mode_gi = xp.asarray(grid_indices, dtype=xp.int32)
+    if evaluator.complex_output:
+        flat_gi = xp.stack([2 * mode_gi, 2 * mode_gi + 1], axis=1).ravel().astype(xp.int32)
+    else:
+        flat_gi = mode_gi
+    if grid_indices is None or hasattr(grid_indices, "shape"):
+        evaluator.__dict__["_grid_index_cache"] = (grid_indices, mode_gi, flat_gi)
+    return mode_gi, flat_gi
+
+
+def _complex_from_parts(xp, real, imag) -> xp_ndarray:
+    """``real + 1j * imag`` as a new C-contiguous complex array, written through the real and
+    imaginary views of the output rather than via a complex temporary."""
+    out = xp.empty(real.shape, dtype=xp.complex128)
+    out.real[...] = real
+    out.imag[...] = imag
+    return out
+
 class StackedCubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of cubic B-splines coefficients to interpolate many complex functions sampled on the same 1D grids.
 
@@ -146,15 +180,7 @@ class StackedCubicBSplineEvaluator(ParallelModuleBase):
         c_in = self.coeff_flatten
         len_indiv_c = self.len_indiv_c
 
-        if grid_indices is None:
-            mode_gi = self.xp.arange(self.num_grids, dtype=self.xp.int32)
-        else:
-            mode_gi = self.xp.asarray(grid_indices, dtype=self.xp.int32)
-
-        if self.complex_output:
-            flat_gi = self.xp.stack([2 * mode_gi, 2 * mode_gi + 1], axis=1).ravel().astype(self.xp.int32)
-        else:
-            flat_gi = mode_gi
+        mode_gi, flat_gi = _grid_index_arrays(self, grid_indices)
 
         z = self.xp.zeros(len(flat_gi) * mx1)
 
@@ -164,7 +190,7 @@ class StackedCubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            return z[:, 0] + 1j * z[:, 1]
+            return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
 
@@ -321,15 +347,7 @@ class StackedUniformCubicBSplineEvaluator(ParallelModuleBase):
         c_in = self.coeff_flatten
         len_indiv_c = self.len_indiv_c
 
-        if grid_indices is None:
-            mode_gi = self.xp.arange(self.num_grids, dtype=self.xp.int32)
-        else:
-            mode_gi = self.xp.asarray(grid_indices, dtype=self.xp.int32)
-
-        if self.complex_output:
-            flat_gi = self.xp.stack([2 * mode_gi, 2 * mode_gi + 1], axis=1).ravel().astype(self.xp.int32)
-        else:
-            flat_gi = mode_gi
+        mode_gi, flat_gi = _grid_index_arrays(self, grid_indices)
 
         z = self.xp.zeros(len(flat_gi) * mx1)
 
@@ -346,7 +364,7 @@ class StackedUniformCubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            return z[:, 0] + 1j * z[:, 1]
+            return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
 
@@ -478,15 +496,7 @@ class StackedBicubicBSplineEvaluator(ParallelModuleBase):
         c_in = self.coeff_flatten
         len_indiv_c = self.len_indiv_c
 
-        if grid_indices is None:
-            mode_gi = self.xp.arange(self.num_grids, dtype=self.xp.int32)
-        else:
-            mode_gi = self.xp.asarray(grid_indices, dtype=self.xp.int32)
-
-        if self.complex_output:
-            flat_gi = self.xp.stack([2 * mode_gi, 2 * mode_gi + 1], axis=1).ravel().astype(self.xp.int32)
-        else:
-            flat_gi = mode_gi
+        mode_gi, flat_gi = _grid_index_arrays(self, grid_indices)
 
         z = self.xp.zeros(len(flat_gi) * mx1)
 
@@ -496,7 +506,7 @@ class StackedBicubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            return z[:, 0] + 1j * z[:, 1]
+            return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
 
@@ -680,15 +690,7 @@ class StackedUniformBicubicBSplineEvaluator(ParallelModuleBase):
         c_in = self.coeff_flatten
         len_indiv_c = self.len_indiv_c
 
-        if grid_indices is None:
-            mode_gi = self.xp.arange(self.num_grids, dtype=self.xp.int32)
-        else:
-            mode_gi = self.xp.asarray(grid_indices, dtype=self.xp.int32)
-
-        if self.complex_output:
-            flat_gi = self.xp.stack([2 * mode_gi, 2 * mode_gi + 1], axis=1).ravel().astype(self.xp.int32)
-        else:
-            flat_gi = mode_gi
+        mode_gi, flat_gi = _grid_index_arrays(self, grid_indices)
 
         z = self.xp.zeros(len(flat_gi) * mx1)
 
@@ -705,7 +707,7 @@ class StackedUniformBicubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            return z[:, 0] + 1j * z[:, 1]
+            return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
 
@@ -1058,19 +1060,11 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
         c_in = self.coeff_flatten
         len_indiv_c = self.len_indiv_c
 
-        if grid_indices is None:
-            mode_gi = self.xp.arange(self.num_grids, dtype=self.xp.int32)
-        else:
-            mode_gi = self.xp.asarray(grid_indices, dtype=self.xp.int32)
+        mode_gi, flat_gi = _grid_index_arrays(self, grid_indices)
+        total_num_grid_modes = 2 * self.num_grids if self.complex_output else self.num_grids
 
-        if self.complex_output:
-            flat_gi = self.xp.stack([2 * mode_gi, 2 * mode_gi + 1], axis=1).ravel().astype(self.xp.int32)
-            total_num_grid_modes = 2 * self.num_grids
-        else:
-            flat_gi = mode_gi
-            total_num_grid_modes = self.num_grids
-
-        z = self.xp.zeros(len(flat_gi) * mx1)
+        # the kernel writes every element, so the output need not be zeroed first
+        z = self.xp.empty(len(flat_gi) * mx1)
 
         self.interp3D(
             z, tx1, nx1, tx2, nx2, tx3, nx3, c_in,
@@ -1080,7 +1074,7 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            out = z[:, 0] + 1j * z[:, 1]
+            out = _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
         return out.reshape(shape + (len(mode_gi),))
@@ -1276,15 +1270,7 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
         c_in = self.coeff_flatten
         len_indiv_c = self.len_indiv_c
 
-        if grid_indices is None:
-            mode_gi = self.xp.arange(self.num_grids, dtype=self.xp.int32)
-        else:
-            mode_gi = self.xp.asarray(grid_indices, dtype=self.xp.int32)
-
-        if self.complex_output:
-            flat_gi = self.xp.stack([2 * mode_gi, 2 * mode_gi + 1], axis=1).ravel().astype(self.xp.int32)
-        else:
-            flat_gi = mode_gi
+        mode_gi, flat_gi = _grid_index_arrays(self, grid_indices)
 
         z = self.xp.zeros(len(flat_gi) * mx1)
 
@@ -1305,7 +1291,7 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            out = z[:, 0] + 1j * z[:, 1]
+            out = _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
         return out.reshape(shape + (len(mode_gi),))
@@ -1516,15 +1502,7 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
         c_in = self.coeff_flatten
         len_indiv_c = self.len_indiv_c
 
-        if grid_indices is None:
-            mode_gi = self.xp.arange(self.num_grids, dtype=self.xp.int32)
-        else:
-            mode_gi = self.xp.asarray(grid_indices, dtype=self.xp.int32)
-
-        if self.complex_output:
-            flat_gi = self.xp.stack([2 * mode_gi, 2 * mode_gi + 1], axis=1).ravel().astype(self.xp.int32)
-        else:
-            flat_gi = mode_gi
+        mode_gi, flat_gi = _grid_index_arrays(self, grid_indices)
 
         z = self.xp.zeros(len(flat_gi) * mx1)
 
@@ -1545,7 +1523,7 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
 
         if self.complex_output:
             z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
-            out = z[:, 0] + 1j * z[:, 1]
+            out = _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
         return out.reshape(shape + (len(mode_gi),))
