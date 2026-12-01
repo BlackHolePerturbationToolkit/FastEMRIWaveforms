@@ -5,7 +5,8 @@ import numpy as np
 # Python imports
 from ..core.modules import BackendLike
 from .base import InterpolatedTDSummationBase, SummationBase
-
+from typing import Mapping, Any
+from ..parameters.angles import OBSERVER_ANGLES, SOURCE_ANGLES
 
 class AAKSummation(InterpolatedTDSummationBase):
     """Calculate an AAK waveform from an input trajectory.
@@ -41,8 +42,33 @@ class AAKSummation(InterpolatedTDSummationBase):
         SummationBase.__init__(
             self, trajectory_result, mode_result, output_frame, **kwargs, force_backend=force_backend
         )
+        self._check_observer_angles(trajectory_result.initial_conditions)
 
         self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
+
+    @staticmethod
+    def _check_observer_angles(initial_conditions: Mapping[str, Any]) -> None:
+        """Raise if the observer-frame angles the AAK kernel needs are not all given.
+        Needed as the AAK doesn't trigger the normal angular parameter checks, as it
+        doesn't have a dedicated amplitude module.
+        """
+        observer = tuple(p.name for p in OBSERVER_ANGLES)
+        missing = [
+            name for name in observer if name not in initial_conditions
+        ]
+        given_source = [p.name for p in SOURCE_ANGLES if p.name in initial_conditions]
+        if not missing and not given_source:
+            return
+        message = f"The AAK waveform needs the observer-frame angles ({', '.join(observer)})"
+        if missing:
+            message += f"; missing: {', '.join(missing)}"
+        message += "."
+        if given_source:
+            message += (
+                f" Source-frame angles ({', '.join(given_source)}) were given, but AAK does not "
+                "support source-frame viewing angles."
+            )
+        raise ValueError(message)
 
     @property
     def waveform_generator(self):
