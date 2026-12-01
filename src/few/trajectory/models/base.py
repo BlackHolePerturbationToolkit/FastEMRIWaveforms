@@ -7,15 +7,16 @@ from typing import Callable, Optional, Union
 
 import numpy as np
 
-from ...odeint.base import ODEBase
-from ...core.modules import PicklesByReconstruction
-from ...parameters.masses import populate_dict_with_mass_parameters
 from ...core.exceptions import (
     InterpolantOutOfBoundsException,
     InterpolantOutOfBoundsNoFallbackException,
 )
-from ..geodesic import get_separatrix
+from ...core.modules import PicklesByReconstruction
+from ...odeint.base import ODEBase
 from ...parameters.base import ModelParameters
+from ...parameters.masses import populate_dict_with_mass_parameters
+from ..geodesic import get_separatrix
+
 
 class MultiscaleBinaryODEBase(ODEBase):
     """
@@ -109,12 +110,7 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
             "model_parameters_class must be implemented when subclassing InspiralPEXBase."
         )
 
-    def __init__(
-        self, 
-        *args,
-        bounded: bool = True, 
-        **kwargs
-    ):
+    def __init__(self, *args, bounded: bool = True, **kwargs):
         """
         Initialise the inspiral base class.
 
@@ -128,9 +124,9 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
             **kwargs: Additional keyword arguments, for flexibility. Also passed to the fallback when it is instantiated.
         """
         self.model_parameters = self.model_parameters_class(
-            kind = "trajectory",
-            state_vector_coordinates = self.state_vector_coordinates,
-            bounded = bounded,
+            kind="trajectory",
+            state_vector_coordinates=self.state_vector_coordinates,
+            bounded=bounded,
         )
         super().__init__(*args, **kwargs)
 
@@ -153,6 +149,38 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         raise NotImplementedError(
             "get_pex must be implemented when subclassing InspiralPEXBase."
         )
+
+    def boyer_lindquist_angles(
+        self, state_vector: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Return the Kerr Boyer-Lindquist action angles ``(Phi_phi, Phi_theta, Phi_r)`` corresponding
+        to the phases evolved by this model.
+
+        By default, the model phases are by definition the Kerr Boyer-Lindquist action angles.
+        Models with phase variables that are a different combination of the
+        action angles (e.g. a relabelling of the azimuthal phase for retrograde orbits) must
+        override this method to undo that relabelling.
+
+        Phases that the model does not evolve (e.g. ``Phi_theta`` for equatorial models) are
+        returned as zeros. As for :meth:`get_pex`, the model parameters must already be set.
+
+        Arguments:
+            state_vector: A state vector of shape ``(n_state_elements,)``, or a sequence of
+                state vectors of shape ``(n_state_elements, n_points)``.
+
+        Returns:
+            The Kerr Boyer-Lindquist action angles ``(Phi_phi, Phi_theta, Phi_r)``, each with shape
+            ``state_vector.shape[1:]``.
+        """
+        state_vector = np.asarray(state_vector)
+        angles = []
+        for label in ("Phi_phi", "Phi_theta", "Phi_r"):
+            if label in self.phase_labels:
+                angles.append(state_vector[self.state_element_index(label)].copy())
+            else:
+                angles.append(np.zeros(state_vector.shape[1:]))
+        return tuple(angles)
 
     def parameter_interval(
         self, name: str, p: float = None, e: float = None, x: float = None
@@ -293,6 +321,7 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         nearest = min(abs(d) for d in distances)
         return -nearest if any(d < 0 for d in distances) else nearest
 
+
 class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
     """
     This base class acts as a scaffold for the interpolation requirements of specific models.
@@ -307,11 +336,11 @@ class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
     """
 
     def __init__(
-            self, 
-            model_parameters: ModelParameters,
-            fallback: Optional[Callable] = None, 
-            **kwargs
-        ):
+        self,
+        model_parameters: ModelParameters,
+        fallback: Optional[Callable] = None,
+        **kwargs,
+    ):
         """
         Initialise the interpolant.
 

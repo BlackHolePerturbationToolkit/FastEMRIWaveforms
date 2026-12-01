@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Optional
 
 import numpy as np
 
+from ..core.citations import REFERENCE
 from ..interpolate.piecewise import StackedCubicSplineInterpolant
 from ..odeint.dopr853 import (
     dense_output_at_indices,
@@ -13,12 +14,6 @@ from ..odeint.dopr853 import (
     extend_spline_coefficients_to_final_interval,
     reverse_spline_coefficients,
     split_spline_coefficients,
-)
-from ..core.citations import REFERENCE
-from .conversions import (
-    PolarQuasiKeplerianSol,
-    RadialQuasiKeplerianSol,
-    boyer_lindquist_phases_to_darwin_phases,
 )
 
 if TYPE_CHECKING:
@@ -52,14 +47,6 @@ class TrajectoryResult[Citable]:
         None
     )
     """Spline coefficients for the continuous solution, if available. Should be in the format output by the DOP853 integrator."""
-
-    def __post_init__(self):
-        self.darwin_angles: Optional[np.ndarray] = None
-        """Array containing the Darwin angles (psi, chi, phi) if the `convert_to_boyer_lindquist` method has been called."""
-        self.bl_coordinates: Optional[np.ndarray] = None
-        """Array containing the Boyer-Lindquist coordinates (t, r, theta, phi) if the `convert_to_boyer_lindquist` method has been called."""
-        self.cartesian_coordinates: Optional[np.ndarray] = None
-        """Array containing the Cartesian coordinates (t, x, y, z) if the `convert_to_boyer_lindquist` method has been called."""
 
     @classmethod
     def module_references(cls) -> list[REFERENCE]:
@@ -219,58 +206,6 @@ class TrajectoryResult[Citable]:
                 y_all=self.state_vector,
             )
         return self._spline_interpolant
-
-    def convert_to_boyer_lindquist(self, time: np.ndarray):
-        """
-        Convert the Boyer-Lindquist phases in the solution to Darwin phases, and compute the Boyer-Lindquist coordinates.
-
-        This function assumes that the trajectory model uses quasi-Keplerian variables (p, e, x) and associated phases (Phi_phi, Phi_theta, Phi_r),
-        which are then converted to Boyer-Lindquist coordinates and Darwin phases. If the trajectory model does not use these variables, this function will not work correctly.
-
-        Sets the following attributes of this `TrajectoryResult`:
-            - `darwin_angles`, containing (psi, chi, phi)
-            - `bl_coordinates`, containing (t, r, theta, phi)
-            - `cartesian_coordinates`, containing (t, x, y, z)
-
-        Parameters:
-            time: The time points at which to compute the Boyer-Lindquist coordinates and Darwin phases.
-        """
-
-        traj_new = self.interpolate_solution(time)
-
-        p = traj_new.p
-        e = traj_new.get("e", default=0.0, cast_to_npoint_array=True)
-        x = traj_new.get("x", default=1.0, cast_to_npoint_array=True)
-        Phi_phi = traj_new.Phi_phi
-        Phi_theta = traj_new.get("Phi_theta", default=0.0, cast_to_npoint_array=True)
-        Phi_r = traj_new.get("Phi_r", default=0.0, cast_to_npoint_array=True)
-
-        psi, chi, phi = boyer_lindquist_phases_to_darwin_phases(
-            np.full_like(p, self.initial_conditions.get("chi1", 0.0)),
-            p,
-            e,
-            x,
-            Phi_phi,
-            Phi_theta,
-            Phi_r,
-        )
-
-        self.darwin_angles = np.array([psi, chi, phi])
-
-        r = RadialQuasiKeplerianSol(
-            p,
-            e,
-            psi,
-        )
-
-        theta = np.acos(PolarQuasiKeplerianSol(x, chi))
-
-        self.bl_coordinates = np.array([time, r, theta, phi])
-
-        x = r * np.sin(theta) * np.cos(phi)
-        y = r * np.sin(theta) * np.sin(phi)
-        z = r * np.cos(theta)
-        self.cartesian_coordinates = np.array([time, x, y, z])
 
     def interpolate_solution(
         self,
