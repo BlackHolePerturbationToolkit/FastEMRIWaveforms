@@ -222,7 +222,7 @@ class LMKNInterpolatedTDModeSum(
                 cores (fp32 accumulation), with relative errors of ~5e-4 (mismatches of ~3e-8) against
                 "double". Its cost scales with the range of n times the number of distinct (m, k), so it
                 is fastest relative to "single" for eccentric waveforms with many modes.
-                Does not support mode grouping or time_derivative.
+                Does not support mode grouping.
             time_derivative: If True, return the time derivative of the waveform instead of the
                 waveform itself. Default is False.
             **kwargs: For flexibility, not used in this module.
@@ -236,8 +236,6 @@ class LMKNInterpolatedTDModeSum(
                 raise ValueError("precision='half' is only available on GPU backends.")
             if self.mode_groups is not None:
                 raise ValueError("precision='half' does not support mode grouping.")
-            if time_derivative:
-                raise ValueError("precision='half' does not support time_derivative.")
 
         if len(self.t_knots) < 2:
             # Just leave the output array empty as there are no spline segments
@@ -255,7 +253,15 @@ class LMKNInterpolatedTDModeSum(
         ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
 
         if precision == "half":
-            self._sum_half(t0, dt, dense_knot_boundary_inds, custom_t_grid, use_custom_t_grid, device)
+            self._sum_half(
+                t0,
+                dt,
+                dense_knot_boundary_inds,
+                custom_t_grid,
+                use_custom_t_grid,
+                device,
+                time_derivative=bool(time_derivative),
+            )
             if unsorted:
                 self.out[:] = self.out[inverse_sort_order]
             return
@@ -366,9 +372,74 @@ class LMKNInterpolatedTDModeSum(
             n_cols_used=n_cols_used,
         )
 
-    def _sum_half(self, t0, dt, dense_knot_boundary_inds, custom_t_grid, use_custom_t_grid, device):
+    def _half_derivative_interp_array(self) -> "xp_ndarray":
+        """Amplitude spline array for the time derivative of the waveform in the half-precision sum.
+        The chain-ruled amplitudes are replaced by cubic Hermite interpolants on each interval. 
+        """
+        xp = self.xp
+        n_knots = len(self.t_knots)
+        num_modes = self.spline.ninterps // 2
+
+        # amplitude coefficients in powers of tau = t - t_knot, shape (4, n_segs, num_modes)
+        a = self.spline.interp_array.reshape(4, n_knots, 2 * num_modes)[:, :-1]
+        a = a[..., :num_modes] + 1j * a[..., num_modes:]
+        h = xp.diff(self.t_knots)[:, None]  # (n_segs, 1)
+
+        # A, dA/dt and d2A/dt2 at tau = 0 and tau = h
+        A0, dA0, ddA0 = a[0], a[1], 2.0 * a[2]
+        A1 = a[0] + h * (a[1] + h * (a[2] + h * a[3]))
+        dA1 = a[1] + h * (2.0 * a[2] + 3.0 * h * a[3])
+        ddA1 = 2.0 * a[2] + 6.0 * h * a[3]
+
+        # phase coefficients in the nested form of td_sum_eval_phase (in s = tau / h), shape
+        # (8, n_segs, 3) for (Phi_phi, Phi_theta, Phi_r); their first and second s-derivatives at
+        # s = 0 and s = 1, converted to t-derivatives
+        c = xp.asarray(self.phase_interp_array).reshape(8, n_knots, 3)[:, :-1]
+        w0 = (c[1] + c[2]) / h
+        w1 = (c[1] - c[2] - c[3]) / h
+        dw0 = 2.0 * (c[4] + c[3] - c[2]) / h**2
+        dw1 = 2.0 * (c[4] + c[5] - c[2] - 2.0 * c[3]) / h**2
+
+        # per-mode frequencies: (n_segs, 3) @ (3, num_modes), with (m, k, n) matching the phases
+        mkn = xp.asarray(self.spline_modes_arr)[:, 1:].T.astype(np.float64)
+        om0, om1, dom0, dom1 = (w @ mkn for w in (w0, w1, dw0, dw1))
+
+        # B and dB/dt at both knots
+        B0 = dA0 - 1j * om0 * A0
+        B1 = dA1 - 1j * om1 * A1
+        D0 = ddA0 - 1j * (dom0 * A0 + om0 * dA0)
+        D1 = ddA1 - 1j * (dom1 * A1 + om1 * dA1)
+
+        # cubic Hermite coefficients in powers of tau
+        slope = (B1 - B0) / h
+        b = xp.zeros((4, n_knots, num_modes), dtype=np.complex128)
+        b[0, :-1] = B0
+        b[1, :-1] = D0
+        b[2, :-1] = (3.0 * slope - 2.0 * D0 - D1) / h
+        b[3, :-1] = (D0 + D1 - 2.0 * slope) / h**2
+
+        out = xp.empty((4, n_knots, 2 * num_modes), dtype=np.float64)
+        out[..., :num_modes] = b.real
+        out[..., num_modes:] = b.imag
+        return out.reshape(-1)
+
+    def _sum_half(
+        self,
+        t0,
+        dt,
+        dense_knot_boundary_inds,
+        custom_t_grid,
+        use_custom_t_grid,
+        device,
+        time_derivative: bool = False,
+    ):
         """Half-precision (tensor-core) summation into `self.out`; see `sum`."""
         xp = self.xp
+        interp_array = (
+            self._half_derivative_interp_array()
+            if time_derivative
+            else self.spline.interp_array
+        )
         plan = self._half_plan()
         n_segs = len(self.t_knots) - 1
         n_cols, n_ksteps = plan["n_cols"], plan["n_ksteps"]
@@ -381,7 +452,7 @@ class LMKNInterpolatedTDModeSum(
         self.backend.get_waveform_half_wrap(
             self.out.reshape(-1),
             self.t_knots,
-            self.spline.interp_array,
+            interp_array,
             xp.asarray(self.phase_interp_array),
             xp.ascontiguousarray(xp.asarray(self._ordered_summation_weights, dtype=np.complex128)),
             dense_knot_boundary_inds,
