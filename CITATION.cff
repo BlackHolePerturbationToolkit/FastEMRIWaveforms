@@ -111,7 +111,7 @@ references:
         given-names: Michael L.
       - family-names: Warburton
         given-names: Niels
-      - family-names: Hugues
+      - family-names: Hughes
         given-names: Scott A.
     doi: 10.1103/PhysRevLett.126.051102
     year: 2021
@@ -123,7 +123,7 @@ references:
       Rapid Generation of Fully Relativistic Extreme-Mass-Ratio-Inspiral
       Waveform Templates for LISA Data Analysis
     pages: 6
-    start: 51102
+    start: '051102'
     publisher:
       name: American Physical Society
     url: 'https://link.aps.org/doi/10.1103/PhysRevLett.126.051102'
@@ -143,7 +143,7 @@ references:
         given-names: Lorenzo
       - family-names: Warburton
         given-names: Niels
-      - family-names: Hugues
+      - family-names: Hughes
         given-names: Scott A.
     doi: 10.1103/physrevd.104.064047
     year: 2021
@@ -155,7 +155,7 @@ references:
       Fast extreme-mass-ratio-inspiral waveforms: New tools for millihertz
       gravitational-wave data analysis
     pages: 25
-    start: 64047
+    start: '064047'
     publisher:
       name: American Physical Society
     url: 'https://link.aps.org/doi/10.1103/PhysRevD.104.064047'
@@ -183,7 +183,7 @@ references:
       Reduced-Order Modeling with Artificial Neurons for Gravitational-Wave
       Inference
     pages: 7
-    start: 211101
+    start: '211101'
     publisher:
       name: American Physical Society
     url: 'https://link.aps.org/doi/10.1103/PhysRevLett.122.211101'
@@ -209,7 +209,7 @@ references:
       Extreme mass ratio inspirals on the equatorial plane in the adiabatic
       order
     pages: 18
-    start: 64005
+    start: '064005'
     publisher:
       name: American Physical Society
     url: 'https://link.aps.org/doi/10.1103/PhysRevD.102.064005'
@@ -233,7 +233,7 @@ references:
     issue: 6
     title: Location of the last stable orbit in Kerr spacetime
     pages: 16
-    start: 64007
+    start: '064007'
     publisher:
       name: American Physical Society
     url: 'https://link.aps.org/doi/10.1103/physrevd.101.064007'
@@ -259,7 +259,7 @@ references:
       Improved analytic extreme-mass-ratio inspiral model for scoping out eLISA
       data analysis
     pages: 8
-    start: 232002
+    start: '232002'
     publisher:
       name: IOP Publishing
     issn: 1361-6382
@@ -284,7 +284,7 @@ references:
     issue: 4
     title: Augmented kludge waveforms for detecting extreme-mass-ratio inspirals
     pages: 17
-    start: 44005
+    start: '044005'
     publisher:
       name: American Physical Society
     url: 'https://link.aps.org/doi/10.1103/PhysRevD.96.044005'
@@ -310,7 +310,7 @@ references:
       LISA capture sources: Approximate waveforms, signal-to-noise ratios, and
       parameter estimation accuracy
     pages: 24
-    start: 82005
+    start: '082005'
     publisher:
       name: American Physical Society
     url: 'https://link.aps.org/doi/10.1103/PhysRevD.69.082005'
@@ -328,7 +328,7 @@ references:
         given-names: Michael L.
       - family-names: Chua
         given-names: Alvin J. K.
-      - family-names: Hugues
+      - family-names: Hughes
         given-names: Scott A.
       - family-names: Warburton
         given-names: Niels
@@ -366,14 +366,43 @@ references:
     month: 8
     journal: Classical and Quantum Gravity
     volume: 42
+    issue: 16
     title: >-
       A note on the conversion of orbital angles for extreme mass ratio inspirals
-    pages: 167001
+    start: '167001'
     publisher:
       name: IOP Publishing
     issn: 1361-6382
     identifiers:
       - type: other
         value: 'arXiv:gr-qc/2411.04955'
+        description: arXiv preprint of this article
+    type: article
+  - abbreviation: "Mathews:2025txc"
+    authors:
+      - family-names: Mathews
+        given-names: Josh
+      - family-names: Wardell
+        given-names: Barry
+      - family-names: Pound
+        given-names: Adam
+      - family-names: Warburton
+        given-names: Niels
+    doi: 10.1103/ph3p-mscl
+    year: 2026
+    month: 3
+    journal: Physical Review D
+    volume: 113
+    issue: 6
+    title: >-
+      Postadiabatic self-force waveforms: Slowly spinning primary and precessing
+      secondary
+    start: '064034'
+    publisher:
+      name: American Physical Society
+    issn: 2470-0029
+    identifiers:
+      - type: other
+        value: 'arXiv:gr-qc/2510.16113'
         description: arXiv preprint of this article
     type: article
