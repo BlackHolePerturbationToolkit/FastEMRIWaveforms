@@ -76,11 +76,11 @@ def main() -> int:
 
     if not args.check:
         OUTPUT_FILE.write_text(expected, encoding="utf-8")
-        print(f"Wrote {OUTPUT_FILE.relative_to(REPOSITORY_ROOT)}")  # noqa: T201
+        print(f"Wrote {OUTPUT_FILE.relative_to(REPOSITORY_ROOT)}")
         return 0
 
     if current == expected:
-        print("PAPERS.bib is up to date with CITATION.cff.")  # noqa: T201
+        print("PAPERS.bib is up to date with CITATION.cff.")
         return 0
 
     sys.stdout.writelines(
@@ -91,7 +91,7 @@ def main() -> int:
             tofile="PAPERS.bib (generated from CITATION.cff)",
         )
     )
-    print(  # noqa: T201
+    print(
         "\nPAPERS.bib is out of date with CITATION.cff. Run\n\n"
         "    python .github/scripts/generate_bibliography.py\n\n"
         "and commit the result."

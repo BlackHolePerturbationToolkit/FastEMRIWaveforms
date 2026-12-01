@@ -145,11 +145,11 @@ few = "src/few"       #@SKIP_PLUGIN@
 
 extend-include = [
   "!*.py",
+  "!src/few/core/config.py",
+  "!src/few/core/exceptions.py",
   # Enable Ruff on a white-list approach for now
   "!src/few/core/files/manager.py",
   "!src/few/core/files/registry.py",
-  "!src/few/core/config.py",
-  "!src/few/core/exceptions.py",
   "!src/few/core/globals.py",
 ]
 
@@ -160,7 +160,8 @@ lint.extend-select = [
 
 lint.ignore = [ "E741" ]
 
-lint.extend-per-file-ignores."*.ipynb" = [ "T201" ] # Allow "print" statements in notebooks
+lint.extend-per-file-ignores."*.ipynb" = [ "T201" ]              # Allow "print" statements in notebooks
+lint.extend-per-file-ignores.".github/scripts/*.py" = [ "T201" ] # CLI scripts: printing is their output
 
 [tool.pyproject-fmt]
 max_supported_python = "3.13"
