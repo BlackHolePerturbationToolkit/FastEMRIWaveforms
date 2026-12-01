@@ -523,8 +523,11 @@ void get_waveform(cmplx *waveform, double* interp_array,
 
     // the kernel reads the knot times and segment bounds on the device
     const size_t h_t_bytes = ((size_t)init_len * sizeof(double) + 255) & ~(size_t)255;
+    int dev;
+    gpuErrchk(cudaGetDevice(&dev));
     char *scratch = nullptr;
-    gpuErrchk(cudaMallocAsync((void **)&scratch, h_t_bytes + (size_t)init_len * sizeof(int), s));
+    gpuErrchk(cudaMallocFromPoolAsync((void **)&scratch, h_t_bytes + (size_t)init_len * sizeof(int),
+                                      few_scratch_pool(dev), s));
     double *d_h_t = (double *)scratch;
     int *d_bounds = (int *)(scratch + h_t_bytes);
     gpuErrchk(cudaMemcpyAsync(d_h_t, h_t, (size_t)init_len * sizeof(double), cudaMemcpyHostToDevice, s));
