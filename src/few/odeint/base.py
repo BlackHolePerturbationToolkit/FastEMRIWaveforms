@@ -3,7 +3,7 @@ Contains the ODEBase baseclass that handles evaluating the ODE
 """
 
 from abc import ABC, abstractmethod
-from typing import Callable, Optional, Tuple, overload
+from typing import Callable, Optional, overload
 
 import numpy as np
 
@@ -633,7 +633,7 @@ class EventGroupBase(Citable):
         spline_info: tuple | None,
         integrator: object,
         idx: int = 0,
-    ) -> Tuple[float, np.ndarray]:
+    ) -> Optional[np.ndarray]:
         """
         The action associated with the event `idx` of the group, modifying the state
         vector. The user should implement this method when defining a new event group.
@@ -654,7 +654,8 @@ class EventGroupBase(Citable):
             spline_coeffs: Spline coefficients corresponding to the current step, for evaluating dense output.
 
         Returns:
-            new state vector
+            New state vector. An action that does not change the state (e.g. one that only logs)
+            may return None, which leaves the state as it is.
         """
         return y
 
@@ -665,7 +666,7 @@ class EventGroupBase(Citable):
         spline_info: tuple | None,
         integrator: object,
         idx: int = 0,
-    ) -> Tuple[float, np.ndarray]:
+    ) -> np.ndarray:
         """
         Apply the action of the event, storing the state at the event in
         `self.trigger_locations`.
@@ -676,10 +677,10 @@ class EventGroupBase(Citable):
             spline_info: Tuple of information for dense output evaluation, or None where no dense
                 output is available (with fixed stepping, and at initialisation).
             integrator: The integrator object, providing access to additional state variables.
-            **kwargs: Additional keyword arguments for the action method, for flexibility.
+            idx: Index of the event in the group to apply.
 
         Returns:
-            (new time, new position)
+            New state vector (the input state if the action returned None).
         """
         y_new = self.action(t, y, spline_info, integrator, idx=idx)
         if y_new is None:
