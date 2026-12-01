@@ -15,7 +15,9 @@ def test_spin_flip_transform_refuses_a_family_with_polar_modes():
     modes (for spherical orbits it moves k -> -k - 2m, even for k = 0), so the transform must
     refuse retrograde input for such a mode library rather than apply the wrong relation."""
     library = ModeLibrary(
-        mode_numbers=ModeBuilder()(lmax=3, kmax=2), mode_labels=["l", "m", "k", "n"]
+        mode_numbers=ModeBuilder()(lmax=3, kmax=2),
+        mode_labels=["l", "m", "k", "n"],
+        force_backend="cpu",  # the transform is applied with numpy below
     )
     transform = PositiveInclinationModeTransform()
     p = np.linspace(6.0, 9.0, 4)
