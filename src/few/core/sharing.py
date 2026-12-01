@@ -250,19 +250,25 @@ def _children(obj, cp) -> list:
     return []
 
 
-def _is_shareable(obj) -> bool:
-    """Whether `obj` is a module that declares itself read-only once built (``shareable = True``,
-    e.g. an interpolated amplitude model)."""
-    return _is_ours(type(obj)) and getattr(type(obj), "shareable", False) is True
+def _shareable_flag(obj) -> Optional[bool]:
+    """The ``shareable`` flag of a FEW module (True: read-only once built, e.g. an interpolated
+    amplitude model; False: it may write to its arrays), or None if its class has no such flag."""
+    if not _is_ours(type(obj)):
+        return None
+    flag = getattr(type(obj), "shareable", None)
+    return None if flag is None else flag is True
 
 
 def _shared_arrays(root: Any, min_bytes: int) -> dict[int, Any]:
-    """The CuPy arrays of at least `min_bytes` to export through CUDA IPC (by id): those held by
-    shareable modules, which are read-only once built.
+    """The CuPy arrays of at least `min_bytes` to export through CUDA IPC (by id): those that
+    belong to shareable modules, which are read-only once built.
 
-    Other large arrays (e.g. work buffers a module overwrites on every call) are not shared:
-    importing processes would all write to the same device memory. They are copied instead, so
-    each importer gets its own.
+    An array belongs to the nearest module above it that has a ``shareable`` flag: objects without
+    the flag (e.g. the spline evaluators inside an amplitude model) inherit it from the object
+    holding them, while a module setting ``shareable = False`` keeps its arrays private even inside
+    a shareable one. Arrays that are not shared (e.g. work buffers a module overwrites on every
+    call) are copied, so that each importer has its own: sharing them would make every importing
+    process write to the same device memory.
     """
     import cupy as cp
 
@@ -274,7 +280,9 @@ def _shared_arrays(root: Any, min_bytes: int) -> dict[int, Any]:
         if (id(obj), inside) in seen:
             continue
         seen.add((id(obj), inside))
-        inside = inside or _is_shareable(obj)
+        flag = _shareable_flag(obj)
+        if flag is not None:
+            inside = flag
         if issubclass(type(obj), cp.ndarray):
             if inside and obj.nbytes >= min_bytes:
                 shared[id(obj)] = obj  # keep it referenced, so that its id stays unique
@@ -364,13 +372,15 @@ def export_model(model: Any, min_bytes: int = 1 << 20) -> bytes:
     """Serialise `model` (e.g. a waveform model) for :func:`import_model` in other processes,
     without copying its large, read-only GPU arrays.
 
-    Every CuPy array of at least `min_bytes` held by a shareable module (one declaring
-    ``shareable = True``, i.e. read-only once built, such as an interpolated amplitude model) is
-    replaced by a CUDA IPC handle to its device memory, which importing processes map instead of
-    allocating their own copy. Other arrays, which their modules may overwrite, are copied, so that
-    each importer has its own. Modules holding shared arrays (and the objects leading to them) are
-    serialised by state; everything else is pickled as usual (FEW modules that pickle by
-    reconstruction, such as trajectory generators, are rebuilt by the importer).
+    Every CuPy array of at least `min_bytes` that belongs to a ``shareable`` module (one that is
+    read-only once built, e.g. the spline-based amplitude models) is replaced by a CUDA IPC handle
+    to its device memory, which importing processes map instead of allocating their own copy.
+    Arrays of other modules are never shared, as their owners may write to them; they are copied,
+    so that each importer has its own. An object without a ``shareable`` flag (e.g. a spline
+    evaluator inside an amplitude model) follows the module holding it. Modules holding shared
+    arrays (and the objects leading to them) are serialised by state; everything else is pickled
+    as usual (FEW modules that pickle by reconstruction, such as trajectory generators, are
+    rebuilt by the importer).
 
     Requirements:
 
@@ -383,7 +393,7 @@ def export_model(model: Any, min_bytes: int = 1 << 20) -> bytes:
 
     Parameters:
         model: The object to export.
-        min_bytes: Size from which a CuPy array is shared rather than copied.
+        min_bytes: Size from which a CuPy array of a shareable module is shared rather than copied.
 
     Returns:
         The serialised model.
