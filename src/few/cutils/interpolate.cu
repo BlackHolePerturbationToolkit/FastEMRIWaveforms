@@ -301,8 +301,9 @@ void fit_wrap(int m, int n, double *a, double *b, double *c, double *d_in, void 
   CUSPARSE_CALL(cusparseSetStream(handle, s));
 
   CUSPARSE_CALL(cusparseDgtsv2StridedBatch_bufferSizeExt(handle, m, a, b, c, d_in, n, m, &bufferSizeInBytes));
-  // stream-ordered allocation: cudaMalloc/cudaFree would synchronise the whole device
-  gpuErrchk(cudaMallocAsync(&pBuffer, bufferSizeInBytes, s));
+  // stream-ordered allocation (cudaMalloc/cudaFree would synchronise the whole device), from a
+  // pool that keeps its memory between calls
+  gpuErrchk(cudaMallocFromPoolAsync(&pBuffer, bufferSizeInBytes, few_scratch_pool(dev), s));
 
   // solve banded matrix problem
   CUSPARSE_CALL(cusparseDgtsv2StridedBatch(handle,
@@ -1444,29 +1445,6 @@ static TDHalfPlan td_half_build_plan(const std::vector<int> &mode_inds, int num_
   return plan;
 }
 
-// Stream-ordered pool for the half-precision scratch (plan and work arrays), one per device. It keeps up to
-// TD_HALF_POOL_KEEP bytes reserved between calls, so that repeated calls do not pay for cudaMalloc.
-#define TD_HALF_POOL_KEEP (256ull << 20)
-static cudaMemPool_t td_half_pool(int dev)
-{
-  static std::mutex mutex;
-  static std::map<int, cudaMemPool_t> pools;
-  std::lock_guard<std::mutex> lock(mutex);
-  auto it = pools.find(dev);
-  if (it != pools.end())
-    return it->second;
-  cudaMemPoolProps props = {};
-  props.allocType = cudaMemAllocationTypePinned;
-  props.location.type = cudaMemLocationTypeDevice;
-  props.location.id = dev;
-  cudaMemPool_t pool;
-  gpuErrchk(cudaMemPoolCreate(&pool, &props));
-  unsigned long long keep = TD_HALF_POOL_KEEP;
-  gpuErrchk(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &keep));
-  pools[dev] = pool;
-  return pool;
-}
-
 static size_t td_half_align(size_t bytes) { return (bytes + 255) & ~(size_t)255; }
 #endif
 
@@ -1504,7 +1482,7 @@ void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array,
   const size_t scale_bytes = td_half_align((size_t)n_segs * n_cols * sizeof(float));
   char *scratch = nullptr;
   gpuErrchk(cudaMallocFromPoolAsync((void **)&scratch, plan_bytes + C_bytes + cmax_bytes + B_bytes + scale_bytes,
-                                    td_half_pool(dev), s));
+                                    few_scratch_pool(dev), s));
   int *d_plan = (int *)scratch;
   double2 *C_work = (double2 *)(scratch + plan_bytes);
   unsigned long long *cmax_work = (unsigned long long *)(scratch + plan_bytes + C_bytes);
