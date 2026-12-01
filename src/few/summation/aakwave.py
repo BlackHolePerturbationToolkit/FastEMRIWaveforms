@@ -133,7 +133,7 @@ class AAKSummation(InterpolatedTDSummationBase):
             inverse_sort_order,
             _,
         ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
-        # get_waveform reads the segment boundaries on the host to launch the kernels
+        # get_waveform reads the segment boundaries on the host to size its launch
         knot_boundary_inds = np.asarray(
             knot_boundary_inds.get() if hasattr(knot_boundary_inds, "get") else knot_boundary_inds,
             dtype=np.int32,
@@ -151,7 +151,7 @@ class AAKSummation(InterpolatedTDSummationBase):
         ).flatten()
 
         # the knot times and segment boundaries stay on the host for every backend: get_waveform
-        # reads them on the CPU to launch one kernel per knot segment
+        # reads them on the CPU to size its launch, and copies them to the device itself
         self.waveform_generator(
             self.out,
             interp_coeffs_in,
