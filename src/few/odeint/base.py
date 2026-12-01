@@ -681,6 +681,9 @@ class EventGroupBase(Citable):
         Returns:
             (new time, new position)
         """
-        y = self.action(t, y, spline_info, integrator, idx=idx)
-        self.trigger_locations[idx].append([t.copy(), y.copy()])
-        return y
+        y_new = self.action(t, y, spline_info, integrator, idx=idx)
+        if y_new is None:
+            # an action that returns nothing (e.g. one that only logs) leaves the state as it is
+            y_new = y
+        self.trigger_locations[idx].append([t.copy(), y_new.copy()])
+        return y_new
