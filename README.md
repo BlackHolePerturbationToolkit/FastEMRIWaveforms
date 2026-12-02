@@ -15,10 +15,11 @@ This package contains a highly modular framework for the rapid generation of acc
 ### Apple Silicon (Metal)
 
 On Apple Silicon Macs, an optional Metal backend accelerates the interpolated
-time-domain mode summation. Build with `--config-settings=cmake.define.FEW_WITH_METAL=ON`
-and select it explicitly with `force_backend="metal"`; the default backend
-selection is unchanged. Results agree with the CPU backend to ~1e-11 relative
-L2 or better. Run `python -m unittest few.tests.test_metal_backend -v` to check it.
+time-domain mode summation. It is included in Apple Silicon builds (disable it
+with `--config-settings=cmake.define.FEW_WITH_METAL=OFF`) but is never selected
+automatically: request it with `force_backend="metal"`. Results agree with the
+CPU backend to ~1e-11 relative L2 or better. Run
+`python -m unittest few.tests.test_metal_backend -v` to check it.
 
 ## Getting started
 

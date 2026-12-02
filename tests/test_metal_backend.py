@@ -1,7 +1,6 @@
 """Check explicit selection and the native summation against the CPU kernel."""
 
 import unittest
-from importlib.util import find_spec
 
 import numpy as np
 
@@ -17,15 +16,18 @@ class MetalSelectionTest(unittest.TestCase):
         self.assertNotEqual(InterpolatedModeSum().backend_name, "metal")
 
 
-    @unittest.skipIf(find_spec("few_backend_metal"), "Metal extension is installed")
-    def test_metal_unavailable_in_default_build(self):
+    @unittest.skipIf(has_backend("metal"), "Metal backend is available")
+    def test_unavailable_metal_raises(self):
+        # Not built (non-Apple-Silicon, or FEW_WITH_METAL=OFF) or no Metal device.
         self.assertFalse(has_backend("metal"))
         with self.assertRaises(BackendAccessException):
             get_backend("metal")
         self.assertEqual(get_backend("cpu").name, "cpu")
 
 
-@unittest.skipUnless(find_spec("few_backend_metal"), "Metal extension was not built")
+@unittest.skipUnless(
+    has_backend("metal"), "Metal backend unavailable (not built, or no Metal device)"
+)
 class MetalSummationTest(unittest.TestCase):
     def test_features(self):
         backend = get_backend("metal")
