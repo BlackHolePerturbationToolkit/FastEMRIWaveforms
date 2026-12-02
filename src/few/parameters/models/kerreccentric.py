@@ -79,50 +79,60 @@ class KerrEccentricDomain(TwoRegionGridDomain):
         return edge + buffer
 
     def max_e(self, p, x, chi1, p_sep=None, *, apply_edge_buffer=True):
-        from ...numerics.roots import _brentq_jit
         from ...trajectory.geodesic import get_separatrix
 
         # max_e inverts min_p: the domain-of-validity edge sits `buffer` inside the grid edge, so
         # the grid edge is inverted at p - buffer
         buffer = self.edge_buffer if apply_edge_buffer else 0.0
-        p_grid = p - buffer
-        sep_buffer = self.mapping.DELTAPMIN
-
-        p_sep_min_buffer = get_separatrix(chi1, 0, x) + sep_buffer + buffer
+        p_sep_min_buffer = get_separatrix(chi1, 0, x) + self.mapping.DELTAPMIN + buffer
         if p < p_sep_min_buffer:
             raise ValueError(
                 "Interpolation: p out of bounds. Must be greater than innermost stable "
                 f"circular orbit + buffer = {p_sep_min_buffer}."
             )
 
-        emax = self._max_e_w_edge(p, x, chi1, apply_edge_buffer=apply_edge_buffer)
-        if get_separatrix(chi1, emax, x) + sep_buffer > p_grid:
-            emax = _brentq_jit(
-                _emax_sep, 0, emax, (chi1, p_grid - sep_buffer, x), TOLERANCE
-            )
-        return emax
+        # The inner edge (u = 0) caps e at e_sep. On [0, e_sep] u >= 0, where w increases
+        # monotonically with e, so the w = 1 edge there is the unique root
+        p_grid = p - buffer
+        e_sep = self._e_on_inner_edge(p_grid, x, chi1)
+        return self._w_edge_in(0.0, e_sep, p_grid, chi1)
 
     def outer_max_e(self, p, x, chi1, p_sep=None):
         # the w = 1 edge of the grid alone; max_e additionally limits it by the separatrix
         # (the inner edge), which is not a boundary for backwards integration
-        return self._max_e_w_edge(p, x, chi1, apply_edge_buffer=False)
+        e_sep = self._e_on_inner_edge(p, x, chi1)
+        e_w = self._w_edge_in(0.0, e_sep, p, chi1)
+        if e_w < e_sep:
+            # the w = 1 edge meets this p on the grid (u >= 0)
+            return e_w
+        # The edge lies past the inner edge (u < 0), where the map is extrapolated: for even
+        # beta, w is not monotonic in e there, so search only beyond e_sep
+        return self._w_edge_in(e_sep, self.mapping.EMAX, p, chi1)
 
-    def _max_e_w_edge(self, p, x, chi1, *, apply_edge_buffer=True):
-        """The grid's eccentricity edge ``w = 1`` at ``p`` (capped at ``EMAX``), with the
-        domain-of-validity edge inverted at ``p - edge_buffer`` when ``apply_edge_buffer``."""
+    def _e_on_inner_edge(self, p_grid, x, chi1):
+        """The eccentricity at which the grid's inner edge (``u = 0``, one ``DELTAPMIN`` above
+        the separatrix) reaches ``p_grid``, capped to ``[0, EMAX]``."""
         from ...numerics.roots import _brentq_jit
+        from ...trajectory.geodesic import get_separatrix
 
         emax = self.mapping.EMAX
-        if p > self.min_p(emax, x, chi1, apply_edge_buffer=apply_edge_buffer):
+        p_target = p_grid - self.mapping.DELTAPMIN
+        if get_separatrix(chi1, emax, x) <= p_target:
             return emax
+        if get_separatrix(chi1, 0.0, x) >= p_target:
+            return 0.0
+        return _brentq_jit(_emax_sep, 0.0, emax, (chi1, p_target, x), TOLERANCE)
 
-        buffer = self.edge_buffer if apply_edge_buffer else 0.0
+    def _w_edge_in(self, e_lo, e_hi, p_grid, chi1):
+        """The grid's eccentricity edge ``w = 1`` at ``p_grid``, searched in ``[e_lo, e_hi]``
+        (where ``w <= 1`` at ``e_lo``); ``e_hi`` if ``w`` does not reach 1 below it."""
+        from ...numerics.roots import _brentq_jit
+
         z = self.mapping.z_of_a(chi1)
-        args = (chi1, p - buffer, z, self.alpha, self.beta)
-        # deep below the separatrix w(EMAX) can drop below 1: then no w = 1 edge lies below EMAX
-        if _emax_w(emax, args) <= 0.0:
-            return emax
-        return _brentq_jit(_emax_w, 0, emax, args, TOLERANCE)
+        args = (chi1, p_grid, z, self.alpha, self.beta)
+        if e_hi <= e_lo or _emax_w(e_hi, args) <= 0.0:
+            return e_hi
+        return _brentq_jit(_emax_w, e_lo, e_hi, args, TOLERANCE)
 
 
 class KerrEccentricModelParameters(VacuumGRModelParameters):

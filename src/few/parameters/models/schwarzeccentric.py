@@ -9,7 +9,7 @@ separatrix ``6 + 2e``.
 
 import numpy as np
 
-from ..base import VacuumGRModelParameters, ParameterRole
+from ..base import ParameterRole, VacuumGRModelParameters
 from ..coordinates import ELQ, PEX
 from ..domains import PEXDomain
 from ..mappings import schwarzeccentric as schwarzeccentric_map
@@ -39,7 +39,13 @@ class SchwarzEccentricDomain(PEXDomain):
 
     def max_e(self, p, x=1.0, chi1=0.0, p_sep=None, *, apply_edge_buffer=True):
         buffer = self.edge_buffer if apply_edge_buffer else 0.0
-        e_inner = (p - buffer - self.mapping._pmin_of_p_sep(6.0)) / 2.0
+        p_min_circular = self.mapping._pmin_of_p_sep(6.0) + buffer
+        if np.any(np.asarray(p) < p_min_circular):
+            raise ValueError(
+                "Interpolation: p out of bounds. Must be greater than innermost stable "
+                f"circular orbit + buffer = {p_min_circular}."
+            )
+        e_inner = (p - p_min_circular) / 2.0
         return np.minimum(self.mapping.EMAX_SCHW, e_inner)
 
     def outer_max_e(self, p, x=1.0, chi1=0.0, p_sep=None):
@@ -58,7 +64,9 @@ class SchwarzEccentricModelParameters(VacuumGRModelParameters):
         edge_buffer: float = 0.1,
     ):
         self.state = PEX if state_vector_coordinates == "pex" else ELQ
-        self.domain = SchwarzEccentricDomain(edge_buffer=edge_buffer) if bounded else None
+        self.domain = (
+            SchwarzEccentricDomain(edge_buffer=edge_buffer) if bounded else None
+        )
         super().__init__(self._declare(kind, state_vector_coordinates))
 
     def _declare(self, kind, coordinates):

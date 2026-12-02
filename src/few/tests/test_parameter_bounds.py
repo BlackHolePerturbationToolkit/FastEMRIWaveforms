@@ -79,10 +79,16 @@ def test_schwarzeccentric_max_e_inverts_min_p(apply_edge_buffer):
         )
     for p in (6.5, 7.0, 7.5, 8.0, 20.0):
         e = domain.max_e(p, apply_edge_buffer=apply_edge_buffer)
-        assert e <= emax
-        if e >= 0.0:
-            point = dict(chi1=0.0, p=p, e=e, x=1.0)
-            assert domain.contains(point, apply_edge_buffer=apply_edge_buffer)
+        assert 0.0 <= e <= emax
+        point = dict(chi1=0.0, p=p, e=e, x=1.0)
+        assert domain.contains(point, apply_edge_buffer=apply_edge_buffer)
+    # below the innermost circular orbit no eccentricity is allowed: raise, as Kerr does,
+    # rather than return a negative eccentricity
+    p_circ = domain.min_p(0.0, apply_edge_buffer=apply_edge_buffer)
+    assert domain.max_e(p_circ, apply_edge_buffer=apply_edge_buffer) == 0.0
+    for p in (6.0, np.array([6.0, 8.0])):
+        with pytest.raises(ValueError, match="p out of bounds"):
+            domain.max_e(p, apply_edge_buffer=apply_edge_buffer)
     # vectorised, as PEXDomain.contains calls it
     p = np.array([6.5, 8.0, 20.0])
     assert np.array_equal(
@@ -395,20 +401,28 @@ def test_backward_integration_crosses_the_outer_edge_cleanly(
     assert traj.model.outer_edge_margin == 0.0
 
 
-@pytest.mark.parametrize("chi1", [-0.999, -0.7, 0.0, 0.5, 0.9])
+@pytest.mark.parametrize("kind", ["trajectory", "amplitude"])
+@pytest.mark.parametrize("chi1", [-0.999, -0.7, 0.0, 0.5, 0.9, 0.99, 0.999])
 @pytest.mark.parametrize("apply_edge_buffer", [True, False])
-def test_kerreccentric_max_e_respects_the_separatrix(chi1, apply_edge_buffer):
-    """max_e inverts min_p: min_p(max_e(p)) never lies above p. Deep below the separatrix of
-    EMAX, where the grid's w = 1 edge alone would allow EMAX, the separatrix must still limit e."""
-    domain = KerrEccentricModelParameters(kind="trajectory").domain
+def test_kerreccentric_max_e_respects_the_separatrix(kind, chi1, apply_edge_buffer):
+    """max_e inverts min_p: min_p(max_e(p)) equals p wherever max_e lies below EMAX.
+
+    Deep below the separatrix of EMAX, where the grid's w = 1 edge alone would allow EMAX, the
+    separatrix must still limit e. Below the separatrix (u < 0) an even beta (the flux tuning)
+    makes w non-monotonic in e, so a w = 1 root found there would overshoot the domain: at
+    chi1 = 0.999 this happens only over a narrow range of p, hence the dense sampling."""
+    domain = KerrEccentricModelParameters(kind=kind).domain
+    emax = domain.mapping.EMAX
     buffer = domain.edge_buffer if apply_edge_buffer else 0.0
-    p_lo = get_separatrix(chi1, 0.0, 1.0) + DELTAPMIN_ECC + buffer + 1e-4
+    p_lo = get_separatrix(chi1, 0.0, 1.0) + DELTAPMIN_ECC + buffer + 1e-6
     p_hi = get_separatrix(chi1, 0.9, 1.0) + 0.5
-    for p in np.linspace(p_lo, p_hi, 40):
+    for p in np.linspace(p_lo, p_hi, 2000):
         e = domain.max_e(p, 1.0, chi1, apply_edge_buffer=apply_edge_buffer)
-        assert (
-            domain.min_p(e, 1.0, chi1, apply_edge_buffer=apply_edge_buffer) <= p + 1e-9
-        )
+        p_edge = domain.min_p(e, 1.0, chi1, apply_edge_buffer=apply_edge_buffer)
+        assert p_edge <= p + 1e-9
+        if e < emax:
+            # on the edge, not inside it
+            assert p_edge == pytest.approx(p, abs=1e-9)
         assert get_separatrix(chi1, e, 1.0) + DELTAPMIN_ECC + buffer <= p + 1e-9
 
 
