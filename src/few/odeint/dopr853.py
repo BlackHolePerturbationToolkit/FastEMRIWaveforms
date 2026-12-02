@@ -316,10 +316,90 @@ def evaluate_dense_output_given_coefficients(
         return derivative
 
 
+@jit
+def _rescale_spline_coefficients_scalar(spline_coeffs, s_new, out):
+    """Scalar kernel for `rescale_spline_coefficients_to_new_interval`, for 2D
+    coefficients whose last axis ends with the seven dense-output coefficients (any leading
+    entries, such as the node value, are copied unchanged).
+    """
+    n, length = spline_coeffs.shape
+    first = length - 7
+    s = s_new
+    s2 = s**2
+    s3 = s**3.0
+    s4 = s**4.0
+    s5 = s**5.0
+    s6 = s**6.0
+    s7 = s**7.0
+    for i in range(n):
+        c = spline_coeffs[i, first:]
+        o = out[i, first:]
+        for j in range(first):
+            out[i, j] = spline_coeffs[i, j]
+        rcont2 = c[0]
+        rcont3 = c[1]
+        rcont4 = c[2]
+        rcont5 = c[3]
+        rcont6 = c[4]
+        rcont7 = c[5]
+        rcont8 = c[6]
+        o[0] = s * (
+            rcont2
+            - (-1 + s)
+            * (
+                rcont3
+                + s
+                * (
+                    rcont4
+                    - (-1 + s)
+                    * (rcont5 + s * (rcont6 - (-1 + s) * (rcont7 + rcont8 * s)))
+                )
+            )
+        )
+        o[1] = s2 * (
+            rcont3
+            + (-1 + s)
+            * (
+                rcont4
+                - (-1 + s)
+                * (rcont5 + s * (rcont6 - (-1 + s) * (rcont7 + rcont8 * s)))
+            )
+        )
+        o[2] = s3 * (
+            rcont4
+            + (-1 + s)
+            * (
+                -2 * rcont5
+                + rcont6
+                - 3 * rcont6 * s
+                + (-1 + s) * (rcont7 * (-1 + 4 * s) + rcont8 * s * (-2 + 5 * s))
+            )
+        )
+        o[3] = s4 * (
+            rcont5
+            - (-1 + s) * (-2 * rcont6 + (-1 + s) * (3 * rcont7 - rcont8 + 4 * rcont8 * s))
+        )
+        o[4] = s5 * (rcont6 - 3 * (-1 + s) * (rcont7 + rcont8 * (-1 + 2 * s)))
+        o[5] = (rcont7 + 3 * rcont8 * (-1 + s)) * s6
+        o[6] = rcont8 * s7
+    return out
+
+
 def rescale_spline_coefficients_to_new_interval(
     spline_coeffs: np.ndarray, s_new: float | np.ndarray
 ):
     assert spline_coeffs.ndim in (2,3)
+
+    if (
+        spline_coeffs.ndim == 2
+        and spline_coeffs.shape[-1] >= 7
+        and np.ndim(s_new) == 0
+        and spline_coeffs.dtype == np.float64
+    ):
+        # the common case (one step, rescaled once per event), without the array overheads
+        return _rescale_spline_coefficients_scalar(
+            spline_coeffs, float(s_new), np.empty_like(spline_coeffs)
+        )
 
     s_new = np.asarray(s_new)
     if s_new.ndim > 0:
