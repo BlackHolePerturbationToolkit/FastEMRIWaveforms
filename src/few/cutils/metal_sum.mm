@@ -28,8 +28,10 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <dispatch/dispatch.h>
@@ -38,14 +40,27 @@
 
 namespace {
 
-// Samples per block of host-side work spread over the CPU cores.
-constexpr std::size_t kHostBlock = 1 << 14;
+// Samples prepared at a time, small enough for the working arrays to sit in the L1 cache.
+constexpr std::size_t kHostChunk = 512;
 
 // The output samples are processed in batches, each one command buffer. A batch is limited both
-// in samples (bounding the per-sample buffers) and in mode evaluations (keeping each command
-// buffer short, as the system may abort GPU work that runs for too long).
-constexpr std::size_t kMaxBatchSamples = 1 << 22;
+// in samples and in mode evaluations (keeping each command buffer short, as the system may abort
+// GPU work that runs for too long).
+//
+// The host has work to do before each batch (the phases of its samples) and after it (adding its
+// result to the waveform). For a waveform with few modes this takes as long as the GPU does, so:
+//  * The output samples are split between up to kMaxLanes lanes, each a CPU thread working
+//    through its own contiguous range of samples for the whole summation.
+//  * Within a lane the batches form a pipeline: up to kPipelineDepth of them are in flight, and
+//    the lane prepares its next batch while the GPU sums the earlier ones.
+//  * Batches are small enough that their buffers, which a lane reuses in rotation, stay in the
+//    CPU caches.
+constexpr std::size_t kMaxBatchSamples = 1 << 15;
 constexpr std::size_t kMinBatchSamples = 1 << 12;
+constexpr std::size_t kPipelineDepth = 2;
+constexpr std::size_t kMaxLanes = 8;
+// a lane is only worth starting for this many samples
+constexpr std::size_t kMinLaneSamples = 1 << 15;
 constexpr double kSingleBatchEvaluations = 4e9;
 constexpr double kDoubleBatchEvaluations = 4e8;
 
@@ -60,6 +75,19 @@ struct SumContext {
   __strong id<MTLCommandQueue> queue;
   // indexed by [time derivative][single precision]
   __strong id<MTLComputePipelineState> pipelines[2][2];
+};
+
+// per-sample buffers of one batch, and the command buffer summing it (if in flight)
+struct SampleSet {
+  __strong id<MTLBuffer> output;
+  __strong id<MTLBuffer> knots;
+  __strong id<MTLBuffer> points_high;
+  __strong id<MTLBuffer> points_low;
+  __strong id<MTLBuffer> rates_high;
+  __strong id<MTLBuffer> rates_low;
+  __strong id<MTLCommandBuffer> pending;
+  std::size_t start = 0;
+  std::size_t count = 0;
 };
 
 struct SumParameters {
@@ -538,6 +566,22 @@ inline double eval_phase_derivative(const double *c, double s) {
          c[7] * (4. * s3 - 15. * s4 + 18. * s5 - 7. * s6);
 }
 
+// Store `count` doubles as component `component` of consecutive float4s: in single precision, or
+// (with `low`) as high and low words.
+inline void store_component(const double *values, std::size_t count, float *high, float *low, int component) {
+  if (low) {
+    for (std::size_t q = 0; q < count; ++q) {
+      const float h = static_cast<float>(values[q]);
+      high[4 * q + component] = h;
+      low[4 * q + component] = static_cast<float>(values[q] - static_cast<double>(h));
+    }
+  } else {
+    for (std::size_t q = 0; q < count; ++q) {
+      high[4 * q + component] = static_cast<float>(values[q]);
+    }
+  }
+}
+
 // 8-coefficient phase spline of one knot interval, in the normalised coordinate s (s1 = 1 - s)
 inline double eval_phase(const double *c, double s, double s1) {
   return c[0] + s * (c[1] + s1 * (c[2] + s * (c[3] + s1 * (c[4] + s * (c[5] + s1 * (c[6] + s * c[7]))))));
@@ -779,162 +823,241 @@ int few_metal_sum_evaluate(void *opaque_context, double *waveform, const double 
       }
     }
 
-    // ---- per-sample buffers, sized for one batch ----
+    // ---- lanes and batches of output samples ----
     const std::size_t total_samples = end_sample - first_sample;
+    const std::size_t lanes = std::clamp<std::size_t>(
+        total_samples / kMinLaneSamples, 1,
+        std::min<std::size_t>(kMaxLanes, NSProcessInfo.processInfo.activeProcessorCount));
+    const std::size_t lane_samples = (total_samples + lanes - 1) / lanes;
     const double batch_evaluations = single ? kSingleBatchEvaluations : kDoubleBatchEvaluations;
     const std::size_t batch_capacity = std::min(
-        total_samples,
+        lane_samples,
         std::clamp(static_cast<std::size_t>(batch_evaluations / static_cast<double>(modes)), kMinBatchSamples,
                    kMaxBatchSamples));
-    id<MTLBuffer> output_buffer = make_buffer(context->device, batch_capacity * quad);
-    id<MTLBuffer> knots_buffer = make_buffer(context->device, batch_capacity * sizeof(std::uint32_t));
-    id<MTLBuffer> points_high = make_buffer(context->device, batch_capacity * quad);
-    id<MTLBuffer> points_low = single ? nil : make_buffer(context->device, batch_capacity * quad);
-    id<MTLBuffer> rates_high = derivative ? make_buffer(context->device, batch_capacity * quad) : nil;
-    id<MTLBuffer> rates_low = derivative && !single ? make_buffer(context->device, batch_capacity * quad) : nil;
-    if (!output_buffer || !knots_buffer || !points_high || (!single && !points_low) || (derivative && !rates_high) ||
-        (derivative && !single && !rates_low)) {
-      return -1;
-    }
-    auto *rate_high = derivative ? static_cast<float *>(rates_high.contents) : nullptr;
-    auto *rate_low = derivative && !single ? static_cast<float *>(rates_low.contents) : nullptr;
-    auto *sample_knots = static_cast<std::uint32_t *>(knots_buffer.contents);
-    auto *point_high = static_cast<float *>(points_high.contents);
-    auto *point_low = single ? nullptr : static_cast<float *>(points_low.contents);
-    const auto *parts = static_cast<const float *>(output_buffer.contents);
 
     id<MTLComputePipelineState> pipeline = context->pipelines[derivative ? 1 : 0][single ? 1 : 0];
     const NSUInteger width = std::max<NSUInteger>(pipeline.threadExecutionWidth, 1);
     const NSUInteger desired = std::min<NSUInteger>(256, pipeline.maxTotalThreadsPerThreadgroup);
     const NSUInteger group_threads = std::max<NSUInteger>(width, desired - desired % width);
     const std::size_t phase_stride = 3 * static_cast<std::size_t>(n_knots);
-    double gpu_time = 0.0;
 
-    for (std::size_t batch_start = first_sample; batch_start < end_sample; batch_start += batch_capacity) {
-      const std::size_t batch_samples = std::min(batch_capacity, end_sample - batch_start);
+    // state shared between the lanes: the first error, and when each batch ran on the GPU
+    std::mutex shared_mutex;
+    std::string shared_error;
+    std::vector<std::pair<double, double>> gpu_intervals;
+    const auto fail = [&](const std::string &message) -> bool {
+      std::lock_guard<std::mutex> lock(shared_mutex);
+      if (shared_error.empty()) {
+        shared_error = message;
+      }
+      return false;
+    };
 
-      // Per-sample knot interval, normalised knot coordinate and reduced base phases. Samples
-      // are independent, so they are prepared in parallel blocks.
-      dispatch_apply((batch_samples + kHostBlock - 1) / kHostBlock, DISPATCH_APPLY_AUTO, ^(std::size_t block) {
-        const std::size_t begin = block * kHostBlock;
-        const std::size_t end = std::min(batch_samples, begin + kHostBlock);
-        // last interval starting at or before the first sample of the block: this skips empty
-        // intervals, and is at most n_knots - 2 as every sample precedes the final bound
-        std::size_t knot = static_cast<std::size_t>(
-            std::upper_bound(dense_knot_bounds, dense_knot_bounds + n_knots, static_cast<int>(batch_start + begin)) -
-            dense_knot_bounds) - 1;
-        std::size_t loaded_knot = std::numeric_limits<std::size_t>::max();
-        double phase_coeffs[24];
-        double start_t = 0.0;
-        double width = 1.0;
-        for (std::size_t j = begin; j < end; ++j) {
-          const std::size_t i = batch_start + j;
-          while (knot + 1 < n_intervals && static_cast<std::size_t>(dense_knot_bounds[knot + 1]) <= i) {
-            ++knot;
-          }
-          if (knot != loaded_knot) {
-            for (int which = 0; which < 24; ++which) {
-              phase_coeffs[which] = phase_interp_array[(which & 7) * phase_stride + knot * 3 + (which >> 3)];
-            }
-            start_t = t_knots[knot];
-            width = t_knots[knot + 1] - start_t;
-            loaded_knot = knot;
-          }
-          const double t = use_custom_t_grid ? custom_t_grid[i] : t0 + delta_t * static_cast<double>(i);
-          // divide, as interpolate.cu does: the phases change by ~1e5 rad over an interval, so
-          // a rounding difference in s would show up at the 1e-10 level
-          const double s = (t - start_t) / width;
-          const double s1 = 1.0 - s;
-          const double point[4] = {s, reduce_2pi(eval_phase(phase_coeffs, s, s1)),
-                                   reduce_2pi(eval_phase(phase_coeffs + 8, s, s1)),
-                                   reduce_2pi(eval_phase(phase_coeffs + 16, s, s1))};
-          sample_knots[j] = static_cast<std::uint32_t>(knot);
-          for (int component = 0; component < 4; ++component) {
-            if (point_low) {
-              split_value(point[component], point_high + 4 * j + component, point_low + 4 * j + component);
-            } else {
-              point_high[4 * j + component] = static_cast<float>(point[component]);
-            }
-          }
-          if (rate_high) {
-            // 1 / width converts d/ds to d/dt
-            const double inverse_width = 1.0 / width;
-            const double rate[4] = {inverse_width, eval_phase_derivative(phase_coeffs, s) * inverse_width,
-                                    eval_phase_derivative(phase_coeffs + 8, s) * inverse_width,
-                                    eval_phase_derivative(phase_coeffs + 16, s) * inverse_width};
-            for (int component = 0; component < 4; ++component) {
-              if (rate_low) {
-                split_value(rate[component], rate_high + 4 * j + component, rate_low + 4 * j + component);
-              } else {
-                rate_high[4 * j + component] = static_cast<float>(rate[component]);
-              }
-            }
-          }
-        }
-      });
-
-      SumParameters parameters{static_cast<std::uint32_t>(batch_samples), static_cast<std::uint32_t>(modes), {0, 0}};
-      id<MTLCommandBuffer> command_buffer = [context->queue commandBuffer];
-      if (!command_buffer) {
-        set_error("Metal failed to allocate a summation command buffer");
-        return -1;
-      }
-      id<MTLComputeCommandEncoder> encoder = [command_buffer computeCommandEncoder];
-      if (!encoder) {
-        set_error("Metal failed to allocate a summation command encoder");
-        return -1;
-      }
-      [encoder setComputePipelineState:pipeline];
-      NSUInteger slot = 0;
-      [encoder setBuffer:output_buffer offset:0 atIndex:slot++];
-      [encoder setBuffer:amp_re_high offset:0 atIndex:slot++];
-      if (!single) {
-        [encoder setBuffer:amp_re_low offset:0 atIndex:slot++];
-      }
-      [encoder setBuffer:amp_im_high offset:0 atIndex:slot++];
-      if (!single) {
-        [encoder setBuffer:amp_im_low offset:0 atIndex:slot++];
-      }
-      [encoder setBuffer:ylm_high offset:0 atIndex:slot++];
-      if (!single) {
-        [encoder setBuffer:ylm_low offset:0 atIndex:slot++];
-      }
-      [encoder setBuffer:index_buffer offset:0 atIndex:slot++];
-      [encoder setBuffer:knots_buffer offset:0 atIndex:slot++];
-      [encoder setBuffer:points_high offset:0 atIndex:slot++];
-      if (!single) {
-        [encoder setBuffer:points_low offset:0 atIndex:slot++];
-      }
-      if (derivative) {
-        [encoder setBuffer:rates_high offset:0 atIndex:slot++];
-        if (!single) {
-          [encoder setBuffer:rates_low offset:0 atIndex:slot++];
-        }
-      }
-      [encoder setBytes:&parameters length:sizeof(parameters) atIndex:slot];
-      [encoder dispatchThreads:MTLSizeMake(batch_samples, 1, 1)
-          threadsPerThreadgroup:MTLSizeMake(group_threads, 1, 1)];
-      [encoder endEncoding];
-      [command_buffer commit];
+    // wait for the batch of a set to finish on the GPU and add its result to the waveform
+    const auto finish = [&](SampleSet &set) -> bool {
+      id<MTLCommandBuffer> command_buffer = set.pending;
+      set.pending = nil;
       [command_buffer waitUntilCompleted];
       if (command_buffer.status != MTLCommandBufferStatusCompleted) {
-        set_error(@"Metal summation command failed", command_buffer.error);
-        return -1;
+        NSString *description = command_buffer.error ? command_buffer.error.localizedDescription : @"unknown error";
+        return fail(std::string("Metal summation command failed: ") + description.UTF8String);
       }
       const double gpu_start = command_buffer.GPUStartTime;
       const double gpu_end = command_buffer.GPUEndTime;
       if (gpu_end >= gpu_start && gpu_start > 0.0) {
-        gpu_time += gpu_end - gpu_start;
+        std::lock_guard<std::mutex> lock(shared_mutex);
+        gpu_intervals.emplace_back(gpu_start, gpu_end);
       }
+      const auto *parts = static_cast<const float *>(set.output.contents);
+      double *destination = waveform + 2 * set.start;
+      for (std::size_t j = 0; j < set.count; ++j) {
+        destination[2 * j] += static_cast<double>(parts[4 * j]) + static_cast<double>(parts[4 * j + 1]);
+        destination[2 * j + 1] += static_cast<double>(parts[4 * j + 2]) + static_cast<double>(parts[4 * j + 3]);
+      }
+      return true;
+    };
 
-      double *destination = waveform + 2 * batch_start;
-      dispatch_apply((batch_samples + kHostBlock - 1) / kHostBlock, DISPATCH_APPLY_AUTO, ^(std::size_t block) {
-        const std::size_t end = std::min(batch_samples, (block + 1) * kHostBlock);
-        for (std::size_t j = block * kHostBlock; j < end; ++j) {
-          destination[2 * j] += static_cast<double>(parts[4 * j]) + static_cast<double>(parts[4 * j + 1]);
-          destination[2 * j + 1] += static_cast<double>(parts[4 * j + 2]) + static_cast<double>(parts[4 * j + 3]);
+    // sum the samples [lane_first, lane_end)
+    const auto run_lane = [&](std::size_t lane_first, std::size_t lane_end) -> bool {
+      SampleSet sets[kPipelineDepth];
+      std::size_t batch_index = 0;
+      for (std::size_t batch_start = lane_first; batch_start < lane_end; batch_start += batch_capacity, ++batch_index) {
+        const std::size_t batch_samples = std::min(batch_capacity, lane_end - batch_start);
+        SampleSet &set = sets[batch_index % kPipelineDepth];
+        if (set.pending && !finish(set)) {
+          return false;
+        }
+        if (!set.output) {
+          set.output = make_buffer(context->device, batch_capacity * quad);
+          set.knots = make_buffer(context->device, batch_capacity * sizeof(std::uint32_t));
+          set.points_high = make_buffer(context->device, batch_capacity * quad);
+          set.points_low = single ? nil : make_buffer(context->device, batch_capacity * quad);
+          set.rates_high = derivative ? make_buffer(context->device, batch_capacity * quad) : nil;
+          set.rates_low = derivative && !single ? make_buffer(context->device, batch_capacity * quad) : nil;
+          if (!set.output || !set.knots || !set.points_high || (!single && !set.points_low) ||
+              (derivative && !set.rates_high) || (derivative && !single && !set.rates_low)) {
+            return fail("Metal failed to allocate a summation buffer");
+          }
+        }
+        auto *sample_knots = static_cast<std::uint32_t *>(set.knots.contents);
+        auto *point_high = static_cast<float *>(set.points_high.contents);
+        auto *point_low = single ? nullptr : static_cast<float *>(set.points_low.contents);
+        auto *rate_high = derivative ? static_cast<float *>(set.rates_high.contents) : nullptr;
+        auto *rate_low = derivative && !single ? static_cast<float *>(set.rates_low.contents) : nullptr;
+
+        // Per-sample knot interval, normalised knot coordinate and reduced base phases.
+        {
+          const std::size_t begin = 0;
+          const std::size_t end = batch_samples;
+          // last interval starting at or before the first sample of the batch: this skips empty
+          // intervals, and is at most n_knots - 2 as every sample precedes the final bound
+          std::size_t knot = static_cast<std::size_t>(
+              std::upper_bound(dense_knot_bounds, dense_knot_bounds + n_knots, static_cast<int>(batch_start + begin)) -
+              dense_knot_bounds) - 1;
+          // Each run of samples within one knot interval is handled in chunks, as a sequence of
+          // simple loops over small arrays that the compiler can vectorise.
+          double phase_coeffs[24];
+          double s_values[kHostChunk];
+          double values[kHostChunk];
+          std::size_t j = begin;
+          while (j < end) {
+            const std::size_t i = batch_start + j;
+            while (knot + 1 < n_intervals && static_cast<std::size_t>(dense_knot_bounds[knot + 1]) <= i) {
+              ++knot;
+            }
+            for (int which = 0; which < 24; ++which) {
+              phase_coeffs[which] = phase_interp_array[(which & 7) * phase_stride + knot * 3 + (which >> 3)];
+            }
+            const double start_t = t_knots[knot];
+            const double width = t_knots[knot + 1] - start_t;
+            std::size_t run_end = std::min(end, j + kHostChunk);
+            if (knot + 1 < n_intervals) {
+              run_end = std::min(run_end, static_cast<std::size_t>(dense_knot_bounds[knot + 1]) - batch_start);
+            }
+            const std::size_t count = run_end - j;
+
+            // normalised knot coordinate. Divide, as interpolate.cu does: the phases change by
+            // ~1e5 rad over an interval, so a rounding difference in s would show up at the 1e-10
+            // level.
+            if (use_custom_t_grid) {
+              for (std::size_t q = 0; q < count; ++q) {
+                s_values[q] = (custom_t_grid[i + q] - start_t) / width;
+              }
+            } else {
+              for (std::size_t q = 0; q < count; ++q) {
+                s_values[q] = (t0 + delta_t * static_cast<double>(i + q) - start_t) / width;
+              }
+            }
+            const std::uint32_t knot_index = static_cast<std::uint32_t>(knot);
+            for (std::size_t q = 0; q < count; ++q) {
+              sample_knots[j + q] = knot_index;
+            }
+            store_component(s_values, count, point_high + 4 * j, point_low ? point_low + 4 * j : nullptr, 0);
+            for (int phase = 0; phase < 3; ++phase) {
+              const double *c = phase_coeffs + 8 * phase;
+              for (std::size_t q = 0; q < count; ++q) {
+                const double s = s_values[q];
+                values[q] = reduce_2pi(eval_phase(c, s, 1.0 - s));
+              }
+              store_component(values, count, point_high + 4 * j, point_low ? point_low + 4 * j : nullptr, phase + 1);
+            }
+            if (rate_high) {
+              // 1 / width converts d/ds to d/dt
+              const double inverse_width = 1.0 / width;
+              for (std::size_t q = 0; q < count; ++q) {
+                values[q] = inverse_width;
+              }
+              store_component(values, count, rate_high + 4 * j, rate_low ? rate_low + 4 * j : nullptr, 0);
+              for (int phase = 0; phase < 3; ++phase) {
+                const double *c = phase_coeffs + 8 * phase;
+                for (std::size_t q = 0; q < count; ++q) {
+                  values[q] = eval_phase_derivative(c, s_values[q]) * inverse_width;
+                }
+                store_component(values, count, rate_high + 4 * j, rate_low ? rate_low + 4 * j : nullptr, phase + 1);
+              }
+            }
+            j = run_end;
+          }
+        }
+
+        SumParameters parameters{static_cast<std::uint32_t>(batch_samples), static_cast<std::uint32_t>(modes), {0, 0}};
+        id<MTLCommandBuffer> command_buffer = [context->queue commandBuffer];
+        if (!command_buffer) {
+          return fail("Metal failed to allocate a summation command buffer");
+        }
+        id<MTLComputeCommandEncoder> encoder = [command_buffer computeCommandEncoder];
+        if (!encoder) {
+          return fail("Metal failed to allocate a summation command encoder");
+        }
+        [encoder setComputePipelineState:pipeline];
+        NSUInteger slot = 0;
+        [encoder setBuffer:set.output offset:0 atIndex:slot++];
+        [encoder setBuffer:amp_re_high offset:0 atIndex:slot++];
+        if (!single) {
+          [encoder setBuffer:amp_re_low offset:0 atIndex:slot++];
+        }
+        [encoder setBuffer:amp_im_high offset:0 atIndex:slot++];
+        if (!single) {
+          [encoder setBuffer:amp_im_low offset:0 atIndex:slot++];
+        }
+        [encoder setBuffer:ylm_high offset:0 atIndex:slot++];
+        if (!single) {
+          [encoder setBuffer:ylm_low offset:0 atIndex:slot++];
+        }
+        [encoder setBuffer:index_buffer offset:0 atIndex:slot++];
+        [encoder setBuffer:set.knots offset:0 atIndex:slot++];
+        [encoder setBuffer:set.points_high offset:0 atIndex:slot++];
+        if (!single) {
+          [encoder setBuffer:set.points_low offset:0 atIndex:slot++];
+        }
+        if (derivative) {
+          [encoder setBuffer:set.rates_high offset:0 atIndex:slot++];
+          if (!single) {
+            [encoder setBuffer:set.rates_low offset:0 atIndex:slot++];
+          }
+        }
+        [encoder setBytes:&parameters length:sizeof(parameters) atIndex:slot];
+        [encoder dispatchThreads:MTLSizeMake(batch_samples, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(group_threads, 1, 1)];
+        [encoder endEncoding];
+        [command_buffer commit];
+        set.pending = command_buffer;
+        set.start = batch_start;
+        set.count = batch_samples;
+      }
+      // the remaining batches, oldest first
+      for (std::size_t offset = 0; offset < kPipelineDepth; ++offset) {
+        SampleSet &set = sets[(batch_index + offset) % kPipelineDepth];
+        if (set.pending && !finish(set)) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    if (lanes == 1) {
+      run_lane(first_sample, end_sample);
+    } else {
+      const auto *lane = &run_lane;
+      dispatch_apply(lanes, DISPATCH_APPLY_AUTO, ^(std::size_t index) {
+        const std::size_t lane_first = first_sample + index * lane_samples;
+        if (lane_first < end_sample) {
+          (*lane)(lane_first, std::min(end_sample, lane_first + lane_samples));
         }
       });
+    }
+    if (!shared_error.empty()) {
+      set_error(shared_error);
+      return -1;
+    }
+
+    // GPU execution time: the union of the times at which the batches ran
+    std::sort(gpu_intervals.begin(), gpu_intervals.end());
+    double gpu_time = 0.0;
+    double covered_until = 0.0;
+    for (const auto &interval : gpu_intervals) {
+      gpu_time += std::max(0.0, interval.second - std::max(interval.first, covered_until));
+      covered_until = std::max(covered_until, interval.second);
     }
     if (gpu_seconds) {
       *gpu_seconds = gpu_time;
