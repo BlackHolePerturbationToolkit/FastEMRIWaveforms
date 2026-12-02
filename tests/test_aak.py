@@ -58,14 +58,14 @@ class AAKWaveformTest(FewBackendTest):
             np.all(np.abs(waveform_cpu) > 0.0) and not np.any(np.isnan(waveform_cpu))
         )
 
-        if self.backend.uses_gpu:
+        if self.backend.uses_cupy:
             wave_gpu = Pn5AAKWaveform(inspiral_kwargs, sum_kwargs)
 
             waveform = wave_gpu(
                 m1, m2, a, p0, e0, Y0, qS, phiS, qK, phiK, dist, mich=mich, dt=dt, T=T
             )
 
-            mm = get_mismatch(waveform, waveform_cpu, use_gpu=self.backend.uses_gpu)
+            mm = get_mismatch(waveform, waveform_cpu, use_gpu=self.backend.uses_cupy)
             self.assertLess(mm, 1e-10)
 
         few_gen = GenerateEMRIWaveform(
@@ -114,7 +114,7 @@ class AAKWaveformTest(FewBackendTest):
 
         self.logger.info(
             "  Overlap is: {}".format(
-                get_overlap(h_p_c_phase, h_p_c_phase2, use_gpu=self.backend.uses_gpu)
+                get_overlap(h_p_c_phase, h_p_c_phase2, use_gpu=self.backend.uses_cupy)
             )
         )
 

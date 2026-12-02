@@ -29,7 +29,7 @@ class CubicSplineTest(FewBackendTest):
 
         # first check the knots are returned
         few_eval = few_spl(t_test)
-        if self.backend.uses_gpu:
+        if self.backend.uses_cupy:
             few_eval = few_eval.get()
         np.testing.assert_allclose(few_eval, f_test, rtol=1e-10)
 
@@ -37,7 +37,7 @@ class CubicSplineTest(FewBackendTest):
         for deriv_order in range(1, 4):
             few_eval = few_spl(t_test, deriv_order=deriv_order)
             scipy_eval = scipy_spl(t_test, nu=deriv_order)
-            if self.backend.uses_gpu:
+            if self.backend.uses_cupy:
                 few_eval = few_eval.get()
             np.testing.assert_allclose(
                 few_eval, scipy_eval, rtol=1e-10 * 10 ** (deriv_order)
@@ -49,7 +49,7 @@ class CubicSplineTest(FewBackendTest):
         for deriv_order in range(4):
             few_eval = few_spl(t_eval, deriv_order=deriv_order)
             scipy_eval = scipy_spl(t_eval, nu=deriv_order)
-            if self.backend.uses_gpu:
+            if self.backend.uses_cupy:
                 few_eval = few_eval.get()
             np.testing.assert_allclose(
                 few_eval, scipy_eval, rtol=1e-10 * 10 ** (deriv_order)
@@ -148,7 +148,7 @@ class SummationTest(FewBackendTest):
             dt=dt,
         )
 
-        if self.backend.uses_gpu:
+        if self.backend.uses_cupy:
             few_sum = few_sum.get()
 
         # the following leads to an error on linux systems for some reason
@@ -202,7 +202,7 @@ class SummationTest(FewBackendTest):
             t_eval, amplitude, ylms, t_eval, phases_in, l_arr, m_arr, k_arr, n_arr
         )
 
-        if self.backend.uses_gpu:
+        if self.backend.uses_cupy:
             few_sum = few_sum.get()
 
         np.testing.assert_allclose(manual_sum, few_sum, rtol=1e-10)

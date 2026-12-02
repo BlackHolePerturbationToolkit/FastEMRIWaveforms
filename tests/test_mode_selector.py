@@ -119,7 +119,7 @@ class ModeSelectorTest(FewBackendTest):
         self.logger.info(
             "  mismatch: {}".format(
                 mismatch := get_mismatch(
-                    wave_base, wave_weighted, use_gpu=self.backend.uses_gpu
+                    wave_base, wave_weighted, use_gpu=self.backend.uses_cupy
                 )
             )
         )

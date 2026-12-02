@@ -146,7 +146,7 @@ class WaveformTest(FewBackendTest):
 
         fast_wave = fast(m1, m2, p0, e0, theta, phi, dist=dist, T=T, dt=dt)
 
-        mm = get_mismatch(slow_wave, fast_wave, use_gpu=self.backend.uses_gpu)
+        mm = get_mismatch(slow_wave, fast_wave, use_gpu=self.backend.uses_cupy)
 
         self.assertLess(mm, 1e-4)
 

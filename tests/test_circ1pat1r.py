@@ -109,7 +109,7 @@ class Circ1PAT1RWaveformTest(FewBackendTest):
 
                 n = min(len(wave_default), len(wave_off))
                 mm = get_mismatch(
-                    wave_default[:n], wave_off[:n], use_gpu=self.backend.uses_gpu
+                    wave_default[:n], wave_off[:n], use_gpu=self.backend.uses_cupy
                 )
 
                 self.assertGreater(mm, mm_min)
@@ -143,7 +143,7 @@ class Circ1PAT1RWaveformTest(FewBackendTest):
 
         n = min(len(wave_default), len(wave_off))
         mm = get_mismatch(
-            wave_default[:n], wave_off[:n], use_gpu=self.backend.uses_gpu
+            wave_default[:n], wave_off[:n], use_gpu=self.backend.uses_cupy
         )
 
         self.assertGreater(mm, 1e-10)

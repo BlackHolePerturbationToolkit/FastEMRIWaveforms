@@ -44,7 +44,7 @@ class WaveformTest(FewBackendTest):
         ]
 
         # these two waveforms should be identical once resampled to the same time axis
-        mm = get_mismatch(wave1, wave2[::2], use_gpu=self.backend.uses_gpu)
+        mm = get_mismatch(wave1, wave2[::2], use_gpu=self.backend.uses_cupy)
         assert mm < 1e-14, (
             f"Waveforms not invariant under a change of sampling rate with mismatch {mm}."
         )
@@ -57,7 +57,7 @@ class WaveformTest(FewBackendTest):
         )[:1000]
 
         # these two waveforms should be identical once resampled to the same time axis
-        mm = get_mismatch(wave1, wave2, use_gpu=self.backend.uses_gpu)
+        mm = get_mismatch(wave1, wave2, use_gpu=self.backend.uses_cupy)
         assert mm < 1e-14, (
             f"Waveforms not invariant under a change of duration with mismatch {mm}."
         )
@@ -87,7 +87,7 @@ class WaveformTest(FewBackendTest):
         )[:1000]
 
         # these two waveforms should be identical up to a rescailing of the time axis
-        mm = get_mismatch(wave1, wave2[::2], use_gpu=self.backend.uses_gpu)
+        mm = get_mismatch(wave1, wave2[::2], use_gpu=self.backend.uses_cupy)
         assert mm < 1e-14, (
             f"Waveforms not invariant under a rescaling of total mass and coordinate time with mismatch {mm}."
         )
@@ -108,7 +108,7 @@ class WaveformTest(FewBackendTest):
         wave2 = self.waveform_generator(M, mu, a, p0, e0, -xI, theta, phi, T=T, dt=10.0)
 
         # these two waveforms should be identical as they represent the same physical system
-        mm = get_mismatch(wave1, wave2.conj(), use_gpu=self.backend.uses_gpu)
+        mm = get_mismatch(wave1, wave2.conj(), use_gpu=self.backend.uses_cupy)
         assert mm < 1e-13, (
             f"Schwarzschild waveforms not identical under a sign-flip of xI with mismatch {mm}."
         )
@@ -119,7 +119,7 @@ class WaveformTest(FewBackendTest):
         wave2 = self.waveform_generator(M, mu, a, p0, e0, -xI, theta, phi, T=T, dt=10.0)
 
         # these two waveforms should be identical as they represent (essentially) the same physical system
-        mm = get_mismatch(wave1, wave2.conj(), use_gpu=self.backend.uses_gpu)
+        mm = get_mismatch(wave1, wave2.conj(), use_gpu=self.backend.uses_cupy)
         assert mm < 1e-13, (
             f"Prograde-retrograde waveforms not convergent with mismatch {mm}."
         )
@@ -133,7 +133,7 @@ class WaveformTest(FewBackendTest):
         )
 
         # these two waveforms should be identical as they represent the same physical system
-        mm = get_mismatch(wave1, wave2.conj(), use_gpu=self.backend.uses_gpu)
+        mm = get_mismatch(wave1, wave2.conj(), use_gpu=self.backend.uses_cupy)
         assert mm < 1e-13, (
             f"Waveforms not convergent under joint sign-flip of a and xI with mismatch {mm}."
         )
@@ -141,7 +141,7 @@ class WaveformTest(FewBackendTest):
         wave3 = self.waveform_generator(M, mu, -a, p0, e0, xI, theta, phi, T=T, dt=10.0)
 
         # these waveforms should greatly differ
-        assert get_mismatch(wave1, wave3, use_gpu=self.backend.uses_gpu) > 1e-5, (
+        assert get_mismatch(wave1, wave3, use_gpu=self.backend.uses_cupy) > 1e-5, (
             "Waveforms not divergent under a sign-flip of xI."
         )
 
@@ -182,7 +182,7 @@ class WaveformTest(FewBackendTest):
         )
 
         assert (
-            get_mismatch(wave1, wave2.conj(), use_gpu=self.backend.uses_gpu) < 1e-14
+            get_mismatch(wave1, wave2.conj(), use_gpu=self.backend.uses_cupy) < 1e-14
         ), "Even ell-mode waveform not convergent under a parity transformation."
 
         # choose modes with odd m
@@ -206,7 +206,7 @@ class WaveformTest(FewBackendTest):
         )
 
         assert (
-            get_mismatch(wave1, -wave2.conj(), use_gpu=self.backend.uses_gpu) < 1e-14
+            get_mismatch(wave1, -wave2.conj(), use_gpu=self.backend.uses_cupy) < 1e-14
         ), "Odd ell-mode waveform not convergent under a parity transformation."
 
     def test_distance_scaling(self):
@@ -227,7 +227,7 @@ class WaveformTest(FewBackendTest):
         wave2 = self.waveform_generator(
             M, mu, a, p0, e0, xI, theta, phi, T=T, dt=10.0, dist=2.0
         )
-        mm = get_mismatch(wave1, wave2 * 2, use_gpu=self.backend.uses_gpu)
+        mm = get_mismatch(wave1, wave2 * 2, use_gpu=self.backend.uses_cupy)
         assert mm < 1e-14, (
             f"Waveform not invariant under a rescaling of luminosity distance with mismatch {mm}."
         )

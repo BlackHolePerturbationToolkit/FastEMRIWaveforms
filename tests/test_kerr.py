@@ -87,7 +87,7 @@ class KerrWaveformTest(FewBackendTest):
             dt=dt,
         )
 
-        mm = get_mismatch(Kerr_wave, Schwarz_wave, use_gpu=self.backend.uses_gpu)
+        mm = get_mismatch(Kerr_wave, Schwarz_wave, use_gpu=self.backend.uses_cupy)
 
         self.assertLess(mm, 1e-4)
 
@@ -160,6 +160,6 @@ class KerrWaveformTest(FewBackendTest):
         )
 
         mm = get_mismatch(
-            Kerr_wave_retrograde, Kerr_wave_prograde, use_gpu=self.backend.uses_gpu
+            Kerr_wave_retrograde, Kerr_wave_prograde, use_gpu=self.backend.uses_cupy
         )
         self.assertGreater(mm, 1e-3)

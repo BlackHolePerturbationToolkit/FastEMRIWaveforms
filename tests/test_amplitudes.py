@@ -51,7 +51,7 @@ class AmplitudesTest(FewBackendTest):
         xI = 1.0
         amplitudes = amp_module(a, p, e, xI)
         amplitudes_array = amp_module(a, np.array([p]), np.array([e]), np.array([xI]))
-        if self.backend.uses_gpu:
+        if self.backend.uses_cupy:
             np.testing.assert_allclose(
                 amplitudes.get(), amplitudes_array.get(), rtol=1e-10
             )
@@ -69,7 +69,7 @@ class AmplitudesTest(FewBackendTest):
         # test the mode symmetry
         specific_modes = [(3, 2, 0, 1), (3, -2, 0, -1)]
         specific_amplitudes = amp_module(a, p, e, xI, specific_modes=specific_modes)
-        if self.backend.uses_gpu:
+        if self.backend.uses_cupy:
             np.testing.assert_allclose(
                 specific_amplitudes[(3, 2, 0, 1)].get(),
                 -specific_amplitudes[(3, -2, 0, -1)].conj().get(),
