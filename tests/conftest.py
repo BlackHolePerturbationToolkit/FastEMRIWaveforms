@@ -15,7 +15,7 @@ DATA_UNAVAILABLE = (FileManagerDisabledAccess, FileDownloadException, FileNotFou
 # ``--run-<marker>`` option is given (``--run-all`` enables every group).
 OPT_IN_MARKERS = {
     "heavy": "expensive test (long runtime or large memory), not run by default",
-    "stock": "regression test of one stock model (tests/models/stock), disabled for now",
+    "stock": "test of one stock model (tests/models/stock), disabled for now",
 }
 
 
@@ -32,6 +32,13 @@ def pytest_addoption(parser):
         action="store_true",
         default=False,
         help="Run every opt-in test group (" + ", ".join(OPT_IN_MARKERS) + ").",
+    )
+    parser.addoption(
+        "--regenerate-references",
+        action="store_true",
+        default=False,
+        help="Rewrite the reference data of the regression tests from the current output "
+        "instead of comparing with it (the tests are then reported as skipped).",
     )
     parser.addoption(
         "--model",
@@ -65,6 +72,12 @@ def pytest_configure(config):
         config.addinivalue_line(
             "markers", f"{marker}: {description}; enable with --run-{marker}"
         )
+    config.addinivalue_line(
+        "markers",
+        "regression: compares the output with stored reference output (the tests in "
+        "tests/regression); a failure means the results changed, which may or may not be "
+        "intended",
+    )
 
 
 @pytest.hookimpl(trylast=True)

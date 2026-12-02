@@ -1,7 +1,7 @@
 # Testing
 
 The test suite lives in the `tests/` directory of the repository, and is installed with FEW as
-the `few.tests` package. It is split in two:
+the `few.tests` package. It is organised by what the tests exercise:
 
 - **Framework tests** (`tests/framework/`) cover the model-independent machinery: the ODE
   solver, spline interpolation, elliptic integrals, geodesics, spin-weighted spherical harmonics,
@@ -15,8 +15,12 @@ the `few.tests` package. It is split in two:
   the sampling rate does not change the signal, pickled models reproduce their results), and that
   it respects physical symmetries and invariances (e.g. mass scalings, phase offsets, equatorial
   reflection, reversal of the spin axis). `test_consistency.py` compares stock models with each
-  other, and `tests/models/stock/` holds regression tests of behaviour specific to one stock
-  model or family (e.g. its parameter domain).
+  other, and `tests/models/stock/` holds tests of behaviour specific to one stock model or
+  family (e.g. its parameter domain).
+- **Regression tests** (`tests/regression/`) compare the output of every stock model with stored
+  reference output. A failure means that the results changed: they may now be wrong, or the
+  change may be intended. They carry the `regression` marker, so `pytest -m "not regression"`
+  leaves them out and `pytest -m regression` runs them alone.
 
 ## Running the test suite
 
@@ -59,7 +63,7 @@ Some tests are opt-in, and skipped (with the reason shown in the summary) unless
 | Marker | Tests | Enable with |
 | --- | --- | --- |
 | `heavy` | Expensive tests (long runtime or large memory) whose code paths are covered more cheaply in the default run | `--run-heavy` |
-| `stock` | The stock model regression tests in `tests/models/stock/` (disabled for now) | `--run-stock` |
+| `stock` | The tests of individual stock models in `tests/models/stock/` (disabled for now) | `--run-stock` |
 
 `--run-all` enables both. The continuous integration runs the default selection. To select tests
 by marker, use `-m`, e.g. `pytest -m heavy --run-heavy` runs only the heavy tests.
@@ -125,6 +129,36 @@ Compare floating-point outputs with tolerances relative to their scale (e.g. tha
 accumulated phase, or the peak strain), and bring backend arrays to the host with
 {func}`~few.tests.helpers.to_host` before comparing them.
 
+Where a test compares with an independent result (a closed form, a limiting case, another
+method), give its tolerance a reason (e.g. the order of the expansion compared against, or the
+rounding of single precision) rather than tuning it until the test passes.
+
+### Regression tests and their reference data
+
+The regression tests in `tests/regression/test_reference_outputs.py` run for every case in
+`tests/models/cases.py`, so a model added there is covered once its reference data exists. They
+store a small sample of each model's output (the state along a trajectory at a few fixed
+times, the amplitudes of a subset of modes, 64 samples of a short stretch of waveform) in
+`tests/regression/data/`, as JSON text with one number per line. Keeping the sample small and
+in text means that a regenerated reference shows in the diff of a pull request which values
+moved, and by how much.
+
+When a regression test fails, look at the difference it reports. If the change is not intended,
+it is a bug. If it is (e.g. new model data, or a deliberate change of convention), regenerate the
+reference data and commit it together with the change, saying in the commit message why the
+output changed:
+
+```sh
+pytest tests/regression --regenerate-references                  # all references
+pytest tests/regression --regenerate-references --model PN5      # those of one model
+```
+
+The tests are then reported as skipped, and the changed values show up in `git diff`. Do not regenerate reference data to make an unexplained failure go away.
+
+The tolerances in `test_reference_outputs.py` allow for the differences between platforms and
+backends, and are far tighter than any change to a model. To add a new comparison, compute the
+arrays and pass them to {func}`~few.tests.regression.reference.compare_with_reference`.
+
 ### Adding a framework test
 
 Framework tests are plain `pytest` test functions in `tests/framework/test_<area>.py`. Where
@@ -147,7 +181,7 @@ against. Where it goes depends on where the bug is:
 
 - in the framework: a framework test, using the shims;
 - a property every model should have: a model test;
-- specific to one stock model or family: a regression test in `tests/models/stock/`.
+- specific to one stock model or family: a test in `tests/models/stock/`.
 
 ## API reference
 
@@ -191,7 +225,7 @@ against. Where it goes depends on where the bug is:
     :undoc-members:
 ```
 
-### Stock model regression tests
+### Stock model tests
 
 ```{eval-rst}
 .. automodule:: few.tests.models.stock.test_parameters
@@ -211,6 +245,17 @@ against. Where it goes depends on where the bug is:
     :undoc-members:
 
 .. automodule:: few.tests.models.stock.test_pickling
+    :members:
+    :undoc-members:
+```
+
+### Regression tests
+
+```{eval-rst}
+.. automodule:: few.tests.regression.reference
+    :members:
+
+.. automodule:: few.tests.regression.test_reference_outputs
     :members:
     :undoc-members:
 ```
