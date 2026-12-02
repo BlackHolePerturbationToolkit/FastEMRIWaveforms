@@ -1,5 +1,7 @@
 import dataclasses
 import enum
+import platform
+import sys
 import types
 import typing
 
@@ -135,6 +137,9 @@ class Backend:
         GPU = enum.auto()
         """Flag indicating that backend uses GPU hardware"""
 
+        METAL = enum.auto()
+        """Flag indicating that backend runs the time-domain mode summation with Apple Metal"""
+
         NONE = 0
         """Special flag representing no activated feature"""
 
@@ -208,6 +213,11 @@ class Backend:
         """Shortcut to check whether a backend uses CUDA devices"""
         return self.supports(feature=Backend.Feature.CUDA)
 
+    @property
+    def uses_metal(self) -> bool:
+        """Shortcut to check whether a backend runs the time-domain mode summation on Apple Metal"""
+        return self.supports(feature=Backend.Feature.METAL)
+
 
 class CpuBackend(Backend):
     """Implementation of the CPU backend"""
@@ -269,6 +279,66 @@ class CpuBackend(Backend):
             methods=self.cpu_methods_loader(),
             features=Backend.Feature.NUMPY,
         )
+
+
+class MetalBackend(Backend):
+    """Apple Silicon hybrid backend: NumPy arrays and the CPU backend's compiled methods, with the
+    time-domain mode summation running on the GPU through Metal.
+
+    It is never selected automatically: request it with ``force_backend="metal"``.
+
+    Metal has no double-precision arithmetic. ``precision="single"`` sums as the other backends
+    do (base phases reduced in double precision on the CPU, the rest in single precision);
+    ``precision="double"`` uses double-single arithmetic (pairs of floats, ~48 significant bits),
+    which agrees with the CPU backend to ~1e-12. Summations with mode grouping run on the CPU.
+    """
+
+    def __init__(self):
+        name = "metal"
+        if sys.platform != "darwin" or platform.machine() != "arm64":
+            raise MissingHardware("The 'metal' backend requires an Apple Silicon Mac.")
+
+        try:
+            import few_backend_metal.pyinterp as metal_pyinterp
+        except (ModuleNotFoundError, ImportError) as error:
+            raise BackendNotInstalled(
+                "The 'metal' backend was not built into this FEW installation."
+            ) from error
+
+        methods = CpuBackend.cpu_methods_loader()
+        try:
+            self._metal_summation = metal_pyinterp.MetalSummation()
+        except RuntimeError as error:
+            raise SoftwareException(
+                "The 'metal' backend could not create its Metal pipeline."
+            ) from error
+
+        cpu_get_waveform_wrap = methods.get_waveform_wrap
+        metal_get_waveform_wrap = self._metal_summation.get_waveform_wrap
+        # position of `group_modes` in the arguments of get_waveform_wrap
+        group_modes_position = 14
+
+        def get_waveform_wrap(*args, time_derivative=False, **kwargs):
+            if args[group_modes_position]:
+                return cpu_get_waveform_wrap(
+                    *args, time_derivative=time_derivative, **kwargs
+                )
+            return metal_get_waveform_wrap(
+                *args, time_derivative=time_derivative, **kwargs
+            )
+
+        methods.get_waveform_wrap = get_waveform_wrap
+        Feature = Backend.Feature
+        super().__init__(
+            name=name,
+            methods=methods,
+            features=Feature.NUMPY | Feature.GPU | Feature.METAL,
+        )
+
+    @property
+    def last_gpu_seconds(self) -> float:
+        """GPU execution time of the most recent Metal summation."""
+        return float(self._metal_summation.last_gpu_seconds)
 
 
 class _CudaBackend(Backend):
@@ -677,10 +747,15 @@ KNOWN_BACKENDS = {
     "cuda13x": Cuda13xBackend,
     "cuda12x": Cuda12xBackend,
     "cpu": CpuBackend,
+    "metal": MetalBackend,
 }
 """List of existing backends, per default order of preference."""
 
-CUDA_BACKENDS: typing.List[str] = [name for name in KNOWN_BACKENDS if name != "cpu"]
+CUDA_BACKENDS: typing.List[str] = [
+    name
+    for name, backend in KNOWN_BACKENDS.items()
+    if issubclass(backend, _CudaBackend)
+]
 """Names of CUDA backends, per default order of preference (newest CUDA major
 first). Single source of truth for CUDA-backend ordering; other modules
 should derive their backend-preference lists from this instead of

@@ -4,6 +4,8 @@
 Below is a list of those who have contributed code or data to the releases of FEW. Note this is not an exhaustive list of those who have contributed to FEW development for each version, as often people are also involved via extensive discussion and paper writing.
 
 - FEW v3.0 (Refactoring)
+	* [Yaxin Cui](https://github.com/YaxinCui) </br>
+		Development of the Apple Silicon Metal backend for the interpolated time-domain mode summation.
 	* [Abhishek Tiwari](https://github.com/Abhi210) </br>
 		Port of AAK code during refactor.
 	* Rohan Raha </br>

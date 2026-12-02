@@ -261,6 +261,16 @@ micromamba create -n few_env python=3.12 cxx-compiler
 Then activate this environment and proceed with the installation of FEW
 as described [above](#from-source).
 
+On Apple Silicon, a from-source build also includes the `metal` backend, which
+runs the time-domain mode summation on the GPU (see the
+[backends documentation](cfg.md#apple-metal-backend)). It needs no extra
+dependency, and can be left out with
+`--config-settings=cmake.define.FEW_WITH_METAL=OFF`. To check that it works:
+
+```sh
+python -m pytest --pyargs few.tests.test_metal_backend
+```
+
 
 ## On Windows
 
@@ -493,6 +503,8 @@ Many options are available to change the installation behaviour. These can be se
   - `ON`: Forcefully enable GPU support (install will fail if GPU prerequisites are not met)
   - `OFF`: Disable GPU support
   - `AUTO` (default): Check whether `nvcc` and the `CUDA Toolkit` are available in environment and enable/disable GPU support accordingly.
+- `FEW_WITH_METAL=ON|OFF`: Whether to build the Apple Metal backend. Defaults to `ON` on Apple Silicon Macs and `OFF`
+  elsewhere.
 - `FEW_CUDA_ARCH`: List of CUDA architectures that will be targeted by the CUDA compiler using [CMake CUDA_ARCHITECTURES](https://cmake.org/cmake/help/latest/prop_tgt/CUDA_ARCHITECTURES.html) syntax. (Default = `all`).
 
 Example of custom install with specific options to forcefully enable GPU support with support for the host's GPU only (`native` architecture):
