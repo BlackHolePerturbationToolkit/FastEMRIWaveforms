@@ -39,6 +39,11 @@ those of the cases in `tests/models/cases.py` (an unknown name lists the known o
 `pytest` options apply, e.g. `-k` to select tests by name, `-x` to stop at the first failure, or
 `--durations=20` to list the slowest tests.
 
+The suite can be run in parallel with [pytest-xdist](https://pytest-xdist.readthedocs.io)
+(`pip install pytest-xdist`), e.g. `pytest -n 4`, which is about three times quicker. On a GPU
+each worker holds its own copy of the model data (over 5 GB for the Kerr amplitude grid), so
+keep the number of workers small enough to fit in the GPU's memory.
+
 To test an installed FEW, without a source checkout, run
 
 ```sh
@@ -62,8 +67,8 @@ Tests marked `heavy` are expensive (long runtime or large memory), and their cod
 covered more cheaply by other tests. They are skipped, with the reason shown in the summary,
 unless `--run-heavy` is given. To run only the heavy tests, use `pytest -m heavy --run-heavy`.
 
-The continuous integration runs the default selection on every push and pull request, to stay
-quick, and everything (`--run-heavy`) in a nightly scheduled run and in runs started by hand.
+The continuous integration runs the default selection, on four workers, on every push and pull
+request, to stay quick, and everything (`--run-heavy`) in a nightly scheduled run and in runs started by hand.
 Whether a test is heavy is a matter of its cost alone, not of what it checks.
 
 ## Adding tests

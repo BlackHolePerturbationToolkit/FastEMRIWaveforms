@@ -99,8 +99,10 @@ jobs:
       - name: Run tests
         # Pushes and pull requests run the quick selection. Scheduled and manually
         # started runs add the heavy tests, so they run everything.
+        # Four workers: each one that loads the Kerr amplitude grid takes over 5 GB
+        # of GPU memory, and eight exhausted a 40 GB card.
         run: |
-          python -m pytest tests \
+          python -m pytest tests -n 4 \
             ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--run-heavy' || '' }} \
             --durations=20 \
             --junitxml=test-results.xml --cov=few --cov-report=term
