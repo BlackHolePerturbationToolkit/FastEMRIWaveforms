@@ -326,6 +326,13 @@ class AmplitudeBase(PicklesByReconstruction, ABC, ParallelModuleBase):
     parameters the model declares, their ordering, defaults, implicit assumptions and bounds.
     """
 
+    shareable: bool = False
+    """Whether one instance may be shared by several waveform models, and called from several
+    host threads at once. Set it to True only for a model that is read-only once constructed:
+    computing amplitudes must not modify the instance (e.g. resize work buffers stored on it).
+    Waveform models take shareable amplitude models from the process-wide module cache (see
+    :mod:`few.core.sharing`), so their (often large) data is held once per process and device."""
+
     def __init__(
         self,
         mode_numbers: np.ndarray,

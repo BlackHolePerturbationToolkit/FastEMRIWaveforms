@@ -41,9 +41,12 @@ static char *_cudaGetErrorEnum(cublasStatus_t error)
 }
 #endif
 
-void neural_layer(double *mat_out, double *mat_in, double *layer_weight, double *bias, int m, int k, int n, int run_relu);
+void neural_layer(double *mat_out, double *mat_in, double *layer_weight, double *bias, int m, int k, int n, int run_relu,
+                  void *stream);
 
 void transform_output(cmplx *teuk_modes, cmplx *transform_matrix, cmplx *nn_output_mat, double *C,
                       int input_len, int break_index, double transform_factor_inv,
-                      int num_teuk_modes);
+                      int num_teuk_modes, void *stream);
+
+int matmul_gpu_build();
 #endif // __MATMUL_H__

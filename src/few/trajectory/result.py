@@ -114,12 +114,17 @@ class TrajectoryResult[Citable]:
             raise KeyError(str(exc)) from exc
 
     def __getattr__(self, label: str) -> np.ndarray | float:
-        try:
-            return self.get(label)
-        except ValueError:
-            raise AttributeError(
-                f"{label} not found in parameters or state vector, and is not an attribute of the TrajectoryResult."
-            )
+        if (
+            not (label.startswith("__") and label.endswith("__"))
+            and "state_vector_labels" in self.__dict__
+        ):
+            try:
+                return self.get(label)
+            except ValueError:
+                pass
+        raise AttributeError(
+            f"{label} not found in parameters or state vector, and is not an attribute of the TrajectoryResult."
+        )
 
     def get(
         self,

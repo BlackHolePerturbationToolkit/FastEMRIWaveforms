@@ -278,17 +278,32 @@ int tridiagonal_solve(int n, double *dl, double *d, double *du, double *rhs, dou
 #endif // __CUDACC__
 
 // wrapper for cusparse solution for coefficients from banded matrix
-void fit_wrap(int m, int n, double *a, double *b, double *c, double *d_in)
+void fit_wrap(int m, int n, double *a, double *b, double *c, double *d_in, void *stream)
 {
 #ifdef __CUDACC__
+  cudaStream_t s = (cudaStream_t)stream;
   size_t bufferSizeInBytes;
-
-  cusparseHandle_t handle;
   void *pBuffer;
 
-  CUSPARSE_CALL(cusparseCreate(&handle));
+  // one cuSPARSE handle per host thread and device (a handle is tied to the device it was
+  // created on), created on first use
+  static thread_local std::map<int, cusparseHandle_t> handles;
+  int dev;
+  gpuErrchk(cudaGetDevice(&dev));
+  auto it = handles.find(dev);
+  if (it == handles.end())
+  {
+    cusparseHandle_t new_handle;
+    CUSPARSE_CALL(cusparseCreate(&new_handle));
+    it = handles.emplace(dev, new_handle).first;
+  }
+  cusparseHandle_t handle = it->second;
+  CUSPARSE_CALL(cusparseSetStream(handle, s));
+
   CUSPARSE_CALL(cusparseDgtsv2StridedBatch_bufferSizeExt(handle, m, a, b, c, d_in, n, m, &bufferSizeInBytes));
-  gpuErrchk(cudaMalloc(&pBuffer, bufferSizeInBytes));
+  // stream-ordered allocation (cudaMalloc/cudaFree would synchronise the whole device), from a
+  // pool that keeps its memory between calls
+  gpuErrchk(cudaMallocFromPoolAsync(&pBuffer, bufferSizeInBytes, few_scratch_pool(dev), s));
 
   // solve banded matrix problem
   CUSPARSE_CALL(cusparseDgtsv2StridedBatch(handle,
@@ -301,8 +316,7 @@ void fit_wrap(int m, int n, double *a, double *b, double *c, double *d_in)
                                            m,
                                            pBuffer));
 
-  CUSPARSE_CALL(cusparseDestroy(handle));
-  gpuErrchk(cudaFree(pBuffer));
+  gpuErrchk(cudaFreeAsync(pBuffer, s));
 
 #else
 
@@ -364,7 +378,7 @@ void fill_final_derivs(double *t_arr, double *interp_array,
 
 // interpolate many y arrays (interp_array) with a singular x array (t_arr)
 // see python documentation for shape necessary for this to be done
-void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, double *B, double *upper_diag, double *diag, double *lower_diag)
+void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, double *B, double *upper_diag, double *diag, double *lower_diag, void *stream)
 {
 
   // need to fill the banded matrix
@@ -376,28 +390,28 @@ void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int l
   int NUM_THREADS = 64;
   int num_blocks = std::ceil((length + NUM_THREADS - 1) / NUM_THREADS);
   dim3 gridDim(num_blocks); //, num_teuk_modes);
-  fill_B<<<gridDim, NUM_THREADS>>>(t_arr, interp_array, B, upper_diag, diag, lower_diag, ninterps, length);
-  cudaDeviceSynchronize();
+  // all launches go on the caller's stream
+  cudaStream_t s = (cudaStream_t)stream;
+  fill_B<<<gridDim, NUM_THREADS, 0, s>>>(t_arr, interp_array, B, upper_diag, diag, lower_diag, ninterps, length);
   gpuErrchk(cudaGetLastError());
 
-  fit_wrap(length, ninterps, lower_diag, diag, upper_diag, B);
+  fit_wrap(length, ninterps, lower_diag, diag, upper_diag, B, stream);
 
-  set_spline_constants<<<gridDim, NUM_THREADS>>>(t_arr, interp_array, B,
-                                                 ninterps, length);
-  cudaDeviceSynchronize();
+  set_spline_constants<<<gridDim, NUM_THREADS, 0, s>>>(t_arr, interp_array, B,
+                                                       ninterps, length);
   gpuErrchk(cudaGetLastError());
 
   int num_blocks_fill_derivs = std::ceil((ninterps + NUM_THREADS -1)/NUM_THREADS);
 
-  fill_final_derivs<<<num_blocks_fill_derivs, NUM_THREADS>>>(t_arr, interp_array, ninterps, length);
-  cudaDeviceSynchronize();
+  fill_final_derivs<<<num_blocks_fill_derivs, NUM_THREADS, 0, s>>>(t_arr, interp_array, ninterps, length);
   gpuErrchk(cudaGetLastError());
+  gpuErrchk(cudaStreamSynchronize(s));
 
 #else
 
   fill_B(t_arr, interp_array, B, upper_diag, diag, lower_diag, ninterps, length);
 
-  fit_wrap(length, ninterps, lower_diag, diag, upper_diag, B);
+  fit_wrap(length, ninterps, lower_diag, diag, upper_diag, B, stream);
 
   set_spline_constants(t_arr, interp_array, B,
                                  ninterps, length);
@@ -814,14 +828,19 @@ template <bool GROUP, bool DERIV, typename Real>
 static void make_waveform_impl(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                                cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
                                int n_out_array, bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t,
-                               int num_groups, int *group_inds)
+                               int num_groups, int *group_inds, void *stream)
 {
   // dense_knot_bounds lives on the device; we only need it on the host here to
   // size the grid (how many blocks are needed to cover the busiest knot
   // interval), so copy it down once rather than dereferencing the device
   // pointer from host code.
+  // The copy must be ordered after the (CuPy) work that filled dense_knot_bounds, which ran on the
+  // caller's stream: a plain cudaMemcpy runs on the legacy default stream, which does not wait for
+  // work on a non-blocking stream.
+  cudaStream_t s = (cudaStream_t)stream;
   std::vector<int> host_dense_knot_bounds(n_knots);
-  gpuErrchk(cudaMemcpy(host_dense_knot_bounds.data(), dense_knot_bounds, n_knots * sizeof(int), cudaMemcpyDeviceToHost));
+  gpuErrchk(cudaMemcpyAsync(host_dense_knot_bounds.data(), dense_knot_bounds, n_knots * sizeof(int), cudaMemcpyDeviceToHost, s));
+  gpuErrchk(cudaStreamSynchronize(s));
 
   int max_blocks_x = 1;
   for (int i = 0; i < n_knots - 1; i++)
@@ -836,11 +855,11 @@ static void make_waveform_impl(cmplx *d_waveform, double *t_knots, double *inter
   // mode/phase coefficients is amortized across one grid instead of being
   // repeated (and re-synchronized) on a separate launch per knot.
   dim3 gridDim(max_blocks_x, n_knots - 1);
-  make_waveform_gpu<GROUP, DERIV, Real><<<gridDim, TD_SUM_THREADS>>>(d_waveform, interp_array, phase_interp_array, d_Ylms, mode_inds,
+  make_waveform_gpu<GROUP, DERIV, Real><<<gridDim, TD_SUM_THREADS, 0, s>>>(d_waveform, interp_array, phase_interp_array, d_Ylms, mode_inds,
                                                               t_knots, dense_knot_bounds, n_knots, num_teuk_modes, n_out_array,
                                                               t0, delta_t, use_custom_t_grid, custom_t_grid, num_groups, group_inds);
-  cudaDeviceSynchronize();
   gpuErrchk(cudaGetLastError());
+  gpuErrchk(cudaStreamSynchronize(s));
 }
 
 #else // CPU
@@ -849,7 +868,7 @@ template <bool GROUP, bool DERIV, typename Real>
 static void make_waveform_impl(cmplx *waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                                cmplx *Ylms_in, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
                                int n_out_array, bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t,
-                               int num_groups, int *group_inds)
+                               int num_groups, int *group_inds, void *stream)
 {
   // all modes of a knot interval are staged at once, and summed in chunks of TD_SUM_CHUNK as on the GPU
   std::vector<TDSumQuad<Real>> re(num_teuk_modes), im(num_teuk_modes), y(num_teuk_modes);
@@ -890,7 +909,7 @@ static void make_waveform_impl(cmplx *waveform, double *t_knots, double *interp_
 void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                   cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
                   bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool group_modes, int num_groups, int *group_inds,
-                  bool single_precision, bool time_derivative, int dev)
+                  bool single_precision, bool time_derivative, int dev, void *stream)
 {
   // single_precision selects Real = float for the summation after the base phase reduction
   // on both the CPU and the GPU.
@@ -903,7 +922,7 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
 
   // dispatch according to the requested precision, summation type and derivative order
   using ImplFn = void (*)(cmplx *, double *, double *, double *, cmplx *, int *, int *, int, int, int, bool, double *,
-                          double, double, int, int *);
+                          double, double, int, int *, void *);
   // indexed by [group_modes][time_derivative][single_precision]
   static const ImplFn impls[2][2][2] = {
       {{make_waveform_impl<false, false, double>, make_waveform_impl<false, false, float>},
@@ -912,7 +931,7 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
        {make_waveform_impl<true, true, double>, make_waveform_impl<true, true, float>}}};
   const ImplFn impl = impls[group_modes ? 1 : 0][time_derivative ? 1 : 0][single_precision ? 1 : 0];
   impl(d_waveform, t_knots, interp_array, phase_interp_array, d_Ylms, mode_inds, dense_knot_bounds, n_knots, num_teuk_modes,
-       n_out_array, use_custom_t_grid, custom_t_grid, t0, delta_t, num_groups, group_inds);
+       n_out_array, use_custom_t_grid, custom_t_grid, t0, delta_t, num_groups, group_inds, stream);
 }
 
 // Half-precision (tensor-core) time-domain mode sum, GPU only (compute capability 8.0+).
@@ -1317,9 +1336,9 @@ template <int NT>
 static void td_half_launch(dim3 grid, cmplx *waveform, double *t_knots, double *phase_interp_array, uint2 *B_frag,
                            float *inv_scale, const int *col_m, const int *col_k, int *dense_knot_bounds, int n_knots,
                            int n_ksteps, int n_min, double t0, double delta_t, bool use_custom_t_grid,
-                           double *custom_t_grid)
+                           double *custom_t_grid, cudaStream_t stream)
 {
-  td_half_sum<NT><<<grid, TD_HALF_WARPS * 32>>>(waveform, t_knots, phase_interp_array, B_frag, inv_scale, col_m, col_k,
+  td_half_sum<NT><<<grid, TD_HALF_WARPS * 32, 0, stream>>>(waveform, t_knots, phase_interp_array, B_frag, inv_scale, col_m, col_k,
                                                 dense_knot_bounds, n_knots, n_ksteps, n_min, t0, delta_t,
                                                 use_custom_t_grid, custom_t_grid);
 }
@@ -1426,39 +1445,18 @@ static TDHalfPlan td_half_build_plan(const std::vector<int> &mode_inds, int num_
   return plan;
 }
 
-// Stream-ordered pool for the half-precision scratch (plan and work arrays), one per device. It keeps up to
-// TD_HALF_POOL_KEEP bytes reserved between calls, so that repeated calls do not pay for cudaMalloc.
-#define TD_HALF_POOL_KEEP (256ull << 20)
-static cudaMemPool_t td_half_pool(int dev)
-{
-  static std::mutex mutex;
-  static std::map<int, cudaMemPool_t> pools;
-  std::lock_guard<std::mutex> lock(mutex);
-  auto it = pools.find(dev);
-  if (it != pools.end())
-    return it->second;
-  cudaMemPoolProps props = {};
-  props.allocType = cudaMemAllocationTypePinned;
-  props.location.type = cudaMemLocationTypeDevice;
-  props.location.id = dev;
-  cudaMemPool_t pool;
-  gpuErrchk(cudaMemPoolCreate(&pool, &props));
-  unsigned long long keep = TD_HALF_POOL_KEEP;
-  gpuErrchk(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &keep));
-  pools[dev] = pool;
-  return pool;
-}
-
 static size_t td_half_align(size_t bytes) { return (bytes + 255) & ~(size_t)255; }
 #endif
 
 void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                        cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes,
                        bool use_custom_t_grid, double *custom_t_grid, double t0, double delta_t, bool time_derivative,
-                       int dev)
+                       int dev, void *stream)
 {
 #ifdef __CUDACC__
   cudaSetDevice(dev);
+  // all work goes on the caller's stream (see make_waveform_impl)
+  cudaStream_t s = (cudaStream_t)stream;
   int cc_major = 0;
   gpuErrchk(cudaDeviceGetAttribute(&cc_major, cudaDevAttrComputeCapabilityMajor, dev));
   if (cc_major < 8)
@@ -1469,8 +1467,9 @@ void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array,
 
   // the plan needs the mode indices on the host; the grid needs the knot bounds
   std::vector<int> host_modes((size_t)4 * num_teuk_modes), bounds(n_knots);
-  gpuErrchk(cudaMemcpy(host_modes.data(), mode_inds, host_modes.size() * sizeof(int), cudaMemcpyDeviceToHost));
-  gpuErrchk(cudaMemcpy(bounds.data(), dense_knot_bounds, n_knots * sizeof(int), cudaMemcpyDeviceToHost));
+  gpuErrchk(cudaMemcpyAsync(host_modes.data(), mode_inds, host_modes.size() * sizeof(int), cudaMemcpyDeviceToHost, s));
+  gpuErrchk(cudaMemcpyAsync(bounds.data(), dense_knot_bounds, n_knots * sizeof(int), cudaMemcpyDeviceToHost, s));
+  gpuErrchk(cudaStreamSynchronize(s));
   const TDHalfPlan plan = td_half_build_plan(host_modes, num_teuk_modes);
   const int n_cols = plan.n_cols, n_ksteps = plan.n_ksteps, n_entries = plan.n_entries;
   const int n_cells = 2 * n_ksteps * n_cols;
@@ -1483,7 +1482,7 @@ void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array,
   const size_t scale_bytes = td_half_align((size_t)n_segs * n_cols * sizeof(float));
   char *scratch = nullptr;
   gpuErrchk(cudaMallocFromPoolAsync((void **)&scratch, plan_bytes + C_bytes + cmax_bytes + B_bytes + scale_bytes,
-                                    td_half_pool(dev), 0));
+                                    few_scratch_pool(dev), s));
   int *d_plan = (int *)scratch;
   double2 *C_work = (double2 *)(scratch + plan_bytes);
   unsigned long long *cmax_work = (unsigned long long *)(scratch + plan_bytes + C_bytes);
@@ -1496,21 +1495,21 @@ void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array,
   const int *col_m = entry_kind + n_entries;
   const int *col_k = col_m + n_cols;
 
-  gpuErrchk(cudaMemcpyAsync(d_plan, plan.data.data(), plan.data.size() * sizeof(int), cudaMemcpyHostToDevice, 0));
-  gpuErrchk(cudaMemsetAsync(cmax_work, 0, (size_t)n_segs * n_cols * sizeof(unsigned long long), 0));
+  gpuErrchk(cudaMemcpyAsync(d_plan, plan.data.data(), plan.data.size() * sizeof(int), cudaMemcpyHostToDevice, s));
+  gpuErrchk(cudaMemsetAsync(cmax_work, 0, (size_t)n_segs * n_cols * sizeof(unsigned long long), s));
   const long long n_c = (long long)n_segs * n_cells * 4;
   const unsigned int c_blocks = (unsigned int)((n_c + TD_HALF_PREP_THREADS - 1) / TD_HALF_PREP_THREADS);
   if (time_derivative)
-    td_half_prep_c<true><<<c_blocks, TD_HALF_PREP_THREADS>>>(
+    td_half_prep_c<true><<<c_blocks, TD_HALF_PREP_THREADS, 0, s>>>(
         C_work, cmax_work, interp_array, t_knots, phase_interp_array, d_Ylms, cell_offsets, entry_mode, entry_kind,
         col_m, col_k, plan.n_min, n_knots, num_teuk_modes, n_cells, n_cols);
   else
-    td_half_prep_c<false><<<c_blocks, TD_HALF_PREP_THREADS>>>(
+    td_half_prep_c<false><<<c_blocks, TD_HALF_PREP_THREADS, 0, s>>>(
         C_work, cmax_work, interp_array, t_knots, phase_interp_array, d_Ylms, cell_offsets, entry_mode, entry_kind,
         col_m, col_k, plan.n_min, n_knots, num_teuk_modes, n_cells, n_cols);
   gpuErrchk(cudaGetLastError());
   const long long n_w = (long long)n_segs * plan.n_col_blocks * n_ksteps * plan.nt_block * 32;
-  td_half_prep_frag<<<(unsigned int)((n_w + TD_HALF_PREP_THREADS - 1) / TD_HALF_PREP_THREADS), TD_HALF_PREP_THREADS>>>(
+  td_half_prep_frag<<<(unsigned int)((n_w + TD_HALF_PREP_THREADS - 1) / TD_HALF_PREP_THREADS), TD_HALF_PREP_THREADS, 0, s>>>(
       B_frag, inv_scale, C_work, cmax_work, n_segs, n_ksteps, plan.nt_block, plan.n_col_blocks, plan.n_cols_used);
   gpuErrchk(cudaGetLastError());
 
@@ -1522,17 +1521,16 @@ void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array,
   const dim3 grid(max_blocks_x, n_segs, plan.n_col_blocks);
 
   using Launch = void (*)(dim3, cmplx *, double *, double *, uint2 *, float *, const int *, const int *, int *, int, int,
-                          int, double, double, bool, double *);
+                          int, double, double, bool, double *, cudaStream_t);
   static const Launch launches[TD_HALF_MAX_NT] = {td_half_launch<1>, td_half_launch<2>, td_half_launch<3>,
                                                   td_half_launch<4>, td_half_launch<5>, td_half_launch<6>,
                                                   td_half_launch<7>, td_half_launch<8>};
   launches[plan.nt_block - 1](grid, d_waveform, t_knots, phase_interp_array, B_frag, inv_scale, col_m, col_k,
                               dense_knot_bounds, n_knots, n_ksteps, plan.n_min, t0, delta_t, use_custom_t_grid,
-                              custom_t_grid);
+                              custom_t_grid, s);
   gpuErrchk(cudaGetLastError());
-  gpuErrchk(cudaFreeAsync(scratch, 0));
-  cudaDeviceSynchronize();
-  gpuErrchk(cudaGetLastError());
+  gpuErrchk(cudaFreeAsync(scratch, s));
+  gpuErrchk(cudaStreamSynchronize(s));
 #else
   throw std::invalid_argument("precision='half' is only available on GPU backends.");
 #endif
@@ -2071,18 +2069,21 @@ void fd_bin_ranges(int *bin_start, int *bin_end, const double *t_knots, const do
 }
 
 void get_fd_bin_ranges(int *bin_start, int *bin_end, double *t_knots, double *phase_interp_array, int *mode_inds,
-                       int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev)
+                       int n_knots, int num_modes, double *f_grid, int n_f, double sign, double t_lo, double t_hi, int dev,
+                       void *stream)
 {
 #ifdef __CUDACC__
   cudaSetDevice(dev);
+  // on the caller's stream, as in make_waveform_impl
+  cudaStream_t s = (cudaStream_t)stream;
   const int total = num_modes * (n_knots - 1);
   int num_blocks = (total + FD_NUM_THREADS - 1) / FD_NUM_THREADS;
   if (num_blocks < 1)
     num_blocks = 1;
-  fd_bin_ranges<<<num_blocks, FD_NUM_THREADS>>>(bin_start, bin_end, t_knots, phase_interp_array, mode_inds,
-                                                n_knots, num_modes, f_grid, n_f, sign, t_lo, t_hi);
-  cudaDeviceSynchronize();
+  fd_bin_ranges<<<num_blocks, FD_NUM_THREADS, 0, s>>>(bin_start, bin_end, t_knots, phase_interp_array, mode_inds,
+                                                      n_knots, num_modes, f_grid, n_f, sign, t_lo, t_hi);
   gpuErrchk(cudaGetLastError());
+  gpuErrchk(cudaStreamSynchronize(s));
 #else
   fd_bin_ranges(bin_start, bin_end, t_knots, phase_interp_array, mode_inds, n_knots, num_modes, f_grid, n_f, sign, t_lo, t_hi);
 #endif
@@ -2422,22 +2423,35 @@ void get_waveform_fd(cmplx *waveform, double *t_knots, double *interp_array, dou
                      cmplx *weights, int *mode_inds, int *bin_start, int *bin_end,
                      int n_knots, int num_modes, int n_out_array, double *f_grid, int *mirror_inds,
                      double sign, bool write_conjugate, bool write_mirror, bool group_modes, int num_groups, int *group_inds, int polish_steps,
-                     double t_lo, double t_hi, bool time_derivative, int dev)
+                     double t_lo, double t_hi, bool time_derivative, int dev, void *stream)
 {
 #ifdef __CUDACC__
   cudaSetDevice(dev);
+  // on the caller's stream, as in make_waveform_impl
+  cudaStream_t s = (cudaStream_t)stream;
   const int mode_blocks = num_modes < 65535 ? num_modes : 65535;
   dim3 grid(n_knots - 1, mode_blocks);
-  make_waveform_fd<<<grid, FD_NUM_THREADS>>>(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
+  make_waveform_fd<<<grid, FD_NUM_THREADS, 0, s>>>(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
                                              bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,
                                              sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps, t_lo, t_hi,
                                              time_derivative);
-  cudaDeviceSynchronize();
   gpuErrchk(cudaGetLastError());
+  gpuErrchk(cudaStreamSynchronize(s));
 #else
   make_waveform_fd(waveform, t_knots, interp_array, phase_interp_array, weights, mode_inds,
                    bin_start, bin_end, n_knots, num_modes, n_out_array, f_grid, mirror_inds,
                    sign, write_conjugate, write_mirror, group_modes, num_groups, group_inds, polish_steps, t_lo, t_hi,
                    time_derivative);
+#endif
+}
+
+// 1 if this translation unit was compiled for the GPU backend; the Cython wrappers use it to
+// decide whether to look up the caller's CUDA stream
+int interpolate_gpu_build()
+{
+#ifdef __CUDACC__
+  return 1;
+#else
+  return 0;
 #endif
 }

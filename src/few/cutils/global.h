@@ -13,6 +13,8 @@
 #include <complex>
 #include "cuda_complex.hpp"
 #include <cmath>
+#include <map>
+#include <mutex>
 
 // Definitions needed for Mathematicas CForm output
 #define Power(x, y)     (pow((double)(x), (double)(y)))
@@ -52,9 +54,7 @@ inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=t
    }
 }
 
-// Host-device synchronisation after a kernel launch, for debugging only. The kernels run on the
-// default stream, so later work (including CuPy operations and copies to the host) is already
-// ordered after them; a synchronisation after every launch only stalls the host. Define
+// Host-device synchronisation after a kernel launch, for debugging only. Define
 // FEW_SYNC_AFTER_KERNELS when compiling to restore it, so that a failing kernel is reported at
 // its own launch site rather than at the next CUDA call.
 #ifdef FEW_SYNC_AFTER_KERNELS
@@ -62,6 +62,32 @@ inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=t
 #else
 #define gpuDebugSync()
 #endif
+
+// Stream-ordered memory pool for the per-call scratch space of the compiled functions, one per
+// device (allocate with cudaMallocFromPoolAsync on the caller's stream). It keeps up to
+// FEW_SCRATCH_POOL_KEEP bytes reserved between calls: the device's default pool returns its
+// memory to the driver at every synchronisation, so each allocation from it would pay for a
+// fresh driver allocation (~0.5 ms). Each extension module has its own pool.
+#define FEW_SCRATCH_POOL_KEEP (256ull << 20)
+inline cudaMemPool_t few_scratch_pool(int dev)
+{
+  static std::mutex mutex;
+  static std::map<int, cudaMemPool_t> pools;
+  std::lock_guard<std::mutex> lock(mutex);
+  auto it = pools.find(dev);
+  if (it != pools.end())
+    return it->second;
+  cudaMemPoolProps props = {};
+  props.allocType = cudaMemAllocationTypePinned;
+  props.location.type = cudaMemLocationTypeDevice;
+  props.location.id = dev;
+  cudaMemPool_t pool;
+  gpuErrchk(cudaMemPoolCreate(&pool, &props));
+  unsigned long long keep = FEW_SCRATCH_POOL_KEEP;
+  gpuErrchk(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &keep));
+  pools[dev] = pool;
+  return pool;
+}
 
 #endif
 

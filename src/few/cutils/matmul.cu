@@ -4,6 +4,9 @@
 #include "matmul.hh"
 #include "cuda_complex.hpp"
 #include <chrono>
+#include <map>
+#include <stdexcept>
+#include <string>
 
 using namespace std;
 
@@ -12,6 +15,30 @@ using namespace std::chrono;
 // adjust imports for CUDA
 #ifdef __CUDACC__
 #include "cublas_v2.h"
+
+static void cublas_check(cublasStatus_t stat, const char *what)
+{
+    if (stat != CUBLAS_STATUS_SUCCESS)
+        throw std::runtime_error(std::string(what) + " failed: " + _cudaGetErrorEnum(stat));
+}
+
+// cuBLAS handle of the calling host thread for the current device, created on first use and
+// bound to `stream`. A handle must not be used from two threads at once, hence one per (thread, device).
+static cublasHandle_t cublas_handle(cudaStream_t stream)
+{
+    static thread_local std::map<int, cublasHandle_t> handles;
+    int dev;
+    gpuErrchk(cudaGetDevice(&dev));
+    auto it = handles.find(dev);
+    if (it == handles.end())
+    {
+        cublasHandle_t handle;
+        cublas_check(cublasCreate(&handle), "cublasCreate");
+        it = handles.emplace(dev, handle).first;
+    }
+    cublas_check(cublasSetStream(it->second, stream), "cublasSetStream");
+    return it->second;
+}
 #endif
 
 #define NUM_THREADS 256
@@ -130,44 +157,24 @@ void add_bias(double *C, double *bias, int input_len, int dim2)
 }
 
 // perform matrix calculations in blas for a neural network layer
-void neural_layer(double *mat_out, double *mat_in, double *weight, double *bias, int m, int k, int n, int run_relu)
+void neural_layer(double *mat_out, double *mat_in, double *weight, double *bias, int m, int k, int n, int run_relu,
+                  void *stream)
 {
 #ifdef __CUDACC__
-    cublasHandle_t handle;
-
-    char *status;
-    cublasStatus_t stat;
+    cudaStream_t s = (cudaStream_t)stream;
     double alpha = 1.0;
     double beta = 0.0;
-    stat = cublasCreate(&handle);
-    if (stat != CUBLAS_STATUS_SUCCESS)
-    {
-        printf("CUBLAS initialization failed\n");
-        exit(0);
-    }
 
     // matrix multiplication
-    stat = cublasDgemm(handle,
-                       CUBLAS_OP_N, CUBLAS_OP_N,
-                       m, n, k,
-                       &alpha,
-                       mat_in, m,
-                       weight, k,
-                       &beta,
-                       mat_out, m);
-
-    if (stat != CUBLAS_STATUS_SUCCESS)
-    {
-        printf("CUBLAS initialization failed\n");
-        exit(0);
-    }
-
-    stat = cublasDestroy(handle);
-    if (stat != CUBLAS_STATUS_SUCCESS)
-    {
-        printf("CUBLAS initialization failed\n");
-        exit(0);
-    }
+    cublas_check(cublasDgemm(cublas_handle(s),
+                             CUBLAS_OP_N, CUBLAS_OP_N,
+                             m, n, k,
+                             &alpha,
+                             mat_in, m,
+                             weight, k,
+                             &beta,
+                             mat_out, m),
+                 "cublasDgemm");
 
     // Add the bias and activate, except in last layer do not activate
     int num_threads = 256;
@@ -176,14 +183,14 @@ void neural_layer(double *mat_out, double *mat_in, double *weight, double *bias,
 
     if (run_relu)
     {
-        add_bias_relu<<<gridDim, num_threads>>>(mat_out, bias, m, n);
+        add_bias_relu<<<gridDim, num_threads, 0, s>>>(mat_out, bias, m, n);
     }
     else
     {
-        add_bias<<<gridDim, num_threads>>>(mat_out, bias, m, n);
+        add_bias<<<gridDim, num_threads, 0, s>>>(mat_out, bias, m, n);
     }
-    cudaDeviceSynchronize();
     gpuErrchk(cudaGetLastError());
+    gpuDebugSync();
 
 #else
 
@@ -252,7 +259,7 @@ void form_complex_output(cmplx *complex_output, double *nn_output, int input_len
 // post neural net transform from reduced basis back to full amplitude basis
 void transform_output(cmplx *teuk_modes, cmplx *transform_matrix, cmplx *nn_output_mat, double *C,
                       int input_len, int break_index, double transform_factor_inv,
-                      int num_teuk_modes)
+                      int num_teuk_modes, void *stream)
 {
 
     int m = input_len, k = break_index, n = num_teuk_modes;
@@ -261,40 +268,24 @@ void transform_output(cmplx *teuk_modes, cmplx *transform_matrix, cmplx *nn_outp
     dim3 gridDim(num_blocks, break_index);
 
     // form the complex array of neural net outputs
-    form_complex_output<<<gridDim, NUM_THREADS>>>(nn_output_mat, C, input_len, break_index, transform_factor_inv);
-    cudaDeviceSynchronize();
+    cudaStream_t s = (cudaStream_t)stream;
+    form_complex_output<<<gridDim, NUM_THREADS, 0, s>>>(nn_output_mat, C, input_len, break_index, transform_factor_inv);
     gpuErrchk(cudaGetLastError());
 
-    char *status;
-    cublasHandle_t handle;
-    cublasStatus_t stat;
     cuDoubleComplex alpha = make_cuDoubleComplex(1.0, 0.0);
     cuDoubleComplex beta = make_cuDoubleComplex(0.0, 0.0);
-    stat = cublasCreate(&handle);
-    if (stat != CUBLAS_STATUS_SUCCESS)
-    {
-        printf("CUBLAS initialization failed\n");
-        exit(0);
-    }
 
     // project back onto amplitude basis
-    stat = cublasZgemm(handle,
-                       CUBLAS_OP_N, CUBLAS_OP_N,
-                       m, n, k,
-                       &alpha,
-                       (cuDoubleComplex *)nn_output_mat, m,
-                       (cuDoubleComplex *)transform_matrix, k,
-                       &beta,
-                       (cuDoubleComplex *)teuk_modes, m);
-
-    status = _cudaGetErrorEnum(stat);
-    cudaDeviceSynchronize();
-
-    stat = cublasDestroy(handle);
-    if (stat != CUBLAS_STATUS_SUCCESS)
-    {
-        exit(0);
-    }
+    cublas_check(cublasZgemm(cublas_handle(s),
+                             CUBLAS_OP_N, CUBLAS_OP_N,
+                             m, n, k,
+                             &alpha,
+                             (cuDoubleComplex *)nn_output_mat, m,
+                             (cuDoubleComplex *)transform_matrix, k,
+                             &beta,
+                             (cuDoubleComplex *)teuk_modes, m),
+                 "cublasZgemm");
+    gpuDebugSync();
 
 #else
 
@@ -310,5 +301,16 @@ void transform_output(cmplx *teuk_modes, cmplx *transform_matrix, cmplx *nn_outp
     //             CblasNoTrans, CblasNoTrans, m, n, k,
     //             (void *)&alpha, (void *)nn_output_mat, m, (void *)transform_matrix, k, (void *)&beta, (void *)teuk_modes, m);
 
+#endif
+}
+
+// 1 if this translation unit was compiled for the GPU backend; the Cython wrappers use it to
+// decide whether to look up the caller's CUDA stream
+int matmul_gpu_build()
+{
+#ifdef __CUDACC__
+    return 1;
+#else
+    return 0;
 #endif
 }
