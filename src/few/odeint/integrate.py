@@ -69,8 +69,12 @@ class Integrate:
             which evaluates the JIT-compiled right-hand side supplied by the model's
             :meth:`few.odeint.base.ODEBase.get_rhs_kernel` rather than calling into
             Python at every stage of every step. Raises a ``ValueError`` if ``model`` does not
-            provide a kernel.
-            Default is ``False``.
+            provide a kernel. If ``False``, always use the Python right-hand side. If ``None``
+            (the default), use the kernel whenever the model provides one.
+            With the kernel, adaptive integrations whose only event is the default boundary
+            stopping condition also run their stepping loop in JIT-compiled code if the model
+            provides a boundary kernel (:meth:`few.odeint.base.ODEBase.get_boundary_kernel`),
+            returning to Python only to locate the boundary and finish the integration.
         **kwargs: Keyword arguments for the ODE model class, ``model``.
     """
 
@@ -81,7 +85,7 @@ class Integrate:
         buffer_length: int = 200,
         max_iter: Optional[int] = None,
         batched: bool = False,
-        use_rhs_kernel: bool = False,
+        use_rhs_kernel: Optional[bool] = None,
         **kwargs,
     ):
         get_logger().debug(
@@ -100,6 +104,8 @@ class Integrate:
         self.model = model(**kwargs)
 
         self.batched = batched
+        if use_rhs_kernel is None:
+            use_rhs_kernel = not batched and self.model.get_rhs_kernel() is not None
         self.use_rhs_kernel = use_rhs_kernel
 
         if use_rhs_kernel:
