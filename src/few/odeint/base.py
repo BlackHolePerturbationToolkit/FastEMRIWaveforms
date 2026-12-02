@@ -375,6 +375,44 @@ class ODEBase(ABC):
         """Whether this model provides a numba-jitted RHS kernel."""
         return self.get_rhs_kernel() is not None
 
+    def get_boundary_kernel(self) -> Optional[Callable]:
+        """
+        Return a numba-jitted kernel evaluating the distance to the boundary of this model's
+        domain, if one is available, so that the integrator can check for the default stopping
+        condition without returning to the Python interpreter after every step.
+
+        The returned callable must be a numba-jitted function with the signature::
+
+            kernel(y, integrate_backwards, args) -> float
+
+        where `y` is the state vector, `integrate_backwards` selects the boundary (as for
+        :class:`few.trajectory.events.BoundaryStoppingCondition`) and `args` is the tuple
+        returned by `get_boundary_kernel_args`. It must return what the model's
+        `distance_to_forward_boundary` (or, if `integrate_backwards`, its
+        `distance_to_backward_boundary`) returns at `y`, up to rounding, or NaN where that
+        method would raise.
+
+        The kernel is only used to decide when control must return to the Python integration
+        loop, which then locates and applies the event with the Python methods, so the two
+        need not agree beyond rounding.
+
+        By default this returns None, in which case every step returns to Python.
+
+        Returns:
+            The jitted kernel, or None if this model has no jitted implementation.
+        """
+        return None
+
+    def get_boundary_kernel_args(self) -> tuple:
+        """
+        Return the static data consumed by the kernel returned by `get_boundary_kernel`. As for
+        `get_rhs_kernel_args`, model parameters are baked in, so it must be rebuilt whenever
+        `set_parameters` is called.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not provide a jitted boundary kernel."
+        )
+
     def cache(self, state_vector: np.ndarray[tuple[int], np.dtype[np.float64]]):
         """
         Subclass users can override this function to implement caching of
@@ -585,6 +623,17 @@ class EventGroupBase(Citable):
 
         Returns:
             True if the event group is passive, False otherwise.
+        """
+        return False
+
+    @property
+    def is_model_boundary(self) -> bool:
+        """
+        Whether this event group is the model-boundary stopping condition, whose distances are
+        those of the model's `distance_to_forward_boundary` / `distance_to_backward_boundary`.
+        The integrator may then check for it with the model's jitted boundary kernel (see
+        `ODEBase.get_boundary_kernel`) rather than calling into Python after every step.
+        Default is False.
         """
         return False
 

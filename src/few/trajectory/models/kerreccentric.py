@@ -11,7 +11,14 @@ from ...numerics.splines import pack_tricubic_spline, tricubic_eval
 from ...numerics.tolerance import GRID_ATOL, within_grid_jit
 from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian
 from ...parameters.mappings.kerreccentric import _kerrecceq_flux_forward_map
+from ...parameters.mappings.kerreccentric import z_of_a as _z_of_a_ecceq
 from ...parameters.models import KerrEccentricModelParameters
+from ...parameters.models.kerreccentric import (
+    KerrEccentricDomain,
+    _min_p_grid_edge_kernel,
+    _outer_max_e_kernel,
+)
+from ...parameters.symmetries import RetrogradeSpinFlip
 from ..geodesic import (
     ELQ_to_pex,
     _ELQ_to_pex_kernel_inner,
@@ -478,6 +485,38 @@ def kerr_eccentric_0pa_flux_elq_rhs(t, y, ydot, args):
     return RHS_KERNEL_SUCCESS
 
 
+@jit_no_cache
+def kerr_eccentric_pex_boundary_distance(y, integrate_backwards, args):
+    """Boundary kernel for :class:`few.trajectory.models.KerrEccentric0PAFluxPEX`, the jitted
+    equivalent of its `distance_to_forward_boundary` / `distance_to_backward_boundary`.
+
+    Args tuple: ``(chi1, x, chi1_r, x_r, alpha, beta, edge_buffer, max_p)``, with ``chi1_r``
+    and ``x_r`` the spin and orientation reduced by the domain's symmetry, and the remaining
+    entries the domain's grid tuning and edges.
+
+    Forwards, the boundary is the buffered inner edge ``min_p``; backwards, the outer edges
+    alone (``max_p`` and ``outer_max_e``, which carry no buffer).
+    """
+    chi1, x, chi1_r, x_r, alpha, beta, edge_buffer, max_p = args
+    p = y[0]
+    e = y[1]
+    if not integrate_backwards:
+        # the separatrix at the physical point, as cached by `get_separatrix_cache`
+        p_sep = _get_separatrix_kernel_inner(chi1, e, x, SEPARATRIX_TOL)
+        z = _z_of_a_ecceq(chi1_r * x_r)
+        return p - (_min_p_grid_edge_kernel(e, z, p_sep, alpha, beta) + edge_buffer)
+
+    e_max = _outer_max_e_kernel(p, x_r, chi1_r, alpha, beta)
+    if np.isnan(e_max):
+        return np.nan
+    d_p = max_p - p
+    d_e = e_max - e
+    nearest = min(abs(d_p), abs(d_e))
+    if d_p < 0 or d_e < 0:
+        return -nearest
+    return nearest
+
+
 class _KerrEccentric0PAFluxBase(InspiralPEXBase):
     """
     Kerr eccentric equatorial flux ODE class.
@@ -528,6 +567,7 @@ class _KerrEccentric0PAFluxBase(InspiralPEXBase):
             float(self.parameters.get("x", 1.0)),
         )
         self.r_isco = _get_separatrix_kernel_inner(a_r, 0.0, x_r, SEPARATRIX_TOL)
+        self._boundary_kernel_args_cache = None
 
     @property
     def phase_labels(self) -> list[str]:
@@ -572,6 +612,96 @@ class _KerrEccentric0PAFluxBase(InspiralPEXBase):
             *splines,
         )
 
+    _boundary_kernel = None
+    """The jitted boundary kernel for this coordinate variant, if it has one."""
+
+    def get_boundary_kernel(self):
+        if self._boundary_kernel is None or not self._boundary_kernel_supported():
+            return None
+        return self._boundary_kernel
+
+    def _boundary_kernel_supported(self) -> bool:
+        """Whether the boundary kernel reproduces this model's boundary distances: it mirrors
+        the stock edges of `KerrEccentricDomain`, so it is not used if the domain or any method
+        the Python distances go through has been replaced."""
+        domain = self.model_parameters.domain
+        if type(domain) is not KerrEccentricDomain:
+            return False
+        if type(domain.symmetry) is not RetrogradeSpinFlip:
+            return False
+        if self.fallback_covers_outer_edges:
+            return False
+        for name in (
+            "distance_to_forward_boundary",
+            "distance_to_backward_boundary",
+            "parameter_interval",
+            "get_min_p",
+            "get_separatrix_cache",
+            "get_pex",
+        ):
+            # the kernel mirrors the methods of the stock PEX variant
+            if getattr(type(self), name) is not getattr(KerrEccentric0PAFluxPEX, name):
+                return False
+        return True
+
+    _boundary_kernel_args_cache = None
+    """``(key, args)`` for the boundary kernel, rebuilt when the parameters or domain change."""
+
+    def _boundary_distance_from_kernel(
+        self, state_vector: np.ndarray, integrate_backwards: bool
+    ) -> Optional[float]:
+        """The boundary distance from the jitted kernel, or None where the kernel is unavailable
+        or returns NaN (where the Python methods raise), so the caller falls back to them."""
+        kernel = self.get_boundary_kernel()
+        if kernel is None:
+            return None
+        domain = self.model_parameters.domain
+        key = (
+            self.parameters["chi1"],
+            self.parameters.get("x", 1.0),
+            id(domain),
+            domain.edge_buffer,
+            domain.tuning,
+        )
+        cache = self._boundary_kernel_args_cache
+        if cache is None or cache[0] != key:
+            cache = self._boundary_kernel_args_cache = (key, self.get_boundary_kernel_args())
+        distance = kernel(
+            np.ascontiguousarray(state_vector, dtype=np.float64), integrate_backwards, cache[1]
+        )
+        return None if np.isnan(distance) else float(distance)
+
+    def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
+        # the boundary kernel evaluates the domain edges with the same kernels as the domain,
+        # so this agrees bit-for-bit with the generic implementation, which it skips the Python
+        # overheads of
+        distance = self._boundary_distance_from_kernel(state_vector, False)
+        if distance is None:
+            return super().distance_to_forward_boundary(state_vector)
+        return distance
+
+    def distance_to_backward_boundary(self, state_vector: np.ndarray) -> float:
+        distance = self._boundary_distance_from_kernel(state_vector, True)
+        if distance is None:
+            return super().distance_to_backward_boundary(state_vector)
+        return distance
+
+    def get_boundary_kernel_args(self) -> tuple:
+        domain = self.model_parameters.domain
+        chi1 = float(self.parameters["chi1"])
+        x = float(self.parameters.get("x", 1.0))
+        chi1_r, _, _, x_r, _ = domain.symmetry.reduce(chi1, None, None, x)
+        return (
+            chi1,
+            x,
+            float(chi1_r),
+            float(x_r),
+            float(domain.alpha),
+            float(domain.beta),
+            float(domain.edge_buffer),
+            float(domain.max_p(None, x_r, chi1_r)),
+        )
+
     def evaluate_rhs(
         self,
         ydot: np.ndarray[tuple[int], np.dtype[np.float64]],
@@ -593,6 +723,7 @@ class KerrEccentric0PAFluxPEX(_KerrEccentric0PAFluxBase):
     state_vector_coordinates = "pex"
     flux_convention = "pe"
     _fallback_convention = "peY"
+    _boundary_kernel = staticmethod(kerr_eccentric_pex_boundary_distance)
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return y[0], y[1], self.parameters.get("x", 1.0)

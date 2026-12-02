@@ -58,6 +58,14 @@ class BoundaryStoppingCondition(EventGroupBase):
             return 0
         return None
 
+    @property
+    def is_model_boundary(self) -> bool:
+        # a subclass changing the distances is no longer the model boundary
+        return (
+            type(self).event_distance_functions
+            is BoundaryStoppingCondition.event_distance_functions
+        )
+
     def event_distance_functions(self, t, y, spline_info, integrator):
         # in both cases, we want the returned distance to go to zero at the boundary
         if integrator.integrate_backwards:
