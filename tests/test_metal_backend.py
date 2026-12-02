@@ -111,6 +111,39 @@ class MetalSummationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "writable"):
             get_backend("metal").get_waveform_wrap(*self.constant_mode(wave))
 
+    def test_unrepresentable_inputs_are_rejected(self):
+        # Double-single values are float32 pairs: reject what they cannot hold.
+        for position, index, value in (
+            (1, (3, 0, 0), np.inf),
+            (1, (0, 1, 1), 1e39),
+            (10, (0,), complex(np.nan, 0)),
+            (10, (1,), 1e39),
+        ):
+            with self.subTest(position=position, value=value):
+                wave = np.zeros(4, dtype=np.complex128)
+                args = self.constant_mode(wave)
+                args[position] = args[position].copy()
+                args[position][index] = value
+                with self.assertRaisesRegex(RuntimeError, "float32 range"):
+                    get_backend("metal").get_waveform_wrap(*args)
+                np.testing.assert_array_equal(wave, 0)
+
+    def test_long_segments_with_tiny_cubic_terms(self):
+        # The cubic coefficient of a small mode on 1e8 s segments is ~1e-36;
+        # in seconds its low float32 word would flush to zero (relative error
+        # ~4e-8). The kernel evaluates the cubic in normalised segment time.
+        width, amplitude = 1e8, 1e-12
+        knots = width * np.arange(4.)
+        wave = np.zeros(31, dtype=np.complex128)
+        args = self.constant_mode(wave)
+        args[1][0, :, 0] = amplitude
+        args[1][3, :, 0] = amplitude / width**3
+        args[2] = args[12] = knots
+        args[8], args[11] = len(wave), width / 10
+        get_backend("metal").get_waveform_wrap(*args)
+        u = np.r_[np.tile(np.arange(10) / 10, 3), 1.]
+        np.testing.assert_allclose(wave, amplitude * (1 + u**3), rtol=1e-13, atol=0)
+
     def test_small_evolution_on_large_phase(self):
         # Sample inside one long segment. At 2**55, 1/8 rad is below one FP64 ULP.
         times = np.array([0., 4., 8., 12.])
