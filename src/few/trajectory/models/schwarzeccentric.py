@@ -1,17 +1,24 @@
 import numpy as np
 from multispline.spline import BicubicSpline
 
-from ...core.jit import jit
+from ...core.jit import jit, jit_no_cache
 from ...numerics.splines import bicubic_eval, pack_bicubic_spline
 from ...numerics.tolerance import edge_tol_jit
 from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian_inner
-from ...parameters.mappings.schwarzeccentric import DPMIN_SCHW, EMAX_SCHW, PMAX_SCHW
+from ...parameters.mappings.schwarzeccentric import (
+    DPMIN_SCHW,
+    EMAX_SCHW,
+    PMAX_SCHW,
+    _pmin_of_p_sep,
+)
 from ...parameters.models.schwarzeccentric import (
+    SchwarzEccentricDomain,
     SchwarzEccentricModelParameters,
 )
 from ..geodesic import (
     ELQ_to_pex,
     _ELQ_to_pex_kernel_inner,
+    _get_separatrix_kernel_inner,
     _KerrGeoCoordinateFrequencies_kernel_inner,
     get_fundamental_frequencies,
 )
@@ -23,6 +30,7 @@ from .kernels import (
     BOUNDS_OUT_NO_FALLBACK,
     RHS_KERNEL_FAILURE,
     RHS_KERNEL_SUCCESS,
+    SEPARATRIX_TOL,
     _clamp_to_outer_edge,
     _fill_nan,
     _flux_kernel_supported,
@@ -193,6 +201,55 @@ def schwarz_eccentric_0pa_flux_elq_rhs(t, y, ydot, args):
     return RHS_KERNEL_SUCCESS
 
 
+# not cached: it calls the separatrix root-finder, which numba cannot cache
+@jit_no_cache
+def _schwarz_eccentric_boundary_distance(p, e, x, chi1, edge_buffer, integrate_backwards):
+    """The boundary distance of the Schwarzschild eccentric models at the point ``(p, e, x)``:
+    the jitted equivalent of `generic_distance_to_forward_boundary` (or, if
+    `integrate_backwards`, `generic_distance_to_backward_boundary`) on a
+    :class:`~few.parameters.models.schwarzeccentric.SchwarzEccentricDomain`.
+    """
+    if not integrate_backwards:
+        # the separatrix as cached by `get_separatrix_cache` (6 + 2e, for chi1 = 0)
+        p_sep = _get_separatrix_kernel_inner(chi1, e, x, SEPARATRIX_TOL)
+        return p - (_pmin_of_p_sep(p_sep) + edge_buffer)
+
+    # the outer edges alone, which carry no buffer
+    d_p = (PMAX_SCHW + 2.0 * e) - p
+    d_e = EMAX_SCHW - e
+    nearest = min(abs(d_p), abs(d_e))
+    if d_p < 0 or d_e < 0:
+        return -nearest
+    return nearest
+
+
+@jit_no_cache
+def schwarz_eccentric_pex_boundary_distance(y, integrate_backwards, args):
+    """Boundary kernel for :class:`few.trajectory.models.SchwarzEccentric0PAFluxPEX`.
+
+    State vector: ``(p, e, Phi_phi, Phi_r)``.
+
+    Args tuple: ``(chi1, edge_buffer)``.
+    """
+    chi1, edge_buffer = args
+    return _schwarz_eccentric_boundary_distance(
+        y[0], y[1], 1.0, chi1, edge_buffer, integrate_backwards
+    )
+
+
+@jit_no_cache
+def schwarz_eccentric_elq_boundary_distance(y, integrate_backwards, args):
+    """Boundary kernel for :class:`few.trajectory.models.SchwarzEccentric0PAFluxELQ`.
+
+    State vector: ``(E, L, Phi_phi, Phi_r)``.
+
+    Args tuple: ``(chi1, edge_buffer)``.
+    """
+    chi1, edge_buffer = args
+    p, e, x = _ELQ_to_pex_kernel_inner(0.0, y[0], y[1], 0.0)
+    return _schwarz_eccentric_boundary_distance(p, e, x, chi1, edge_buffer, integrate_backwards)
+
+
 class _SchwarzEccentric0PAFluxBase(InspiralPEXBase):
     """
     Schwarzschild eccentric flux ODE base class.
@@ -251,6 +308,14 @@ class _SchwarzEccentric0PAFluxBase(InspiralPEXBase):
             *splines,
         )
 
+    _boundary_domain_class = SchwarzEccentricDomain
+
+    def get_boundary_kernel_args(self) -> tuple:
+        return (
+            float(self.parameters.get("chi1", 0.0)),
+            float(self.model_parameters.domain.edge_buffer),
+        )
+
     def evaluate_rhs(
         self,
         ydot: np.ndarray[tuple[int], np.dtype[np.float64]],
@@ -269,6 +334,7 @@ class SchwarzEccentric0PAFluxPEX(_SchwarzEccentric0PAFluxBase):
     state_vector_coordinates = "pex"
     flux_convention = "pe"
     _fallback_convention = "peY"
+    _boundary_kernel = staticmethod(schwarz_eccentric_pex_boundary_distance)
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return y[0], y[1], 1.0
@@ -283,6 +349,7 @@ class SchwarzEccentric0PAFluxELQ(_SchwarzEccentric0PAFluxBase):
     state_vector_coordinates = "elq"
     flux_convention = "EL"
     _fallback_convention = "ELQ"
+    _boundary_kernel = staticmethod(schwarz_eccentric_elq_boundary_distance)
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return ELQ_to_pex(0.0, y[0], y[1], 0.0)  # type: ignore

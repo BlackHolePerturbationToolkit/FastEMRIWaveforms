@@ -393,9 +393,10 @@ class ODEBase(ABC):
         method would raise.
 
         The kernel is only used to decide when control must return to the Python integration
-        loop, which then locates and applies the event with the Python methods, so the two
-        need not agree beyond rounding.
-
+        loop, which then locates and applies the event with the Python methods. Steps ending
+        within :data:`few.odeint.dopr853.BOUNDARY_HANDBACK_MARGIN` of the boundary are always
+        handed back.
+        
         By default this returns None, in which case every step returns to Python.
 
         Returns:

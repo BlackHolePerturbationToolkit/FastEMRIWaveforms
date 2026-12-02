@@ -1466,7 +1466,12 @@ FAST_LOOP_REJECTIONS = 3
 FAST_LOOP_END_REACHED = 4
 """The step reaches or crosses the end of the integration interval."""
 FAST_LOOP_BOUNDARY = 5
-"""The step ends on or beyond the boundary of the model domain (or its distance is NaN)."""
+"""The step ends within `BOUNDARY_HANDBACK_MARGIN` of the boundary of the model domain, or
+beyond it (or its distance is NaN)."""
+
+BOUNDARY_HANDBACK_MARGIN = 1e-10
+"""Steps ending this close to the model boundary (by the boundary kernel) are handed back to the
+Python loop, which checks them with the model's Python distances."""
 
 
 @jit_no_cache
@@ -1622,7 +1627,7 @@ def _build_step_loop(rhs, boundary):
 
             if check_boundary:
                 distance = boundary(y_work, integrate_backwards, boundary_args)
-                if not distance > 0.0:
+                if not distance > BOUNDARY_HANDBACK_MARGIN:
                     return FAST_LOOP_BOUNDARY
 
             prep_evaluate(

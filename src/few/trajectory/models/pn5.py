@@ -4,9 +4,11 @@ import numpy as np
 
 from ...odeint.base import RHS_KERNEL_SUCCESS
 from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian_inner
+from ...parameters.domains import SeparatrixDomain
 from ...parameters.models import PN5ModelParameters
-from ...core.jit import jit
+from ...core.jit import jit, jit_no_cache
 from ..geodesic import (
+    _get_separatrix_kernel_inner,
     _KerrGeoCoordinateFrequencies_kernel_inner,
     _Y_to_x_kernel_inner,
     Y_to_x,
@@ -20,6 +22,10 @@ from ._pn5_e10_series import (
     dYdt8H_5PNe10,
 )
 from .base import InspiralPEXBase
+from .kernels import SEPARATRIX_TOL
+
+PN5_NO_BACKWARD_BOUNDARY = 1e100
+"""Distance returned for the backward boundary: PN5 is analytic, with no outer edge."""
 
 
 @jit
@@ -63,12 +69,41 @@ def pn5_rhs(t, y, ydot, args):
     return RHS_KERNEL_SUCCESS
 
 
+# not cached: it calls the separatrix root-finder, which numba cannot cache
+@jit_no_cache
+def pn5_boundary_distance(y, integrate_backwards, args):
+    """Boundary kernel for :class:`few.trajectory.models.PN5`: the jitted equivalent of its
+    `distance_to_forward_boundary` on a :class:`~few.parameters.domains.SeparatrixDomain` (the
+    separatrix plus the edge buffer), and of its `distance_to_backward_boundary` (no boundary).
+
+    State vector: ``(p, e, Y, Phi_phi, Phi_theta, Phi_r)``.
+
+    Args tuple: ``(a, edge_buffer)``.
+    """
+    if integrate_backwards:
+        return PN5_NO_BACKWARD_BOUNDARY
+    a, edge_buffer = args
+    p = y[0]
+    e = y[1]
+    x = _Y_to_x_kernel_inner(a, p, e, y[2])
+    return p - (_get_separatrix_kernel_inner(a, e, x, SEPARATRIX_TOL) + edge_buffer)
+
+
 class PN5(InspiralPEXBase):
     model_parameters_class = PN5ModelParameters
 
+    _boundary_kernel = staticmethod(pn5_boundary_distance)
+    _boundary_domain_class = SeparatrixDomain
+
     def distance_to_backward_boundary(self, state_vector) -> float:
         # Analytic model with no outer grid edge, so no backward boundary is enforced.
-        return 1e100
+        return PN5_NO_BACKWARD_BOUNDARY
+
+    def get_boundary_kernel_args(self) -> tuple:
+        return (
+            float(self.parameters["chi1"]),
+            float(self.model_parameters.domain.edge_buffer),
+        )
 
     def set_parameters(self, parameters: dict):
         parameters = dict(parameters)

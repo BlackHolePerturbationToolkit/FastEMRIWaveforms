@@ -11,73 +11,143 @@ import pytest
 from few.odeint.integrate import Integrate
 from few.trajectory.events import BoundaryStoppingCondition
 from few.trajectory.interface import EvolveTrajectory
+from few.trajectory.geodesic import get_kerr_geo_constants_of_motion
 from few.trajectory.models import (
-    InspiralPEXBase,
+    PN5,
     KerrEccentric0PAFluxELQ,
     KerrEccentric0PAFluxPEX,
     PN5Fallback,
+    SchwarzEccentric0PAFluxELQ,
+    SchwarzEccentric0PAFluxPEX,
 )
 from few.parameters.masses import populate_dict_with_mass_parameters
 
 YRSID = 31558149.763545603
 
+KERNEL_MODELS = [
+    KerrEccentric0PAFluxPEX,
+    KerrEccentric0PAFluxELQ,
+    SchwarzEccentric0PAFluxPEX,
+    SchwarzEccentric0PAFluxELQ,
+    PN5,
+]
+"""The stock models with a jitted RHS, all of which provide a boundary kernel."""
 
-def _set_up_model(chi1, x):
+
+def _constants(chi1, p, e, x):
+    E, L, _ = get_kerr_geo_constants_of_motion(chi1, p, e, x)
+    return dict(E=E, L=L)
+
+
+def _random_states(model_class, rng, n=60):
+    """``(parameters, state vector)`` pairs spanning each model's domain and its edges."""
+    for _ in range(n):
+        e = rng.uniform(0.0, 0.8)
+        p = rng.uniform(5.0, 60.0)
+        if model_class in (KerrEccentric0PAFluxPEX, KerrEccentric0PAFluxELQ):
+            chi1, x = rng.uniform(-0.99, 0.99), rng.choice([-1.0, 1.0])
+        elif model_class is PN5:
+            chi1, x, p = rng.uniform(0.01, 0.99), 1.0, rng.uniform(3.0, 60.0)
+        else:
+            chi1, x = 0.0, 1.0
+        parameters = dict(m1=1e6, m2=10.0)
+        if model_class in (KerrEccentric0PAFluxPEX, KerrEccentric0PAFluxELQ, PN5):
+            parameters["chi1"] = chi1
+        if model_class is KerrEccentric0PAFluxPEX:
+            parameters["x"] = x
+        if model_class in (KerrEccentric0PAFluxELQ, SchwarzEccentric0PAFluxELQ):
+            try:
+                constants = _constants(chi1, p, e, x)
+            except ValueError:
+                continue
+            state = np.array([constants["E"], constants["L"], 0.0, 0.0])
+        elif model_class is PN5:
+            state = np.array([p, e, rng.uniform(-0.9, 1.0), 0.0, 0.0, 0.0])
+        else:
+            state = np.array([p, e, 0.0, 0.0])
+        yield populate_dict_with_mass_parameters(parameters), state
+
+
+def _outcome(function, state):
+    try:
+        return function(state)
+    except ValueError:
+        return "raises"
+
+
+@pytest.mark.parametrize("model_class", KERNEL_MODELS)
+def test_boundary_kernel_matches_generic_distances(model_class):
+    """The kernels evaluate the domain edges with the same functions as the domains, so the
+    model's distances (which go through the kernel) must agree exactly with the generic Python
+    implementation, and raise where it does."""
+    model = model_class()
+    rng = np.random.default_rng(1234)
+    for parameters, state in _random_states(model_class, rng):
+        model.set_parameters(parameters)
+        assert model.get_boundary_kernel() is not None
+        assert _outcome(model.distance_to_forward_boundary, state) == _outcome(
+            model.generic_distance_to_forward_boundary, state
+        )
+        expected = (
+            # PN5 overrides the backward distance: it has no outer edge
+            model.distance_to_backward_boundary(state)
+            if model_class is PN5
+            else _outcome(model.generic_distance_to_backward_boundary, state)
+        )
+        kernel = model.get_boundary_kernel()
+        backward = kernel(state, True, model.get_boundary_kernel_args())
+        if expected == "raises":
+            assert np.isnan(backward)
+        else:
+            assert backward == expected
+
+
+def test_kerr_boundary_kernel_near_the_edges():
     model = KerrEccentric0PAFluxPEX()
     model.set_parameters(
-        populate_dict_with_mass_parameters(dict(m1=1e6, m2=10.0, chi1=chi1, x=x))
+        populate_dict_with_mass_parameters(dict(m1=1e6, m2=10.0, chi1=0.9, x=-1.0))
     )
-    return model
-
-
-@pytest.mark.parametrize("chi1, x", [(0.9, 1.0), (0.9, -1.0), (-0.6, 1.0), (0.0, 1.0)])
-def test_boundary_kernel_matches_python_distances(chi1, x):
-    """The kernel evaluates the domain edges with the kernels the domain itself uses, so it must
-    agree with the generic Python distances exactly, and give NaN where they raise."""
-    model = _set_up_model(chi1, x)
-    kernel = model.get_boundary_kernel()
-    assert kernel is not None
-    args = model.get_boundary_kernel_args()
-
-    rng = np.random.default_rng(1234)
-    for e in rng.uniform(0.0, 0.85, size=40):
-        p_min = model.get_min_p(e, x)
-        for p in (p_min - 1e-3, p_min + 1e-6, p_min + rng.uniform(0, 50), 199.0, 201.0):
-            y = np.array([p, e, 0.0, 0.0])
-            assert kernel(y, False, args) == InspiralPEXBase.distance_to_forward_boundary(
-                model, y
+    for e in np.linspace(0.0, 0.85, 30):
+        p_min = model.get_min_p(e, -1.0)
+        for p in (p_min - 1e-3, p_min + 1e-6, 199.0, 201.0):
+            state = np.array([p, e, 0.0, 0.0])
+            assert model.distance_to_forward_boundary(
+                state
+            ) == model.generic_distance_to_forward_boundary(state)
+            assert _outcome(model.distance_to_backward_boundary, state) == _outcome(
+                model.generic_distance_to_backward_boundary, state
             )
-            try:
-                expected = InspiralPEXBase.distance_to_backward_boundary(model, y)
-            except ValueError:
-                assert np.isnan(kernel(y, True, args))
-            else:
-                assert kernel(y, True, args) == expected
 
 
 def test_model_distances_fall_back_where_the_kernel_gives_nan():
     """The model's distances go through the kernel, but must still raise where the generic
     implementation does (the kernel signals those points with NaN)."""
-    model = _set_up_model(0.5, 1.0)
-    y = np.array([1.5, 0.3, 0.0, 0.0])  # inside the separatrix
-    with pytest.raises(ValueError):
-        InspiralPEXBase.distance_to_backward_boundary(model, y)
-    with pytest.raises(ValueError):
-        model.distance_to_backward_boundary(y)
-
-
-def test_boundary_kernel_disabled_when_distances_are_overridden():
-    class CustomBoundary(KerrEccentric0PAFluxPEX):
-        def distance_to_forward_boundary(self, state_vector):
-            return state_vector[0] - 12.0
-
-    model = CustomBoundary()
+    model = KerrEccentric0PAFluxPEX()
     model.set_parameters(
         populate_dict_with_mass_parameters(dict(m1=1e6, m2=10.0, chi1=0.5, x=1.0))
     )
+    state = np.array([1.5, 0.3, 0.0, 0.0])  # inside the separatrix
+    assert np.isnan(model.get_boundary_kernel()(state, True, model.get_boundary_kernel_args()))
+    with pytest.raises(ValueError):
+        model.generic_distance_to_backward_boundary(state)
+    with pytest.raises(ValueError):
+        model.distance_to_backward_boundary(state)
+
+
+@pytest.mark.parametrize("model_class", KERNEL_MODELS)
+def test_boundary_kernel_disabled_when_the_boundary_is_customised(model_class):
+    class CustomBoundary(model_class):
+        def get_min_p(self, e, x):
+            return super().get_min_p(e, x) + 1.0
+
+    assert model_class().get_boundary_kernel() is not None
+    assert CustomBoundary().get_boundary_kernel() is None
+
+    model = model_class()
+    model.model_parameters.domain = type(
+        "CustomDomain", (type(model.model_parameters.domain),), {}
+    )()
     assert model.get_boundary_kernel() is None
-    # no kernel for the ELQ variant, which evolves (E, L)
-    assert KerrEccentric0PAFluxELQ().get_boundary_kernel() is None
 
 
 def test_boundary_event_subclass_is_not_the_model_boundary():
@@ -154,6 +224,30 @@ def test_compiled_step_loop_matches_python_loop(
     compiled = _run(trajectory, parameters, **call_kwargs)
     python_loop_only()
     python = _run(trajectory, parameters, **call_kwargs)
+    _assert_same_outcome(compiled, python)
+
+
+OTHER_MODEL_CASES = [
+    (KerrEccentric0PAFluxELQ, dict(chi1=0.9, **_constants(0.9, 8.4, 0.5, 1.0))),
+    (KerrEccentric0PAFluxELQ, dict(chi1=0.5, **_constants(0.5, 12.0, 0.3, -1.0))),
+    (SchwarzEccentric0PAFluxPEX, dict(p=10.0, e=0.5)),
+    (SchwarzEccentric0PAFluxELQ, dict(**_constants(0.0, 10.0, 0.5, 1.0))),
+    (PN5, dict(chi1=0.9, p=10.0, e=0.4, Y=0.6)),
+    (PN5, dict(chi1=0.5, p=12.0, e=0.2, Y=-0.8)),
+]
+
+
+@pytest.mark.parametrize("direction", ["forwards", "backwards", "both"])
+@pytest.mark.parametrize("model_class, parameters", OTHER_MODEL_CASES)
+def test_compiled_step_loop_matches_python_loop_for_each_model(
+    python_loop_only, model_class, parameters, direction
+):
+    trajectory = EvolveTrajectory(model=model_class)
+    parameters = dict(dict(m1=1e6, m2=10.0), **parameters)
+    compiled = _run(trajectory, parameters, duration=4 * YRSID, integration_direction=direction)
+    assert trajectory.integrator._step_loop_supported()
+    python_loop_only()
+    python = _run(trajectory, parameters, duration=4 * YRSID, integration_direction=direction)
     _assert_same_outcome(compiled, python)
 
 
