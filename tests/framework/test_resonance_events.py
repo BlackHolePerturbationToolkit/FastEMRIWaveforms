@@ -394,11 +394,11 @@ def test_amplitude_shape_checked():
 def test_backwards_integration_subtracts_jumps(caplog):
     jumps = {"E": -1e-5, "L": 2e-5, "Q": -3e-4}
 
-    # integrate forwards past both resonances (crossed between 2.8 and 2.9 yr) but stopping
-    # short of the plunge (at ~2.94 yr), then backwards from the end point
+    # integrate forwards past both resonances (crossed at about 2.4 and 3.1 yr) but stopping
+    # short of the plunge (at ~3.2 yr), then backwards from the end point
     forwards = FixedJumpResonance(PEY_RESONANCES, jumps)
     traj = EvolveTrajectory(model=ShimInspiralPEY, events=[forwards])
-    result = traj(dict(PEY_PARAMS), duration=2.9 * YRSID_SI)
+    result = traj(dict(PEY_PARAMS), duration=3.15 * YRSID_SI)
     assert len(forwards.calls) == 2
 
     final = dict(zip(result.state_vector_labels, result.state_vector[:, -1]))
@@ -489,7 +489,10 @@ def test_tidal_resonance():
     # resonance between the radial and a constant tidal frequency, picked from the inspiral
     traj = EvolveTrajectory(model=ShimInspiralPEY)
     result = traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
-    y_mid = result.y[:, len(result.t) // 2]
+    # taken between two nodes: a resonance lying exactly on a trajectory node is found or
+    # missed depending on rounding
+    i_mid = len(result.t) // 2
+    y_mid = 0.5 * (result.y[:, i_mid] + result.y[:, i_mid + 1])
     f_tidal = traj.model(y_mid)[traj.model.state_element_index("Phi_r")] / (2 * np.pi)
 
     event = RecordingTidalResonance(
@@ -529,7 +532,10 @@ def test_tidal_resonance_dense_output():
 
     traj = EvolveTrajectory(model=ShimInspiralPEY)
     result = traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
-    y_mid = result.y[:, len(result.t) // 2]
+    # taken between two nodes: a resonance lying exactly on a trajectory node is found or
+    # missed depending on rounding
+    i_mid = len(result.t) // 2
+    y_mid = 0.5 * (result.y[:, i_mid] + result.y[:, i_mid + 1])
     f_tidal = traj.model(y_mid)[traj.model.state_element_index("Phi_r")] / (2 * np.pi)
 
     # with a constant tidal frequency, its derivative is zero
