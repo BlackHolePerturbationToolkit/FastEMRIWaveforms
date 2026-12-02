@@ -1455,6 +1455,221 @@ def get_steppers(rhs):
     return _STEPPER_CACHE[rhs]
 
 
+# Reasons for which `run_steps` returns control to the Python integration loop. In every case
+# the step that prompted the return has not been committed: the Python loop takes it again.
+FAST_LOOP_MAX_ITER = 1
+"""The step cap was exceeded."""
+FAST_LOOP_BUFFER_FULL = 2
+"""Committing another step would fill the trajectory buffer."""
+FAST_LOOP_REJECTIONS = 3
+"""Another rejected attempt would reach the cap on consecutive failed steps."""
+FAST_LOOP_END_REACHED = 4
+"""The step reaches or crosses the end of the integration interval."""
+FAST_LOOP_BOUNDARY = 5
+"""The step ends on or beyond the boundary of the model domain (or its distance is NaN)."""
+
+
+@jit_no_cache
+def _no_boundary(y, integrate_backwards, args):
+    """Placeholder boundary kernel for integrations without a boundary stopping condition."""
+    return np.inf
+
+
+def _build_step_loop(rhs, boundary):
+    """Compile a loop taking adaptive steps entirely in JIT-compiled code.
+
+    The loop reproduces the per-step work of `few.odeint.integrate.Integrate.integrate` when
+    the only event is the model-boundary stopping condition: it takes steps with the jitted
+    stepper, builds the dense output, checks the distance to the boundary with the model's
+    boundary kernel, and saves each step into the trajectory buffers. When required, 
+    it returns before committing the step and the Python loop takes it
+    instead, so event location and the finishing logic stay in one place.
+
+    State is written back only as steps are committed (or rejected), so if the loop raises, the
+    caller can resume from the last committed state.
+
+    Arguments:
+        rhs: The jitted RHS kernel.
+        boundary: The jitted boundary kernel (see `few.odeint.base.ODEBase.get_boundary_kernel`).
+
+    Returns:
+        The compiled ``run_steps`` function.
+    """
+    take_step, prep_evaluate = get_steppers(rhs)
+
+    @jit_no_cache
+    def run_steps(
+        rhs_args,
+        boundary_args,
+        check_boundary,
+        integrate_backwards,
+        y,
+        float_state,
+        int_state,
+        t_cache,
+        spline_cache,
+        tmax,
+        direction,
+        max_step_size,
+        max_iter,
+        max_bad,
+        K_extended,
+        F,
+        sol_new,
+        y_work,
+        A,
+        B,
+        C,
+        E53arr,
+        A_EXTRA,
+        C_EXTRA,
+        D_T,
+        abs_tol,
+        rel_tol,
+        error_exponent,
+        predictive_step_size,
+        fix_step,
+    ):
+        """Take and commit adaptive steps until one must be handed back to Python.
+
+        Arguments:
+            y: Committed state vector, updated in place.
+            float_state: ``[t, h, h_accepted, error_norm_accepted]``, updated in place.
+            int_state: ``[previous_step_rejected, bad_num, bad_num_total, niter,
+                integrator_step]``, updated in place.
+            fix_step: Always False, as the loop only supports adaptive stepping. Passed in
+                rather than written as a constant so that `take_step` is called with the same
+                argument types as from Python, sharing one compiled specialisation.
+            Others: as for the stepping functions and `Integrate`.
+
+        Returns:
+            One of the ``FAST_LOOP_*`` reasons.
+        """
+        n_stages = A.shape[0]
+        K = K_extended[: n_stages + 1]
+        num_elements = y.shape[0]
+        num_coeffs = F.shape[0]
+        buffer_length = t_cache.shape[0]
+
+        t = float_state[0]
+        h = float_state[1]
+        h_accepted = float_state[2]
+        error_norm_accepted = float_state[3]
+        previous_step_rejected = int_state[0] != 0
+        bad_num = int_state[1]
+        bad_num_total = int_state[2]
+        niter = int_state[3]
+        step = int_state[4]
+
+        while True:
+            if niter > max_iter:
+                return FAST_LOOP_MAX_ITER
+            # `Integrate.save_point` grows the buffers once they are full
+            if step + 1 >= buffer_length:
+                return FAST_LOOP_BUFFER_FULL
+
+            h_try = direction * min(abs(h), max_step_size)
+            for i in range(num_elements):
+                y_work[i] = y[i]
+            (
+                accepted,
+                t_new,
+                h_new,
+                previous_step_rejected_new,
+                h_accepted_new,
+                error_norm_accepted_new,
+            ) = take_step(
+                rhs_args,
+                t,
+                h_try,
+                y_work,
+                sol_new,
+                K,
+                A,
+                B,
+                C,
+                E53arr,
+                abs_tol,
+                rel_tol,
+                fix_step,
+                previous_step_rejected,
+                error_exponent,
+                h_accepted,
+                error_norm_accepted,
+                predictive_step_size,
+            )
+
+            if not accepted:
+                if bad_num + 1 >= max_bad:
+                    return FAST_LOOP_REJECTIONS
+                # a rejection keeps the time and state, and retries with the proposed size
+                h = h_new
+                previous_step_rejected = previous_step_rejected_new
+                h_accepted = h_accepted_new
+                error_norm_accepted = error_norm_accepted_new
+                bad_num += 1
+                bad_num_total += 1
+                float_state[1] = h
+                float_state[2] = h_accepted
+                float_state[3] = error_norm_accepted
+                int_state[0] = previous_step_rejected
+                int_state[1] = bad_num
+                int_state[2] = bad_num_total
+                continue
+
+            if direction * (t_new - tmax) >= 0:
+                return FAST_LOOP_END_REACHED
+
+            if check_boundary:
+                distance = boundary(y_work, integrate_backwards, boundary_args)
+                if not distance > 0.0:
+                    return FAST_LOOP_BOUNDARY
+
+            prep_evaluate(
+                rhs_args, t, y, h_try, y_work, K_extended, F, A_EXTRA, C_EXTRA, D_T, n_stages
+            )
+
+            # commit the step, as `Integrate.save_point` would
+            t = t_new
+            h = h_new
+            previous_step_rejected = previous_step_rejected_new
+            h_accepted = h_accepted_new
+            error_norm_accepted = error_norm_accepted_new
+            bad_num = 0
+
+            t_cache[step] = t
+            for i in range(num_elements):
+                y[i] = y_work[i]
+                spline_cache[step, i, 0] = y_work[i]
+                for j in range(num_coeffs):
+                    spline_cache[step - 1, i, 1 + j] = F[j, i]
+            step += 1
+            niter += 1
+
+            float_state[0] = t
+            float_state[1] = h
+            float_state[2] = h_accepted
+            float_state[3] = error_norm_accepted
+            int_state[0] = previous_step_rejected
+            int_state[1] = bad_num
+            int_state[3] = niter
+            int_state[4] = step
+
+    return run_steps
+
+
+_STEP_LOOP_CACHE = {}
+"""Compiled step loops, keyed by (RHS kernel, boundary kernel)."""
+
+
+def get_step_loop(rhs, boundary):
+    """Return the step loop specialised to `rhs` and `boundary`, compiling it if necessary."""
+    key = (rhs, boundary)
+    if key not in _STEP_LOOP_CACHE:
+        _STEP_LOOP_CACHE[key] = _build_step_loop(rhs, boundary)
+    return _STEP_LOOP_CACHE[key]
+
+
 class DOPR853Jitted(DOPR853):
     """
     A variant of :class:`DOPR853` whose stepping and dense-output construction are performed
@@ -1583,3 +1798,88 @@ class DOPR853Jitted(DOPR853):
             self._D_T,
             self.n_stages,
         )
+
+    def run_steps(
+        self,
+        boundary_kernel,
+        boundary_args: tuple,
+        integrate_backwards: bool,
+        y: np.ndarray,
+        float_state: np.ndarray,
+        int_state: np.ndarray,
+        t_cache: np.ndarray,
+        spline_cache: np.ndarray,
+        tmax: float,
+        direction: float,
+        max_step_size: float,
+        max_iter: int,
+        max_bad: int,
+    ) -> int:
+        """Take adaptive steps in JIT-compiled code until a step must be returned to Python.
+
+        See `_build_step_loop`. The step-size controller state is read from and written back to
+        this object; the remaining state is passed in `float_state` (``[t, h]`` followed by
+        scratch) and `int_state` (``[_, bad_num, bad_num_total, niter, integrator_step]``).
+
+        Arguments:
+            boundary_kernel: The model's jitted boundary kernel, or None if the integration has
+                no boundary stopping condition.
+            boundary_args: Argument tuple for `boundary_kernel`.
+
+        Returns:
+            One of the ``FAST_LOOP_*`` reasons.
+        """
+        assert not self.fix_step
+        num_elements = y.shape[0]
+        self._ensure_buffers(num_elements)
+        if getattr(self, "_y_work", None) is None or self._y_work.shape[0] != num_elements:
+            self._y_work = np.empty(num_elements)
+
+        check_boundary = boundary_kernel is not None
+        if not check_boundary:
+            boundary_kernel = _no_boundary
+            boundary_args = ()
+        run = get_step_loop(self.rhs_kernel, boundary_kernel)
+
+        float_state[2] = self.h_accepted
+        float_state[3] = self.error_norm_accepted
+        int_state[0] = self.previous_step_rejected
+        try:
+            reason = run(
+                self.rhs_args,
+                boundary_args,
+                check_boundary,
+                integrate_backwards,
+                y,
+                float_state,
+                int_state,
+                t_cache,
+                spline_cache,
+                float(tmax),
+                float(direction),
+                float(max_step_size),
+                int(max_iter),
+                int(max_bad),
+                self.K_extended,
+                self.F,
+                self._sol_new,
+                self._y_work,
+                self.A,
+                self.B,
+                self.C,
+                self.E53arr,
+                self.A_EXTRA,
+                self.C_EXTRA,
+                self._D_T,
+                self.abs_tol_array,
+                self.rel_tol_array,
+                self.error_exponent,
+                self.predictive_step_size,
+                bool(self.fix_step),
+            )
+        finally:
+            # the committed controller state, also if the loop raised
+            self.h_accepted = float(float_state[2])
+            self.error_norm_accepted = float(float_state[3])
+            self.previous_step_rejected = bool(int_state[0])
+        return reason

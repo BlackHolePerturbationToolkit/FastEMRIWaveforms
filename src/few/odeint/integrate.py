@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Literal, Optional, Tuple, Type
 
 import numpy as np
@@ -26,6 +27,9 @@ at the same point. This is also the window after a node in which an event applie
 triggered again."""
 PERCENT_STEP = 0.25
 MAX_ITER = 1000
+
+MAX_CONSECUTIVE_FAILED_STEPS = 100
+"""Number of consecutive failed step attempts after which the integration gives up."""
 
 DEFAULT_MAX_ITER = 10000
 """Default cap on accepted integrator steps.
@@ -205,7 +209,7 @@ class Integrate:
         self.bad_num += 1
         self.bad_num_total += 1
         self.last_error = lastError
-        if self.bad_num >= 100:
+        if self.bad_num >= MAX_CONSECUTIVE_FAILED_STEPS:
             raise self.last_error
 
     def tune_initial_step_size(
@@ -309,7 +313,20 @@ class Integrate:
 
         # run
         niter = 0
+        use_step_loop = self._step_loop_supported()
+        resume_step_loop = use_step_loop
         while True:
+            if resume_step_loop:
+                # take as many steps as possible in compiled code; it hands back (uncommitted) the
+                # first step that needs the Python loop below
+                resume_step_loop = False
+                t, h, niter, committed = self._run_step_loop(t, h, y, niter)
+                if committed:
+                    t_prev = t
+                    y_prev = y[:]
+                    # the cached event distances belong to the start of the integration
+                    self.recompute_event_distances = True
+
             if niter > self.max_iter:
                 raise ValueError("Integration did not converge within max_iter.")
 
@@ -370,8 +387,87 @@ class Integrate:
             y_prev = y[:]
 
             niter += 1
+            resume_step_loop = use_step_loop
 
         self.finishing_function(t, y, spline_info, stop_check)
+
+    def _step_loop_supported(self) -> bool:
+        """Whether this integration can take its steps in the JIT-compiled loop
+        (:meth:`few.odeint.dopr853.DOPR853Jitted.run_steps`).
+
+        This needs adaptive stepping with the jitted RHS kernel, and no events other than the
+        model-boundary stopping condition, for which the model must provide a boundary kernel.
+        Debug logging, which records every step, keeps the integration in Python.
+        """
+        if not self.use_rhs_kernel or self.fix_step_size:
+            return False
+        if get_logger().isEnabledFor(logging.DEBUG):
+            return False
+        events = self.events or []
+        if not all(event.is_model_boundary for event in events):
+            return False
+        if events and self.model.get_boundary_kernel() is None:
+            return False
+        return True
+
+    def _run_step_loop(
+        self, t: np.ndarray, h: np.ndarray, y: np.ndarray, niter: int
+    ) -> Tuple[np.ndarray, np.ndarray, int, int]:
+        """Take steps in the JIT-compiled loop, committing them to the trajectory buffers.
+
+        Args:
+            t: Current time.
+            h: Proposed size of the next step.
+            y: Current state, updated in place.
+            niter: Number of steps taken so far.
+
+        Returns:
+            (new time, new proposed step size, new step count, number of steps committed)
+        """
+        if self.events:
+            boundary_kernel = self.model.get_boundary_kernel()
+            boundary_args = self.model.get_boundary_kernel_args()
+        else:
+            boundary_kernel = boundary_args = None
+
+        float_state = np.array([float(t), float(h), 0.0, 0.0])
+        int_state = np.array(
+            [0, self.bad_num, self.bad_num_total, niter, self.integrator_step],
+            dtype=np.int64,
+        )
+        step_before = self.integrator_step
+        try:
+            self.dopr.run_steps(
+                boundary_kernel,
+                boundary_args,
+                self.integrate_backwards,
+                y,
+                float_state,
+                int_state,
+                self.t_cache,
+                self.spline_cache,
+                self.tmax,
+                self.direction,
+                self.max_step_size,
+                self.max_iter,
+                MAX_CONSECUTIVE_FAILED_STEPS,
+            )
+        except Exception as error:
+            # resume from the last committed step
+            # Python loop reports any genuine failure
+            get_logger().info(
+                "Compiled integration loop raised %r; continuing in Python.", error
+            )
+
+        self.bad_num = int(int_state[1])
+        self.bad_num_total = int(int_state[2])
+        self.integrator_step = int(int_state[4])
+        return (
+            np.array(float_state[0]),
+            np.array(float_state[1]),
+            int(int_state[3]),
+            self.integrator_step - step_before,
+        )
 
     def _event_distance_wrap(
         self,
