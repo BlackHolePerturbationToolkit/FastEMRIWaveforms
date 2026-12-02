@@ -50,7 +50,7 @@ class TrajectoryBase(Citable, abc.ABC):
         duration: float,
         integration_direction: str = "forwards",
         fix_step_size: bool = False,
-        abs_tol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 1e-10,
+        abs_tol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 1e-9,
         rel_tol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = 0.0,
         in_coordinate_time: bool = True,
         new_t: Optional[np.ndarray] = None,
@@ -92,7 +92,7 @@ class TrajectoryBase(Citable, abc.ABC):
                 the tolerance for orbital phase variables being scaled by the symmetric mass ratio.
                 If an array is given, it should have shape (num_state_variables,) and specify
                 the absolute tolerance for each state variable separately.
-                Default is 1e-10.
+                Default is 1e-9.
             rel_tol: Relative tolerance for integrator.
                 Decreasing this parameter will give more steps over the
                 trajectory, but at a higher computational cost.
