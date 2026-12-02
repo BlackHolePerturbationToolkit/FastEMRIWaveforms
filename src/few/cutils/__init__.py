@@ -104,7 +104,7 @@ class Backend:
         """Flag indicating that backend uses GPU hardware"""
 
         METAL = enum.auto()
-        """Flag indicating that the time-domain mode sum runs on Metal."""
+        """Flag indicating that backend uses Metal."""
 
         NONE = 0
         """Special flag representing no activated feature"""
@@ -164,6 +164,7 @@ class Backend:
 
     @property
     def uses_metal(self) -> bool:
+        """Shortcut to check whether a backend runs the time-domain mode sum on Apple Metal"""
         return self.supports(feature=Backend.Feature.METAL)
 
 

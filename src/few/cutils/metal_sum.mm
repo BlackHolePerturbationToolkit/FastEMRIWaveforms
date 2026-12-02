@@ -117,7 +117,7 @@ inline void ds_sincos(float2 angle, thread float2 &sine,
   constexpr float2 half_pi =
       float2(1.57079637050628662109375f, -4.3711388286737929e-8f);
 
-  // 2026-09-01 23:16 CST (mac): The host reduces each fundamental phase, so
+  // The host reduces each fundamental phase, so
   // the combined mode angle is small. The quotient is therefore an exact
   // integer in FP32 for every FEW Kerr mode index currently supported.
   const float quotient = rint((angle.x + angle.y) * inverse_two_pi);
@@ -277,7 +277,9 @@ kernel void few_mode_sum_double_single(
 }
 )METAL";
 
-void set_error(const std::string &message) { last_error = message; }
+void set_error(const std::string &message) {
+  last_error = message.empty() ? "Metal summation failed without reporting a reason" : message;
+}
 
 void set_error(NSString *prefix, NSError *error) {
   NSString *description = error ? error.localizedDescription : @"unknown error";
@@ -294,7 +296,7 @@ id<MTLBuffer> make_buffer(id<MTLDevice> device, std::size_t bytes) {
       newBufferWithLength:static_cast<NSUInteger>(bytes)
                   options:MTLResourceStorageModeShared];
   if (!buffer) {
-    set_error("Metal failed to allocate a strict summation buffer");
+    set_error("Metal failed to allocate a summation buffer");
   }
   return buffer;
 }
@@ -414,20 +416,23 @@ bool prepare_samples(
 
 extern "C" {
 
-const char *few_metal_sum_last_error() { return last_error.c_str(); }
+const char *few_metal_sum_last_error() {
+  return last_error.empty() ? "Metal summation failed without reporting a reason"
+                            : last_error.c_str();
+}
 
 void *few_metal_sum_context_create() {
   @autoreleasepool {
     last_error.clear();
     auto *context = new (std::nothrow) SumContext();
     if (!context) {
-      set_error("Failed to allocate strict Metal summation context");
+      set_error("Failed to allocate Metal summation context");
       return nullptr;
     }
     context->device = MTLCreateSystemDefaultDevice();
     context->queue = [context->device newCommandQueue];
     if (!context->device || !context->queue) {
-      set_error("Metal device or strict summation queue is unavailable");
+      set_error("Metal device or summation queue is unavailable");
       delete context;
       return nullptr;
     }
@@ -447,7 +452,7 @@ void *few_metal_sum_context_create() {
                      options:options
                        error:&error];
     if (!library) {
-      set_error(@"Metal strict summation runtime compilation failed", error);
+      set_error(@"Metal summation runtime compilation failed", error);
       delete context;
       return nullptr;
     }
@@ -462,7 +467,7 @@ void *few_metal_sum_context_create() {
         [context->device newComputePipelineStateWithFunction:function
                                                        error:&error];
     if (!context->pipeline) {
-      set_error(@"Metal strict summation pipeline creation failed", error);
+      set_error(@"Metal summation pipeline creation failed", error);
       delete context;
       return nullptr;
     }
@@ -486,7 +491,7 @@ int few_metal_sum_evaluate(
         !phase_coefficients || !m_values || !k_values || !n_values || !ylms ||
         !trajectory_times || init_length < 2 || output_length < 1 ||
         mode_count < 1) {
-      set_error("Invalid strict Metal summation arguments");
+      set_error("Invalid Metal summation arguments");
       return -1;
     }
     auto *context = static_cast<SumContext *>(opaque_context);
@@ -544,16 +549,16 @@ int few_metal_sum_evaluate(
                              static_cast<std::uint32_t>(output_length),
                              static_cast<std::uint32_t>(mode_count), 0};
     id<MTLCommandBuffer> command_buffer = [context->queue commandBuffer];
-    // 2026-09-02 14:08 CST (mac): Turn rare command-allocation failures into
+    // Turn rare command-allocation failures into
     // Python exceptions instead of silently returning an all-zero waveform.
     if (!command_buffer) {
-      set_error("Metal failed to allocate a strict summation command buffer");
+      set_error("Metal failed to allocate a summation command buffer");
       return -1;
     }
     id<MTLComputeCommandEncoder> encoder =
         [command_buffer computeCommandEncoder];
     if (!encoder) {
-      set_error("Metal failed to allocate a strict summation command encoder");
+      set_error("Metal failed to allocate a summation command encoder");
       return -1;
     }
     [encoder setComputePipelineState:context->pipeline];
@@ -582,7 +587,7 @@ int few_metal_sum_evaluate(
     [command_buffer commit];
     [command_buffer waitUntilCompleted];
     if (command_buffer.status == MTLCommandBufferStatusError) {
-      set_error(@"Metal strict summation command failed", command_buffer.error);
+      set_error(@"Metal summation command failed", command_buffer.error);
       return -1;
     }
     const double start_time = command_buffer.GPUStartTime;

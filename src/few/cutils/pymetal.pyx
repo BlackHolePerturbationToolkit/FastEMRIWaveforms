@@ -49,9 +49,9 @@ cdef class MetalSummation:
 
     cdef void _raise_last_error(self, str fallback) except *:
         cdef const char *message = few_metal_sum_last_error()
-        if message == NULL:
+        if message == NULL or message[0] == 0:
             raise RuntimeError(fallback)
-        raise RuntimeError((<bytes>message).decode("utf-8"))
+        raise RuntimeError((<bytes>message).decode("utf-8", "replace") or fallback)
 
     def close(self):
         """Release the native Metal queue and runtime-compiled pipeline."""
