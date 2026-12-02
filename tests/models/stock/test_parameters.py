@@ -640,3 +640,39 @@ def test_start_on_a_terminal_time_event_runs_its_action():
     assert isinstance(t_action, np.ndarray) and t_action.shape == ()
     assert spline_info is None
     assert len(event.trigger_locations[0]) == 1
+
+
+def test_start_on_the_inner_edge_raises_a_clear_waveform_error():
+    """A trajectory started exactly on the domain's inner edge ends where it starts. That single
+    point is a valid trajectory (and amplitude) result, but has no waveform to sum over, so the
+    waveform raises a clear error rather than failing inside the spline."""
+    from few.waveform.models import GSFEccentricWaveform
+
+    model = GSFEccentricWaveform()
+    params = dict(
+        m1=1e6,
+        m2=10.0,
+        chi1=0.5,
+        e=0.3,
+        x=1.0,
+        distance=1.0,
+        theta=0.7,
+        phi=-np.pi / 2,
+    )
+    domain_parameters = model.trajectory_generator.model.model_parameters
+    params["p"] = domain_parameters.min_p(
+        params["e"], x=params["x"], chi1=params["chi1"]
+    )
+
+    generator = model(
+        dict(params), output_domain=None, trajectory_kwargs=dict(duration=100.0)
+    )
+    assert generator.trajectory_result.npoints == 1
+
+    with pytest.raises(ValueError, match="BoundaryStoppingCondition"):
+        model(
+            dict(params),
+            output_domain="td",
+            output_frame="source",
+            trajectory_kwargs=dict(duration=100.0),
+        )
