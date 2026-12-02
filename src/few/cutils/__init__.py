@@ -335,11 +335,6 @@ class MetalBackend(Backend):
             features=Feature.NUMPY | Feature.GPU | Feature.METAL,
         )
 
-    @property
-    def last_gpu_seconds(self) -> float:
-        """GPU execution time of the most recent Metal summation."""
-        return float(self._metal_summation.last_gpu_seconds)
-
 
 class _CudaBackend(Backend):
     """Implementation of generic CUDA backend"""

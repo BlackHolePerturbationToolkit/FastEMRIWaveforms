@@ -354,7 +354,6 @@ def test_waveform_matches_cpu(generators, kwargs):
     reference = generators["cpu"].get_polarisations(precision="double", **kwargs)
     assert np.count_nonzero(reference) > 1000
     double = generators["metal"].get_polarisations(precision="double", **kwargs)
-    assert get_backend("metal").last_gpu_seconds > 0
     assert relative_difference(double, reference) < 1e-12
     single = generators["metal"].get_polarisations(precision="single", **kwargs)
     assert relative_difference(single, reference) < 1e-5

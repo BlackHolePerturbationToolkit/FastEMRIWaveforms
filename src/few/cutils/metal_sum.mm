@@ -31,7 +31,6 @@
 #include <mutex>
 #include <new>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include <dispatch/dispatch.h>
@@ -680,12 +679,9 @@ int few_metal_sum_evaluate(void *opaque_context, double *waveform, const double 
                            const double *phase_interp_array, const double *ylms, const int *mode_inds,
                            const int *dense_knot_bounds, int n_knots, int num_modes, int n_out,
                            int use_custom_t_grid, const double *custom_t_grid, double t0, double delta_t,
-                           int single_precision, int time_derivative, double *gpu_seconds) {
+                           int single_precision, int time_derivative) {
   @autoreleasepool {
     last_error.clear();
-    if (gpu_seconds) {
-      *gpu_seconds = 0.0;
-    }
     if (!opaque_context || !waveform || !t_knots || !interp_array || !phase_interp_array || !ylms || !mode_inds ||
         !dense_knot_bounds || (use_custom_t_grid && !custom_t_grid) || n_knots < 2 || num_modes < 1 || n_out < 1) {
       set_error("Invalid Metal summation arguments");
@@ -841,10 +837,9 @@ int few_metal_sum_evaluate(void *opaque_context, double *waveform, const double 
     const NSUInteger group_threads = std::max<NSUInteger>(width, desired - desired % width);
     const std::size_t phase_stride = 3 * static_cast<std::size_t>(n_knots);
 
-    // state shared between the lanes: the first error, and when each batch ran on the GPU
+    // the first error of any lane
     std::mutex shared_mutex;
     std::string shared_error;
-    std::vector<std::pair<double, double>> gpu_intervals;
     const auto fail = [&](const std::string &message) -> bool {
       std::lock_guard<std::mutex> lock(shared_mutex);
       if (shared_error.empty()) {
@@ -861,12 +856,6 @@ int few_metal_sum_evaluate(void *opaque_context, double *waveform, const double 
       if (command_buffer.status != MTLCommandBufferStatusCompleted) {
         NSString *description = command_buffer.error ? command_buffer.error.localizedDescription : @"unknown error";
         return fail(std::string("Metal summation command failed: ") + description.UTF8String);
-      }
-      const double gpu_start = command_buffer.GPUStartTime;
-      const double gpu_end = command_buffer.GPUEndTime;
-      if (gpu_end >= gpu_start && gpu_start > 0.0) {
-        std::lock_guard<std::mutex> lock(shared_mutex);
-        gpu_intervals.emplace_back(gpu_start, gpu_end);
       }
       const auto *parts = static_cast<const float *>(set.output.contents);
       double *destination = waveform + 2 * set.start;
@@ -1051,17 +1040,6 @@ int few_metal_sum_evaluate(void *opaque_context, double *waveform, const double 
       return -1;
     }
 
-    // GPU execution time: the union of the times at which the batches ran
-    std::sort(gpu_intervals.begin(), gpu_intervals.end());
-    double gpu_time = 0.0;
-    double covered_until = 0.0;
-    for (const auto &interval : gpu_intervals) {
-      gpu_time += std::max(0.0, interval.second - std::max(interval.first, covered_until));
-      covered_until = std::max(covered_until, interval.second);
-    }
-    if (gpu_seconds) {
-      *gpu_seconds = gpu_time;
-    }
     return 0;
   }
 }

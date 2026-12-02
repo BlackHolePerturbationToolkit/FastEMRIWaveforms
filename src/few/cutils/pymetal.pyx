@@ -36,7 +36,6 @@ cdef extern from "metal_sum.hh":
         double delta_t,
         int single_precision,
         int time_derivative,
-        double *gpu_seconds,
     ) nogil
 
 
@@ -44,11 +43,9 @@ cdef class MetalSummation:
     """Owns the Metal device, command queue and runtime-compiled summation pipelines."""
 
     cdef void *_context
-    cdef double _last_gpu_seconds
 
     def __cinit__(self):
         self._context = few_metal_sum_context_create()
-        self._last_gpu_seconds = 0.0
         if self._context == NULL:
             self._raise_last_error("Metal context creation failed")
 
@@ -72,11 +69,6 @@ cdef class MetalSummation:
     @property
     def closed(self):
         return self._context == NULL
-
-    @property
-    def last_gpu_seconds(self):
-        """GPU execution time of the most recent summation."""
-        return self._last_gpu_seconds
 
     def get_waveform_wrap(
         self,
@@ -115,7 +107,6 @@ cdef class MetalSummation:
         cdef bint derivative = bool(time_derivative)
         cdef double t0_in = t0
         cdef double dt = delta_t
-        cdef double gpu_seconds = 0.0
         cdef int status
         cdef size_t out_ptr, t_knots_ptr, interp_ptr, phase_ptr, ylms_ptr, mode_inds_ptr, bounds_ptr
         cdef size_t grid_ptr = 0
@@ -169,11 +160,9 @@ cdef class MetalSummation:
                 dt,
                 single,
                 derivative,
-                &gpu_seconds,
             )
         if status != 0:
             # the error message is per thread: read it before anything else runs on this one
             self._raise_last_error("Metal summation failed")
-        self._last_gpu_seconds = gpu_seconds
         if not (waveform.flags.c_contiguous and waveform.flags.aligned):
             waveform[:samples] = out
