@@ -1,3 +1,8 @@
+from typing import Optional
+
+import numpy as np
+
+from ...numerics.tolerance import EDGE_ATOL
 from ...odeint.base import EventGroupBase
 
 
@@ -45,6 +50,13 @@ class BoundaryStoppingCondition(EventGroupBase):
     @property
     def is_terminal(self) -> bool:
         return True
+
+    def initial_surface_index(self) -> Optional[int]:
+        # the boundary distances are positive inside the domain, so a start on the boundary
+        # within tolerance, or beyond it, is on the surface
+        if np.atleast_1d(self.distances_to_events)[0] <= EDGE_ATOL:
+            return 0
+        return None
 
     def event_distance_functions(self, t, y, spline_info, integrator):
         # in both cases, we want the returned distance to go to zero at the boundary

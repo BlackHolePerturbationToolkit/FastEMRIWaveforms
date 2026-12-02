@@ -927,12 +927,15 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
         )
         if self.evaluates_parameters_on_host:
             values = self._to_host(*values)
+        named = dict(zip(self.evaluation_labels, values))
         self.model_parameters.check_bounds(
-            dict(zip(self.evaluation_labels, values)),
+            named,
             xp=self.parameter_xp,
             domain=not self.checks_domain_when_evaluating,
         )
-        return values
+        # values tolerated just outside their bounds are moved onto them before evaluation
+        named = self.model_parameters.normalise(named, xp=self.parameter_xp)
+        return tuple(named[label] for label in self.evaluation_labels)
 
     def _repr_html_(self):
         default_parameters = getattr(self, "default_parameters", {})

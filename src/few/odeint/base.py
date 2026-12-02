@@ -265,6 +265,8 @@ class ODEBase(ABC):
         )
         if self.check_initial_bounds:
             self.check_static_parameter_bounds(parameters)
+        # values tolerated just outside their bounds are moved onto them before they are used
+        parameters = spec.normalise(parameters, names=spec.static_names)
         self.parameters = parameters
 
     def state_vector_dict_to_array(self, parameters: dict) -> np.ndarray:
@@ -290,6 +292,25 @@ class ODEBase(ABC):
                 "State vector contains NaN values; ensure all inputs with no default value are provided."
             )
         return temp_arr
+
+    def normalise_state_vector(self, state_vector: np.ndarray) -> np.ndarray:
+        """
+        Return a copy of ``state_vector`` with each component that the bounds checks tolerate
+        just outside its static bounds (or just off one of its allowed values) moved exactly
+        onto that edge (or value), so that functions of it are evaluated on their domain. See
+        :meth:`~few.parameters.base.ModelParameters.normalise`.
+
+        Arguments:
+            state_vector: State vector as an array.
+
+        Returns:
+            The normalised state vector.
+        """
+        labels = self.state_vector_labels
+        normalised = self.model_parameters.normalise(
+            dict(zip(labels, state_vector)), names=labels
+        )
+        return np.asarray([normalised[label] for label in labels], dtype=float)
 
     def state_element_index(self, label: str) -> int:
         """
@@ -501,17 +522,28 @@ class EventGroupBase(Citable):
 
     stops_when_started_on_surface: bool = False
     """If True (and the group is terminal), an integration that starts on one of this group's
-    event surfaces ends immediately at the initial time."""
+    event surfaces ends immediately at the initial time, with that event's action applied
+    there (see :meth:`initial_surface_index`)."""
 
     def __init__(self):
         self.trigger_locations: dict[int, list] = {
             k: [] for k in range(self.num_events)
         }
 
-    def started_on_surface(self) -> bool:
-        """Whether the initial distances (set by :meth:`initialise`) place the start on, or
-        beyond, an event surface within tolerance."""
-        return bool(np.any(np.asarray(self.distances_to_events) <= EDGE_ATOL))
+    def initial_surface_index(self) -> Optional[int]:
+        """
+        The index of the first event in this group whose surface the initial state (as set by
+        :meth:`initialise`) lies on, within tolerance, or None if it lies on none of them.
+
+        Event distances carry no general sign convention (a distance ``t - t_target`` is
+        negative long before its surface is reached), so only the magnitude of the distance is
+        tested here. Groups that do define a convention, such as a distance that is positive
+        inside a domain, can override this to also treat a start beyond the surface as on it.
+        """
+        on_surface = np.abs(np.atleast_1d(self.distances_to_events)) <= EDGE_ATOL
+        if not np.any(on_surface):
+            return None
+        return int(np.argmax(on_surface))
 
     def initialise(self, t0, y0, spline_info, integrator):
         """

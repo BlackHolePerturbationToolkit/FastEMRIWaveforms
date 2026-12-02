@@ -286,17 +286,26 @@ class Integrate:
         # call once at this first point to ensure things set up, and to check the domain of validity
         self.model(y.copy(), first_eval=True)
 
-        # a start on a terminal surface (e.g. exactly on the domain edge) is already the end
-        if self.events and any(
-            ev.is_terminal
-            and ev.stops_when_started_on_surface
-            and ev.started_on_surface()
-            for ev in self.events
-        ):
-            get_logger().info(
-                "Initial state lies on a terminal event surface; integration ends at t0."
-            )
-            return
+        # a start on a terminal surface (e.g. exactly on the domain edge) is already the end:
+        # the triggered events act there (running any custom action),
+        # but the finishing function is skipped, as the trajectory is the single initial point
+        if self.events:
+            started_on = [
+                (event, idx)
+                for event in self.events
+                if event.is_terminal
+                and event.stops_when_started_on_surface
+                and (idx := event.initial_surface_index()) is not None
+            ]
+            if started_on:
+                get_logger().info(
+                    "Initial state lies on a terminal event surface; integration ends at t0."
+                )
+                for event, idx in started_on:
+                    # `apply_action` copies the time, so it must be an array scalar; there is
+                    # no step yet, so no dense output
+                    event.apply_action(np.array(t0), y.copy(), None, self, idx)
+                return
 
         # run
         niter = 0
@@ -977,6 +986,9 @@ class Integrate:
         """
         # set number of parameters
         self.nparams = len(y0)
+
+        # an initial state tolerated just outside its bounds starts on them instead
+        y0 = self.model.normalise_state_vector(y0)
 
         self.duration = duration
         self.dt = dt

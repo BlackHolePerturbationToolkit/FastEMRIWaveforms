@@ -5,8 +5,14 @@ import numpy as np
 from numba import njit
 from numpy import acos, cos, pi
 
+from ...numerics.tolerance import (
+    EDGE_ATOL,
+    EDGE_RTOL,
+    edge_tol_jit,
+    snap_to,
+    snap_to_zero,
+)
 from ...trajectory.geodesic import get_separatrix
-from ...numerics.tolerance import EDGE_ATOL, EDGE_RTOL, edge_tol_jit, snap_to, snap_to_zero
 
 XMIN = -1
 AMAX = 0.999
@@ -231,32 +237,40 @@ def u_of_p_flux(p, pLSO):
     else:
         return check_term**ALPHA_FLUX
 
+
 @njit
 def psi_of_y(y):
     return (1 - cos(PI * y)) ** (2 / 3)
+
 
 @njit
 def y_of_psi(psi):
     # the acos argument reaches -1 at x = 1, where acos is singular: snap it within the x
     # tolerance (d arg / dx ~ 1.5 there) so that x = 1 maps exactly onto y = 1
-    return acos(snap_to(1 - psi**(3 / 2), -1.0, 4 * edge_tol_jit(1.0))) / PI
+    return acos(snap_to(1 - psi ** (3 / 2), -1.0, 4 * edge_tol_jit(1.0))) / PI
+
 
 @njit
 def y_of_x(x):
-    psimin = 0.
+    psimin = 0.0
     psimax = (2.0) ** (2 / 3)
-    return y_of_psi((1 + x) * (psimax - psimin) / 2)
+    dpsi_dx = (psimax - psimin) / 2
+    psi = snap_to_zero((1 + x) * dpsi_dx, dpsi_dx * edge_tol_jit(-1.0))
+    return y_of_psi(psi)
+
 
 @njit
 def chi_power_of_x(x):
-    return (1.5 + x * x + 0.5 * x)
+    return 1.5 + x * x + 0.5 * x
+
 
 @njit
-def chi_of_a(a, x = 1):
+def chi_of_a(a, x=1):
     return (1 - a) ** (1 / chi_power_of_x(x))
 
+
 @njit
-def z_of_a(a, x = 1):
+def z_of_a(a, x=1):
     chimax = chi_of_a(AMIN, x)
     chimin = chi_of_a(AMAX, x)
     return (chi_of_a(a, x) - chimin) / (chimax - chimin)
@@ -296,19 +310,21 @@ def p_of_u_flux(u, pLSO):
         np.exp(u ** (1 / ALPHA_FLUX) * log(2)) - 1
     )
 
+
 @njit
 def x_of_y(y):
-    psimin = 0.
+    psimin = 0.0
     psimax = (2.0) ** (2 / 3)
     return 2.0 * psi_of_y(y) / (psimax - psimin) - 1
 
+
 @njit
-def a_of_chi(chi, x = 1):
-    return 1 - chi**chi_power_of_x(x)
+def a_of_chi(chi, x=1):
+    return 1 - chi ** chi_power_of_x(x)
 
 
 @njit
-def a_of_z(z, x = 1):
+def a_of_z(z, x=1):
     chimax = chi_of_a(AMIN, x)
     chimin = chi_of_a(AMAX, x)
     return a_of_chi(chimin + z * (chimax - chimin), x)
@@ -466,6 +482,7 @@ def apex_of_UWYZ(
     pLSO = get_separatrix(a, e, x)
     p = p_of_U_flux(u, pLSO)
     return a, p, e, x
+
 
 forward_map = kerrspherical_forward_map
 """

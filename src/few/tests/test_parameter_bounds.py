@@ -484,3 +484,145 @@ def test_retrograde_trajectory_beyond_the_grid_is_flipped_spin():
     assert np.allclose(retro.p, pro.p, rtol=1e-11, atol=0)
     assert np.allclose(retro.e, pro.e, rtol=1e-11, atol=0)
     assert retro.p[-1] < retro.p[0]
+
+
+# ---------------------------------------------------------------------------------------
+# tolerated edges: values accepted within tolerance are normalised onto the edge
+# ---------------------------------------------------------------------------------------
+
+
+def test_tolerated_overshoots_are_normalised():
+    from few.parameters.base import Parameter
+
+    bounded = Parameter("x", bounds=(-1.0, 1.0))
+    assert bounded.normalise(1 + 1e-13) == 1.0
+    assert bounded.normalise(-1 - 1e-13) == -1.0
+    assert bounded.normalise(0.3) == 0.3
+    # beyond tolerance values are untouched, so they still fail the bounds check
+    assert bounded.normalise(1 + 1e-6) == 1 + 1e-6
+    np.testing.assert_array_equal(
+        bounded.normalise(np.array([1 + 1e-13, -1 - 1e-13, 0.3, 1 + 1e-6])),
+        [1.0, -1.0, 0.3, 1 + 1e-6],
+    )
+
+    restricted = Parameter("x", restricted_to=(-1.0, 1.0))
+    assert restricted.normalise(-1 + 1e-13) == -1.0
+    np.testing.assert_array_equal(
+        restricted.normalise(np.array([1 - 1e-13, -1 - 1e-13])), [1.0, -1.0]
+    )
+
+
+def test_kerrspherical_y_of_x_maps_tolerated_edges_onto_the_grid():
+    from few.parameters.mappings.kerrspherical import y_of_x
+
+    # x just past either edge (within tolerance) maps exactly onto the grid edge, not nan
+    assert y_of_x(-1 - 1e-12) == 0.0
+    assert y_of_x(1 + 1e-12) == 1.0
+    np.testing.assert_array_equal(y_of_x(np.array([-1 - 1e-12, 1 + 1e-12])), [0.0, 1.0])
+
+
+def test_kerrspherical_state_is_normalised_onto_the_polar_edges():
+    mp = KerrSphericalModelParameters()
+    assert mp.normalise({"x": 1 + 1e-13})["x"] == 1.0
+    assert mp.normalise({"x": -1 - 1e-13})["x"] == -1.0
+
+
+@pytest.mark.parametrize("x", [1 - 1e-13, -1 + 1e-13])
+def test_kerreccentric_tolerated_orientation_is_snapped(x):
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import KerrEccentric0PAFluxPEX
+
+    traj = EvolveTrajectory(model=KerrEccentric0PAFluxPEX)
+    out = traj(dict(m1=1e6, m2=10.0, chi1=0.5, p=10.0, e=0.2, x=x), duration=1e5)
+    # the restricted orientation is stored, and evaluated, exactly on its allowed value
+    assert traj.model.parameters["x"] == np.sign(x)
+    assert np.all(np.isfinite(out.y))
+
+
+# ---------------------------------------------------------------------------------------
+# starting on a terminal event surface
+# ---------------------------------------------------------------------------------------
+
+
+def test_start_on_the_inner_edge_records_the_boundary_hit():
+    from few.trajectory.events import BoundaryStoppingCondition
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import KerrEccentric0PAFluxPEX
+
+    traj = EvolveTrajectory(model=KerrEccentric0PAFluxPEX)
+    (boundary,) = [
+        ev for ev in traj.integrator.events if isinstance(ev, BoundaryStoppingCondition)
+    ]
+    chi1, e = 0.5, 0.2
+    p = traj.model.model_parameters.min_p(e, x=1.0, chi1=chi1)
+    out = traj(dict(m1=1e6, m2=10.0, chi1=chi1, p=p, e=e), duration=1e5)
+
+    # a single point, at which the boundary event has acted
+    assert out.t.shape == (1,)
+    ((t_hit, y_hit),) = boundary.trigger_locations[0]
+    assert t_hit == 0.0
+    np.testing.assert_array_equal(y_hit, out.y[:, 0])
+
+
+def _terminal_at_time_event(target):
+    from few.odeint.base import EventGroupBase
+
+    class TerminalAtTime(EventGroupBase):
+        """A terminal event at ``t = target``: its distance is negative before the surface."""
+
+        stops_when_started_on_surface = True
+
+        def __init__(self):
+            super().__init__()
+            self.actions = []
+
+        @property
+        def is_terminal(self):
+            return True
+
+        def event_distance_functions(self, t, y, spline_info, integrator):
+            return t - target
+
+        def action(self, t, y, spline_info, integrator, idx=0):
+            self.actions.append((t, spline_info))
+
+    return TerminalAtTime()
+
+
+def test_start_before_a_terminal_time_event_does_not_stop():
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import PN5
+
+    target = 1e3
+    event = _terminal_at_time_event(target)
+    traj = EvolveTrajectory(model=PN5, events=[event])
+    out = traj(
+        dict(m1=1e6, m2=10.0, chi1=0.5, p=10.0, e=0.2, Y=0.8),
+        duration=1e6,
+        in_coordinate_time=False,
+    )
+
+    # integrates up to the surface (its distance is negative, not zero, at the start)
+    assert len(out.t) > 1
+    assert out.t[-1] == pytest.approx(target)
+    assert len(event.trigger_locations[0]) == 1
+
+
+def test_start_on_a_terminal_time_event_runs_its_action():
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import PN5
+
+    event = _terminal_at_time_event(0.0)
+    traj = EvolveTrajectory(model=PN5, events=[event])
+    out = traj(
+        dict(m1=1e6, m2=10.0, chi1=0.5, p=10.0, e=0.2, Y=0.8),
+        duration=1e6,
+        in_coordinate_time=False,
+    )
+
+    assert out.t.shape == (1,)
+    ((t_action, spline_info),) = event.actions
+    # an array scalar time, and no dense output at the initial state
+    assert isinstance(t_action, np.ndarray) and t_action.shape == ()
+    assert spline_info is None
+    assert len(event.trigger_locations[0]) == 1

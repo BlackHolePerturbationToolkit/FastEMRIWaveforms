@@ -14,7 +14,15 @@ from typing import Iterable, Mapping, Optional, Union
 import numpy as np
 
 from ..core.citations import Citable
-from ..numerics.tolerance import is_close, within, within_array
+from ..numerics.tolerance import (
+    clamp_within,
+    clamp_within_array,
+    is_close,
+    snap_to_allowed,
+    snap_to_allowed_array,
+    within,
+    within_array,
+)
 from .definitions import COMMON_DEFINITIONS
 
 
@@ -113,6 +121,32 @@ class Parameter:
                 check_array_in_set(self.name, values, self.restricted_to, xp=xp)
             else:
                 check_value_in_set(self.name, values, self.restricted_to)
+
+    def normalise(self, values, xp=np):
+        """
+        Move ``values`` that :meth:`check_bounds` tolerates, but which lie just outside this
+        parameter's bounds or just off one of its allowed values, exactly onto that edge or
+        value. Others are returned unchanged.
+
+        The bounds and set tests accept values within an edge tolerance
+        (:mod:`few.numerics.tolerance`), so an accepted value such as ``x = 1 + 1e-13`` can
+        still lie where a function of it is undefined (``sqrt(1 - x * x)``). Normalise values
+        before storing or evaluating them.
+        """
+        is_array = hasattr(values, "__len__")
+        bounds = self.resolve_bounds()
+        if bounds is not None:
+            lo, hi = bounds
+            if is_array:
+                values = clamp_within_array(values, lo, hi, xp=xp)
+            else:
+                values = clamp_within(values, lo, hi)
+        if self.restricted_to is not None:
+            if is_array:
+                values = snap_to_allowed_array(values, self.restricted_to, xp=xp)
+            else:
+                values = snap_to_allowed(values, self.restricted_to)
+        return values
 
 
 def check_value_in_bounds(name: str, value: float, bounds: tuple[float, float]) -> None:
@@ -611,6 +645,35 @@ class ModelParameters(Citable):
                 canonical.get(name) is not None for name in self.domain.canonical_names
             ):
                 self.domain.check(canonical, apply_edge_buffer=apply_edge_buffer, xp=xp)
+
+    def normalise(
+        self,
+        values: Mapping[str, float],
+        names: Optional[Iterable[str]] = None,
+        xp=np,
+    ) -> dict:
+        """
+        Return a copy of ``values`` with each declared parameter moved onto the edge of its
+        bounds, or onto the allowed value, that :meth:`check_bounds` tolerated it against (see
+        :meth:`Parameter.normalise`).
+
+        Args:
+            values: Mapping of parameter name to value (scalar or array).
+            names: Restrict normalisation to these parameters. Defaults to every declared
+                parameter present in ``values``.
+            xp: Array namespace used for the array-valued path.
+        """
+        out = dict(values)
+        if names is None:
+            names = self.names
+        for name in names:
+            if name not in self:
+                continue
+            value = _lookup(values, name)
+            if value is None:
+                continue
+            out[name] = self[name].normalise(value, xp=xp)
+        return out
 
     def check_domain_intervals(
         self,

@@ -125,3 +125,40 @@ def snap_into(c, lo, hi, tol):
     below = (c < lo) & (c >= lo - tol)
     above = (c > hi) & (c <= hi + tol)
     return c + (lo - c) * below + (hi - c) * above
+
+
+def clamp_within(value, lo, hi):
+    """Scalar: ``lo`` (``hi``) if ``value`` lies below ``lo`` (above ``hi``) by no more than the
+    edge's :func:`edge_tol`, else ``value`` unchanged."""
+    if value < lo and value >= lo - EDGE_ATOL - EDGE_RTOL * abs(lo):
+        return type(value)(lo) if isinstance(value, (float, np.floating)) else lo
+    if value > hi and value <= hi + EDGE_ATOL + EDGE_RTOL * abs(hi):
+        return type(value)(hi) if isinstance(value, (float, np.floating)) else hi
+    return value
+
+
+def clamp_within_array(values, lo, hi, xp=np):
+    """Elementwise :func:`clamp_within` for arrays."""
+    values = xp.asarray(values)
+    below = (values < lo) & (values >= lo - (EDGE_ATOL + EDGE_RTOL * xp.abs(lo)))
+    above = (values > hi) & (values <= hi + (EDGE_ATOL + EDGE_RTOL * xp.abs(hi)))
+    return xp.where(below, lo, xp.where(above, hi, values)).astype(
+        values.dtype, copy=False
+    )
+
+
+def snap_to_allowed(value, allowed):
+    """Scalar: the member of ``allowed`` that ``value`` :func:`is_close` to, else ``value``."""
+    for a in allowed:
+        if abs(value - a) <= EDGE_ATOL + EDGE_RTOL * abs(a):
+            return type(value)(a) if isinstance(value, (float, np.floating)) else a
+    return value
+
+
+def snap_to_allowed_array(values, allowed, xp=np):
+    """Elementwise :func:`snap_to_allowed` for arrays."""
+    values = xp.asarray(values)
+    out = values
+    for a in allowed:
+        out = xp.where(is_close(values, a, xp=xp), a, out)
+    return out.astype(values.dtype, copy=False)
