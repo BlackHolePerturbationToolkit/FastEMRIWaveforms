@@ -185,7 +185,6 @@ endif()
 if(FEW_WITH_METAL)
   find_library(METAL_FRAMEWORK Metal REQUIRED)
   find_library(FOUNDATION_FRAMEWORK Foundation REQUIRED)
-  find_library(ACCELERATE_FRAMEWORK Accelerate REQUIRED)
   add_custom_command(
     OUTPUT "pymetal.cxx"
     COMMAND Python::Interpreter -m cython "${CMAKE_CURRENT_SOURCE_DIR}/pymetal.pyx"
@@ -200,7 +199,7 @@ if(FEW_WITH_METAL)
     LIBRARY_OUTPUT_DIRECTORY "${BACKEND_BASE_OUTPUT_DIRECTORY}/few_backend_metal")
   target_compile_options(few_metal_pyinterp PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
   target_link_libraries(few_metal_pyinterp PRIVATE
-    ${METAL_FRAMEWORK} ${FOUNDATION_FRAMEWORK} ${ACCELERATE_FRAMEWORK})
+    ${METAL_FRAMEWORK} ${FOUNDATION_FRAMEWORK})
   install(TARGETS few_metal_pyinterp DESTINATION few_backend_metal)
 endif()
 

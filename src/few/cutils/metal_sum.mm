@@ -1,6 +1,5 @@
 // Apple GPU implementation of the interpolated time-domain mode sum.
 
-#import <Accelerate/Accelerate.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -11,10 +10,16 @@
 #include <limits>
 #include <new>
 #include <string>
+#include <vector>
+
+#include <dispatch/dispatch.h>
 
 #include "metal_sum.hh"
 
 namespace {
+
+// Samples per block of host-side work spread over the CPU cores.
+constexpr std::size_t kHostBlock = 1 << 15;
 
 thread_local std::string last_error;
 
@@ -212,7 +217,7 @@ kernel void few_mode_sum_double_single(
   }
 
   const uint segment = segments[sample];
-  const float2 x =
+  const float2 u =  // normalised time in the segment, [0, 1]
       float2(local_time_high[sample], local_time_low[sample]);
   const uint mode_count = parameters.mode_count;
   const uint base_count = parameters.init_length * 2 * mode_count;
@@ -226,30 +231,30 @@ kernel void few_mode_sum_double_single(
         load_ds(interpolation_high, interpolation_low,
                 3 * base_count + real_index);
     amplitude_real = ds_add(
-        ds_multiply(amplitude_real, x),
+        ds_multiply(amplitude_real, u),
         load_ds(interpolation_high, interpolation_low,
                 2 * base_count + real_index));
     amplitude_real = ds_add(
-        ds_multiply(amplitude_real, x),
+        ds_multiply(amplitude_real, u),
         load_ds(interpolation_high, interpolation_low,
                 base_count + real_index));
     amplitude_real = ds_add(
-        ds_multiply(amplitude_real, x),
+        ds_multiply(amplitude_real, u),
         load_ds(interpolation_high, interpolation_low, real_index));
 
     float2 amplitude_imag =
         load_ds(interpolation_high, interpolation_low,
                 3 * base_count + imag_index);
     amplitude_imag = ds_add(
-        ds_multiply(amplitude_imag, x),
+        ds_multiply(amplitude_imag, u),
         load_ds(interpolation_high, interpolation_low,
                 2 * base_count + imag_index));
     amplitude_imag = ds_add(
-        ds_multiply(amplitude_imag, x),
+        ds_multiply(amplitude_imag, u),
         load_ds(interpolation_high, interpolation_low,
                 base_count + imag_index));
     amplitude_imag = ds_add(
-        ds_multiply(amplitude_imag, x),
+        ds_multiply(amplitude_imag, u),
         load_ds(interpolation_high, interpolation_low, imag_index));
 
     const float2 phase = reduced_mode_phase(
@@ -301,15 +306,68 @@ id<MTLBuffer> make_buffer(id<MTLDevice> device, std::size_t bytes) {
   return buffer;
 }
 
-void split_to_float(const double *source, id<MTLBuffer> high_buffer,
-                    id<MTLBuffer> low_buffer, std::size_t count) {
+// Double-single values are float32 pairs, so they share float32's exponent
+// range: anything non-finite or beyond FLT_MAX would silently become inf/NaN.
+bool representable(double value) {
+  return std::isfinite(value) &&
+         std::abs(value) <= static_cast<double>(std::numeric_limits<float>::max());
+}
+
+void split_value(double value, float *high, float *low) {
+  *high = static_cast<float>(value);
+  *low = static_cast<float>(value - static_cast<double>(*high));
+}
+
+bool split_to_float(const double *source, id<MTLBuffer> high_buffer,
+                    id<MTLBuffer> low_buffer, std::size_t count,
+                    const char *name) {
   auto *high = static_cast<float *>(high_buffer.contents);
   auto *low = static_cast<float *>(low_buffer.contents);
-  vDSP_vdpsp(source, 1, high, 1, static_cast<vDSP_Length>(count));
   for (std::size_t index = 0; index < count; ++index) {
-    low[index] = static_cast<float>(source[index] -
-                                    static_cast<double>(high[index]));
+    if (!representable(source[index])) {
+      set_error(std::string("Metal summation: ") + name +
+                " contains a non-finite value or one outside the float32 range");
+      return false;
+    }
+    split_value(source[index], high + index, low + index);
   }
+  return true;
+}
+
+// The amplitude splines are cubics in x = t - t_k (seconds). Segments can be
+// ~1e7 s long, so c3 ~ A / width^3 can fall to ~1e-31, where the low float32
+// word of a double-single value flushes to zero. Evaluate them instead in
+// u = x / width in [0, 1], with coefficients c_j * width^j (computed here in
+// double), which keeps every coefficient comparable to the amplitude itself.
+bool split_amplitude_spline(const double *interpolation,
+                            const double *trajectory_times, int init_length,
+                            int mode_count, id<MTLBuffer> high_buffer,
+                            id<MTLBuffer> low_buffer) {
+  auto *high = static_cast<float *>(high_buffer.contents);
+  auto *low = static_cast<float *>(low_buffer.contents);
+  const std::size_t per_knot = 2ULL * mode_count;
+  const std::size_t base_count = static_cast<std::size_t>(init_length) * per_knot;
+  for (int knot = 0; knot < init_length; ++knot) {
+    // The last knot starts no segment and is never read by the kernel.
+    const bool used = knot < init_length - 1;
+    const double width =
+        used ? trajectory_times[knot + 1] - trajectory_times[knot] : 1.0;
+    double scale = 1.0;
+    for (int power = 0; power < 4; ++power) {
+      const std::size_t offset = power * base_count + knot * per_knot;
+      for (std::size_t index = offset; index < offset + per_knot; ++index) {
+        const double value = interpolation[index] * scale;
+        if (used && !representable(value)) {
+          set_error("Metal summation: the amplitude spline contains a non-finite "
+                    "value or one outside the float32 range");
+          return false;
+        }
+        split_value(used ? value : 0.0, high + index, low + index);
+      }
+      scale *= width;
+    }
+  }
+  return true;
 }
 
 // Keep a large additive knot phase separate from its within-segment change.
@@ -338,11 +396,6 @@ double phase_increment(const double *coefficients, std::size_t segment_count,
   const double c7 = coefficients[7 * segment_count + index];
   return s * (c1 + s1 * (c2 + s * (c3 + s1 * (c4 + s * (c5 + s1 *
          (c6 + s * c7))))));
-}
-
-void split_scalar(double value, float *high, float *low) {
-  *high = static_cast<float>(value);
-  *low = static_cast<float>(value - static_cast<double>(*high));
 }
 
 bool prepare_samples(
@@ -376,39 +429,56 @@ bool prepare_samples(
     set_error("Metal output samples extend outside the trajectory knots");
     return false;
   }
-  int previous_segment = -1;
-  double offset[3];
-
-  int segment = 0;
-  for (int sample = 0; sample < output_length; ++sample) {
-    while (segment + 1 < init_length - 1 &&
-           trajectory_times[segment + 1] < end_time &&
-           sample >= std::ceil(trajectory_times[segment + 1] / delta_t)) {
-      ++segment;
-    }
-    if (segment != previous_segment) {
-      for (int phase = 0; phase < 3; ++phase) {
-        offset[phase] = wrapped_phase(phase_coefficients[3ULL * segment + phase]);
-      }
-      previous_segment = segment;
-    }
-    const double time = delta_t * sample;
-    segments[sample] = static_cast<std::uint32_t>(segment);
-    split_scalar(time - trajectory_times[segment],
-                 local_time_high + sample, local_time_low + sample);
-    const double width = phase_times[segment + 1] - phase_times[segment];
-    const double s = (time - phase_times[segment]) / width;
-    const std::size_t phase_index = static_cast<std::size_t>(sample) * 4;
-    for (int phase = 0; phase < 3; ++phase) {
-      const double step = phase_increment(phase_coefficients, phase_segment_count,
-                                          3ULL * segment + phase, s);
-      const double value = offset[phase] + wrapped_phase(step);
-      split_scalar(value, phase_high + phase_index + phase,
-                   phase_low + phase_index + phase);
-    }
-    phase_high[phase_index + 3] = 0.0f;
-    phase_low[phase_index + 3] = 0.0f;
+  // Samples are independent, so fill them in parallel blocks. The segment of a
+  // sample is the last segment k (0 <= k <= init_length - 2) whose start
+  // ceil(t_k / dt) it has reached, counting only knots before the end time:
+  // the rule of find_start_inds in interpolate.cu.
+  const int segment_count = init_length - 1;
+  std::vector<double> first_sample(segment_count, 0.0);
+  for (int k = 1; k < segment_count; ++k) {
+    first_sample[k] = trajectory_times[k] < end_time
+                          ? std::ceil(trajectory_times[k] / delta_t)
+                          : std::numeric_limits<double>::infinity();
   }
+  std::vector<double> offsets(3ULL * segment_count);
+  for (std::size_t index = 0; index < offsets.size(); ++index) {
+    offsets[index] = wrapped_phase(phase_coefficients[index]);
+  }
+  const double *starts = first_sample.data();
+  const double *knot_offsets = offsets.data();
+  const std::size_t samples = static_cast<std::size_t>(output_length);
+  const std::size_t blocks = (samples + kHostBlock - 1) / kHostBlock;
+  dispatch_apply(blocks, DISPATCH_APPLY_AUTO, ^(std::size_t block) {
+    const std::size_t begin = block * kHostBlock;
+    const std::size_t end = std::min(samples, begin + kHostBlock);
+    int segment = static_cast<int>(
+        std::upper_bound(starts + 1, starts + segment_count,
+                         static_cast<double>(begin)) - starts) - 1;
+    for (std::size_t sample = begin; sample < end; ++sample) {
+      while (segment + 1 < segment_count &&
+             static_cast<double>(sample) >= starts[segment + 1]) {
+        ++segment;
+      }
+      const double time = delta_t * static_cast<double>(sample);
+      segments[sample] = static_cast<std::uint32_t>(segment);
+      split_value((time - trajectory_times[segment]) /
+                      (trajectory_times[segment + 1] - trajectory_times[segment]),
+                  local_time_high + sample, local_time_low + sample);
+      const double width = phase_times[segment + 1] - phase_times[segment];
+      const double s = (time - phase_times[segment]) / width;
+      const std::size_t phase_index = sample * 4;
+      for (int phase = 0; phase < 3; ++phase) {
+        const std::size_t index = 3ULL * segment + phase;
+        const double step =
+            phase_increment(phase_coefficients, phase_segment_count, index, s);
+        split_value(knot_offsets[index] + wrapped_phase(step),
+                    phase_high + phase_index + phase,
+                    phase_low + phase_index + phase);
+      }
+      phase_high[phase_index + 3] = 0.0f;
+      phase_low[phase_index + 3] = 0.0f;
+    }
+  });
   return true;
 }
 
@@ -532,9 +602,13 @@ int few_metal_sum_evaluate(
       return -1;
     }
 
-    split_to_float(interpolation, interpolation_high_buffer,
-                   interpolation_low_buffer, interpolation_count);
-    split_to_float(ylms, ylm_high_buffer, ylm_low_buffer, ylm_float_count);
+    if (!split_amplitude_spline(interpolation, trajectory_times, init_length,
+                                mode_count, interpolation_high_buffer,
+                                interpolation_low_buffer) ||
+        !split_to_float(ylms, ylm_high_buffer, ylm_low_buffer, ylm_float_count,
+                        "the spin-weighted spherical harmonics")) {
+      return -1;
+    }
     std::memcpy(m_buffer.contents, m_values, mode_count * sizeof(int));
     std::memcpy(k_buffer.contents, k_values, mode_count * sizeof(int));
     std::memcpy(n_buffer.contents, n_values, mode_count * sizeof(int));
@@ -598,12 +672,17 @@ int few_metal_sum_evaluate(
                          : 0.0;
     }
     const auto *parts = static_cast<const float *>(output_buffer.contents);
-    for (std::size_t sample = 0; sample < static_cast<std::size_t>(output_length); ++sample) {
-      waveform[2 * sample] += static_cast<double>(parts[4 * sample]) +
-                              static_cast<double>(parts[4 * sample + 1]);
-      waveform[2 * sample + 1] += static_cast<double>(parts[4 * sample + 2]) +
-                                  static_cast<double>(parts[4 * sample + 3]);
-    }
+    const std::size_t samples = static_cast<std::size_t>(output_length);
+    dispatch_apply((samples + kHostBlock - 1) / kHostBlock, DISPATCH_APPLY_AUTO,
+                   ^(std::size_t block) {
+      const std::size_t end = std::min(samples, (block + 1) * kHostBlock);
+      for (std::size_t sample = block * kHostBlock; sample < end; ++sample) {
+        waveform[2 * sample] += static_cast<double>(parts[4 * sample]) +
+                                static_cast<double>(parts[4 * sample + 1]);
+        waveform[2 * sample + 1] += static_cast<double>(parts[4 * sample + 2]) +
+                                    static_cast<double>(parts[4 * sample + 3]);
+      }
+    });
     return 0;
   }
 }
