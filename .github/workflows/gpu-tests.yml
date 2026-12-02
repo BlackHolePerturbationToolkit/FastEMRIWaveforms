@@ -4,6 +4,10 @@ on:
     branches: [refactoring]
   pull_request:
   workflow_dispatch:
+  # The full suite, heavy tests included, every night. GitHub only starts scheduled
+  # workflows from the default branch, so this takes effect once this file is there.
+  schedule:
+    - cron: '0 2 * * *'
 # One run per branch/PR at a time; a new push cancels the stale run so the
 # single GPU node doesn't build up a queue.
 concurrency:
@@ -93,8 +97,12 @@ jobs:
           echo "FEW_FILE_ALLOW_DOWNLOAD=no" >> "$GITHUB_ENV"
           echo "FEW_FILE_EXTRA_PATHS=$FEW_CI_CACHE" >> "$GITHUB_ENV"
       - name: Run tests
+        # Pushes and pull requests run the quick selection. Scheduled and manually
+        # started runs add the heavy tests, so they run everything.
         run: |
-          python -m pytest tests --durations=20 \
+          python -m pytest tests \
+            ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--run-heavy' || '' }} \
+            --durations=20 \
             --junitxml=test-results.xml --cov=few --cov-report=term
       - name: Upload test results
         if: always()

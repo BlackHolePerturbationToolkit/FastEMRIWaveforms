@@ -56,17 +56,15 @@ backends tested are those FEW selects by default: set `FEW_ENABLED_BACKENDS` (se
 
 The model tests build each model once per test module, so running them for the large amplitude models needs a corresponding amount of memory.
 
-### Heavy and stock tests
+### Heavy tests
 
-Some tests are opt-in, and skipped (with the reason shown in the summary) unless requested:
+Tests marked `heavy` are expensive (long runtime or large memory), and their code paths are
+covered more cheaply by other tests. They are skipped, with the reason shown in the summary,
+unless `--run-heavy` is given. To run only the heavy tests, use `pytest -m heavy --run-heavy`.
 
-| Marker | Tests | Enable with |
-| --- | --- | --- |
-| `heavy` | Expensive tests (long runtime or large memory) whose code paths are covered more cheaply in the default run | `--run-heavy` |
-| `stock` | The tests of individual stock models in `tests/models/stock/` (disabled for now) | `--run-stock` |
-
-`--run-all` enables both. The continuous integration runs the default selection. To select tests
-by marker, use `-m`, e.g. `pytest -m heavy --run-heavy` runs only the heavy tests.
+The continuous integration runs the default selection on every push and pull request, to stay
+quick, and everything (`--run-heavy`) in a nightly scheduled run and in runs started by hand.
+Whether a test is heavy is a matter of its cost alone, not of what it checks.
 
 ## Adding tests
 
