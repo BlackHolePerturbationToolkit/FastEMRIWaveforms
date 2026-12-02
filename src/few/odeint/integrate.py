@@ -7,6 +7,7 @@ from scipy.optimize import brentq
 
 # Python imports
 from ..core.globals import get_logger
+from ..numerics.tolerance import OUTER_EDGE_MARGIN
 from .base import ODEBase
 from .dopr853 import (
     DEFAULT_PREDICTIVE_STEP_SIZE,
@@ -284,6 +285,27 @@ class Integrate:
 
         # call once at this first point to ensure things set up, and to check the domain of validity
         self.model(y.copy(), first_eval=True)
+
+        # a start on a terminal surface (e.g. exactly on the domain edge) is already the end:
+        # the triggered events act there (running any custom action),
+        # but the finishing function is skipped, as the trajectory is the single initial point
+        if self.events:
+            started_on = [
+                (event, idx)
+                for event in self.events
+                if event.is_terminal
+                and event.stops_when_started_on_surface
+                and (idx := event.initial_surface_index()) is not None
+            ]
+            if started_on:
+                get_logger().info(
+                    "Initial state lies on a terminal event surface; integration ends at t0."
+                )
+                for event, idx in started_on:
+                    # `apply_action` copies the time, so it must be an array scalar; there is
+                    # no step yet, so no dense output
+                    event.apply_action(np.array(t0), y.copy(), None, self, idx)
+                return
 
         # run
         niter = 0
@@ -965,17 +987,30 @@ class Integrate:
         # set number of parameters
         self.nparams = len(y0)
 
+        # an initial state tolerated just outside its bounds starts on them instead
+        y0 = self.model.normalise_state_vector(y0)
+
         self.duration = duration
         self.dt = dt
 
         # Update model const_args
         self.model.set_parameters(const_args)
-        self.refresh_rhs_kernel_args()
+        # a backward integration may step slightly beyond an outer edge of the model's domain
+        # (evaluated on the edge), so the step crossing the backward boundary can complete and
+        # the boundary event locate the crossing; reset afterwards, so that the model evaluated
+        # directly is unaffected
+        backwards = kwargs.get("integrate_backwards", False)
+        self.model.outer_edge_margin = OUTER_EDGE_MARGIN if backwards else 0.0
+        try:
+            self.refresh_rhs_kernel_args()
 
-        # update settings, reset counters and tune initial step size
-        self.initialize_integrator(t0, y0, **kwargs)
+            # update settings, reset counters and tune initial step size
+            self.initialize_integrator(t0, y0, **kwargs)
 
-        # run integration
-        self.integrate(t0, y0)
+            # run integration
+            self.integrate(t0, y0)
+        finally:
+            self.model.outer_edge_margin = 0.0
+            self.refresh_rhs_kernel_args()
 
         return (self.t.copy(), self.y.copy())

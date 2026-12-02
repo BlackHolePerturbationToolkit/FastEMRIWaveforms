@@ -5,13 +5,19 @@ import numpy as np
 from numba import njit
 from numpy import acos, cos, pi
 
+from ...numerics.tolerance import (
+    EDGE_ATOL,
+    EDGE_RTOL,
+    edge_tol_jit,
+    snap_to,
+    snap_to_zero,
+)
 from ...trajectory.geodesic import get_separatrix
 
 XMIN = -1
 AMAX = 0.999
 AMIN = 0
 A_MIN_NONZERO = 1e-9
-U_EDGE_BUFFER = (-5e-7, -1e-10)
 DELTAPMIN = 1e-5
 DELTAPMAX = 9 + DELTAPMIN
 EMAX = 0.9
@@ -21,8 +27,6 @@ ALPHA_FLUX = 1.0 / 2.0
 BETA_FLUX = 2.0
 ALPHA_AMP = 1.0 / 2.0
 BETA_AMP = 2.0
-# unit-cube edges of the amplitude grid, where they differ from [0, 1] (read by the domain)
-GRID_EDGES_AMP = {"u": (U_EDGE_BUFFER[0], 1.0 - U_EDGE_BUFFER[1])}
 
 PMAX_REGIONB = 200
 AMAX_REGIONB = 0.999
@@ -31,47 +35,6 @@ EMAX_REGIONB = 0.9
 DELTAPMIN_REGIONB = 9
 
 PI = pi
-
-
-def kerrecceq_legacy_p_to_u(a, p, e, xI, use_gpu=False):
-    """Convert from separation :math:`p` to :math:`y` coordinate
-
-    Conversion from the semilatus rectum or separation :math:`p` to :math:`y`.
-
-    arguments:
-        p (double scalar or 1D xp.ndarray): Values of separation,
-            :math:`p`, to convert.
-        e (double scalar or 1D xp.ndarray): Associated eccentricity values
-            of :math:`p` necessary for conversion.
-        use_gpu (bool, optional): If True, use Cupy/GPUs. Default is False.
-
-    """
-    if use_gpu:
-        import cupy as xp
-    else:
-        import numpy as xp
-
-    scalar = False
-    if not hasattr(p, "__len__"):
-        scalar = True
-
-    delta_p = 0.05
-    alpha = 4.0
-
-    pLSO = get_separatrix(a, e, xI)
-    beta = alpha - delta_p
-    u = xp.log((p + beta - pLSO) / alpha)
-
-    if xp.any(u < -1e9):
-        raise ValueError("u values are too far below zero.")
-
-    # numerical errors
-    if scalar:
-        u = max(u, 0)
-    else:
-        u[u < 0.0] = 0.0
-
-    return u
 
 
 @njit
@@ -247,48 +210,67 @@ def kerrspherical_backward_map(
 
 
 @njit
-def u_of_p(p, pLSO, alpha):
+def _u_check_term(p, pLSO):
+    """The quantity ``c`` with ``u = c ** alpha``; it vanishes on the grid's inner edge, so it is
+    snapped to zero within the physical edge tolerance of ``p`` (propagated through
+    ``dc/dp = 1 / ((DELTAPMAX - DELTAPMIN) ln 2)`` at the edge) before the fractional power
+    amplifies its rounding error."""
     check_term = (
         np.log(p - pLSO + DELTAPMAX - 2 * DELTAPMIN) - log(DELTAPMAX - DELTAPMIN)
     ) / log(2)
+    c_tol = (EDGE_ATOL + EDGE_RTOL * np.abs(p)) / ((DELTAPMAX - DELTAPMIN) * log(2))
+    return snap_to_zero(check_term, c_tol)
+
+
+@njit
+def u_of_p(p, pLSO, alpha):
+    check_term = _u_check_term(p, pLSO)
     sgn = np.sign(check_term)
     return sgn * (sgn * check_term) ** alpha
 
 
 @njit
 def u_of_p_flux(p, pLSO):
-    check_term = (
-        np.log(p - pLSO + DELTAPMAX - 2 * DELTAPMIN) - log(DELTAPMAX - DELTAPMIN)
-    ) / log(2)
+    check_term = _u_check_term(p, pLSO)
     if check_term < 0:
         return -((-check_term) ** ALPHA_FLUX)
     else:
         return check_term**ALPHA_FLUX
 
+
 @njit
 def psi_of_y(y):
     return (1 - cos(PI * y)) ** (2 / 3)
 
+
 @njit
 def y_of_psi(psi):
-    return acos(1 - psi**(3 / 2)) / PI
+    # the acos argument reaches -1 at x = 1, where acos is singular: snap it within the x
+    # tolerance (d arg / dx ~ 1.5 there) so that x = 1 maps exactly onto y = 1
+    return acos(snap_to(1 - psi ** (3 / 2), -1.0, 4 * edge_tol_jit(1.0))) / PI
+
 
 @njit
 def y_of_x(x):
-    psimin = 0.
+    psimin = 0.0
     psimax = (2.0) ** (2 / 3)
-    return y_of_psi((1 + x) * (psimax - psimin) / 2)
+    dpsi_dx = (psimax - psimin) / 2
+    psi = snap_to_zero((1 + x) * dpsi_dx, dpsi_dx * edge_tol_jit(-1.0))
+    return y_of_psi(psi)
+
 
 @njit
 def chi_power_of_x(x):
-    return (1.5 + x * x + 0.5 * x)
+    return 1.5 + x * x + 0.5 * x
+
 
 @njit
-def chi_of_a(a, x = 1):
+def chi_of_a(a, x=1):
     return (1 - a) ** (1 / chi_power_of_x(x))
 
+
 @njit
-def z_of_a(a, x = 1):
+def z_of_a(a, x=1):
     chimax = chi_of_a(AMIN, x)
     chimin = chi_of_a(AMAX, x)
     return (chi_of_a(a, x) - chimin) / (chimax - chimin)
@@ -328,19 +310,21 @@ def p_of_u_flux(u, pLSO):
         np.exp(u ** (1 / ALPHA_FLUX) * log(2)) - 1
     )
 
+
 @njit
 def x_of_y(y):
-    psimin = 0.
+    psimin = 0.0
     psimax = (2.0) ** (2 / 3)
     return 2.0 * psi_of_y(y) / (psimax - psimin) - 1
 
+
 @njit
-def a_of_chi(chi, x = 1):
-    return 1 - chi**chi_power_of_x(x)
+def a_of_chi(chi, x=1):
+    return 1 - chi ** chi_power_of_x(x)
 
 
 @njit
-def a_of_z(z, x = 1):
+def a_of_z(z, x=1):
     chimax = chi_of_a(AMIN, x)
     chimin = chi_of_a(AMAX, x)
     return a_of_chi(chimin + z * (chimax - chimin), x)
@@ -410,11 +394,7 @@ def apex_of_uwyz(
     a = np.asarray(a)
     x = np.asarray(x)
 
-    x_in = np.asarray(x).copy()
-    x_in[np.abs(1 - x_in) < 1e-14] = 1.
-    x_in[np.abs(1 + x_in) < 1e-14] = -1.
-
-    pLSO = get_separatrix(a, e, x_in)
+    pLSO = get_separatrix(a, e, x)
     p = p_of_u(u, pLSO, alpha)
     return a, p, e, x
 
@@ -499,13 +479,10 @@ def apex_of_UWYZ(
     a = np.asarray(a)
     x = np.asarray(x)
 
-    x_in = np.asarray(x).copy()
-    x_in[np.abs(1 - x_in) < 1e-14] = 1.
-    x_in[np.abs(1 + x_in) < 1e-14] = -1.
-
-    pLSO = get_separatrix(a, e, x_in)
+    pLSO = get_separatrix(a, e, x)
     p = p_of_U_flux(u, pLSO)
     return a, p, e, x
+
 
 forward_map = kerrspherical_forward_map
 """

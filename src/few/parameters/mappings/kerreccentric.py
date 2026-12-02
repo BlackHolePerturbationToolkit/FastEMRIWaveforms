@@ -5,6 +5,7 @@ import numpy as np
 
 from ...trajectory.geodesic import get_separatrix
 from ...core.jit import jit
+from ...numerics.tolerance import EDGE_ATOL, EDGE_RTOL, is_close, snap_to_zero
 
 XMIN = 0.05
 AMAX = 0.999
@@ -25,47 +26,6 @@ AMAX_REGIONB = 0.999
 AMIN_REGIONB = -AMAX_REGIONB
 EMAX_REGIONB = 0.9
 DELTAPMIN_REGIONB = 9
-
-
-def kerrecceq_legacy_p_to_u(a, p, e, x, use_gpu=False):
-    """Convert from separation :math:`p` to :math:`y` coordinate
-
-    Conversion from the semilatus rectum or separation :math:`p` to :math:`y`.
-
-    arguments:
-        p (double scalar or 1D xp.ndarray): Values of separation,
-            :math:`p`, to convert.
-        e (double scalar or 1D xp.ndarray): Associated eccentricity values
-            of :math:`p` necessary for conversion.
-        use_gpu (bool, optional): If True, use Cupy/GPUs. Default is False.
-
-    """
-    if use_gpu:
-        import cupy as xp
-    else:
-        import numpy as xp
-
-    scalar = False
-    if not hasattr(p, "__len__"):
-        scalar = True
-
-    delta_p = 0.05
-    alpha = 4.0
-
-    pLSO = get_separatrix(a, e, x)
-    beta = alpha - delta_p
-    u = xp.log((p + beta - pLSO) / alpha)
-
-    if xp.any(u < -1e9):
-        raise ValueError("u values are too far below zero.")
-
-    # numerical errors
-    if scalar:
-        u = max(u, 0)
-    else:
-        u[u < 0.0] = 0.0
-
-    return u
 
 
 @jit
@@ -124,7 +84,7 @@ def kerreccentric_forward_map(
     """
     xp = np  # TODO: gpu
 
-    if np.any(x != 1):
+    if not np.all(is_close(x, 1.0)):
         raise ValueError("Only x = 1 is supported.")
 
     if kind == "flux":
@@ -213,7 +173,7 @@ def kerreccentric_backward_map(
     """
     xp = np  # TODO: gpu
 
-    if np.any(np.asarray(y) != 1):
+    if not np.all(is_close(y, 1.0)):
         raise ValueError("Only x = 1 is supported.")
 
     is_flux = kind == "flux"
@@ -247,19 +207,28 @@ def kerreccentric_backward_map(
 
 
 @jit
-def u_of_p(p, pLSO, alpha):
+def _u_check_term(p, pLSO):
+    """The quantity ``c`` with ``u = c ** alpha``; it vanishes on the grid's inner edge, so it is
+    snapped to zero within the physical edge tolerance of ``p`` (propagated through
+    ``dc/dp = 1 / ((DELTAPMAX - DELTAPMIN) ln 2)`` at the edge) before the fractional power
+    amplifies its rounding error."""
     check_term = (
         np.log(p - pLSO + DELTAPMAX - 2 * DELTAPMIN) - log(DELTAPMAX - DELTAPMIN)
     ) / log(2)
+    c_tol = (EDGE_ATOL + EDGE_RTOL * np.abs(p)) / ((DELTAPMAX - DELTAPMIN) * log(2))
+    return snap_to_zero(check_term, c_tol)
+
+
+@jit
+def u_of_p(p, pLSO, alpha):
+    check_term = _u_check_term(p, pLSO)
     sgn = np.sign(check_term)
     return sgn * (sgn * check_term) ** alpha
 
 
 @jit
 def u_of_p_flux(p, pLSO):
-    check_term = (
-        np.log(p - pLSO + DELTAPMAX - 2 * DELTAPMIN) - log(DELTAPMAX - DELTAPMIN)
-    ) / log(2)
+    check_term = _u_check_term(p, pLSO)
     if check_term < 0:
         return -((-check_term) ** ALPHA_FLUX)
     else:

@@ -14,6 +14,15 @@ from typing import Iterable, Mapping, Optional, Union
 import numpy as np
 
 from ..core.citations import Citable
+from ..numerics.tolerance import (
+    clamp_within,
+    clamp_within_array,
+    is_close,
+    snap_to_allowed,
+    snap_to_allowed_array,
+    within,
+    within_array,
+)
 from .definitions import COMMON_DEFINITIONS
 
 
@@ -113,6 +122,32 @@ class Parameter:
             else:
                 check_value_in_set(self.name, values, self.restricted_to)
 
+    def normalise(self, values, xp=np):
+        """
+        Move ``values`` that :meth:`check_bounds` tolerates, but which lie just outside this
+        parameter's bounds or just off one of its allowed values, exactly onto that edge or
+        value. Others are returned unchanged.
+
+        The bounds and set tests accept values within an edge tolerance
+        (:mod:`few.numerics.tolerance`), so an accepted value such as ``x = 1 + 1e-13`` can
+        still lie where a function of it is undefined (``sqrt(1 - x * x)``). Normalise values
+        before storing or evaluating them.
+        """
+        is_array = hasattr(values, "__len__")
+        bounds = self.resolve_bounds()
+        if bounds is not None:
+            lo, hi = bounds
+            if is_array:
+                values = clamp_within_array(values, lo, hi, xp=xp)
+            else:
+                values = clamp_within(values, lo, hi)
+        if self.restricted_to is not None:
+            if is_array:
+                values = snap_to_allowed_array(values, self.restricted_to, xp=xp)
+            else:
+                values = snap_to_allowed(values, self.restricted_to)
+        return values
+
 
 def check_value_in_bounds(name: str, value: float, bounds: tuple[float, float]) -> None:
     """
@@ -122,7 +157,7 @@ def check_value_in_bounds(name: str, value: float, bounds: tuple[float, float]) 
     attribute lookups beyond the call itself.
     """
     lo, hi = bounds
-    if not (lo <= value <= hi):
+    if not within(value, lo, hi):
         raise ValueError(
             f"Parameter '{name}' with value {value!r} is out of bounds ({lo}, {hi})."
         )
@@ -137,7 +172,7 @@ def check_array_in_bounds(
     """
     lo, hi = bounds
     values = xp.asarray(values)
-    outside = (values < lo) | (values > hi)
+    outside = ~within_array(values, lo, hi, xp=xp)
     if bool(xp.any(outside)):
         bad_index = int(xp.argmax(outside))
         bad_value = values.reshape(-1)[bad_index] if values.ndim else values
@@ -150,7 +185,7 @@ def check_array_in_bounds(
 
 def check_value_in_set(name: str, value: float, allowed: tuple[float, ...]) -> None:
     """Scalar membership check. Raises :class:`ValueError` if ``value`` is not one of ``allowed``."""
-    if not any(value == a for a in allowed):
+    if not any(bool(is_close(value, a)) for a in allowed):
         raise ValueError(
             f"Parameter '{name}' with value {value!r} is not one of the allowed values {allowed}."
         )
@@ -162,7 +197,7 @@ def check_array_in_set(name: str, values, allowed: tuple[float, ...], xp=np) -> 
     values = xp.asarray(values)
     inside = xp.zeros(values.shape, dtype=bool)
     for a in allowed:
-        inside = inside | (values == a)
+        inside = inside | is_close(values, a, xp=xp)
     outside = ~inside
     if bool(xp.any(outside)):
         bad_index = int(xp.argmax(outside))
@@ -235,7 +270,9 @@ class ModelParameters(Citable):
             raise NotImplementedError(
                 f"{type(self).__name__} has no domain and does not define the edges of {name}."
             )
-        interval = self.domain.interval(name, context, apply_edge_buffer=apply_edge_buffer)
+        interval = self.domain.interval(
+            name, context, apply_edge_buffer=apply_edge_buffer
+        )
         if interval is None:
             raise NotImplementedError(
                 f"The domain of {type(self).__name__} ({type(self.domain).__name__}) does not "
@@ -246,22 +283,30 @@ class ModelParameters(Citable):
     def min_p(self, e, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The innermost semi-latus rectum, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("p", 0, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
+        return self._domain_edge(
+            "p", 0, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer
+        )
 
     def max_p(self, e, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The outermost semi-latus rectum, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("p", 1, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
+        return self._domain_edge(
+            "p", 1, dict(e=e, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer
+        )
 
     def min_e(self, p, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The smallest eccentricity, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("e", 0, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
+        return self._domain_edge(
+            "e", 0, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer
+        )
 
     def max_e(self, p, x=1.0, chi1=0.0, p_sep=None, apply_edge_buffer=True) -> float:
         """The largest eccentricity, delegated to this model's :attr:`domain`.
         ``x`` and ``chi1`` default to their implicit values (equatorial, non-spinning)."""
-        return self._domain_edge("e", 1, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer)
+        return self._domain_edge(
+            "e", 1, dict(p=p, x=x, chi1=chi1, p_sep=p_sep), apply_edge_buffer
+        )
 
     def _to_canonical(self, values: Mapping[str, float]) -> dict:
         """Map values onto the domain's canonical coordinates via the state adapter."""
@@ -486,7 +531,9 @@ class ModelParameters(Citable):
 
     # -- bounds ----------------------------------------------------------------------
 
-    def parameter_values(self, values: Optional[Mapping[str, float]] = None) -> dict[str, float]:
+    def parameter_values(
+        self, values: Optional[Mapping[str, float]] = None
+    ) -> dict[str, float]:
         """
         Build the mapping passed to dynamic bounds callables.
 
@@ -578,7 +625,9 @@ class ModelParameters(Citable):
             domain: Whether to additionally run the coupled :attr:`domain` test.
             xp: Array namespace used for the array-valued path.
         """
-        merged = self.parameter_values(parameter_values if parameter_values is not None else values)
+        merged = self.parameter_values(
+            parameter_values if parameter_values is not None else values
+        )
         if names is None:
             names = [name for name in self.names if _lookup(values, name) is not None]
 
@@ -592,8 +641,39 @@ class ModelParameters(Citable):
         # path hands partial state, in which case the joint test is skipped)
         if domain and self.domain is not None:
             canonical = self._to_canonical(merged)
-            if all(canonical.get(name) is not None for name in self.domain.canonical_names):
+            if all(
+                canonical.get(name) is not None for name in self.domain.canonical_names
+            ):
                 self.domain.check(canonical, apply_edge_buffer=apply_edge_buffer, xp=xp)
+
+    def normalise(
+        self,
+        values: Mapping[str, float],
+        names: Optional[Iterable[str]] = None,
+        xp=np,
+    ) -> dict:
+        """
+        Return a copy of ``values`` with each declared parameter moved onto the edge of its
+        bounds, or onto the allowed value, that :meth:`check_bounds` tolerated it against (see
+        :meth:`Parameter.normalise`).
+
+        Args:
+            values: Mapping of parameter name to value (scalar or array).
+            names: Restrict normalisation to these parameters. Defaults to every declared
+                parameter present in ``values``.
+            xp: Array namespace used for the array-valued path.
+        """
+        out = dict(values)
+        if names is None:
+            names = self.names
+        for name in names:
+            if name not in self:
+                continue
+            value = _lookup(values, name)
+            if value is None:
+                continue
+            out[name] = self[name].normalise(value, xp=xp)
+        return out
 
     def check_domain_intervals(
         self,
@@ -622,12 +702,19 @@ class ModelParameters(Citable):
         canonical = self._to_canonical(self.parameter_values(values))
         if any(canonical.get(name) is None for name in self.domain.canonical_names):
             return
+        owner = self.domain.inner_edge_coordinate
         for name in self.domain.constrains:
+            # an upper edge coupled to the inner edge (a max_e inverting min_p) is the same
+            # surface as the inner edge's owner's: check it once, there, so one tolerance applies
             lo, hi = self.domain.interval(
-                name, canonical, apply_edge_buffer=apply_edge_buffer, outer_edges=outer_edges
+                name,
+                canonical,
+                apply_edge_buffer=apply_edge_buffer,
+                outer_edges=outer_edges,
+                inner_edges=(owner is None or name == owner),
             )
             value = canonical[name]
-            if not (lo <= value <= hi):
+            if not within(value, lo, hi):
                 raise ValueError(
                     f"Parameter '{name}' with value {value!r} lies outside the domain of "
                     f"{type(self.domain).__name__}, which requires {lo} <= {name} <= {hi}."

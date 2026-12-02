@@ -22,6 +22,7 @@ from typing import Mapping, Optional
 
 import numpy as np
 
+from ..numerics.tolerance import within_array, within_grid_array
 from .symmetries import ParameterSymmetry
 
 
@@ -39,6 +40,12 @@ class Domain(ABC):
 
     constrains: tuple[str, ...] = ()
     """Canonical names for which this domain supplies an interval via :meth:`interval`."""
+
+    inner_edge_coordinate: Optional[str] = None
+    """The coordinate corresponding to the inner edge, if any. Another coordinate's edge
+    may be coupled to it (e.g. a ``max_e`` that inverts ``min_p``), making it the same surface;
+    scalar checks test the surface once, in this coordinate, so that one tolerance applies.
+    ``None``: test every coordinate against its full interval."""
 
     @abstractmethod
     def contains(
@@ -58,12 +65,19 @@ class Domain(ABC):
         *,
         apply_edge_buffer: bool = True,
         outer_edges: bool = True,
+        inner_edges: bool = True,
     ) -> Optional[tuple[float, float]]:
         """The ``(lo, hi)`` bounds of canonical coordinate ``name`` given the others in
         ``context``. ``None`` if ``name`` is not constrained by this domain.
 
         ``outer_edges=False`` replaces the upper (outer) edges of the grid with the physical
-        ceilings, for a model whose fallback covers the region beyond them."""
+        ceilings, for a model whose fallback covers the region beyond them.
+
+        ``inner_edges=False`` keeps only the outer edges: the lower (inner) edges are replaced
+        by the physical floors, and an upper edge that is coupled to the inner edge (e.g. a
+        ``max_e`` that inverts ``min_p``) is replaced by the outer edge alone. This is the
+        boundary that backwards-in-time integration runs into; a point on the inner edge (where
+        a forward integration ends) must not lie on it."""
 
     def check(
         self,
@@ -103,6 +117,7 @@ class PEXDomain(Domain):
 
     canonical_names = ("chi1", "p", "e", "x")
     constrains = ("p", "e")
+    inner_edge_coordinate = "p"
 
     symmetry: ParameterSymmetry = ParameterSymmetry()
     """Symmetry mapping physical points onto the region the edges/grid are expressed in."""
@@ -130,23 +145,76 @@ class PEXDomain(Domain):
         """Largest e for the given ``(p, x, chi1)``. Default: the physical ceiling of 1.0."""
         return 1.0
 
-    def interval(self, name, context, *, apply_edge_buffer=True, outer_edges=True):
+    def outer_max_e(self, p, x, chi1, p_sep=None) -> float:
+        """Largest e allowed by the *outer* edges alone (the grid's eccentricity extent),
+        ignoring any coupling of :meth:`max_e` to the inner edge; used by
+        ``interval(..., inner_edges=False)``. Outer edges carry no ``edge_buffer``.
+
+        Default: :meth:`max_e` without the buffer, which is correct only when ``max_e`` has no
+        inner-edge coupling. A family whose ``max_e`` inverts ``min_p`` must override this."""
+        return self.max_e(p, x, chi1, p_sep=p_sep, apply_edge_buffer=False)
+
+    def interval(
+        self,
+        name,
+        context,
+        *,
+        apply_edge_buffer=True,
+        outer_edges=True,
+        inner_edges=True,
+    ):
         chi1, _, _, x, _ = self.symmetry.reduce(
             context.get("chi1", 0.0), None, None, context.get("x", 1.0)
         )
         p_sep = context.get("p_sep")
         # the outer edges without a grid are PEXDomain's own physical ceilings
         max_p = self.max_p if outer_edges else partial(PEXDomain.max_p, self)
-        max_e = self.max_e if outer_edges else partial(PEXDomain.max_e, self)
+        if not outer_edges:
+            max_e = partial(PEXDomain.max_e, self)
+        elif not inner_edges:
+            # the outer edge alone, which carries no buffer
+            def max_e(p, x, chi1, p_sep=None, *, apply_edge_buffer=True):
+                return self.outer_max_e(p, x, chi1, p_sep=p_sep)
+        else:
+            max_e = self.max_e
         if name == "p":
+            lo = (
+                self.min_p(
+                    context.get("e"),
+                    x,
+                    chi1,
+                    p_sep=p_sep,
+                    apply_edge_buffer=apply_edge_buffer,
+                )
+                if inner_edges
+                else 0.0
+            )
             return (
-                self.min_p(context.get("e"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer),
-                max_p(context.get("e"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer),
+                lo,
+                max_p(
+                    context.get("e"),
+                    x,
+                    chi1,
+                    p_sep=p_sep,
+                    apply_edge_buffer=apply_edge_buffer,
+                ),
             )
         if name == "e":
             return (
-                self.min_e(context.get("p"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer),
-                max_e(context.get("p"), x, chi1, p_sep=p_sep, apply_edge_buffer=apply_edge_buffer),
+                self.min_e(
+                    context.get("p"),
+                    x,
+                    chi1,
+                    p_sep=p_sep,
+                    apply_edge_buffer=apply_edge_buffer,
+                ),
+                max_e(
+                    context.get("p"),
+                    x,
+                    chi1,
+                    p_sep=p_sep,
+                    apply_edge_buffer=apply_edge_buffer,
+                ),
             )
         return None
 
@@ -156,8 +224,12 @@ class PEXDomain(Domain):
         p = canonical["p"]
         e = canonical["e"]
         p_lo, p_hi = self.interval("p", canonical, apply_edge_buffer=apply_edge_buffer)
-        e_lo, e_hi = self.interval("e", canonical, apply_edge_buffer=apply_edge_buffer)
-        return (p >= p_lo) & (p <= p_hi) & (e >= e_lo) & (e <= e_hi)
+        # e's upper edge without its coupling to the inner edge: that surface is p's inner
+        # edge, already tested (with p's tolerance) by the p interval
+        e_lo, e_hi = self.interval(
+            "e", canonical, apply_edge_buffer=apply_edge_buffer, inner_edges=False
+        )
+        return within_array(p, p_lo, p_hi, xp=xp) & within_array(e, e_lo, e_hi, xp=xp)
 
 
 class TwoRegionGridDomain(PEXDomain):
@@ -174,7 +246,8 @@ class TwoRegionGridDomain(PEXDomain):
     The ``mapping`` module is also the source of tuning-specific constants, looked up by the
     tuning's suffix (``FLUX`` / ``AMP``): ``ALPHA_*`` / ``BETA_*``, and optionally
     ``GRID_EDGES_*``, a ``{coordinate: (lo, hi)}`` table narrowing the unit-cube edges used by
-    :meth:`contains` (e.g. an interpolant's edge tolerance).
+    :meth:`contains`. Numerical slack is not set here: :meth:`contains` widens every edge by
+    :data:`~few.numerics.tolerance.GRID_ATOL`, and the map snaps its singular arguments.
     """
 
     mapping = None
@@ -246,7 +319,7 @@ class TwoRegionGridDomain(PEXDomain):
         for name, c in zip(self.grid_coordinates, coords):
             lo, hi = edges[name]
             c = xp.asarray(c)
-            ok = (c >= lo) & (c <= hi) & ~xp.isnan(c)
+            ok = within_grid_array(c, lo, hi, xp=xp)  # False for nan
             inside = ok if inside is None else (inside & ok)
         return inside
 
@@ -290,4 +363,4 @@ class SeparatrixDomain(PEXDomain):
         # only p is constrained (no grid on e/x); check it alone
         p = canonical["p"]
         lo, hi = self.interval("p", canonical, apply_edge_buffer=apply_edge_buffer)
-        return (p >= lo) & (p <= hi)
+        return within_array(p, lo, hi, xp=xp)

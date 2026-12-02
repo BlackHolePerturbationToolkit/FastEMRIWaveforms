@@ -52,3 +52,27 @@ def test_short_trajectory_generates_a_waveform(model, duration):
     assert h.size == int(t[-1] / DT) + 1
     assert np.all(np.isfinite(h))
     assert np.any(h != 0)
+
+
+def test_start_on_the_inner_edge_raises_a_clear_waveform_error(model):
+    """A trajectory started exactly on the domain's inner edge ends where it starts. That single
+    point is a valid trajectory (and amplitude) result, but has no waveform to sum over, so the
+    waveform raises a clear error rather than failing inside the spline."""
+    domain_parameters = model.trajectory_generator.model.model_parameters
+    params = dict(PARAMS)
+    params["p"] = domain_parameters.min_p(
+        params["e"], x=params["x"], chi1=params["chi1"]
+    )
+
+    generator = model(
+        dict(params), output_domain=None, trajectory_kwargs=dict(duration=100.0)
+    )
+    assert generator.trajectory_result.npoints == 1
+
+    with pytest.raises(ValueError, match="BoundaryStoppingCondition"):
+        model(
+            dict(params),
+            output_domain="td",
+            output_frame="source",
+            trajectory_kwargs=dict(duration=100.0),
+        )

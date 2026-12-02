@@ -9,8 +9,8 @@ the grid tuning of the shared domain and in which parameters they declare.
 
 from typing import Optional
 
-from ...trajectory.geodesic import _get_separatrix_kernel_inner
 from ...core.jit import jit_no_cache
+from ...trajectory.geodesic import _get_separatrix_kernel_inner
 from ..base import ParameterRole, VacuumGRModelParameters
 from ..coordinates import ELQ, PEX
 from ..domains import TwoRegionGridDomain
@@ -80,33 +80,59 @@ class KerrEccentricDomain(TwoRegionGridDomain):
 
     def max_e(self, p, x, chi1, p_sep=None, *, apply_edge_buffer=True):
         from ...trajectory.geodesic import get_separatrix
-        from ...numerics.roots import _brentq_jit
 
         # max_e inverts min_p: the domain-of-validity edge sits `buffer` inside the grid edge, so
         # the grid edge is inverted at p - buffer
         buffer = self.edge_buffer if apply_edge_buffer else 0.0
-        p_grid = p - buffer
-        sep_buffer = self.mapping.DELTAPMIN
-
-        p_sep_min_buffer = get_separatrix(chi1, 0, x) + sep_buffer + buffer
+        p_sep_min_buffer = get_separatrix(chi1, 0, x) + self.mapping.DELTAPMIN + buffer
         if p < p_sep_min_buffer:
             raise ValueError(
                 "Interpolation: p out of bounds. Must be greater than innermost stable "
                 f"circular orbit + buffer = {p_sep_min_buffer}."
             )
 
+        # The inner edge (u = 0) caps e at e_sep. On [0, e_sep] u >= 0, where w increases
+        # monotonically with e, so the w = 1 edge there is the unique root
+        p_grid = p - buffer
+        e_sep = self._e_on_inner_edge(p_grid, x, chi1)
+        return self._w_edge_in(0.0, e_sep, p_grid, chi1)
+
+    def outer_max_e(self, p, x, chi1, p_sep=None):
+        # the w = 1 edge of the grid alone; max_e additionally limits it by the separatrix
+        # (the inner edge), which is not a boundary for backwards integration
+        e_sep = self._e_on_inner_edge(p, x, chi1)
+        e_w = self._w_edge_in(0.0, e_sep, p, chi1)
+        if e_w < e_sep:
+            # the w = 1 edge meets this p on the grid (u >= 0)
+            return e_w
+        # The edge lies past the inner edge (u < 0), where the map is extrapolated: for even
+        # beta, w is not monotonic in e there, so search only beyond e_sep
+        return self._w_edge_in(e_sep, self.mapping.EMAX, p, chi1)
+
+    def _e_on_inner_edge(self, p_grid, x, chi1):
+        """The eccentricity at which the grid's inner edge (``u = 0``, one ``DELTAPMIN`` above
+        the separatrix) reaches ``p_grid``, capped to ``[0, EMAX]``."""
+        from ...numerics.roots import _brentq_jit
+        from ...trajectory.geodesic import get_separatrix
+
         emax = self.mapping.EMAX
-        if p > self.min_p(emax, x, chi1, apply_edge_buffer=apply_edge_buffer):
+        p_target = p_grid - self.mapping.DELTAPMIN
+        if get_separatrix(chi1, emax, x) <= p_target:
             return emax
+        if get_separatrix(chi1, 0.0, x) >= p_target:
+            return 0.0
+        return _brentq_jit(_emax_sep, 0.0, emax, (chi1, p_target, x), TOLERANCE)
+
+    def _w_edge_in(self, e_lo, e_hi, p_grid, chi1):
+        """The grid's eccentricity edge ``w = 1`` at ``p_grid``, searched in ``[e_lo, e_hi]``
+        (where ``w <= 1`` at ``e_lo``); ``e_hi`` if ``w`` does not reach 1 below it."""
+        from ...numerics.roots import _brentq_jit
 
         z = self.mapping.z_of_a(chi1)
-        emax = _brentq_jit(
-            _emax_w, 0, emax, (chi1, p_grid, z, self.alpha, self.beta), TOLERANCE
-        )
-        # below the separatrix, the max e is limited by the separatrix itself
-        if get_separatrix(chi1, emax, x) > p_grid:
-            emax = _brentq_jit(_emax_sep, 0, emax, (chi1, p_grid - sep_buffer, x), TOLERANCE)
-        return emax
+        args = (chi1, p_grid, z, self.alpha, self.beta)
+        if e_hi <= e_lo or _emax_w(e_hi, args) <= 0.0:
+            return e_hi
+        return _brentq_jit(_emax_w, e_lo, e_hi, args, TOLERANCE)
 
 
 class KerrEccentricModelParameters(VacuumGRModelParameters):
@@ -131,7 +157,9 @@ class KerrEccentricModelParameters(VacuumGRModelParameters):
         self.state = PEX if state_vector_coordinates == "pex" else ELQ
         # bounded=False (out-of-grid fallback in place) -> no domain, no state bounds enforced
         self.domain = (
-            KerrEccentricDomain(tuning=tuning, edge_buffer=edge_buffer) if bounded else None
+            KerrEccentricDomain(tuning=tuning, edge_buffer=edge_buffer)
+            if bounded
+            else None
         )
 
         super().__init__(self._declare(kind, state_vector_coordinates))
@@ -146,7 +174,9 @@ class KerrEccentricModelParameters(VacuumGRModelParameters):
                 self.from_template("p", role=STATE),
                 self.from_template("e", role=STATE),
                 # prograde (+1) or retrograde (-1): held fixed along an equatorial inspiral
-                self.from_template("x", role=STATIC, default=1.0, restricted_to=(-1.0, 1.0)),
+                self.from_template(
+                    "x", role=STATIC, default=1.0, restricted_to=(-1.0, 1.0)
+                ),
             ]
         else:  # elq
             orbital = [

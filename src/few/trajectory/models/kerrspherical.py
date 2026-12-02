@@ -8,17 +8,20 @@ from multispline.spline import TricubicSpline
 
 from ...core.jit import jit
 from ...numerics.splines import pack_tricubic_spline, tricubic_eval
+from ...numerics.tolerance import GRID_ATOL, within_grid_jit
 from ...parameters.mappings.kerrspherical import (
     A_MIN_NONZERO as A_MIN_NONZERO_KERRSPHERICAL,
 )
-from ...parameters.mappings.kerrspherical import (
-    U_EDGE_BUFFER,
-    _kerrspherical_flux_forward_map,
-)
+from ...parameters.mappings.kerrspherical import _kerrspherical_flux_forward_map
 from ...parameters.models import KerrSphericalModelParameters
 from ..geodesic import get_fundamental_frequencies, get_separatrix
 from .base import InspiralPEXBase, InterpolantWithOptionalFallback
-from .kernels import BOUNDS_OK, BOUNDS_OUT_FALLBACK, BOUNDS_OUT_NO_FALLBACK
+from .kernels import (
+    BOUNDS_OK,
+    BOUNDS_OUT_FALLBACK,
+    BOUNDS_OUT_NO_FALLBACK,
+    _clamp_to_outer_edge,
+)
 
 
 @jit
@@ -190,12 +193,17 @@ class KerrSpherical0PAFluxInterpolant(InterpolantWithOptionalFallback):
         x: float,
         p_sep: Optional[float] = None,
         convention: str = "pex",
+        outer_margin: float = 0.0,
     ) -> tuple[float, float]:
+        """The fluxes ``(pdot, xdot)`` at ``(a, p, x)``. Beyond an outer grid edge by at most
+        ``outer_margin`` (grid units) they are evaluated on the edge."""
         if p_sep is None:
             p_sep = get_separatrix(a, e, x)
 
         splines = self.get_kernel_data()
-        status, y1dot, y2dot = _kerrspherical_flux_core(a, p, x, p_sep, *splines)
+        status, y1dot, y2dot = _kerrspherical_flux_core(
+            a, p, x, p_sep, outer_margin, *splines
+        )
         self._raise_for_status(status)
         return y1dot, y2dot
 
@@ -215,27 +223,33 @@ class KerrSpherical0PAFluxInterpolant(InterpolantWithOptionalFallback):
 def _kerrspherical_flux_bounds_status(u, y, z):
     """Directional grid-bounds test in unit-cube coordinates for the KerrSpherical grid.
     Returns a :data:`~few.trajectory.models.kernels.BOUNDS_OK`-family code."""
-    if u < U_EDGE_BUFFER[0]:
+    if u < -GRID_ATOL:
         return BOUNDS_OUT_NO_FALLBACK
-    if u > 1 - U_EDGE_BUFFER[1]:
+    if u > 1 + GRID_ATOL:
         return BOUNDS_OUT_FALLBACK
-    if y < 0.0:
+    if y < -GRID_ATOL:
         return BOUNDS_OUT_NO_FALLBACK
-    if y > 1.0:
+    if y > 1 + GRID_ATOL:
         return BOUNDS_OUT_FALLBACK
-    if not (0.0 <= z <= 1.0):
+    if not within_grid_jit(z):
         return BOUNDS_OUT_NO_FALLBACK
     return BOUNDS_OK
 
 
 @jit
-def _kerrspherical_flux_core(a, p, x, p_sep, pdotA, xdotA, pdotB, xdotB):
+def _kerrspherical_flux_core(a, p, x, p_sep, outer_margin, pdotA, xdotA, pdotB, xdotB):
     """The KerrSpherical flux algorithm (``pex`` convention), written once for both the Python
     interpolant and any jitted RHS kernel: forward-map -> grid-bounds -> PN-scaled spline eval.
 
-    Operates on packed tricubic splines and returns ``(status, pdot, xdot)`` (pre-``nu``)."""
+    Operates on packed tricubic splines and returns ``(status, pdot, xdot)`` (pre-``nu``). Beyond
+    an outer edge (``u`` or ``y`` above one) by at most ``outer_margin``, the spline is evaluated
+    on the edge."""
     u, _, y, z, in_region_A = _kerrspherical_flux_forward_map(a, p, 0.0, x, p_sep)
     status = _kerrspherical_flux_bounds_status(u, y, z)
+    if status == BOUNDS_OUT_FALLBACK and outer_margin > 0.0:
+        u = _clamp_to_outer_edge(u, 1.0, outer_margin)
+        y = _clamp_to_outer_edge(y, 1.0, outer_margin)
+        status = _kerrspherical_flux_bounds_status(u, y, z)
     if status != BOUNDS_OK:
         return status, 0.0, 0.0
 
@@ -321,6 +335,7 @@ class _KerrSpherical0PAFluxBase(InspiralPEXBase):
             x,
             p_sep=p_sep,
             convention="pex",
+            outer_margin=self.flux_outer_edge_margin,
             fallback_args=(a, p, e, x),
             fallback_kwargs={"convention": self._fallback_convention, "p_sep": p_sep},
         )

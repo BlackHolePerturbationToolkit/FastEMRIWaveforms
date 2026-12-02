@@ -5,21 +5,20 @@ import numpy as np
 
 from ..amplitude.generator import ModeGenerator
 from ..amplitude.ylm import ModeHarmonicGenerator
-from ..summation.lmkn import LMKNInterpolatedFDModeSum, LMKNInterpolatedTDModeSum
-from ..trajectory import EvolveTrajectory
 from ..core.modules import BackendLike, ParallelModuleBase
 from ..core.sharing import get_shared_module
-from ..constants import MRSUN_SI
 from ..parameters.masses import populate_dict_with_mass_parameters
+from ..summation.lmkn import LMKNInterpolatedFDModeSum, LMKNInterpolatedTDModeSum
+from ..trajectory import EvolveTrajectory
 
 if TYPE_CHECKING:
     from ..amplitude.base import AmplitudeBase
     from ..amplitude.generator import ModeResult
+    from ..core.modules import xp_ndarray
     from ..summation.base import SummationBase
     from ..trajectory.base import TrajectoryBase
     from ..trajectory.models.base import MultiscaleBinaryODEBase
     from ..trajectory.result import TrajectoryResult
-    from ..core.modules import xp_ndarray
 
 
 class WaveformModelBase(ParallelModuleBase):
@@ -182,8 +181,12 @@ class WaveformModelBase(ParallelModuleBase):
         amplitude_kwargs = with_backend(amplitude_model_kwargs)
         if self.amplitude_model is None:
             self.amplitude_generator = None
-        elif share_amplitude_generator and getattr(self.amplitude_model, "shareable", False):
-            self.amplitude_generator = get_shared_module(self.amplitude_model, amplitude_kwargs)
+        elif share_amplitude_generator and getattr(
+            self.amplitude_model, "shareable", False
+        ):
+            self.amplitude_generator = get_shared_module(
+                self.amplitude_model, amplitude_kwargs
+            )
         else:
             self.amplitude_generator = self.amplitude_model(**amplitude_kwargs)
 
@@ -191,17 +194,24 @@ class WaveformModelBase(ParallelModuleBase):
         if self.amplitude_generator is not None:
             mode_generator_kwargs = with_backend(mode_generator_kwargs)
             if mode_generator_kwargs.get("harmonic_generator") is None:
-                mode_generator_kwargs["harmonic_generator"] = self.harmonic_generator_class(
-                    mode_library=self.amplitude_generator.mode_library,
-                    force_backend=force_backend,
-                    **(mode_generator_kwargs.pop("harmonic_generator_kwargs", None) or {}),
+                mode_generator_kwargs["harmonic_generator"] = (
+                    self.harmonic_generator_class(
+                        mode_library=self.amplitude_generator.mode_library,
+                        force_backend=force_backend,
+                        **(
+                            mode_generator_kwargs.pop("harmonic_generator_kwargs", None)
+                            or {}
+                        ),
+                    )
                 )
             self.mode_generator = self.mode_generator_class(
                 self.amplitude_generator, **mode_generator_kwargs
             )
 
         self.harmonic_generator = (
-            self.mode_generator.harmonic_generator if self.mode_generator is not None else None
+            self.mode_generator.harmonic_generator
+            if self.mode_generator is not None
+            else None
         )
 
     def __call__(
@@ -231,9 +241,37 @@ class WaveformModelBase(ParallelModuleBase):
         input_parameters = dict(input_parameters)
         populate_dict_with_mass_parameters(input_parameters)
 
+        if output_domain is None:
+            summation_class = None
+        else:
+            summation_class = self.summation_options.get(output_domain, None)
+            if summation_class is None:
+                raise ValueError(
+                    f"Output domain '{output_domain}' not supported for this waveform model."
+                )
+
         trajectory_result = self.trajectory_generator(
             input_parameters, **(trajectory_kwargs or {})
         )
+
+        if summation_class is not None and trajectory_result.npoints < 2:
+            triggered = [
+                name
+                for name, hits in (
+                    trajectory_result.event_trigger_locations or {}
+                ).items()
+                if any(hits.values())
+            ]
+            reason = (
+                f"it started on the surface of the terminal event(s) {triggered}"
+                if triggered
+                else "it has zero duration"
+            )
+            raise ValueError(
+                "Cannot generate a waveform: the trajectory has a single point, as "
+                f"{reason}. Start the inspiral inside the model's domain (e.g. at a larger p) "
+                "or before the stopping condition."
+            )
 
         mode_result = (
             self.mode_generator(
@@ -244,14 +282,6 @@ class WaveformModelBase(ParallelModuleBase):
             else None
         )  # TODO: Mode Generator: if mode selection is set to None, then just generate all the modes
 
-        if output_domain is None:
-            summation_class = None
-        else:
-            summation_class = self.summation_options.get(output_domain, None)
-            if summation_class is None:
-                raise ValueError(
-                    f"Output domain '{output_domain}' not supported for this waveform model."
-                )
         return WaveformGenerator(
             input_parameters=input_parameters,
             trajectory_result=trajectory_result,
@@ -314,18 +344,20 @@ class WaveformGenerator(ParallelModuleBase):
         if self.summation_class is not None:
             self.instantiated_summation_module = self.build_with_same_backend(
                 self.summation_class,
-                args=[
-                    self.trajectory_result,
-                    self.mode_result,
-                    self.output_frame
-                ],
+                args=[self.trajectory_result, self.mode_result, self.output_frame],
                 kwargs=kwargs,
             )
         else:
             self.instantiated_summation_module = None
 
-        self.polarization_angle = self.mode_result.polarization_angle if self.mode_result is not None else 0.0
-        self.rescaling_factor = self.mode_result.mass_distance_amplitude_scale_factor if self.mode_result is not None else 1.0
+        self.polarization_angle = (
+            self.mode_result.polarization_angle if self.mode_result is not None else 0.0
+        )
+        self.rescaling_factor = (
+            self.mode_result.mass_distance_amplitude_scale_factor
+            if self.mode_result is not None
+            else 1.0
+        )
 
     def _to_frame(self, frame: str, complex_strain: "xp_ndarray") -> "xp_ndarray":
         if self.instantiated_summation_module is None:
@@ -371,16 +403,24 @@ class WaveformGenerator(ParallelModuleBase):
 
     @overload
     def get_modes(
-        self, *args, group_modes_by: "str | xp_ndarray",
-        output_frame: str = "source", return_dict: Literal[False] = False,
-        apply_harmonics: bool = False, **kwargs
+        self,
+        *args,
+        group_modes_by: "str | xp_ndarray",
+        output_frame: str = "source",
+        return_dict: Literal[False] = False,
+        apply_harmonics: bool = False,
+        **kwargs,
     ) -> "xp_ndarray": ...
 
     @overload
     def get_modes(
-        self, *args, group_modes_by: "str | xp_ndarray",
-        output_frame: str = "source", return_dict: Literal[True] = True,
-        apply_harmonics: bool = False, **kwargs
+        self,
+        *args,
+        group_modes_by: "str | xp_ndarray",
+        output_frame: str = "source",
+        return_dict: Literal[True] = True,
+        apply_harmonics: bool = False,
+        **kwargs,
     ) -> "dict[int | tuple[int, ...], xp_ndarray]": ...
 
     def get_modes(
