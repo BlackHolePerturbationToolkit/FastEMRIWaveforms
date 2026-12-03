@@ -18,10 +18,8 @@ from ...core.jit import jit
 from ...numerics.splines import cubic_deriv, cubic_eval, pack_cubic_spline
 from ...numerics.tolerance import edge_tol_jit
 from ...parameters.mappings.common import chi_to_chit
-from ...parameters.models.circular1pat1r import (
-    Circular1PAT1RModelParameters,
-    kerr_isco_radius,
-)
+from ...parameters.models.circular1pat1r import Circular1PAT1RModelParameters
+from ..geodesic import get_separatrix
 from .base import InspiralPEXBase, InterpolantWithOptionalFallback
 from .kernels import (
     BOUNDS_OK,
@@ -572,7 +570,8 @@ class Circular1PAT1R(InspiralPEXBase):
         chit1, chit2 = chi_to_chit(chi1, float(self.parameters["chi2"]), nu)
         self.chit1 = float(chit1)
         self.chit2 = float(chit2)
-        self.r_isco = kerr_isco_radius(chi1)
+        # the ISCO; a negative chi1 is a retrograde orbit
+        self.r_isco = float(get_separatrix(chi1, 0.0, 1.0))
         self.p_flux_cancel = float(self.flux_interpolant.p_flux_cancel(nu, self.chit1, self.chit2))
 
     def get_separatrix_cache(self, state_vector: np.ndarray) -> float:

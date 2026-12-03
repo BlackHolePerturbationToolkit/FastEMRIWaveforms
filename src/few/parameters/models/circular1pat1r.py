@@ -33,18 +33,6 @@ DPMIN_1PAT1R = 0.01
 """Distance from the inner edge of the domain at which 1PAT1R trajectories are stopped."""
 
 
-def kerr_isco_radius(chi1):
-    """Radius of the innermost stable circular equatorial orbit of a Kerr black hole of spin
-    ``chi1`` (Bardeen, Press & Teukolsky 1972), for an orbit whose angular momentum is along the
-    positive spin axis: prograde for ``chi1 > 0``, retrograde for ``chi1 < 0``. Works on scalars
-    and arrays."""
-    chi1 = np.asarray(chi1, dtype=np.float64)
-    z1 = 1.0 + np.cbrt(1.0 - chi1 * chi1) * (np.cbrt(1.0 + chi1) + np.cbrt(1.0 - chi1))
-    z2 = np.sqrt(3.0 * chi1 * chi1 + z1 * z1)
-    r = 3.0 + z2 - np.sign(chi1) * np.sqrt((3.0 - z1) * (3.0 + z1 + 2.0 * z2))
-    return float(r) if r.ndim == 0 else r
-
-
 class Circular1PAT1RDomain(PEXDomain):
     """Domain of the 1PAT1R model: only ``p`` is constrained.
 
@@ -80,7 +68,10 @@ class Circular1PAT1RDomain(PEXDomain):
         edge = self.p_min
         if self.use_isco:
             if p_sep is None:
-                p_sep = kerr_isco_radius(chi1)
+                from ...trajectory.geodesic import get_separatrix
+
+                # the ISCO; a negative chi1 is a retrograde orbit
+                p_sep = get_separatrix(chi1, 0.0, 1.0)
             edge = np.maximum(edge, p_sep)
         return edge + self.edge_buffer if apply_edge_buffer else edge
 
