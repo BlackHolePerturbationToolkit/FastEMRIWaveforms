@@ -341,7 +341,6 @@ void make_waveform(cmplx *waveform,
           double s4 = s * s3;
           double s5 = s * s4;
           double s6 = s * s5;
-          double s7 = s * s6;
 
           double e = e_y + s * (e_c1 + s1 * (e_c2 + s * (e_c3 + s1 * (e_c4 + s * (e_c5 + s1 * (e_c6 + s * e_c7))))));
           double Y = Y_y + s * (Y_c1 + s1 * (Y_c2 + s * (Y_c3 + s1 * (Y_c4 + s * (Y_c5 + s1 * (Y_c6 + s * Y_c7))))));

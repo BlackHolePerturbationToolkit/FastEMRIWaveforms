@@ -8,7 +8,7 @@
 #ifdef __CUDACC__
 #include "cublas_v2.h"
 
-static char *_cudaGetErrorEnum(cublasStatus_t error)
+static const char *_cudaGetErrorEnum(cublasStatus_t error)
 {
     switch (error)
     {

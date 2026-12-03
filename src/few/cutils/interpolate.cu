@@ -398,7 +398,6 @@ void fill_final_derivs(double *t_arr, double *interp_array,
          interp_i+= diff1)
          {
 
-             int lead_ind = interp_i*length;
             double c1 = interp_array[(1 * ninterps +  interp_i) * length + length - 2];
             double c2 = interp_array[(2 * ninterps +  interp_i) * length + length - 2];
             double c3 = interp_array[(3 * ninterps +  interp_i) * length + length - 2];
@@ -1618,8 +1617,6 @@ void get_waveform_half(cmplx *d_waveform, double *t_knots, double *interp_array,
 const double epsilon = 2.2204460492503131e-016;
 const int max_series_iterations = 1;
 const double log_max_value = 709.0;
-const double max_value = 1.79769e+308;
-const int max_factorial = 170;
 const double euler = 0.577215664901532860606;
 
 
@@ -1799,12 +1796,10 @@ int bessel_ik(double v, cmplx x, cmplx* K)
     double u;
     cmplx Iv, Kv, Kv1, Ku, Ku1, fv;
     cmplx W, current, prev, next;
-    bool reflect = false;
-    unsigned n, k;
+    unsigned n;
 
     if (v < 0)
     {
-        reflect = true;
         v = -v;                             // v is non-negative from here
     }
     n = iround(v);
