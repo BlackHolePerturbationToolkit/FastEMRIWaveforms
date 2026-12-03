@@ -7,7 +7,6 @@ mapped from POSIX shared memory by the importing process instead of being copied
 import gc
 import multiprocessing as mp
 import os
-from multiprocessing import shared_memory
 
 import numpy as np
 import pytest
@@ -80,7 +79,7 @@ def _segment_exists(name):
 
 
 def _exported_names():
-    return {segment.name for segment, _ in sharing._exported_segments.values()}
+    return {entry[0].name for entry in sharing._exported_segments.values()}
 
 
 def test_host_arrays_are_mapped_by_the_importing_process():
@@ -117,6 +116,48 @@ def test_segments_are_reused_and_freed_with_the_arrays():
     assert not any(_segment_exists(name) for name in names)
 
 
+def test_exporter_switches_to_the_shared_copy():
+    """After an export the exporting process holds the data once: its model views the shared
+    memory, and the arrays it was built with are freed."""
+    import weakref
+
+    model = _Shareable()
+    expected = model.coeff.copy()
+    original = weakref.ref(model.coeff)
+    was_writeable = model.coeff.flags.writeable
+    before = _exported_names()
+    data = export_model(model, min_bytes=MIN_BYTES)
+
+    gc.collect()
+    assert original() is None
+    assert np.array_equal(model.coeff, expected)
+    assert np.shares_memory(model.coeff, model.coeff_flatten)
+    assert np.shares_memory(model.coeff, model.strided)
+    assert model.fortran.flags.f_contiguous
+    assert model.coeff.flags.writeable == was_writeable
+    # the model now keeps the segments alive, and a later export reuses them
+    names = _exported_names() - before
+    assert len(names) == 2 and all(_segment_exists(name) for name in names)
+    assert export_model(model, min_bytes=MIN_BYTES) == data
+    assert _exported_names() - before == names
+    seen = _in_spawned_process(_inspect, data)
+    assert np.array_equal(seen["coeff"], expected) and seen["aliased"]
+
+
+def test_exporter_can_keep_its_own_arrays():
+    model = _Shareable()
+    coeff, flat = model.coeff, model.coeff_flatten
+    data = export_model(model, min_bytes=MIN_BYTES, move_host_arrays=False)
+    assert model.coeff is coeff and model.coeff_flatten is flat
+    seen = _in_spawned_process(_inspect, data)
+    assert np.array_equal(seen["coeff"], coeff)
+    # a later export may still switch the model over, reusing the shared copy
+    before = _exported_names()
+    export_model(model, min_bytes=MIN_BYTES)
+    assert model.coeff is not coeff and np.array_equal(model.coeff, coeff)
+    assert _exported_names() == before
+
+
 def test_import_in_the_exporting_process_is_refused():
     with pytest.raises(ValueError, match="another process"):
         import_model(export_model(_Shareable(), min_bytes=MIN_BYTES))
@@ -143,11 +184,8 @@ def test_attaching_does_not_take_ownership_of_a_segment():
     data = export_model(model, min_bytes=MIN_BYTES)
     _in_spawned_process(_inspect, data)
     _in_spawned_process(_inspect, data)  # the first worker has exited by now
-    assert all(
-        _segment_exists(segment.name)
-        for segment, _ in sharing._exported_segments.values()
-        if isinstance(segment, shared_memory.SharedMemory)
-    )
+    names = _exported_names()
+    assert names and all(_segment_exists(name) for name in names)
 
 
 # ---------------------------------------------------------------------------------------

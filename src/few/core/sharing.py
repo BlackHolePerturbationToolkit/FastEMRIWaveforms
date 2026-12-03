@@ -218,14 +218,16 @@ def _open_ipc_array(handle, alloc_size, offset, shape, strides, dtype, device_id
     return cp.ndarray(shape, dtype, cp.cuda.MemoryPointer(mem, offset), strides=strides)
 
 
-_segments_lock = threading.Lock()
-_exported_segments: dict[int, tuple[Any, int]] = {}  # id of a buffer's owner -> (segment, address)
+_segments_lock = threading.RLock()
+# id of an array owning exported memory -> (segment, address of the owner's first byte, weak
+# reference to this process's array over the segment). Both the array the data was copied from
+# and this process's array over the segment are entered, the latter referring to itself.
+_exported_segments: dict[int, tuple[Any, int, Any]] = {}
 _attached_segments: dict[str, Any] = {}  # segment name -> mapping, per importing process
 
 
 def _buffer_owner(array: np.ndarray) -> np.ndarray:
-    """The array owning the memory `array` views (itself, unless it is a view), or a contiguous
-    array spanning it if the owner is not a NumPy array (e.g. a memory map)."""
+    """The array owning the memory `array` views (itself, unless it is a view of another array)."""
     owner = array
     while isinstance(owner.base, np.ndarray):
         owner = owner.base
@@ -233,17 +235,21 @@ def _buffer_owner(array: np.ndarray) -> np.ndarray:
 
 
 def _release_segment(owner_id: int) -> None:
-    """Free the shared copy of an exported buffer, once its source array is gone (or at exit).
-    Processes that have already mapped it keep their mapping."""
+    """Forget an array that owned exported memory, and free the shared segment once no array of
+    this process refers to it any more. Processes that have already mapped it keep their mapping."""
     with _segments_lock:
         entry = _exported_segments.pop(owner_id, None)
-    if entry is not None:
-        segment = entry[0]
+        if entry is None or any(other[0] is entry[0] for other in _exported_segments.values()):
+            return
+    segment = entry[0]
+    try:
         segment.close()
-        try:
-            segment.unlink()
-        except FileNotFoundError:  # already removed, e.g. by the resource tracker
-            pass
+    except BufferError:  # still viewed by an array that is being torn down: freed with it
+        pass
+    try:
+        segment.unlink()
+    except FileNotFoundError:  # already removed, e.g. by the resource tracker
+        pass
 
 
 def _export_host_array(array: np.ndarray) -> tuple[str, int, int, bool]:
@@ -253,8 +259,8 @@ def _export_host_array(array: np.ndarray) -> tuple[str, int, int, bool]:
     Views of one owner (e.g. an array and its flattened view) map to the same segment, so they
     still alias each other in the importing processes. If the owner is not a contiguous NumPy
     array (e.g. a strided view of some other buffer), `array` is shared on its own instead, in C
-    order (`standalone`). The segment lives until the owning array is garbage collected or this
-    process exits.
+    order (`standalone`). The segment lives until no array of this process refers to it: neither
+    the owning array nor, after :func:`_rebind_host_arrays`, the arrays viewing the segment.
     """
     owner = _buffer_owner(array)
     standalone = not (owner.flags.c_contiguous or owner.flags.f_contiguous)
@@ -266,14 +272,103 @@ def _export_host_array(array: np.ndarray) -> tuple[str, int, int, bool]:
             segment = shared_memory.SharedMemory(create=True, size=max(owner.nbytes, 1))
             # same memory layout as the owner, so that the strides of its views stay valid
             order = "C" if standalone or owner.flags.c_contiguous else "F"
-            target = np.ndarray(owner.shape, owner.dtype, buffer=segment.buf, order=order)
-            target[...] = owner
-            del target
-            entry = _exported_segments[id(owner)] = (segment, owner.__array_interface__["data"][0])
+            local = np.ndarray(owner.shape, owner.dtype, buffer=segment.buf, order=order)
+            local[...] = owner
+            entry = (segment, owner.__array_interface__["data"][0], weakref.ref(local))
+            _exported_segments[id(owner)] = entry
+            _exported_segments[id(local)] = (
+                segment, local.__array_interface__["data"][0], entry[2],
+            )
             weakref.finalize(owner, _release_segment, id(owner))
-        segment, low = entry
+            weakref.finalize(local, _release_segment, id(local))
+            _pending_locals.append(local)  # kept until the export has rebound (or not) its arrays
+        segment, low, _ = entry
     offset = 0 if standalone else array.__array_interface__["data"][0] - low
     return segment.name, owner.nbytes, offset, standalone
+
+
+_pending_locals: list[np.ndarray] = []
+
+
+def _local_view(array: np.ndarray) -> Optional[np.ndarray]:
+    """This process's view of the shared copy of an exported `array`, or None if `array` already
+    views the shared copy (or was not exported)."""
+    owner = _buffer_owner(array)
+    standalone = not (owner.flags.c_contiguous or owner.flags.f_contiguous)
+    if standalone:
+        owner = array
+    with _segments_lock:
+        entry = _exported_segments.get(id(owner))
+    if entry is None:
+        return None
+    local = entry[2]()
+    if local is owner:
+        return None
+    if local is None:
+        # the shared copy was made by an export that left the model untouched
+        segment = entry[0]
+        order = "C" if standalone or owner.flags.c_contiguous else "F"
+        local = np.ndarray(owner.shape, owner.dtype, buffer=segment.buf, order=order)
+        reference = weakref.ref(local)
+        with _segments_lock:
+            _exported_segments[id(owner)] = (segment, entry[1], reference)
+            _exported_segments[id(local)] = (segment, local.__array_interface__["data"][0], reference)
+        weakref.finalize(local, _release_segment, id(local))
+    if standalone:
+        view = local.view()
+    else:
+        offset = array.__array_interface__["data"][0] - entry[1]
+        view = np.ndarray(array.shape, array.dtype, buffer=local, offset=offset, strides=array.strides)
+    view.flags.writeable = array.flags.writeable
+    return view
+
+
+def _rebind_host_arrays(root: Any, shared: dict[int, Any]) -> None:
+    """Make the exporter use the shared copy of its exported host arrays as well: every reference
+    to one in an instance attribute, dict or list reachable from `root` is replaced by an equal
+    view of the shared copy, so that the original can be freed and the data is held once.
+
+    Arrays referenced from elsewhere (a tuple, or outside `root`) keep the original alive there.
+    """
+    array_types = _array_types()
+    replacements: dict[int, np.ndarray] = {}
+
+    def replacement(value):
+        if type(value) is not np.ndarray or id(value) not in shared:
+            return None
+        if id(value) not in replacements:
+            view = _local_view(value)
+            if view is None:
+                return None
+            replacements[id(value)] = view
+        return replacements[id(value)]
+
+    seen: set[int] = set()
+    stack = [root]
+    while stack:
+        obj = stack.pop()
+        if id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        cls = type(obj)
+        if issubclass(cls, array_types):
+            continue
+        container = None
+        if issubclass(cls, (dict, list)):
+            container = obj
+        elif _is_ours(cls):
+            try:
+                attrs = object.__getattribute__(obj, "__dict__")
+            except AttributeError:
+                attrs = None
+            container = attrs if isinstance(attrs, dict) else None
+        if container is not None:
+            items = list(container.items()) if isinstance(container, dict) else list(enumerate(container))
+            for key, value in items:
+                new = replacement(value)
+                if new is not None:
+                    container[key] = new
+        stack.extend(_children(obj, array_types))
 
 
 def _attach_segment(name: str):
@@ -494,7 +589,7 @@ class _ExportPickler(pickle.Pickler):
         return NotImplemented
 
 
-def export_model(model: Any, min_bytes: int = 1 << 20) -> bytes:
+def export_model(model: Any, min_bytes: int = 1 << 20, move_host_arrays: bool = True) -> bytes:
     """Serialise `model` (e.g. a waveform model) for :func:`import_model` in other processes,
     without each of them holding a copy of its large, read-only arrays.
 
@@ -504,10 +599,12 @@ def export_model(model: Any, min_bytes: int = 1 << 20) -> bytes:
 
     * A CuPy array (the CUDA backends) by a CUDA IPC handle to its device memory.
     * A NumPy array (the CPU and Metal backends) by the name of a POSIX shared memory segment
-      holding a copy of it. The copy is made once per array, however often the model is exported,
-      and is freed when the array is garbage collected or the exporting process exits. The
-      exporting process therefore holds the data twice (its own arrays and the shared copy);
-      importing processes hold none.
+      holding a copy of it. The copy is made once per array, however often the model is exported.
+      With `move_host_arrays` (the default), `model` is then switched over to the shared copy
+      too, so that the exporting process also holds the data only once: the references to the
+      exported arrays in its modules are replaced by equal views of the shared memory, which
+      frees the originals unless something else still refers to them. The shared memory is
+      freed when the exporter's arrays over it are garbage collected, or when it exits.
 
     Arrays of other modules are never shared, as their owners may write to them; they are copied,
     so that each importer has its own. An object without a ``shareable`` flag (e.g. a spline
@@ -530,6 +627,9 @@ def export_model(model: Any, min_bytes: int = 1 << 20) -> bytes:
     Parameters:
         model: The object to export.
         min_bytes: Size from which an array of a shareable module is shared rather than copied.
+        move_host_arrays: Whether to make `model` itself use the shared copy of its exported
+            NumPy arrays. If False, `model` is left untouched and the exporting process holds
+            those arrays twice (its own and the shared copy).
 
     Returns:
         The serialised model.
@@ -537,7 +637,13 @@ def export_model(model: Any, min_bytes: int = 1 << 20) -> bytes:
     shared = _shared_arrays(model, min_bytes)
     holders = _shared_array_holders(model, shared)
     buffer = io.BytesIO()
-    _ExportPickler(buffer, shared, holders, _cupy()).dump(model)
+    with _segments_lock:
+        try:
+            _ExportPickler(buffer, shared, holders, _cupy()).dump(model)
+            if move_host_arrays:
+                _rebind_host_arrays(model, shared)
+        finally:
+            _pending_locals.clear()
     return buffer.getvalue()
 
 
