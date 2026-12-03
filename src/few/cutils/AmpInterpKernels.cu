@@ -1,3 +1,16 @@
+// Precision note (checked on an NVIDIA L40S for 1-4 yr eccentric equatorial inspirals):
+//
+// These kernels compute in double precision right now. Amplitude interpolation is not 
+// currently a bottleneck in time-domain waveform generation: it takes ~1% of the GPU
+// time per waveform when the modes are fixed, and at most ~35% when all ~7000 modes are evaluated
+// for mode selection (the share is that high only for the cheapest, near-circular systems).
+//
+//  Float32 arithmetic makes these kernels 2-3x faster (FP64 throughput is low on consumer and
+//  workstation GPUs), but adds ~1e-7 point-to-point noise to the amplitudes.
+//
+// Revisit if the number of modes grows significantly, or if the amplitude evaluation becomes a
+// bottleneck (e.g. after other parts of the waveform get faster).
+
 #include "AmpInterpKernels.hh"
 
 #define NUM_THREADS 256
