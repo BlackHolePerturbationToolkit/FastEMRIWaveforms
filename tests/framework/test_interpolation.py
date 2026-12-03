@@ -57,6 +57,31 @@ def test_stacked_rows_are_independent():
         )
 
 
+@pytest.mark.parametrize("deriv_order", [0, 1, 2, 3])
+@pytest.mark.parametrize("tnew_ndim", [1, 2])
+def test_shared_grid_matches_one_grid_per_row(deriv_order, tnew_ndim):
+    # a 1D t takes a single search for all rows; a 2D t searches row by row
+    rng = np.random.default_rng(0)
+    t = np.cumsum(rng.uniform(0.1, 1.0, 25))
+    y = rng.normal(size=(7, t.size))
+    shared = _spline(t, y)
+    per_row = _spline(np.tile(t, (7, 1)), y)
+    assert shared.shared_t and not per_row.shared_t
+
+    # knots (including both ends), points between them and, for the spline itself, points
+    # outside the range, which are filled with edge values
+    tn = np.concatenate([t, rng.uniform(t[0], t[-1], 50)])
+    if deriv_order == 0:
+        tn = np.concatenate([tn, [t[0] - 1.0, t[-1] + 1.0]])
+    if tnew_ndim == 2:
+        tn = rng.permuted(np.tile(tn, (7, 1)), axis=1)
+
+    np.testing.assert_array_equal(
+        to_host(shared(tn, deriv_order=deriv_order)),
+        to_host(per_row(tn, deriv_order=deriv_order)),
+    )
+
+
 @pytest.mark.parametrize(
     "t",
     [
