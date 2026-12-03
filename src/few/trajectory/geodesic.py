@@ -1746,12 +1746,8 @@ def _h1(q, p, e, Y):
 
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _h1")
-    elif e < CIRCULAR_E_SWITCH and Y == 1.0:
-        return p2 - 2.0 * p
     elif e < CIRCULAR_E_SWITCH:
         return (p2 - 2.0 * p + y2 * q2) / Y2
-    elif Y == 1.0:
-        return (-2.0 * p * e + p2 - 2.0 * p) * inv_ep2
     else:
         return (
             (y2 * q2 * e * e + (2.0 * y2 * q2 - 2.0 * p) * e + y2 * q2 + p2 - 2.0 * p)
@@ -1817,12 +1813,8 @@ def _h2(q, p, e, Y):
 
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _h2")
-    elif e < CIRCULAR_E_SWITCH and Y == 1.0:
-        return 2.0 * p - 2.0
     elif e < CIRCULAR_E_SWITCH:
         return (2.0 * p - 2.0) / Y2
-    elif Y == 1.0:
-        return (2.0 * p * e + p2 - 2.0 * p) * inv_em2
     else:
         return (
             (y2 * q2 * e * e + (-2.0 * y2 * q2 + 2.0 * p) * e + y2 * q2 + p2 - 2.0 * p)
