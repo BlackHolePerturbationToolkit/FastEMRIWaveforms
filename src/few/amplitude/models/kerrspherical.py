@@ -73,9 +73,6 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
         u_knots, y_knots, z_knots, coeffsA = load_region_amplitude_data_spherical(
             file_path, region_ref="A"
         )
-        # FEW v3 adopts a new polarisation convention under which these self-force amplitudes
-        # carry the opposite overall sign to the stored data, so flip the sign after loading.
-        coeffsA *= -1
         self.interp_A = self.build_with_same_backend(
             StackedLinearBicubicBSplineEvaluator,
             args=[u_knots, y_knots, z_knots, coeffsA],
@@ -83,7 +80,6 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
         u_knots, y_knots, z_knots, coeffsB = load_region_amplitude_data_spherical(
             file_path, region_ref="B"
         )
-        coeffsB *= -1  # v3 polarisation sign flip, as for region A above
         self.interp_B = self.build_with_same_backend(
             StackedLinearBicubicBSplineEvaluator,
             args=[u_knots, y_knots, z_knots, coeffsB],
