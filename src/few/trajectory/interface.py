@@ -5,11 +5,12 @@ from typing import Optional, Type, Union
 import numpy as np
 from scipy.optimize import brentq
 
+from ..constants import MTSUN_SI
+from ..core.citations import REFERENCE
+
 # Python imports
 from ..odeint.base import EventGroupBase, ODEBase
 from ..odeint.integrate import Integrate
-from ..core.citations import REFERENCE
-from ..constants import MTSUN_SI
 from ..parameters.masses import populate_dict_with_mass_parameters
 from .base import TrajectoryBase
 from .events import BoundaryStoppingCondition
@@ -158,6 +159,9 @@ class EvolveTrajectory(TrajectoryBase):
         """
 
         # populate parameters to ensure bounds-checking methods of the model can work properly
+        # (on a copy: only the adjusted parameter is written back, if requested)
+        caller_parameters = input_parameters
+        input_parameters = dict(input_parameters)
         const_args = populate_dict_with_mass_parameters(input_parameters)
         self.model.set_parameters(const_args)
 
@@ -186,14 +190,8 @@ class EvolveTrajectory(TrajectoryBase):
                 if model_bounds is not None:
                     bounds = model_bounds
             elif parameter_to_adjust in self.model.state_vector_labels:
-                # assign numeric value to state vector component in case no default is set.
-                # the value set should not matter, as the bounds on an input should not depend
-                # on the input value, but we still want to check for any other missing inputs
-                input_parameters[parameter_to_adjust] = 0.0
-
-                state_vector = self.model.state_vector_dict_to_array(input_parameters)
-                model_bounds = self.model.get_state_element_bounds(
-                    state_vector, parameter_to_adjust
+                model_bounds = self._state_element_bounds_for_root_finding(
+                    input_parameters, parameter_to_adjust
                 )
                 if model_bounds is not None:
                     bounds = model_bounds
@@ -218,10 +216,47 @@ class EvolveTrajectory(TrajectoryBase):
 
         if result.converged:
             if add_to_input_parameters:
-                input_parameters[parameter_to_adjust] = root
+                caller_parameters[parameter_to_adjust] = root
             return root
         else:
             raise RuntimeError(f"Root finding did not converge. Message: {result.flag}")
+
+    def _state_element_bounds_for_root_finding(
+        self, input_parameters: dict[str, float], label: str, max_iter: int = 50
+    ) -> Optional[tuple[float, float]]:
+        """
+        The bounds on the state element `label`, for root-finding over it.
+
+        These are evaluated at the state given by `input_parameters`. For most models the
+        bounds on an element do not depend on its own value, but they can through a change of
+        coordinates (e.g. PN5's bounds on p are set by the separatrix in x, and x depends on p
+        through Y). The lower bound is therefore iterated until it is consistent with the
+        value it is evaluated at.
+        """
+        state = dict(input_parameters)
+        if label not in state:
+            # any value will do when the bounds do not depend on it
+            state[label] = 0.0
+        for _ in range(max_iter):
+            try:
+                bounds = self.model.get_state_element_bounds(
+                    self.model.state_vector_dict_to_array(state), label
+                )
+            except ValueError as exc:
+                if label in input_parameters:
+                    raise
+                raise ValueError(
+                    f"The bounds on '{label}' depend on its value: supply a value for it in "
+                    "the input parameters, or pass bounds for root finding."
+                ) from exc
+            if bounds is None or not np.isfinite(bounds[0]):
+                return bounds
+            if abs(bounds[0] - state[label]) <= 1e-12 * max(1.0, abs(bounds[0])):
+                return bounds
+            state[label] = bounds[0]
+        raise RuntimeError(
+            f"The lower bound on '{label}' did not converge in {max_iter} iterations."
+        )
 
     def get_trajectory(
         self,

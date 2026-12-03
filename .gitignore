@@ -183,4 +183,4 @@ src/few/CITATION.cff
 memray*
 
 # Ignore development environment folder
-dev/
+/dev/

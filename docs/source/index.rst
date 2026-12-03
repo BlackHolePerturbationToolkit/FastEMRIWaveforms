@@ -48,6 +48,7 @@
 
    dev/ide
    dev/feat
+   dev/tests
    dev/deploy
    dev/doc
    dev/api

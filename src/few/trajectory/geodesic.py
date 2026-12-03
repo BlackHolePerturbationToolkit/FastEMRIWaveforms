@@ -1470,6 +1470,10 @@ def _separatrix_near_polar_expansion(a, p0, x):
 
 @jit_no_cache(signature_or_function="(float64, float64, float64, float64)")
 def _get_separatrix_kernel_inner(a: float, e: float, x: float, tol: float):
+    if a < 0:
+        a = -a
+        x = -x
+
     if a == 0:
         # Schwarzschild
         return 6 + 2 * e

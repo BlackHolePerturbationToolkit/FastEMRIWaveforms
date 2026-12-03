@@ -196,17 +196,15 @@ cd FastEMRIWaveforms
 pip install '.[testing]'
 ```
 
-To execute the tests, navigate to the FEW source directory in a terminal and run the `unittest` module in discovery mode:
+To execute the tests, navigate to the FEW source directory in a terminal and run `pytest`:
 
 ```sh
 $ git clone https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms.git
 $ cd FastEMRIWaveforms
-$ python -m few.tests  # or "python -m unittest discover"
-...
-----------------------------------------------------------------------
-Ran 20 tests in 71.514s
-OK
+$ pytest  # or "python -m few.tests" for an installed FEW
 ```
+
+See the [testing section of the developer guide](https://fastemriwaveforms.readthedocs.io/en/latest/dev/tests.html) for running subsets of the tests (e.g. a single model) and for adding tests.
 
 ### Installation on ARM64 Architecture
 

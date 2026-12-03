@@ -103,7 +103,7 @@ myst_enable_extensions = [
     "colon_fence",
 ]
 
-myst_heading_anchors = 2
+myst_heading_anchors = 4
 myst_url_schemes = {
     "http": None,
     "https": None,
