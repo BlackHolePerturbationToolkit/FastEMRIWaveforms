@@ -66,7 +66,8 @@ jobs:
             pytest pytest-cov pytest-xdist
           python -m pip install '.[testing]' \
             --config-settings=cmake.define.FEW_WITH_GPU=ON \
-            --config-settings=cmake.define.FEW_CUDA_ARCH=89
+            --config-settings=cmake.define.FEW_CUDA_ARCH=89 \
+            --config-settings=cmake.define.FEW_WARNINGS_AS_ERRORS=ON
       - name: Stabilise source timestamps for the Numba cache
         # Numba discards a cached function when its source file's (mtime, size)
         # changes, and the checkout and install give every file a new mtime.

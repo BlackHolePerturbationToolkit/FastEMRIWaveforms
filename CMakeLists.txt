@@ -55,6 +55,11 @@ endif()
 option(FEW_WITH_METAL "Whether to compile the Apple Metal backend"
        ${_FEW_APPLE_SILICON})
 
+# FEW_WARNINGS_AS_ERRORS makes compiler warnings in the CPU and GPU backends
+# fail the build. It is meant for CI, to keep the build free of warnings, and is
+# off by default so that a new compiler's warnings never break an install.
+option(FEW_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+
 # ---- Phony target for project specific properties ----
 add_library(fastemriwaveforms INTERFACE)
 

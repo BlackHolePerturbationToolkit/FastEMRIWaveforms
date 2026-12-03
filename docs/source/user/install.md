@@ -496,6 +496,8 @@ Many options are available to change the installation behaviour. These can be se
 - `FEW_WITH_METAL=ON|OFF`: Whether to build the Apple Metal backend. Defaults to `ON` on Apple Silicon Macs and `OFF`
   elsewhere.
 - `FEW_CUDA_ARCH`: List of CUDA architectures that will be targeted by the CUDA compiler using [CMake CUDA_ARCHITECTURES](https://cmake.org/cmake/help/latest/prop_tgt/CUDA_ARCHITECTURES.html) syntax. (Default = `all`).
+- `FEW_WARNINGS_AS_ERRORS=ON|[OFF]`: Make compiler warnings in the CPU and GPU backends fail the build. The GPU CI job
+  turns it on to keep the build free of warnings. (Default = `OFF`).
 
 Example of custom install with specific options to forcefully enable GPU support with support for the host's GPU only (`native` architecture):
 

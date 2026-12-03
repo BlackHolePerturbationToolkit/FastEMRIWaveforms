@@ -21,6 +21,21 @@ else()
   set(BACKEND_BASE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
 
+# apply_warnings_as_errors
+# ------------------------
+#
+# If FEW_WARNINGS_AS_ERRORS is ON, makes the warnings of the host compiler and
+# of nvcc fail the compilation of the given target.
+function(apply_warnings_as_errors target_name)
+  if(FEW_WARNINGS_AS_ERRORS)
+    target_compile_options(
+      ${target_name}
+      PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Werror>
+              $<$<COMPILE_LANGUAGE:CUDA>:--Werror=all-warnings>
+              $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Werror>)
+  endif()
+endfunction()
+
 # apply_cpu_backend_common_options
 # --------------------------------
 #
@@ -53,6 +68,7 @@ function(apply_cpu_backend_common_options libname)
   target_include_directories(${target_name} PRIVATE ${Python_NumPy_INCLUDE_DIR})
   target_compile_definitions(${target_name}
                              PRIVATE NPY_NO_DEPRECATED_API=NPY_1_9_API_VERSION)
+  apply_warnings_as_errors(${target_name})
 endfunction()
 
 # apply_gpu_backend_common_options
@@ -90,6 +106,7 @@ function(apply_gpu_backend_common_options libname)
                                               CUDA::cusparse)
   set_property(TARGET ${target_name} PROPERTY CUDA_ARCHITECTURES
                                               ${FEW_CUDA_ARCH})
+  apply_warnings_as_errors(${target_name})
 endfunction()
 
 # * * * * * * * * * * * * * * * * * * * *
