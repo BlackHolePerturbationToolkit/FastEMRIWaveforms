@@ -16,6 +16,7 @@ from few.amplitude.models import (
 from few.trajectory.interface import EvolveTrajectory
 from few.trajectory.models import SchwarzEccentric0PAFluxPEX
 from few.waveform.models import (
+    GSFCircular1PAT1RWaveform,
     GSFEccentricWaveform,
     GSFSphericalWaveform,
     Pn5AAKWaveform,
@@ -133,6 +134,15 @@ TRAJECTORY_CASES = [
         ),
         tags=frozenset({"adiabatic"}),
     ),
+    ModelCase(
+        "Circular1PAT1R",
+        _trajectory("Circular1PAT1R"),
+        dict(MASSES, chi1=1e-4, chi2=0.1, p=10.0),
+        invalid_params=(
+            dict(MASSES, chi1=1e-4, chi2=0.1, p=5.0),
+            dict(MASSES, chi1=1e-4, chi2=0.1, p=10.0, e=0.3),
+        ),
+    ),
 ]
 
 
@@ -165,6 +175,12 @@ AMPLITUDE_CASES = [
             _points(1, chi1=0.5, p=np.array([10.0]), e=0.2, x=0.5),
         ),
         mirror=_flip("chi1", "x"),
+    ),
+    ModelCase(
+        "Circular1PAT1RInterpAmplitude",
+        STOCK_AMPLITUDE_OPTIONS["Circular1PAT1RInterpAmplitude"],
+        _points(chi1=1e-4, chi2=0.1, nu=1e-5, p=np.linspace(9.0, 12.0, 6)),
+        invalid_params=(_points(1, chi1=1e-4, chi2=0.1, nu=1e-5, p=np.array([5.0])),),
     ),
 ]
 
@@ -201,6 +217,12 @@ WAVEFORM_CASES = [
             phizS=0.4,
         ),
         frame="detector",
+    ),
+    ModelCase(
+        "GSFCircular1PAT1RWaveform",
+        GSFCircular1PAT1RWaveform,
+        dict(MASSES, chi1=1e-4, chi2=0.1, p=10.0, **ANGLES),
+        tags=frozenset({"equatorial"}),
     ),
 ]
 

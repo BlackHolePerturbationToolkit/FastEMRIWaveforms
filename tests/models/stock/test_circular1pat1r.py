@@ -258,17 +258,29 @@ def test_reduced_spins_round_trip():
 
 
 def test_model_is_registered_under_its_new_and_its_few_v2_names():
-    from few.amplitude.models import STOCK_AMPLITUDE_OPTIONS, Circular1PAT1RInterpAmplitude
-    from few.parameters.models import STOCK_MODEL_PARAMETERS, Circular1PAT1RModelParameters
+    from few.amplitude.models import (
+        STOCK_AMPLITUDE_OPTIONS,
+        Circular1PAT1RInterpAmplitude,
+    )
+    from few.parameters.models import (
+        STOCK_MODEL_PARAMETERS,
+        Circular1PAT1RModelParameters,
+    )
     from few.trajectory.models import STOCK_TRAJECTORY_OPTIONS, Circular1PAT1R
 
     assert STOCK_TRAJECTORY_OPTIONS["Circular1PAT1R"] is Circular1PAT1R
-    assert STOCK_AMPLITUDE_OPTIONS["Circular1PAT1RInterpAmplitude"] is Circular1PAT1RInterpAmplitude
+    assert (
+        STOCK_AMPLITUDE_OPTIONS["Circular1PAT1RInterpAmplitude"]
+        is Circular1PAT1RInterpAmplitude
+    )
     assert STOCK_MODEL_PARAMETERS["Circular1PAT1R"] is Circular1PAT1RModelParameters
     with pytest.warns(DeprecationWarning):
         assert STOCK_TRAJECTORY_OPTIONS["TrajectoryCirc1PAT1R"] is Circular1PAT1R
     with pytest.warns(DeprecationWarning):
-        assert STOCK_AMPLITUDE_OPTIONS["AmplitudeCirc1PAT1R"] is Circular1PAT1RInterpAmplitude
+        assert (
+            STOCK_AMPLITUDE_OPTIONS["AmplitudeCirc1PAT1R"]
+            is Circular1PAT1RInterpAmplitude
+        )
 
 
 def test_model_cites_the_1pat1r_paper(amplitude):
@@ -287,11 +299,14 @@ def test_flux_cancellation_radius_matches_few_v2(name):
     case = UPSTREAM_CASES[name]
     model = _model(case)
     assert model.p_flux_cancel == pytest.approx(case["p_flux_cancel"], abs=1e-12)
-    assert model.get_min_p(apply_edge_buffer=False) == pytest.approx(case["min_p"], abs=1e-12)
+    assert model.get_min_p(apply_edge_buffer=False) == pytest.approx(
+        case["min_p"], abs=1e-12
+    )
     # trajectories stop a buffer above it
     assert model.get_min_p() == pytest.approx(case["min_p"] + 0.01, abs=1e-12)
     assert (
-        model.get_state_element_bounds(np.array([10.0, 0.0, 0.0, 0.0]), "p")[0] == model.get_min_p()
+        model.get_state_element_bounds(np.array([10.0, 0.0, 0.0, 0.0]), "p")[0]
+        == model.get_min_p()
     )
 
 
@@ -350,9 +365,13 @@ def test_trajectory_matches_few_v2(name, evolve_primary, use_rhs_kernel):
     ]
 
     trajectory = EvolveTrajectory(
-        model=Circular1PAT1R, evolve_primary=evolve_primary, use_rhs_kernel=use_rhs_kernel
+        model=Circular1PAT1R,
+        evolve_primary=evolve_primary,
+        use_rhs_kernel=use_rhs_kernel,
     )
-    result = trajectory(_trajectory_parameters(case), duration=case["T"] * YRSID_SI, abs_tol=1e-13)
+    result = trajectory(
+        _trajectory_parameters(case), duration=case["T"] * YRSID_SI, abs_tol=1e-13
+    )
 
     assert result.get("t")[-1] == pytest.approx(t_end, abs=1e-3)
     assert result.get("p")[-1] == pytest.approx(p_end, abs=1e-9)
@@ -437,7 +456,9 @@ def test_downsampled_data_change_the_trajectory_slightly():
     y = np.array([9.0, 0.0, 0.0, 0.0])
     full, coarse = np.zeros(4), np.zeros(4)
     _model(case).evaluate_rhs(full, y)
-    _model(case, downsample={key: 2 for key in INTERPOLATION_KEYS}).evaluate_rhs(coarse, y)
+    _model(case, downsample={key: 2 for key in INTERPOLATION_KEYS}).evaluate_rhs(
+        coarse, y
+    )
     assert coarse[0] != full[0]
     assert coarse[0] == pytest.approx(full[0], rel=1e-6)
 
@@ -497,7 +518,9 @@ def test_amplitude_pieces_match_few_v2(amplitude, piece):
     """Each term of the post-adiabatic expansion is minus that of FEW v2 (the change of
     polarisation convention), to rounding error."""
     values = amplitude.get_amplitudes_single_piece(
-        np.array(UPSTREAM_AMPLITUDE_P), data_key=piece, specific_modes=UPSTREAM_AMPLITUDE_MODES
+        np.array(UPSTREAM_AMPLITUDE_P),
+        data_key=piece,
+        specific_modes=UPSTREAM_AMPLITUDE_MODES,
     )
     expected = -np.array(UPSTREAM_AMPLITUDE_PIECES[piece])
     np.testing.assert_allclose(_to_host(values), expected, rtol=1e-13, atol=1e-15)
@@ -523,7 +546,9 @@ def test_amplitudes_match_few_v2(zero_PA_amps_only):
     expected = -np.array(
         UPSTREAM_AMPLITUDE_ZERO_PA if zero_PA_amps_only else UPSTREAM_AMPLITUDE_FULL
     )
-    np.testing.assert_allclose(_to_host(result.amplitudes), expected, rtol=1e-13, atol=1e-15)
+    np.testing.assert_allclose(
+        _to_host(result.amplitudes), expected, rtol=1e-13, atol=1e-15
+    )
 
 
 def test_symmetric_mass_ratio_is_taken_from_the_masses(amplitude):
@@ -536,21 +561,34 @@ def test_symmetric_mass_ratio_is_taken_from_the_masses(amplitude):
     )
 
 
-def test_adiabatic_amplitudes_agree_with_the_kerr_amplitudes_in_the_schwarzschild_limit(amplitude):
+def test_adiabatic_amplitudes_agree_with_the_kerr_amplitudes_in_the_schwarzschild_limit(
+    amplitude,
+):
     """The 0PA piece is the Teukolsky amplitude of a circular orbit in Schwarzschild, so it agrees
     (to the interpolation error of the two models) with the Kerr eccentric amplitudes at
     ``chi1 = 0``, ``e = 0``. This fixes the overall sign under the FEW v3 convention."""
     from few.amplitude.models import KerrEccentricInterpAmplitude
 
     p = np.linspace(7.0, 15.0, 9)
-    modes = [(2, 2, 0, 0), (2, 1, 0, 0), (3, 3, 0, 0), (4, 4, 0, 0), (2, -2, 0, 0), (3, -1, 0, 0)]
+    modes = [
+        (2, 2, 0, 0),
+        (2, 1, 0, 0),
+        (3, 3, 0, 0),
+        (4, 4, 0, 0),
+        (2, -2, 0, 0),
+        (3, -1, 0, 0),
+    ]
     kerr = KerrEccentricInterpAmplitude()(
         dict(chi1=0.0, p=p, e=np.zeros_like(p), x=1.0),
         specific_modes=modes,
         require_mass_distance_amplitude_scaling=False,
     )
-    adiabatic = amplitude.get_amplitudes_single_piece(p, data_key="0PA", specific_modes=modes)
-    np.testing.assert_allclose(_to_host(adiabatic), _to_host(kerr.amplitudes), rtol=1e-3)
+    adiabatic = amplitude.get_amplitudes_single_piece(
+        p, data_key="0PA", specific_modes=modes
+    )
+    np.testing.assert_allclose(
+        _to_host(adiabatic), _to_host(kerr.amplitudes), rtol=1e-3
+    )
 
 
 def test_negative_m_amplitudes_follow_from_the_positive_m_ones(amplitude):
@@ -558,7 +596,9 @@ def test_negative_m_amplitudes_follow_from_the_positive_m_ones(amplitude):
     modes = [(2, 2, 0, 0), (2, -2, 0, 0), (3, 1, 0, 0), (3, -1, 0, 0), (2, 0, 0, 0)]
     amps = _to_host(
         amplitude(
-            parameters, specific_modes=modes, require_mass_distance_amplitude_scaling=False
+            parameters,
+            specific_modes=modes,
+            require_mass_distance_amplitude_scaling=False,
         ).amplitudes
     )
     # A_{l,-m} = (-1)^l conj(A_{lm}), and the m = 0 modes vanish
@@ -585,7 +625,9 @@ def test_amplitudes_outside_the_data_are_rejected(amplitude):
 def test_amplitude_pickles(amplitude):
     from few.amplitude.models import Circular1PAT1RInterpAmplitude
 
-    restored = pickle.loads(pickle.dumps(Circular1PAT1RInterpAmplitude(zero_PA_amps_only=True)))
+    restored = pickle.loads(
+        pickle.dumps(Circular1PAT1RInterpAmplitude(zero_PA_amps_only=True))
+    )
     assert restored.zero_PA_amps_only is True
 
 
@@ -613,7 +655,9 @@ def test_waveform_matches_few_v2(waveform, name):
     """The source-frame waveform is minus that of FEW v2 (the change of polarisation
     convention), to a part in 1e5 of its amplitude."""
     case = UPSTREAM_CASES[name]
-    parameters = _trajectory_parameters(case, Phi_phi=0.3, distance=1.0, theta=0.7, phi=0.4)
+    parameters = _trajectory_parameters(
+        case, Phi_phi=0.3, distance=1.0, theta=0.7, phi=0.4
+    )
     generator = waveform(
         parameters,
         output_domain="td",
@@ -624,7 +668,10 @@ def test_waveform_matches_few_v2(waveform, name):
     h = _to_host(generator.get_polarisations(dt=DT, output_frame="source"))
     expected = -np.array(UPSTREAM_WAVEFORM[name])
     np.testing.assert_allclose(
-        h[UPSTREAM_WAVEFORM_SAMPLES], expected, rtol=0.0, atol=1e-5 * np.abs(expected).max()
+        h[UPSTREAM_WAVEFORM_SAMPLES],
+        expected,
+        rtol=0.0,
+        atol=1e-5 * np.abs(expected).max(),
     )
 
 
@@ -655,7 +702,9 @@ def test_no_evolve_primary(waveform):
     use a long inspiral starting at large p."""
     from few.waveform import GSFCircular1PAT1RWaveform
 
-    waveform_off = GSFCircular1PAT1RWaveform(trajectory_model_kwargs=dict(evolve_primary=False))
+    waveform_off = GSFCircular1PAT1RWaveform(
+        trajectory_model_kwargs=dict(evolve_primary=False)
+    )
     m2 = 1e4
     parameters = dict(PARAMS, m2=m2, chi1=m2 / PARAMS["m1"], p=20.0)
     h_default = _polarisations(waveform, parameters, 1.0 * YRSID_SI)
