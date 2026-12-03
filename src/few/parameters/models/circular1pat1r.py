@@ -5,7 +5,7 @@ The 1PAT1R model of `arXiv:2510.16113 <https://arxiv.org/abs/2510.16113>`_ descr
 quasi-circular (``e = 0``), equatorial (``x = 1``) inspirals at first post-adiabatic order, with
 a slowly spinning primary (``chi1``, kept to linear order) and a spinning secondary (``chi2``).
 Besides the orbital separation and phase it evolves the deviations ``deltaM`` and
-``delta_chit1`` of the total mass and of the reduced primary spin from their initial values.
+``delta_chit1`` of the primary's mass and of its reduced spin from their initial values.
 
 Its data are tabulated against ``1 / p`` alone, so the domain is a plain
 :class:`~few.parameters.domains.PEXDomain` constraining only ``p``.
