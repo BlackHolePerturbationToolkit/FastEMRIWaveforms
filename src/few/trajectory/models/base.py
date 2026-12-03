@@ -260,6 +260,7 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         self.p_sep_cache = None
         self._p_sep_cache_key = None
         self._p_sep_cache_ex = None
+        self._boundary_kernel_args_cache = None
 
     def cache(self, state_vector: np.ndarray):
         """
@@ -273,17 +274,118 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         # one writer, so that the cached value and the state it belongs to always move together
         self.get_separatrix_cache(state_vector)
 
+    # The flux models' right-hand sides also go through these. `get_pex` is not listed: the stock
+    # coordinate variants define it below the class implementing `get_rhs_kernel`, and a
+    # different `get_pex` would come with different state vector labels anyway.
+    _RHS_KERNEL_METHODS = MultiscaleBinaryODEBase._RHS_KERNEL_METHODS + (
+        "get_forcing_functions",
+        "get_separatrix_cache",
+    )
+
+    _boundary_kernel = None
+    """The jitted boundary kernel (see `ODEBase.get_boundary_kernel`) of this model, if any."""
+
+    _boundary_domain_class = None
+    """The domain class whose edges `_boundary_kernel` reproduces."""
+
+    _BOUNDARY_KERNEL_METHODS = (
+        "distance_to_forward_boundary",
+        "distance_to_backward_boundary",
+        "generic_distance_to_forward_boundary",
+        "generic_distance_to_backward_boundary",
+        "fallback_covers_outer_edges",
+        "parameter_interval",
+        "get_min_p",
+        "get_separatrix_cache",
+        "get_pex",
+        "get_boundary_kernel_args",
+    )
+    """Methods through which the generic distances are evaluated. The kernel is not used if a
+    subclass of the model defining it replaces any of them."""
+
+    _boundary_kernel_args_cache: Optional[tuple] = None
+    """``(key, args)`` for the boundary kernel, rebuilt when the parameters or domain change."""
+
+    def _boundary_kernel_owner(self) -> Optional[type]:
+        """The class (in the MRO) that set `_boundary_kernel`, if it set one."""
+        for cls in type(self).__mro__:
+            if "_boundary_kernel" in cls.__dict__:
+                return cls if cls.__dict__["_boundary_kernel"] is not None else None
+        return None
+
+    def _boundary_kernel_supported(self) -> bool:
+        """Whether `_boundary_kernel` reproduces this model's boundary distances.
+        """
+        owner = self._boundary_kernel_owner()
+        if owner is None:
+            return False
+        domain = self.model_parameters.domain
+        domain_class = owner._boundary_domain_class
+        if domain_class is None or type(domain) is not domain_class:
+            return False
+        if type(domain.symmetry) is not type(domain_class.symmetry):
+            return False
+        if self.fallback_covers_outer_edges:
+            return False
+        return all(
+            getattr(type(self), name) is getattr(owner, name)
+            for name in self._BOUNDARY_KERNEL_METHODS
+        )
+
+    def get_boundary_kernel(self) -> Optional[Callable]:
+        if not self._boundary_kernel_supported():
+            return None
+        return self._boundary_kernel
+
+    def _boundary_distance_from_kernel(
+        self, state_vector: np.ndarray, integrate_backwards: bool
+    ) -> Optional[float]:
+        """The boundary distance from the jitted kernel, or None where the kernel is unavailable
+        or returns NaN (where the generic methods raise), so the caller falls back to them."""
+        kernel = self.get_boundary_kernel()
+        if kernel is None:
+            return None
+        domain = self.model_parameters.domain
+        try:
+            key = (
+                self.parameters.get("chi1", 0.0),
+                self.parameters.get("x", 1.0),
+                id(domain),
+                tuple(sorted(vars(domain).items())),
+            )
+            hash(key)
+        except TypeError:  # unhashable domain state: rebuild the args every time
+            key = None
+        cache = self._boundary_kernel_args_cache
+        if key is None or cache is None or cache[0] != key:
+            cache = self._boundary_kernel_args_cache = (key, self.get_boundary_kernel_args())
+        distance = kernel(
+            np.ascontiguousarray(state_vector, dtype=np.float64), integrate_backwards, cache[1]
+        )
+        return None if np.isnan(distance) else float(distance)
+
     def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
         """
         The distance to the forwards-in-time boundary of the model domain, which for inspirals
         is the inner edge of the domain of validity.
 
         The edge is owned by the model parameters (`get_min_p`), so the trajectory terminates
-        at `p = min_p(e, x)`. The separatrix is cached first so that `get_min_p` can reuse it.
+        at `p = min_p(e, x)`. Models with a jitted boundary kernel evaluate it there, which
+        reproduces `generic_distance_to_forward_boundary` without its Python overheads.
 
         The user can overwrite this function to implement a different forwards termination
         condition according to a specific model. Note that the returned value must be positive
         within the domain of validity and cross zero at the boundary.
+        """
+        distance = self._boundary_distance_from_kernel(state_vector, False)
+        if distance is None:
+            return self.generic_distance_to_forward_boundary(state_vector)
+        return distance
+
+    def generic_distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
+        """
+        `distance_to_forward_boundary` evaluated through the model parameters' domain in Python.
+        The separatrix is cached first so that `get_min_p` can reuse it.
         """
         p, e, x = self.get_pex(state_vector)
         self.get_separatrix_cache(state_vector)
@@ -319,11 +421,20 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         """
         The distance to the backwards-in-time boundary of the model domain: the outer edges of
         the domain (in ``p`` and ``e``), unless a fallback extends the model beyond them, in
-        which case no backward boundary is imposed.
+        which case no backward boundary is imposed. Models with a jitted boundary kernel
+        evaluate it there, which reproduces `generic_distance_to_backward_boundary`.
 
         Negative once the state lies beyond an outer edge. The user can overwrite this function
         to implement a different backwards termination condition.
         """
+        distance = self._boundary_distance_from_kernel(state_vector, True)
+        if distance is None:
+            return self.generic_distance_to_backward_boundary(state_vector)
+        return distance
+
+    def generic_distance_to_backward_boundary(self, state_vector: np.ndarray) -> float:
+        """`distance_to_backward_boundary` evaluated through the model parameters' domain in
+        Python."""
         domain = self.model_parameters.domain
         if self.fallback_covers_outer_edges or domain is None:
             return 1e100

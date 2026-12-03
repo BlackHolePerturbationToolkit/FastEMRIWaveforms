@@ -46,12 +46,13 @@ def generator():
     """A short eccentric inspiral that plunges at ~1.25e5 s. Its (2,2,0,0) mode chirps across
     many frequency bins, and its (2,0,0,±1) modes pass through frequency turnovers. The step size
     is capped to give a realistic number of knots (~40): the shim's fluxes are so smooth that
-    the integrator would otherwise take only ~16 steps."""
+    the integrator would otherwise take only ~16 steps. The tolerance is pinned, as the
+    accuracy thresholds below depend on the knot spacing it sets."""
     return ShimWaveform(force_backend="cpu")(
         dict(PARAMS),
         output_domain="td",
         output_frame="source",
-        trajectory_kwargs=dict(duration=2e5, max_step_size=3000.0),
+        trajectory_kwargs=dict(duration=2e5, max_step_size=3000.0, abs_tol=1e-10),
     )
 
 

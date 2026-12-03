@@ -116,9 +116,9 @@ def test_fixed_steps_agree_with_the_dense_output(trajectory, trajectory_case, re
 def test_rhs_kernel_matches_python_rhs(trajectory, trajectory_case, result):
     if not trajectory.model.has_rhs_kernel:
         pytest.skip("model has no RHS kernel")
-    assert not trajectory.integrator.use_rhs_kernel  # `result` comes from the Python RHS
-    with_kernel = trajectory_case.build(use_rhs_kernel=True)
-    a = with_kernel(dict(trajectory_case.params), duration=DURATION)
+    assert trajectory.integrator.use_rhs_kernel  # `result` comes from the kernel (the default)
+    python = trajectory_case.build(use_rhs_kernel=False)
+    a = python(dict(trajectory_case.params), duration=DURATION)
     _assert_states_close(a.y, result(a.t).y, rtol=1e-8)
 
 

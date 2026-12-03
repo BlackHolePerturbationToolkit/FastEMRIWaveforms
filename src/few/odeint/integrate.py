@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Literal, Optional, Tuple, Type
 
 import numpy as np
@@ -10,7 +11,9 @@ from ..core.globals import get_logger
 from ..numerics.tolerance import OUTER_EDGE_MARGIN
 from .base import ODEBase
 from .dopr853 import (
+    DEFAULT_ABS_TOL,
     DEFAULT_PREDICTIVE_STEP_SIZE,
+    DEFAULT_REL_TOL,
     DOPR853,
     DOPR853Batched,
     DOPR853Jitted,
@@ -26,6 +29,16 @@ at the same point. This is also the window after a node in which an event applie
 triggered again."""
 PERCENT_STEP = 0.25
 MAX_ITER = 1000
+
+MAX_CONSECUTIVE_FAILED_STEPS = 100
+"""Number of consecutive failed step attempts after which the integration gives up."""
+
+MAX_INITIAL_STEP_SHRINKS = 8
+"""Number of times the trial step used to tune the initial step size is shrunk (tenfold each
+time) to keep it inside the domain of the model, before that step size is used as it is."""
+
+MAX_INITIAL_STEP_INTERVAL_FRACTION = 1 / 3
+"""Largest initial step size, as a fraction of the integration interval."""
 
 DEFAULT_MAX_ITER = 10000
 """Default cap on accepted integrator steps.
@@ -65,8 +78,12 @@ class Integrate:
             which evaluates the JIT-compiled right-hand side supplied by the model's
             :meth:`few.odeint.base.ODEBase.get_rhs_kernel` rather than calling into
             Python at every stage of every step. Raises a ``ValueError`` if ``model`` does not
-            provide a kernel.
-            Default is ``False``.
+            provide a kernel. If ``False``, always use the Python right-hand side. If ``None``
+            (the default), use the kernel whenever the model provides one.
+            With the kernel, adaptive integrations whose only event is the default boundary
+            stopping condition also run their stepping loop in JIT-compiled code if the model
+            provides a boundary kernel (:meth:`few.odeint.base.ODEBase.get_boundary_kernel`),
+            returning to Python only to locate the boundary and finish the integration.
         **kwargs: Keyword arguments for the ODE model class, ``model``.
     """
 
@@ -77,7 +94,7 @@ class Integrate:
         buffer_length: int = 200,
         max_iter: Optional[int] = None,
         batched: bool = False,
-        use_rhs_kernel: bool = False,
+        use_rhs_kernel: Optional[bool] = None,
         **kwargs,
     ):
         get_logger().debug(
@@ -96,6 +113,14 @@ class Integrate:
         self.model = model(**kwargs)
 
         self.batched = batched
+        if use_rhs_kernel is None:
+            use_rhs_kernel = not batched and self.model.get_rhs_kernel() is not None
+            if not use_rhs_kernel and not self.model.rhs_kernel_matches_python_rhs:
+                get_logger().info(
+                    "%s replaces the Python right-hand side of its parent; integrating it "
+                    "in Python, as the parent's jitted RHS kernel would ignore the change.",
+                    type(self.model).__name__,
+                )
         self.use_rhs_kernel = use_rhs_kernel
 
         if use_rhs_kernel:
@@ -105,12 +130,19 @@ class Integrate:
                 )
             rhs_kernel = self.model.get_rhs_kernel()
             if rhs_kernel is None:
+                reason = (
+                    ""
+                    if self.model.rhs_kernel_matches_python_rhs
+                    else " It overrides a method of the Python right-hand side "
+                    "(see ODEBase.rhs_kernel_matches_python_rhs), which the kernel of its "
+                    "parent would ignore."
+                )
                 raise ValueError(
                     f"use_rhs_kernel=True was requested, but the ODE model "
                     f"{type(self.model).__name__} does not provide a jitted RHS kernel "
-                    f"(get_rhs_kernel() returned None). Either implement get_rhs_kernel and "
-                    f"get_rhs_kernel_args on the model, or set use_rhs_kernel=False to use the "
-                    f"Python evaluation path."
+                    f"(get_rhs_kernel() returned None).{reason} Either implement "
+                    f"get_rhs_kernel and get_rhs_kernel_args on the model, or set "
+                    f"use_rhs_kernel=False to use the Python evaluation path."
                 )
             self.dopr = DOPR853Jitted(
                 rhs_kernel, state_vector_length=self.model.num_state_elements
@@ -205,7 +237,7 @@ class Integrate:
         self.bad_num += 1
         self.bad_num_total += 1
         self.last_error = lastError
-        if self.bad_num >= 100:
+        if self.bad_num >= MAX_CONSECUTIVE_FAILED_STEPS:
             raise self.last_error
 
     def tune_initial_step_size(
@@ -213,7 +245,21 @@ class Integrate:
     ) -> float:
         """Tune the initial step size of the integrator if using adaptive stepping.
 
-        Adapted from scipy.integrate._ivp.common.select_initial_step
+        Follows the structure of scipy.integrate._ivp.common.select_initial_step (Hairer,
+        Norsett & Wanner, Solving ODEs I, II.4), but with a step size estimate that is
+        consistent in its units of time.
+
+        With the derivative norms scaled by the tolerances, :math:`d_1 = \\|f / s\\|` and
+        :math:`d_2 = \\|f' / s\\|`, the derivative of the state changes on a time scale
+        :math:`\\tau = d_1 / d_2`. Modelling the higher derivatives as
+        :math:`y^{(k)} \\sim f / \\tau^{k - 1}`, the error norm of an eighth-order step of
+        size `h` scales as :math:`h\\, d_1 (h / \\tau)^7`, so the step that meets the
+        tolerance is
+
+        .. math:: h = \\tau \\, (\\tau d_1)^{-1/8} = (d_1^6 / d_2^7)^{1/8}.
+
+        The estimate is never taken below Hairer's, which remains the fallback where the
+        model above breaks down (e.g. for a state starting at rest, with :math:`d_1 \\approx 0`).
 
         Args:
             t0: Initial time.
@@ -226,39 +272,65 @@ class Integrate:
 
         """
 
-        # Initialize step size based on the problem's scale
-        scale = self.dopr.abs_tol
+        # scale the state as the error norm of the integrator does
+        scale = self.dopr.abs_tol + np.abs(y0) * self.dopr.rel_tol
 
         f0 = self.model(y0)
         interval_length = abs(self.tmax - t0)
+        norm = self.nparams**0.5
 
-        d0 = np.linalg.norm(y0 / scale) / self.nparams**0.5
-        d1 = np.linalg.norm(f0 / scale) / self.nparams**0.5
+        d1 = np.linalg.norm(f0 / scale) / norm
 
-        if d0 < 1e-5 or d1 < 1e-5:
-            h0 = 1e-6
-        else:
-            h0 = float(0.01 * d0 / d1)
+        def derivative_change(h0: float) -> tuple[float, float] | None:
+            """Scaled norm of f' from an Euler step of size `h0`, and the step size used.
 
-        h0 = min(h0, interval_length)
+            The Euler step can leave the domain of the model, e.g. for a start close to a
+            plunge, so it is shrunk until it stays inside: starting with a step that is known
+            to cross the boundary would only cost rejections.
+            """
+            for _ in range(MAX_INITIAL_STEP_SHRINKS):
+                try:
+                    f1 = self.model(y0 + self.direction * h0 * f0)  # type: ignore
+                except ValueError:
+                    h0 *= 0.1
+                    continue
+                if np.all(np.isfinite(f1)):
+                    return np.linalg.norm((f1 - f0) / scale) / h0 / norm, h0
+                h0 *= 0.1
+            return None
 
-        y1 = y0 + self.direction * h0 * f0
+        h0 = 1e-6 if d1 < 1e-5 else (0.01 / d1) ** (1 / 8)
+        found = derivative_change(min(h0, interval_length))
+        if found is None:
+            return min(
+                h0 * 0.1**MAX_INITIAL_STEP_SHRINKS,
+                MAX_INITIAL_STEP_INTERVAL_FRACTION * interval_length,
+                h_max,
+            )
+        d2, h0 = found
 
-        # It is possible for the trajectory to have already stepped past any boundaries, leading to error
-        # In this case it is hard to determine a good step size, so we just return the first estimate for h0
-        try:
-            f1 = self.model(y1)  # type: ignore
-        except ValueError:
-            return h0
-
-        d2 = np.linalg.norm((f1 - f0) / scale) / h0 / self.nparams**0.5
+        if d1 > 1e-15 and d2 > 1e-15:
+            # difference again over a fixed fraction of the time scale tau = d1 / d2, which
+            # the first, short step may resolve poorly against noise in the RHS
+            h_tau = min(0.01 * d1 / d2, interval_length)
+            if h_tau > h0:
+                found = derivative_change(h_tau)
+                if found is not None:
+                    d2, h0 = found
 
         if d1 <= 1e-15 and d2 <= 1e-15:
             h1 = max(1e-6, h0 * 1e-3)
+        elif d2 <= 1e-15:
+            # the derivative does not change: no limit from the error
+            h1 = np.inf
         else:
-            h1 = (0.01 / max(d1, d2)) ** (1 / 8)
+            # (d1**6 / d2**7) ** (1 / 8), without the overflow of the powers, capped at tau
+            h1 = min(d1**0.75 / d2**0.875, d1 / d2) if d1 > 1e-15 else 0.0
+            h1 = max(h1, (0.01 / max(d1, d2)) ** (1 / 8))
 
-        return min(100 * h0, h1, interval_length, h_max)
+        # a short integration is still split into a few steps, so that quantities interpolated
+        # between the knots (e.g. mode amplitudes) are not just interpolated linearly
+        return min(h1, MAX_INITIAL_STEP_INTERVAL_FRACTION * interval_length, h_max)
 
     def integrate(self, t0: float, y0: np.ndarray[tuple[int], np.dtype[np.float64]]):
         """Integrate from (t0, y0).
@@ -309,7 +381,25 @@ class Integrate:
 
         # run
         niter = 0
+        use_step_loop = self._step_loop_supported()
+        resume_step_loop = use_step_loop
         while True:
+            if resume_step_loop:
+                # take as many steps as possible in compiled code; it hands back (uncommitted) the
+                # first step that needs the Python loop below
+                resume_step_loop = False
+                t, h, niter, committed, failed = self._run_step_loop(t, h, y, niter)
+                if failed:
+                    # the Python loop handles the failing step; a kernel that failed once is
+                    # likely to fail again on the steps that follow (they lie near a domain
+                    # edge), so they are left to the Python loop too
+                    use_step_loop = False
+                if committed:
+                    t_prev = t
+                    y_prev = y[:]
+                    # the cached event distances belong to the start of the integration
+                    self.recompute_event_distances = True
+
             if niter > self.max_iter:
                 raise ValueError("Integration did not converge within max_iter.")
 
@@ -370,8 +460,99 @@ class Integrate:
             y_prev = y[:]
 
             niter += 1
+            resume_step_loop = use_step_loop
 
         self.finishing_function(t, y, spline_info, stop_check)
+
+    def _step_loop_supported(self) -> bool:
+        """Whether this integration can take its steps in the JIT-compiled loop
+        (:meth:`few.odeint.dopr853.DOPR853Jitted.run_steps`).
+
+        This needs adaptive stepping with the jitted RHS kernel, and no events other than the
+        model-boundary stopping condition, for which the model must provide a boundary kernel.
+        Debug logging, which records every step, keeps the integration in Python.
+        """
+        if not self.use_rhs_kernel or self.fix_step_size:
+            return False
+        if get_logger().isEnabledFor(logging.DEBUG):
+            return False
+        events = self.events or []
+        if not all(event.is_model_boundary for event in events):
+            return False
+        if events and self.model.get_boundary_kernel() is None:
+            return False
+        return True
+
+    def _run_step_loop(
+        self, t: np.ndarray, h: np.ndarray, y: np.ndarray, niter: int
+    ) -> Tuple[np.ndarray, np.ndarray, int, int, bool]:
+        """Take steps in the JIT-compiled loop, committing them to the trajectory buffers.
+
+        A kernel raising a ``ValueError`` (e.g. a root-finder failing to converge near a domain
+        edge) is the failure the Python loop treats as a failed step: the steps committed before
+        it stand, and the caller continues from there in Python. Any other exception is a
+        defect, e.g. a numba typing error in a kernel or a mismatched argument tuple, and
+        propagates.
+
+        Args:
+            t: Current time.
+            h: Proposed size of the next step.
+            y: Current state, updated in place.
+            niter: Number of steps taken so far.
+
+        Returns:
+            (new time, new proposed step size, new step count, number of steps committed,
+            whether a kernel raised)
+        """
+        if self.events:
+            boundary_kernel = self.model.get_boundary_kernel()
+            boundary_args = self.model.get_boundary_kernel_args()
+        else:
+            boundary_kernel = boundary_args = None
+
+        float_state = np.array([float(t), float(h), 0.0, 0.0])
+        int_state = np.array(
+            [0, self.bad_num, self.bad_num_total, niter, self.integrator_step],
+            dtype=np.int64,
+        )
+        step_before = self.integrator_step
+        failed = False
+        try:
+            self.dopr.run_steps(
+                boundary_kernel,
+                boundary_args,
+                self.integrate_backwards,
+                y,
+                float_state,
+                int_state,
+                self.t_cache,
+                self.spline_cache,
+                self.tmax,
+                self.direction,
+                self.max_step_size,
+                self.max_iter,
+                MAX_CONSECUTIVE_FAILED_STEPS,
+            )
+        except ValueError as error:
+            # resume from the last committed step; the Python loop reports any genuine failure
+            failed = True
+            get_logger().info(
+                "Compiled integration loop raised %r at t = %.6g; continuing in Python for "
+                "the rest of the integration.",
+                error,
+                float_state[0],
+            )
+
+        self.bad_num = int(int_state[1])
+        self.bad_num_total = int(int_state[2])
+        self.integrator_step = int(int_state[4])
+        return (
+            np.array(float_state[0]),
+            np.array(float_state[1]),
+            int(int_state[3]),
+            self.integrator_step - step_before,
+            failed,
+        )
 
     def _event_distance_wrap(
         self,
@@ -766,8 +947,8 @@ class Integrate:
         self,
         t0,
         y0,
-        abs_tol: float = 1e-10,
-        rel_tol: float = 0.0,
+        abs_tol: float = DEFAULT_ABS_TOL,
+        rel_tol: float = DEFAULT_REL_TOL,
         fix_step_size: bool = False,
         integrate_backwards: bool = False,
         max_step_size: Optional[float] = None,

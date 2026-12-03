@@ -339,12 +339,10 @@ def e_of_uwz_flux(u, w, z):
 
 
 @jit
-def u_where_w_is_unity(e, z, kind="flux"):
-    if kind == "flux":
-        beta = BETA_FLUX
-    elif kind == "amplitude":
-        beta = BETA_AMP
-
+def u_where_w_is_unity(e, z, beta):
+    """The ``u`` at which ``w = 1`` for eccentricity `e` and spin coordinate `z`, with the
+    tuning's `beta` (:data:`BETA_FLUX` or :data:`BETA_AMP`). NaN below :data:`ESEP`, where
+    ``w`` does not reach one."""
     if z == 1:
         return 0.0
 

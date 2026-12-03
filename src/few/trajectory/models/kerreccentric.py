@@ -11,7 +11,13 @@ from ...numerics.splines import pack_tricubic_spline, tricubic_eval
 from ...numerics.tolerance import GRID_ATOL, within_grid_jit
 from ...parameters.mappings.jacobian import ELdot_to_PEdot_Jacobian
 from ...parameters.mappings.kerreccentric import _kerrecceq_flux_forward_map
+from ...parameters.mappings.kerreccentric import z_of_a as _z_of_a_ecceq
 from ...parameters.models import KerrEccentricModelParameters
+from ...parameters.models.kerreccentric import (
+    KerrEccentricDomain,
+    _min_p_grid_edge_kernel,
+    _outer_max_e_kernel,
+)
 from ..geodesic import (
     ELQ_to_pex,
     _ELQ_to_pex_kernel_inner,
@@ -478,6 +484,67 @@ def kerr_eccentric_0pa_flux_elq_rhs(t, y, ydot, args):
     return RHS_KERNEL_SUCCESS
 
 
+@jit_no_cache
+def _kerr_eccentric_boundary_distance(p, e, x, chi1, alpha, beta, edge_buffer, max_p, integrate_backwards):
+    """The boundary distance of the Kerr eccentric-equatorial models at the point ``(p, e, x)``:
+    the jitted equivalent of `generic_distance_to_forward_boundary` (or, if
+    `integrate_backwards`, `generic_distance_to_backward_boundary`) on a
+    :class:`~few.parameters.models.kerreccentric.KerrEccentricDomain`.
+
+    Forwards, the boundary is the buffered inner edge ``min_p``; backwards, the outer edges
+    alone (``max_p`` and ``outer_max_e``, which carry no buffer).
+    """
+    s = -1.0 if x < 0 else 1.0
+    chi1_r = chi1 * s
+    x_r = x * s
+    if not integrate_backwards:
+        # the separatrix at the physical point, as cached by `get_separatrix_cache`
+        p_sep = _get_separatrix_kernel_inner(chi1, e, x, SEPARATRIX_TOL)
+        z = _z_of_a_ecceq(chi1_r * x_r)
+        return p - (_min_p_grid_edge_kernel(e, z, p_sep, alpha, beta) + edge_buffer)
+
+    e_max = _outer_max_e_kernel(p, x_r, chi1_r, alpha, beta)
+    if np.isnan(e_max):
+        return np.nan
+    d_p = max_p - p
+    d_e = e_max - e
+    nearest = min(abs(d_p), abs(d_e))
+    if d_p < 0 or d_e < 0:
+        return -nearest
+    return nearest
+
+
+@jit_no_cache
+def kerr_eccentric_pex_boundary_distance(y, integrate_backwards, args):
+    """Boundary kernel for :class:`few.trajectory.models.KerrEccentric0PAFluxPEX`.
+
+    State vector: ``(p, e, Phi_phi, Phi_r)``.
+
+    Args tuple: ``(chi1, x, alpha, beta, edge_buffer, max_p)``, the spin and (fixed)
+    orientation followed by the domain's grid tuning and edges.
+    """
+    chi1, x, alpha, beta, edge_buffer, max_p = args
+    return _kerr_eccentric_boundary_distance(
+        y[0], y[1], x, chi1, alpha, beta, edge_buffer, max_p, integrate_backwards
+    )
+
+
+@jit_no_cache
+def kerr_eccentric_elq_boundary_distance(y, integrate_backwards, args):
+    """Boundary kernel for :class:`few.trajectory.models.KerrEccentric0PAFluxELQ`.
+
+    State vector: ``(E, L, Phi_phi, Phi_r)``.
+
+    Args tuple: as for `kerr_eccentric_pex_boundary_distance`, so that both variants share one
+    argument builder. The orientation comes from the sign of ``L`` (the args ``x`` is unused).
+    """
+    chi1, _, alpha, beta, edge_buffer, max_p = args
+    p, e, x = _ELQ_to_pex_kernel_inner(chi1, y[0], y[1], 0.0)
+    return _kerr_eccentric_boundary_distance(
+        p, e, x, chi1, alpha, beta, edge_buffer, max_p, integrate_backwards
+    )
+
+
 class _KerrEccentric0PAFluxBase(InspiralPEXBase):
     """
     Kerr eccentric equatorial flux ODE class.
@@ -572,6 +639,19 @@ class _KerrEccentric0PAFluxBase(InspiralPEXBase):
             *splines,
         )
 
+    _boundary_domain_class = KerrEccentricDomain
+
+    def get_boundary_kernel_args(self) -> tuple:
+        domain = self.model_parameters.domain
+        return (
+            float(self.parameters["chi1"]),
+            float(self.parameters.get("x", 1.0)),
+            float(domain.alpha),
+            float(domain.beta),
+            float(domain.edge_buffer),
+            float(domain.max_p(None, 1.0, self.parameters["chi1"])),
+        )
+
     def evaluate_rhs(
         self,
         ydot: np.ndarray[tuple[int], np.dtype[np.float64]],
@@ -593,6 +673,7 @@ class KerrEccentric0PAFluxPEX(_KerrEccentric0PAFluxBase):
     state_vector_coordinates = "pex"
     flux_convention = "pe"
     _fallback_convention = "peY"
+    _boundary_kernel = staticmethod(kerr_eccentric_pex_boundary_distance)
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return y[0], y[1], self.parameters.get("x", 1.0)
@@ -607,6 +688,7 @@ class KerrEccentric0PAFluxELQ(_KerrEccentric0PAFluxBase):
     state_vector_coordinates = "elq"
     flux_convention = "EL"
     _fallback_convention = "ELQ"
+    _boundary_kernel = staticmethod(kerr_eccentric_elq_boundary_distance)
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
         return ELQ_to_pex(self.parameters["chi1"], y[0], y[1], 0.0)

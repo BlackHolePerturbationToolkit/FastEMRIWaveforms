@@ -350,10 +350,37 @@ class ODEBase(ABC):
         the pure-Python `evaluate_rhs` path must be used instead. Subclass users can implement
         this method (together with `get_rhs_kernel_args`) to enable jitted integration.
 
+        A kernel reproduces the Python right-hand side of the class implementing this method,
+        so an implementation should return None when `rhs_kernel_matches_python_rhs` is False:
+        a subclass has then replaced one of the methods the Python right-hand side is
+        evaluated through (`_RHS_KERNEL_METHODS`), which the kernel would silently ignore.
+
         Returns:
             The jitted kernel, or None if this model has no jitted implementation.
         """
         return None
+
+    _RHS_KERNEL_METHODS: tuple[str, ...] = ("__call__", "cache", "evaluate_rhs")
+    """Methods through which the Python right-hand side is evaluated. A kernel reproduces them as
+    defined for the class implementing `get_rhs_kernel`, so it is not used if a subclass
+    replaces any of them (see `rhs_kernel_matches_python_rhs`)."""
+
+    @property
+    def rhs_kernel_matches_python_rhs(self) -> bool:
+        """
+        Whether no subclass has replaced a method the Python right-hand side is evaluated
+        through (`_RHS_KERNEL_METHODS`) since the class implementing `get_rhs_kernel`.
+
+        A subclass that modifies the ODE by overriding e.g. `evaluate_rhs` is then integrated
+        with its Python right-hand side, rather than with the kernel of its parent, which knows
+        nothing of the modification. To keep the jitted path, such a subclass must also
+        implement `get_rhs_kernel` (and `get_rhs_kernel_args`) for the modified ODE.
+        """
+        owner = next(cls for cls in type(self).__mro__ if "get_rhs_kernel" in cls.__dict__)
+        return all(
+            getattr(type(self), name, None) is getattr(owner, name, None)
+            for name in self._RHS_KERNEL_METHODS
+        )
 
     def get_rhs_kernel_args(self) -> tuple:
         """
@@ -374,6 +401,45 @@ class ODEBase(ABC):
     def has_rhs_kernel(self) -> bool:
         """Whether this model provides a numba-jitted RHS kernel."""
         return self.get_rhs_kernel() is not None
+
+    def get_boundary_kernel(self) -> Optional[Callable]:
+        """
+        Return a numba-jitted kernel evaluating the distance to the boundary of this model's
+        domain, if one is available, so that the integrator can check for the default stopping
+        condition without returning to the Python interpreter after every step.
+
+        The returned callable must be a numba-jitted function with the signature::
+
+            kernel(y, integrate_backwards, args) -> float
+
+        where `y` is the state vector, `integrate_backwards` selects the boundary (as for
+        :class:`few.trajectory.events.BoundaryStoppingCondition`) and `args` is the tuple
+        returned by `get_boundary_kernel_args`. It must return what the model's
+        `distance_to_forward_boundary` (or, if `integrate_backwards`, its
+        `distance_to_backward_boundary`) returns at `y`, up to rounding, or NaN where that
+        method would raise.
+
+        The kernel is only used to decide when control must return to the Python integration
+        loop, which then locates and applies the event with the Python methods. Steps ending
+        within :data:`few.odeint.dopr853.BOUNDARY_HANDBACK_MARGIN` of the boundary are always
+        handed back.
+        
+        By default this returns None, in which case every step returns to Python.
+
+        Returns:
+            The jitted kernel, or None if this model has no jitted implementation.
+        """
+        return None
+
+    def get_boundary_kernel_args(self) -> tuple:
+        """
+        Return the static data consumed by the kernel returned by `get_boundary_kernel`. As for
+        `get_rhs_kernel_args`, model parameters are baked in, so it must be rebuilt whenever
+        `set_parameters` is called.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not provide a jitted boundary kernel."
+        )
 
     def cache(self, state_vector: np.ndarray[tuple[int], np.dtype[np.float64]]):
         """
@@ -585,6 +651,17 @@ class EventGroupBase(Citable):
 
         Returns:
             True if the event group is passive, False otherwise.
+        """
+        return False
+
+    @property
+    def is_model_boundary(self) -> bool:
+        """
+        Whether this event group is the model-boundary stopping condition, whose distances are
+        those of the model's `distance_to_forward_boundary` / `distance_to_backward_boundary`.
+        The integrator may then check for it with the model's jitted boundary kernel (see
+        `ODEBase.get_boundary_kernel`) rather than calling into Python after every step.
+        Default is False.
         """
         return False
 
