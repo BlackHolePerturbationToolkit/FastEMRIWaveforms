@@ -21,8 +21,8 @@ from ..mappings import kerreccentric as kerreccentric_map
 from ..mappings.kerreccentric import (
     DELTAPMIN as _DELTAPMIN_ECCEQ,
     EMAX as _EMAX_ECCEQ,
-    ESEP as _ESEP_ECCEQ,
     p_of_u as _p_of_u_ecceq,
+    u_where_w_is_unity as _u_where_w_is_unity_ecceq,
     z_of_a as _z_of_a_ecceq,
 )
 from ..mappings.kerreccentric import u_of_p as _u_of_p_ecceq
@@ -53,19 +53,6 @@ def _emax_sep(e, args):
 
 
 @jit
-def _u_where_w_is_unity_kernel(e, z, beta):
-    """Scalar JIT form of :func:`few.parameters.mappings.kerreccentric.u_where_w_is_unity`,
-    taking the tuning's ``beta`` directly."""
-    if z == 1:
-        return 0.0
-    if e < _ESEP_ECCEQ:
-        return np.nan
-    part = ((e - _ESEP_ECCEQ) / (_EMAX_ECCEQ - _ESEP_ECCEQ)) ** 2
-    inside_root = (part - z) / (1 - z)
-    return inside_root ** (1 / beta)
-
-
-@jit
 def _min_p_grid_edge_kernel(e, z, p_sep, alpha, beta):
     """The grid's inner edge in ``p`` (before any edge buffer), for eccentricity `e`, spin
     coordinate ``z = z_of_a(chi1 * x)`` and separatrix `p_sep`, on the reduced (``x = 1``) point.
@@ -73,7 +60,7 @@ def _min_p_grid_edge_kernel(e, z, p_sep, alpha, beta):
     The single implementation of :meth:`KerrEccentricDomain.min_p`, shared by the Python domain
     and the jitted trajectory boundary kernel so that the two agree bit-for-bit."""
     if _w_of_euz_ecceq(e, 0.0, z, beta) > 1:
-        u_min = _u_where_w_is_unity_kernel(e, z, beta)
+        u_min = _u_where_w_is_unity_ecceq(e, z, beta)
     else:
         u_min = 0.0
     return _p_of_u_ecceq(u_min, p_sep, alpha)
@@ -111,7 +98,9 @@ def _max_e_kernel(p, x, chi1, alpha, beta, buffer):
     """The domain's largest eccentricity at `p`, on the reduced (``x = 1``) point: the single
     implementation of :meth:`KerrEccentricDomain.max_e`, shared with the jitted trajectory
     boundary kernel. Returns NaN where `p` lies inside the separatrix at zero eccentricity plus
-    the buffers (where the Python method raises)."""
+    the buffers, or for a NaN input (where the Python method raises)."""
+    if np.isnan(p) or np.isnan(x) or np.isnan(chi1):
+        return np.nan
     if p < _get_separatrix_kernel_inner(chi1, 0.0, x, TOLERANCE) + _DELTAPMIN_ECCEQ + buffer:
         return np.nan
     # max_e inverts min_p: the domain-of-validity edge sits `buffer` inside the grid edge, so
@@ -126,7 +115,10 @@ def _max_e_kernel(p, x, chi1, alpha, beta, buffer):
 @jit_no_cache
 def _outer_max_e_kernel(p, x, chi1, alpha, beta):
     """The grid's ``w = 1`` edge alone at `p`: the single implementation of
-    :meth:`KerrEccentricDomain.outer_max_e`, shared with the jitted trajectory boundary kernel."""
+    :meth:`KerrEccentricDomain.outer_max_e`, shared with the jitted trajectory boundary kernel.
+    NaN for a NaN input."""
+    if np.isnan(p) or np.isnan(x) or np.isnan(chi1):
+        return np.nan
     e_sep = _e_on_inner_edge_kernel(p, x, chi1)
     e_w = _w_edge_in_kernel(0.0, e_sep, p, chi1, alpha, beta)
     if e_w < e_sep:
@@ -179,9 +171,14 @@ class KerrEccentricDomain(TwoRegionGridDomain):
             from ...trajectory.geodesic import get_separatrix
 
             p_sep_min_buffer = get_separatrix(chi1, 0, x) + self.mapping.DELTAPMIN + buffer
+            if p < p_sep_min_buffer:
+                raise ValueError(
+                    "Interpolation: p out of bounds. Must be greater than innermost stable "
+                    f"circular orbit + buffer = {p_sep_min_buffer}."
+                )
             raise ValueError(
-                "Interpolation: p out of bounds. Must be greater than innermost stable "
-                f"circular orbit + buffer = {p_sep_min_buffer}."
+                f"Could not determine the maximum eccentricity at (p, x, chi1) = ({p}, {x}, "
+                f"{chi1}): an input or an intermediate edge is NaN."
             )
         return emax
 

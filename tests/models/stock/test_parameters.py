@@ -676,3 +676,16 @@ def test_start_on_the_inner_edge_raises_a_clear_waveform_error():
             output_frame="source",
             trajectory_kwargs=dict(duration=100.0),
         )
+
+
+@pytest.mark.parametrize(
+    "p, x, chi1", [(np.nan, 1.0, 0.5), (8.0, np.nan, 0.5), (8.0, 1.0, np.nan)]
+)
+def test_kerreccentric_max_e_rejects_nan_with_its_own_error(p, x, chi1):
+    """A NaN is not reported as a point inside the ISCO, and does not give a spurious edge."""
+    domain = KerrEccentricModelParameters().domain
+    with pytest.raises(ValueError, match="Could not determine the maximum eccentricity"):
+        domain.max_e(p, x, chi1)
+    assert np.isnan(domain.outer_max_e(p, x, chi1))
+    with pytest.raises(ValueError, match="innermost stable circular orbit"):
+        domain.max_e(1.5, 1.0, 0.5)
