@@ -120,18 +120,24 @@ def test_kerr_boundary_kernel_near_the_edges():
 
 
 def test_model_distances_fall_back_where_the_kernel_gives_nan():
-    """The model's distances go through the kernel, but must still raise where the generic
-    implementation does (the kernel signals those points with NaN)."""
-    model = KerrEccentric0PAFluxPEX()
+    """The model's distances go through the kernel, but fall back to the generic implementation
+    where the kernel returns NaN (its signal for points the generic implementation handles)."""
+
+    class NaNKernel(KerrEccentric0PAFluxPEX):
+        _boundary_kernel = staticmethod(lambda y, integrate_backwards, args: np.nan)
+
+    model = NaNKernel()
     model.set_parameters(
         populate_dict_with_mass_parameters(dict(m1=1e6, m2=10.0, chi1=0.5, x=1.0))
     )
-    state = np.array([1.5, 0.3, 0.0, 0.0])  # inside the separatrix
-    assert np.isnan(model.get_boundary_kernel()(state, True, model.get_boundary_kernel_args()))
-    with pytest.raises(ValueError):
-        model.generic_distance_to_backward_boundary(state)
-    with pytest.raises(ValueError):
-        model.distance_to_backward_boundary(state)
+    assert model.get_boundary_kernel() is NaNKernel._boundary_kernel
+    state = np.array([10.0, 0.3, 0.0, 0.0])
+    assert model.distance_to_forward_boundary(
+        state
+    ) == model.generic_distance_to_forward_boundary(state)
+    assert model.distance_to_backward_boundary(
+        state
+    ) == model.generic_distance_to_backward_boundary(state)
 
 
 @pytest.mark.parametrize("model_class", KERNEL_MODELS)
