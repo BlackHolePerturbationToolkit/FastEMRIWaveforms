@@ -140,12 +140,26 @@ def test_model_distances_fall_back_where_the_kernel_gives_nan():
     ) == model.generic_distance_to_backward_boundary(state)
 
 
+@pytest.mark.parametrize(
+    "method",
+    [
+        "get_min_p",
+        "generic_distance_to_forward_boundary",
+        "generic_distance_to_backward_boundary",
+        "fallback_covers_outer_edges",
+    ],
+)
 @pytest.mark.parametrize("model_class", KERNEL_MODELS)
-def test_boundary_kernel_disabled_when_the_boundary_is_customised(model_class):
-    class CustomBoundary(model_class):
-        def get_min_p(self, e, x):
-            return super().get_min_p(e, x) + 1.0
+def test_boundary_kernel_disabled_when_the_boundary_is_customised(model_class, method):
+    stock = getattr(model_class, method)
+    if isinstance(stock, property):
+        override = property(lambda self: stock.fget(self))
+    else:
 
+        def override(self, *args, **kwargs):
+            return stock(self, *args, **kwargs)
+
+    CustomBoundary = type("CustomBoundary", (model_class,), {method: override})
     assert model_class().get_boundary_kernel() is not None
     assert CustomBoundary().get_boundary_kernel() is None
 
@@ -156,13 +170,24 @@ def test_boundary_kernel_disabled_when_the_boundary_is_customised(model_class):
     assert model.get_boundary_kernel() is None
 
 
-def test_boundary_event_subclass_is_not_the_model_boundary():
-    class ShiftedBoundary(BoundaryStoppingCondition):
-        def event_distance_functions(self, t, y, spline_info, integrator):
-            return super().event_distance_functions(t, y, spline_info, integrator) - 0.1
+@pytest.mark.parametrize(
+    "hook",
+    ["event_distance_functions", "get_distances_to_events", "get_sign_changes", "is_terminal"],
+)
+def test_boundary_event_subclass_is_not_the_model_boundary(hook):
+    """The compiled loop skips every hook of the group on the steps it keeps, so a subclass
+    overriding any of them must keep the integration in Python."""
+    stock = getattr(BoundaryStoppingCondition, hook)
+    if isinstance(stock, property):
+        override = property(lambda self: stock.fget(self))
+    else:
 
+        def override(self, *args, **kwargs):
+            return stock(self, *args, **kwargs)
+
+    Custom = type("Custom", (BoundaryStoppingCondition,), {hook: override})
     assert BoundaryStoppingCondition().is_model_boundary
-    assert not ShiftedBoundary().is_model_boundary
+    assert not Custom().is_model_boundary
 
 
 def test_rhs_kernel_used_by_default_when_available():

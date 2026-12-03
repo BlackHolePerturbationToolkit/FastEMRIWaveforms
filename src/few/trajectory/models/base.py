@@ -291,6 +291,9 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
     _BOUNDARY_KERNEL_METHODS = (
         "distance_to_forward_boundary",
         "distance_to_backward_boundary",
+        "generic_distance_to_forward_boundary",
+        "generic_distance_to_backward_boundary",
+        "fallback_covers_outer_edges",
         "parameter_interval",
         "get_min_p",
         "get_separatrix_cache",
