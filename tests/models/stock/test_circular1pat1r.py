@@ -683,7 +683,8 @@ def test_waveform_matches_few_v2(waveform, name):
         parameters,
         output_domain="td",
         output_frame="source",
-        trajectory_kwargs=dict(duration=0.01 * YRSID_SI),
+        # the tolerance the FEW v2 reference was generated with (its default)
+        trajectory_kwargs=dict(duration=0.01 * YRSID_SI, abs_tol=1e-11),
         amplitude_kwargs=dict(override_angle_conventions=True),
     )
     h = _to_host(generator.get_polarisations(dt=DT, output_frame="source"))
