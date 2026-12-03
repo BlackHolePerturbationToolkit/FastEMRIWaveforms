@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from few.odeint.dopr853 import DOPR853
+from few.odeint.dopr853 import DOPR853, DOPR853Batched
 
 
 def integrate(ode, y0, t_end, tol=1e-11, h0=0.1):
@@ -69,3 +69,30 @@ def test_error_is_controlled_by_the_tolerance(tol):
     error = np.abs(y[:, 0] - np.cos(t)).max()
     assert error < 100 * tol
     assert len(t) > 2
+
+
+def batched_harmonic(t, y, dydt):
+    # batched layout: y and dydt have shape (nODE, numSys)
+    dydt[0] = y[1]
+    dydt[1] = -y[0]
+
+
+def test_batched_single_system_with_per_component_tolerance_matches_the_exact_solution():
+    """A tolerance per state component (shape (nODE,)) must apply along the state axis."""
+    integrator = DOPR853Batched(batched_harmonic)
+    integrator.initialise_integrator(abs_tol=np.array([1e-11, 1e-11]), rel_tol=0.0)
+    t, h, y = np.zeros(1), np.full(1, 0.1), np.array([[1.0], [0.0]])
+    while t[0] < 2 * np.pi:
+        h = np.minimum(h, 2 * np.pi - t)
+        integrator.take_step(t, h, y)
+    np.testing.assert_allclose(y[:, 0], [1.0, 0.0], atol=1e-9)
+
+
+def test_batched_stepper_rejects_more_than_one_system():
+    integrator = DOPR853Batched(batched_harmonic)
+    integrator.initialise_integrator(abs_tol=1e-10, rel_tol=0.0)
+    y = np.array([[1.0, 1.0], [0.0, 0.0]])
+    with pytest.raises(NotImplementedError, match="single system"):
+        integrator.take_step(np.zeros(2), np.full(2, 0.1), y)
+    with pytest.raises(NotImplementedError, match="single system"):
+        integrator.prep_evaluate(np.zeros(2), y, np.full(2, 0.1), np.full(2, 0.1), y)
