@@ -903,11 +903,14 @@ class DOPR853:
 
 class DOPR853Batched:
     """
-    A batched version of DOPR853, which can take multiple steps at once.
-    This is not currently supported but may be implemented in future.
+    A batched version of DOPR853, laid out to take steps for several systems at once.
+
+    Only batch size 1 is currently supported: :meth:`take_step` and
+    :meth:`prep_evaluate` raise :class:`NotImplementedError` for more than one system.
 
     Its attributes have the same meaning as those of :class:`DOPR853`, with an extra trailing
     axis over the systems in the batch (e.g. ``K`` has shape ``(n_stages + 1, nODE, numSys)``).
+    Tolerances given per state component (shape ``(nODE,)``) apply along the state axis.
 
     The predictive (Gustafsson) step-size controller is not implemented here; only the
     error-based controller is used.
@@ -988,6 +991,21 @@ class DOPR853Batched:
     def xp(self):
         return np  # xp if self.use_gpu else np
 
+    def _per_component(self, tol):
+        """A tolerance broadcastable against states of shape ``(nODE, numSys)``: a scalar is
+        returned as it is, and one value per state component becomes a broadcasted column, 
+        so that it applies along the state axis """
+        tol = self.xp.asarray(tol, dtype=np.float64)
+        return tol[:, None] if tol.ndim == 1 else tol
+
+    @staticmethod
+    def _check_single_system(num_systems: int) -> None:
+        if num_systems > 1:
+            raise NotImplementedError(
+                f"DOPR853Batched currently supports a batch of a single system only; got "
+                f"{num_systems} systems."
+            )
+
     def dormandPrinceSteps(
         self,
         x,
@@ -1027,8 +1045,9 @@ class DOPR853Batched:
         h,
     ):
         scale = (
-            self.abs_tol
-            + self.xp.maximum(self.xp.abs(solOld), self.xp.abs(solNew)) * self.rel_tol
+            self._per_component(self.abs_tol)
+            + self.xp.maximum(self.xp.abs(solOld), self.xp.abs(solNew))
+            * self._per_component(self.rel_tol)
         )
 
         err53 = (
@@ -1078,6 +1097,7 @@ class DOPR853Batched:
             inds = np.arange(hTemp.shape[0])
 
         nODE, numSysTemp = solOldTemp.shape
+        self._check_single_system(numSysTemp)
 
         self.K_extended = self.xp.empty(
             (dop853_coefficients.N_STAGES_EXTENDED, nODE, numSysTemp),
@@ -1148,6 +1168,7 @@ class DOPR853Batched:
         assert not self.fix_step
         nODE = y0.shape[0]
         numSysTemp = y0.shape[1]
+        self._check_single_system(numSysTemp)
         K = self.K_extended
         h = h0
 

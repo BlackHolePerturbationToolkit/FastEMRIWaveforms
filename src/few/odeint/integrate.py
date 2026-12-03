@@ -72,8 +72,11 @@ class Integrate:
             sets how much is allocated up front; it does not limit trajectory length.
         max_iter: Maximum number of accepted steps before the integrator reports that it did
             not converge. Default is ``DEFAULT_MAX_ITER``.
-        batched: Whether to use the batched version of the integrator.
-        The batched version is not currently supported.
+        batched: Whether to step with :class:`few.odeint.dopr853.DOPR853Batched` (as a batch of
+            a single system) rather than :class:`few.odeint.dopr853.DOPR853`. Batches of more
+            than one system are not supported yet. Note the batched stepper does not implement
+            the predictive step-size controller, so its knots differ slightly from those of the
+            default stepper. Default is ``False``.
         use_rhs_kernel: If ``True``, take steps with :class:`few.odeint.dopr853.DOPR853Jitted`,
             which evaluates the JIT-compiled right-hand side supplied by the model's
             :meth:`few.odeint.base.ODEBase.get_rhs_kernel` rather than calling into
