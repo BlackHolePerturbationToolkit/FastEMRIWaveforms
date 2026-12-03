@@ -21,14 +21,6 @@ from ..domains import PEXDomain
 
 STATE = ParameterRole.STATE
 
-PMIN_1PAT1R = 6.0
-"""Smallest semi-latus rectum covered by the 1PAT1R data (set by the first post-adiabatic
-pieces; the adiabatic ones extend to ``p = 4``)."""
-
-PMAX_1PAT1R = 30.0
-"""Largest semi-latus rectum covered by the 1PAT1R data (set by the first post-adiabatic
-pieces; the adiabatic ones extend to ``p = infinity``)."""
-
 DPMIN_1PAT1R = 0.01
 """Distance from the inner edge of the domain at which 1PAT1R trajectories are stopped."""
 
@@ -44,8 +36,9 @@ class Circular1PAT1RDomain(PEXDomain):
 
     Args:
         edge_buffer: Distance the domain of validity sits inside the inner edge.
-        p_min: Inner edge of the data.
-        p_max: Outer edge of the data.
+        p_min: Inner edge of the data. The model that owns the domain sets it from its data
+            file once that is read; until then the data place no lower limit.
+        p_max: Outer edge of the data, set in the same way.
         use_isco: Whether the inner edge is limited by the innermost stable circular orbit of
             the primary (as for trajectories), or by the data alone (as for amplitudes).
     """
@@ -55,8 +48,8 @@ class Circular1PAT1RDomain(PEXDomain):
     def __init__(
         self,
         edge_buffer: float = DPMIN_1PAT1R,
-        p_min: float = PMIN_1PAT1R,
-        p_max: float = PMAX_1PAT1R,
+        p_min: float = 0.0,
+        p_max: float = np.inf,
         use_isco: bool = True,
     ):
         self.edge_buffer = edge_buffer

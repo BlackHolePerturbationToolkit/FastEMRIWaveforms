@@ -14,6 +14,7 @@ from multispline.spline import CubicSpline
 from scipy.optimize import brentq
 
 from ...core.citations import REFERENCE
+from ...core.deprecation import _warn_renamed
 from ...core.jit import jit
 from ...numerics.splines import cubic_deriv, cubic_eval, pack_cubic_spline
 from ...numerics.tolerance import edge_tol_jit
@@ -547,9 +548,9 @@ class Circular1PAT1R(InspiralPEXBase):
         )
         domain = self.model_parameters.domain
         if domain is not None:
-            # downsampled data may not reach the nominal edges of the domain
-            domain.p_min = max(domain.p_min, self.flux_interpolant.p_min)
-            domain.p_max = min(domain.p_max, self.flux_interpolant.p_max)
+            # the range of p is that of the data (which downsampling can narrow)
+            domain.p_min = self.flux_interpolant.p_min
+            domain.p_max = self.flux_interpolant.p_max
 
     @classmethod
     def module_references(cls) -> list[REFERENCE]:
@@ -682,6 +683,15 @@ class Circular1PAT1R(InspiralPEXBase):
         """
         self.model_parameters.from_template("nu").check_bounds(nu)
         return -25.0 * nu, 25.0 * nu
+
+    def recommended_bounds_a0_from_nu(self, nu: float) -> tuple[float, float]:
+        """Deprecated FEW v2 name of :meth:`recommended_bounds_chi1_from_nu`."""
+        _warn_renamed(
+            "Circular1PAT1R.recommended_bounds_a0_from_nu",
+            "Circular1PAT1R.recommended_bounds_chi1_from_nu",
+            stacklevel=2,
+        )
+        return self.recommended_bounds_chi1_from_nu(nu)
 
     def get_rhs_kernel(self):
         if not _flux_kernel_supported(self):

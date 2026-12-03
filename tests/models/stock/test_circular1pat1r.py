@@ -486,6 +486,27 @@ def test_recommended_bounds():
     assert model.recommended_bounds_chi1_from_nu(nu) == pytest.approx((-0.25, 0.25))
     with pytest.raises(ValueError):
         model.recommended_bounds_p0_from_nu(0.3)
+    with pytest.warns(DeprecationWarning, match="recommended_bounds_chi1_from_nu"):
+        assert model.recommended_bounds_a0_from_nu(nu) == pytest.approx((-0.25, 0.25))
+
+
+def test_range_of_p_is_that_of_the_data():
+    import h5py
+
+    from few import get_file_manager
+    from few.trajectory.models import Circular1PAT1R
+    from few.trajectory.models.circular1pat1r import ENERGY_KEY, FLUX_KEYS
+
+    model = Circular1PAT1R()
+    with h5py.File(
+        get_file_manager().get_file(model.flux_interpolant.filename)
+    ) as data:
+        grids = [data[key.rsplit("/", 1)[0] + "/Grid"][()] for key in FLUX_KEYS]
+        energy_grid = data[ENERGY_KEY.rsplit("/", 1)[0] + "/Grid"][()]
+    p_min = max(energy_grid[0], *(1.0 / grid[-1] for grid in grids))
+    p_max = min(energy_grid[-1], *(1.0 / grid[0] for grid in grids if grid[0] > 0))
+    domain = model.model_parameters.domain
+    assert (domain.p_min, domain.p_max) == (p_min, p_max)
 
 
 def test_trajectory_pickles():
