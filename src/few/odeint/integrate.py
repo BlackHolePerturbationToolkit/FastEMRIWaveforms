@@ -341,7 +341,12 @@ class Integrate:
                 # take as many steps as possible in compiled code; it hands back (uncommitted) the
                 # first step that needs the Python loop below
                 resume_step_loop = False
-                t, h, niter, committed = self._run_step_loop(t, h, y, niter)
+                t, h, niter, committed, failed = self._run_step_loop(t, h, y, niter)
+                if failed:
+                    # the Python loop handles the failing step; a kernel that failed once is
+                    # likely to fail again on the steps that follow (they lie near a domain
+                    # edge), so they are left to the Python loop too
+                    use_step_loop = False
                 if committed:
                     t_prev = t
                     y_prev = y[:]
@@ -433,8 +438,14 @@ class Integrate:
 
     def _run_step_loop(
         self, t: np.ndarray, h: np.ndarray, y: np.ndarray, niter: int
-    ) -> Tuple[np.ndarray, np.ndarray, int, int]:
+    ) -> Tuple[np.ndarray, np.ndarray, int, int, bool]:
         """Take steps in the JIT-compiled loop, committing them to the trajectory buffers.
+
+        A kernel raising a ``ValueError`` (e.g. a root-finder failing to converge near a domain
+        edge) is the failure the Python loop treats as a failed step: the steps committed before
+        it stand, and the caller continues from there in Python. Any other exception is a
+        defect, e.g. a numba typing error in a kernel or a mismatched argument tuple, and
+        propagates.
 
         Args:
             t: Current time.
@@ -443,7 +454,8 @@ class Integrate:
             niter: Number of steps taken so far.
 
         Returns:
-            (new time, new proposed step size, new step count, number of steps committed)
+            (new time, new proposed step size, new step count, number of steps committed,
+            whether a kernel raised)
         """
         if self.events:
             boundary_kernel = self.model.get_boundary_kernel()
@@ -457,6 +469,7 @@ class Integrate:
             dtype=np.int64,
         )
         step_before = self.integrator_step
+        failed = False
         try:
             self.dopr.run_steps(
                 boundary_kernel,
@@ -473,11 +486,14 @@ class Integrate:
                 self.max_iter,
                 MAX_CONSECUTIVE_FAILED_STEPS,
             )
-        except Exception as error:
-            # resume from the last committed step
-            # Python loop reports any genuine failure
+        except ValueError as error:
+            # resume from the last committed step; the Python loop reports any genuine failure
+            failed = True
             get_logger().info(
-                "Compiled integration loop raised %r; continuing in Python.", error
+                "Compiled integration loop raised %r at t = %.6g; continuing in Python for "
+                "the rest of the integration.",
+                error,
+                float_state[0],
             )
 
         self.bad_num = int(int_state[1])
@@ -488,6 +504,7 @@ class Integrate:
             np.array(float_state[1]),
             int(int_state[3]),
             self.integrator_step - step_before,
+            failed,
         )
 
     def _event_distance_wrap(

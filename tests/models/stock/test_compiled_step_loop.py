@@ -284,6 +284,53 @@ def test_compiled_step_loop_matches_python_loop(
     _assert_same_outcome(compiled, python)
 
 
+def _failing_run_steps(monkeypatch, error):
+    """Make the compiled loop take a few steps and then raise `error`, as a kernel would.
+    Returns the list of times the loop was entered at."""
+    from few.odeint.dopr853 import DOPR853Jitted
+
+    original = DOPR853Jitted.run_steps
+    entered = []
+
+    def run_steps(self, boundary_kernel, boundary_args, integrate_backwards, y, float_state,
+                  int_state, *args):
+        entered.append(float(float_state[0]))
+        # stop after a few committed steps, as a kernel failing mid-loop would
+        max_iter = int_state[3] + 3
+        original(self, boundary_kernel, boundary_args, integrate_backwards, y, float_state,
+                 int_state, *args[:-2], max_iter, args[-1])
+        raise error
+
+    monkeypatch.setattr(DOPR853Jitted, "run_steps", run_steps)
+    return entered
+
+
+def test_compiled_loop_left_after_a_kernel_value_error(monkeypatch, python_loop_only, caplog):
+    """A ValueError from a kernel is a failed step to the Python loop: the integration continues
+    there, without re-entering the compiled loop, and gives the same trajectory."""
+    trajectory = EvolveTrajectory(model=KerrEccentric0PAFluxPEX)
+    parameters = dict(m1=1e6, m2=10.0, chi1=0.9, p=8.4, e=0.5, x=1.0, Phi_phi=0.0, Phi_r=0.0)
+    entered = _failing_run_steps(monkeypatch, ValueError("root-finder failed"))
+    with caplog.at_level("INFO", logger="few"):
+        compiled = _run(trajectory, dict(parameters), duration=4 * YRSID)
+    assert len(entered) == 1
+    assert "continuing in Python" in caplog.text
+    monkeypatch.undo()
+    python_loop_only()
+    python = _run(trajectory, dict(parameters), duration=4 * YRSID)
+    _assert_same_outcome(compiled, python)
+
+
+def test_compiled_loop_propagates_other_kernel_errors(monkeypatch):
+    """Anything but a ValueError is a defect (e.g. a numba typing error in a kernel), not a
+    failed step, so it is not hidden by falling back to Python."""
+    trajectory = EvolveTrajectory(model=KerrEccentric0PAFluxPEX)
+    parameters = dict(m1=1e6, m2=10.0, chi1=0.9, p=8.4, e=0.5, x=1.0, Phi_phi=0.0, Phi_r=0.0)
+    _failing_run_steps(monkeypatch, TypeError("mismatched args"))
+    with pytest.raises(TypeError, match="mismatched args"):
+        trajectory(parameters, duration=4 * YRSID)
+
+
 OTHER_MODEL_CASES = [
     (KerrEccentric0PAFluxELQ, dict(chi1=0.9, **_constants(0.9, 8.4, 0.5, 1.0))),
     (KerrEccentric0PAFluxELQ, dict(chi1=0.5, **_constants(0.5, 12.0, 0.3, -1.0))),
