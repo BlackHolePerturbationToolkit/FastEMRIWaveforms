@@ -38,6 +38,23 @@ set(FEW_CUDA_ARCH "native"
 set(FEW_MARCH "native"
     CACHE STRING "Value of the -march compiler option if supported by compiler")
 
+# FEW_WITH_METAL controls the compilation of the Apple Metal backend, which runs
+# the time-domain mode summation on the GPU of Apple Silicon Macs and uses the
+# CPU backend for everything else. It defaults to ON on Apple Silicon and to
+# OFF elsewhere, and requires the CPU backend.
+set(_FEW_APPLE_SILICON OFF)
+if(APPLE)
+  if(CMAKE_OSX_ARCHITECTURES)
+    if(CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
+      set(_FEW_APPLE_SILICON ON)
+    endif()
+  elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+    set(_FEW_APPLE_SILICON ON)
+  endif()
+endif()
+option(FEW_WITH_METAL "Whether to compile the Apple Metal backend"
+       ${_FEW_APPLE_SILICON})
+
 # ---- Phony target for project specific properties ----
 add_library(fastemriwaveforms INTERFACE)
 
@@ -110,6 +127,28 @@ get_target_property(_FEW_WITH_GPU fastemriwaveforms WITH_GPU)
 if(_FEW_WITH_GPU)
   enable_language(CUDA)
   find_package(CUDAToolkit REQUIRED)
+endif()
+
+# ---- Handle Metal support ----
+get_target_property(_FEW_WITH_CPU_FOR_METAL fastemriwaveforms WITH_CPU)
+if(FEW_WITH_METAL AND DEFINED ENV{READTHEDOCS})
+  message(
+    STATUS
+      "FEW Metal backend generation is disabled in ReadTheDocs build context.")
+  set_target_properties(fastemriwaveforms PROPERTIES WITH_METAL OFF)
+elseif(FEW_WITH_METAL AND NOT _FEW_APPLE_SILICON)
+  message(FATAL_ERROR "FEW_WITH_METAL=ON requires an Apple Silicon Mac.")
+elseif(FEW_WITH_METAL AND NOT _FEW_WITH_CPU_FOR_METAL)
+  message(
+    STATUS "FEW Metal backend is disabled as the CPU backend is not compiled.")
+  set_target_properties(fastemriwaveforms PROPERTIES WITH_METAL OFF)
+elseif(FEW_WITH_METAL)
+  message(STATUS "FEW Metal backend is enabled.")
+  set_target_properties(fastemriwaveforms PROPERTIES WITH_METAL ON)
+  enable_language(OBJCXX)
+else()
+  message(STATUS "FEW Metal backend is disabled.")
+  set_target_properties(fastemriwaveforms PROPERTIES WITH_METAL OFF)
 endif()
 
 # ---- Include sources ----

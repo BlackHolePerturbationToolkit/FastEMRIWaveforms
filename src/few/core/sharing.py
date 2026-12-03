@@ -11,9 +11,10 @@ Two mechanisms are provided:
   The cache holds weak references: the data is freed once no model uses it any more.
 
 * :func:`export_model` / :func:`import_model`, which hand a model to other processes (e.g.
-  ``multiprocessing`` workers) without copying its large GPU arrays. The exporting process keeps
-  the data; importing processes map the same device memory through CUDA IPC, so they neither read
-  the data files nor allocate the arrays again.
+  ``multiprocessing`` workers) without each of them holding its large arrays. The exporting
+  process keeps the data and importing processes map the same memory, so they neither read the
+  data files nor allocate the arrays again. Arrays on a CUDA device are mapped through CUDA IPC;
+  arrays in host memory (the CPU and Metal backends) through POSIX shared memory.
 """
 
 from __future__ import annotations
@@ -26,7 +27,10 @@ import pickle
 import sys
 import threading
 import weakref
+from multiprocessing import shared_memory
 from typing import Any, Callable, Hashable, Optional
+
+import numpy as np
 
 from ..cutils import Backend
 from .globals import get_backend, get_first_backend
@@ -158,7 +162,7 @@ def num_shared_modules() -> int:
 
 
 # ---------------------------------------------------------------------------------------------
-# Export / import between processes with CUDA IPC
+# Export / import between processes: CUDA IPC for device arrays, shared memory for host arrays
 # ---------------------------------------------------------------------------------------------
 
 _libcuda = None
@@ -214,6 +218,198 @@ def _open_ipc_array(handle, alloc_size, offset, shape, strides, dtype, device_id
     return cp.ndarray(shape, dtype, cp.cuda.MemoryPointer(mem, offset), strides=strides)
 
 
+_segments_lock = threading.RLock()
+# id of an array owning exported memory -> (segment, address of the owner's first byte, weak
+# reference to this process's array over the segment). Both the array the data was copied from
+# and this process's array over the segment are entered, the latter referring to itself.
+_exported_segments: dict[int, tuple[Any, int, Any]] = {}
+_attached_segments: dict[str, Any] = {}  # segment name -> mapping, per importing process
+
+
+def _buffer_owner(array: np.ndarray) -> np.ndarray:
+    """The array owning the memory `array` views (itself, unless it is a view of another array)."""
+    owner = array
+    while isinstance(owner.base, np.ndarray):
+        owner = owner.base
+    return owner
+
+
+def _release_segment(owner_id: int) -> None:
+    """Forget an array that owned exported memory, and free the shared segment once no array of
+    this process refers to it any more. Processes that have already mapped it keep their mapping."""
+    with _segments_lock:
+        entry = _exported_segments.pop(owner_id, None)
+        if entry is None or any(other[0] is entry[0] for other in _exported_segments.values()):
+            return
+    segment = entry[0]
+    try:
+        segment.close()
+    except BufferError:  # still viewed by an array that is being torn down: freed with it
+        pass
+    try:
+        segment.unlink()
+    except FileNotFoundError:  # already removed, e.g. by the resource tracker
+        pass
+
+
+def _export_host_array(array: np.ndarray) -> tuple[str, int, int, bool]:
+    """Place the memory `array` views in a shared memory segment, once per owning array, and
+    return ``(segment name, segment size, offset of the array's first element, standalone)``.
+
+    Views of one owner (e.g. an array and its flattened view) map to the same segment, so they
+    still alias each other in the importing processes. If the owner is not a contiguous NumPy
+    array (e.g. a strided view of some other buffer), `array` is shared on its own instead, in C
+    order (`standalone`). The segment lives until no array of this process refers to it: neither
+    the owning array nor, after :func:`_rebind_host_arrays`, the arrays viewing the segment.
+    """
+    owner = _buffer_owner(array)
+    standalone = not (owner.flags.c_contiguous or owner.flags.f_contiguous)
+    if standalone:
+        owner = array
+    with _segments_lock:
+        entry = _exported_segments.get(id(owner))
+        if entry is None:
+            segment = shared_memory.SharedMemory(create=True, size=max(owner.nbytes, 1))
+            # same memory layout as the owner, so that the strides of its views stay valid
+            order = "C" if standalone or owner.flags.c_contiguous else "F"
+            local = np.ndarray(owner.shape, owner.dtype, buffer=segment.buf, order=order)
+            local[...] = owner
+            entry = (segment, owner.__array_interface__["data"][0], weakref.ref(local))
+            _exported_segments[id(owner)] = entry
+            _exported_segments[id(local)] = (
+                segment, local.__array_interface__["data"][0], entry[2],
+            )
+            weakref.finalize(owner, _release_segment, id(owner))
+            weakref.finalize(local, _release_segment, id(local))
+            _pending_locals.append(local)  # kept until the export has rebound (or not) its arrays
+        segment, low, _ = entry
+    offset = 0 if standalone else array.__array_interface__["data"][0] - low
+    return segment.name, owner.nbytes, offset, standalone
+
+
+_pending_locals: list[np.ndarray] = []
+
+
+def _local_view(array: np.ndarray) -> Optional[np.ndarray]:
+    """This process's view of the shared copy of an exported `array`, or None if `array` already
+    views the shared copy (or was not exported)."""
+    owner = _buffer_owner(array)
+    standalone = not (owner.flags.c_contiguous or owner.flags.f_contiguous)
+    if standalone:
+        owner = array
+    with _segments_lock:
+        entry = _exported_segments.get(id(owner))
+    if entry is None:
+        return None
+    local = entry[2]()
+    if local is owner:
+        return None
+    if local is None:
+        # the shared copy was made by an export that left the model untouched
+        segment = entry[0]
+        order = "C" if standalone or owner.flags.c_contiguous else "F"
+        local = np.ndarray(owner.shape, owner.dtype, buffer=segment.buf, order=order)
+        reference = weakref.ref(local)
+        with _segments_lock:
+            _exported_segments[id(owner)] = (segment, entry[1], reference)
+            _exported_segments[id(local)] = (segment, local.__array_interface__["data"][0], reference)
+        weakref.finalize(local, _release_segment, id(local))
+    if standalone:
+        view = local.view()
+    else:
+        offset = array.__array_interface__["data"][0] - entry[1]
+        view = np.ndarray(array.shape, array.dtype, buffer=local, offset=offset, strides=array.strides)
+    view.flags.writeable = array.flags.writeable
+    return view
+
+
+def _rebind_host_arrays(root: Any, shared: dict[int, Any]) -> None:
+    """Make the exporter use the shared copy of its exported host arrays as well: every reference
+    to one in an instance attribute, dict or list reachable from `root` is replaced by an equal
+    view of the shared copy, so that the original can be freed and the data is held once.
+
+    Arrays referenced from elsewhere (a tuple, or outside `root`) keep the original alive there.
+    """
+    array_types = _array_types()
+    replacements: dict[int, np.ndarray] = {}
+
+    def replacement(value):
+        if type(value) is not np.ndarray or id(value) not in shared:
+            return None
+        if id(value) not in replacements:
+            view = _local_view(value)
+            if view is None:
+                return None
+            replacements[id(value)] = view
+        return replacements[id(value)]
+
+    seen: set[int] = set()
+    stack = [root]
+    while stack:
+        obj = stack.pop()
+        if id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        cls = type(obj)
+        if issubclass(cls, array_types):
+            continue
+        container = None
+        if issubclass(cls, (dict, list)):
+            container = obj
+        elif _is_ours(cls):
+            try:
+                attrs = object.__getattribute__(obj, "__dict__")
+            except AttributeError:
+                attrs = None
+            container = attrs if isinstance(attrs, dict) else None
+        if container is not None:
+            items = list(container.items()) if isinstance(container, dict) else list(enumerate(container))
+            for key, value in items:
+                new = replacement(value)
+                if new is not None:
+                    container[key] = new
+        stack.extend(_children(obj, array_types))
+
+
+def _attach_segment(name: str):
+    """Map a shared memory segment created by another process, without taking ownership of it."""
+    if sys.version_info >= (3, 13):
+        return shared_memory.SharedMemory(name=name, track=False)
+    # Before Python 3.13, attaching registers the segment with this process's resource tracker,
+    # which would remove it (for every process) when this process exits. Only the exporter owns it.
+    from multiprocessing import resource_tracker
+
+    register = resource_tracker.register
+    resource_tracker.register = lambda *args, **kwargs: None
+    try:
+        return shared_memory.SharedMemory(name=name)
+    finally:
+        resource_tracker.register = register
+
+
+def _open_host_array(name, size, offset, shape, strides, dtype, owner_pid):
+    """Unpickle an exported host array as a read-only view of the exporter's shared memory."""
+    if owner_pid == os.getpid():
+        raise ValueError(
+            "import_model() must be called in another process than export_model(): within one "
+            "process, models already share their data through the module cache."
+        )
+    with _segments_lock:
+        segment = _attached_segments.get(name)
+        if segment is None:
+            try:
+                segment = _attach_segment(name)
+            except FileNotFoundError as exc:
+                raise RuntimeError(
+                    "The shared memory of an exported model no longer exists: the exporting "
+                    "process must keep the model alive while it is being imported."
+                ) from exc
+            _attached_segments[name] = segment
+    array = np.ndarray(shape, dtype, buffer=segment.buf, offset=offset, strides=strides)
+    array.flags.writeable = False
+    return array
+
+
 def _set_state(obj, state):
     """State setter for modules pickled by state: avoids looking up ``__setstate__`` on the
     half-built object, and enters shared modules into the importing process's cache."""
@@ -230,11 +426,26 @@ def _is_ours(cls: type) -> bool:
     return any(c.__module__.partition(".")[0] == _PACKAGE for c in cls.__mro__)
 
 
-def _children(obj, cp) -> list:
+def _cupy():
+    """The CuPy module, or None if it is not installed."""
+    try:
+        import cupy
+    except ImportError:
+        return None
+    return cupy
+
+
+def _array_types() -> tuple[type, ...]:
+    """The array classes that can be shared between processes: NumPy's and, if installed, CuPy's."""
+    cp = _cupy()
+    return (np.ndarray,) if cp is None else (np.ndarray, cp.ndarray)
+
+
+def _children(obj, array_types: tuple[type, ...]) -> list:
     """The objects the export search descends into from `obj`: container items, and the instance
     attributes of FEW objects (not those of other libraries, e.g. compiled kernels)."""
     cls = type(obj)  # not isinstance(), which even a dead weak proxy answers with an error
-    if issubclass(cls, cp.ndarray):
+    if issubclass(cls, array_types):
         return []
     if issubclass(cls, dict):
         return list(obj.values())
@@ -260,17 +471,17 @@ def _shareable_flag(obj) -> Optional[bool]:
 
 
 def _shared_arrays(root: Any, min_bytes: int) -> dict[int, Any]:
-    """The CuPy arrays of at least `min_bytes` to export through CUDA IPC (by id): those that
-    belong to shareable modules, which are read-only once built.
+    """The arrays of at least `min_bytes` to share with importing processes (by id): the CuPy
+    and NumPy arrays that belong to shareable modules, which are read-only once built.
 
     An array belongs to the nearest module above it that has a ``shareable`` flag: objects without
     the flag (e.g. the spline evaluators inside an amplitude model) inherit it from the object
     holding them, while a module setting ``shareable = False`` keeps its arrays private even inside
     a shareable one. Arrays that are not shared (e.g. work buffers a module overwrites on every
     call) are copied, so that each importer has its own: sharing them would make every importing
-    process write to the same device memory.
+    process write to the same memory.
     """
-    import cupy as cp
+    array_types = _array_types()
 
     shared: dict[int, Any] = {}
     seen: set[tuple[int, bool]] = set()
@@ -283,18 +494,18 @@ def _shared_arrays(root: Any, min_bytes: int) -> dict[int, Any]:
         flag = _shareable_flag(obj)
         if flag is not None:
             inside = flag
-        if issubclass(type(obj), cp.ndarray):
+        if issubclass(type(obj), array_types):
             if inside and obj.nbytes >= min_bytes:
                 shared[id(obj)] = obj  # keep it referenced, so that its id stays unique
             continue
-        stack.extend((child, inside) for child in _children(obj, cp))
+        stack.extend((child, inside) for child in _children(obj, array_types))
     return shared
 
 
 def _shared_array_holders(root: Any, shared: dict[int, Any]) -> set[int]:
     """ids of the objects from which a shared array can be reached. They are pickled by state:
     reconstructing them would load or allocate the shared data again."""
-    import cupy as cp
+    array_types = _array_types()
 
     found: dict[int, bool] = {}
 
@@ -303,7 +514,7 @@ def _shared_array_holders(root: Any, shared: dict[int, Any]) -> set[int]:
         if key in found:
             return found[key]
         found[key] = False  # also breaks cycles
-        holds = key in shared or any([visit(child) for child in _children(obj, cp)])
+        holds = key in shared or any([visit(child) for child in _children(obj, array_types)])
         found[key] = holds
         return holds
 
@@ -312,7 +523,7 @@ def _shared_array_holders(root: Any, shared: dict[int, Any]) -> set[int]:
 
 
 def _large_array_holders(root: Any, min_bytes: int) -> set[int]:
-    """ids of the objects from which a shared CuPy array (see :func:`_shared_arrays`) of at least
+    """ids of the objects from which a shared array (see :func:`_shared_arrays`) of at least
     `min_bytes` can be reached."""
     return _shared_array_holders(root, _shared_arrays(root, min_bytes))
 
@@ -320,9 +531,9 @@ def _large_array_holders(root: Any, min_bytes: int) -> set[int]:
 class _ExportPickler(pickle.Pickler):
     def __init__(self, file, shared: dict[int, Any], holders: set[int], cp: Any = None):
         super().__init__(file, protocol=pickle.HIGHEST_PROTOCOL)
-        self.shared = shared  # id -> array, of the arrays to export through CUDA IPC
+        self.shared = shared  # id -> array, of the arrays to share rather than copy
         self.holders = holders
-        self.cp = cp  # None without CuPy: nothing is shared, everything is pickled as usual
+        self.cp = cp  # None without CuPy: only host arrays are shared
         self.handles: dict[int, tuple[bytes, int]] = {}  # allocation base -> (handle, size)
         self.devices: set[int] = set()
         self.shared_bytes = 0
@@ -333,7 +544,17 @@ class _ExportPickler(pickle.Pickler):
             # by name (e.g. in the arguments recorded by modules pickled by state)
             return get_backend, (obj.name,)
         cp = self.cp
+        if id(obj) in self.shared and type(obj) is np.ndarray:
+            name, size, offset, standalone = _export_host_array(obj)
+            return _open_host_array, (
+                name, size, offset, obj.shape, None if standalone else obj.strides,
+                obj.dtype.str, os.getpid(),
+            )
         if cp is not None and id(obj) in self.shared and isinstance(obj, cp.ndarray):
+            if not sys.platform.startswith("linux"):
+                raise NotImplementedError(
+                    "CUDA IPC, used by export_model for device arrays, is only available on Linux."
+                )
             device = obj.device
             with device:
                 if device.id not in self.devices:
@@ -368,13 +589,23 @@ class _ExportPickler(pickle.Pickler):
         return NotImplemented
 
 
-def export_model(model: Any, min_bytes: int = 1 << 20) -> bytes:
+def export_model(model: Any, min_bytes: int = 1 << 20, move_host_arrays: bool = True) -> bytes:
     """Serialise `model` (e.g. a waveform model) for :func:`import_model` in other processes,
-    without copying its large, read-only GPU arrays.
+    without each of them holding a copy of its large, read-only arrays.
 
-    Every CuPy array of at least `min_bytes` that belongs to a ``shareable`` module (one that is
-    read-only once built, e.g. the spline-based amplitude models) is replaced by a CUDA IPC handle
-    to its device memory, which importing processes map instead of allocating their own copy.
+    Every array of at least `min_bytes` that belongs to a ``shareable`` module (one that is
+    read-only once built, e.g. the spline-based amplitude models) is replaced by a reference to
+    memory that importing processes map instead of allocating their own copy:
+
+    * A CuPy array (the CUDA backends) by a CUDA IPC handle to its device memory.
+    * A NumPy array (the CPU and Metal backends) by the name of a POSIX shared memory segment
+      holding a copy of it. The copy is made once per array, however often the model is exported.
+      With `move_host_arrays` (the default), `model` is then switched over to the shared copy
+      too, so that the exporting process also holds the data only once: the references to the
+      exported arrays in its modules are replaced by equal views of the shared memory, which
+      frees the originals unless something else still refers to them. The shared memory is
+      freed when the exporter's arrays over it are garbage collected, or when it exits.
+
     Arrays of other modules are never shared, as their owners may write to them; they are copied,
     so that each importer has its own. An object without a ``shareable`` flag (e.g. a spline
     evaluator inside an amplitude model) follows the module holding it. Modules holding shared
@@ -384,39 +615,44 @@ def export_model(model: Any, min_bytes: int = 1 << 20) -> bytes:
 
     Requirements:
 
-    * The exporting process must keep `model` (or at least its large arrays) alive, and must
-      outlive every importing process's use of it: the importers only map its memory.
-    * Importing processes must not be forked from a process that has already initialised CUDA
-      (use the ``spawn`` or ``forkserver`` start method), and must use the same GPU (selected
-      before importing; it is checked by PCI bus id).
-    * CUDA IPC is only available on Linux.
+    * The exporting process must keep `model` (or at least its large arrays) alive until every
+      importing process has imported it. For device arrays it must also outlive every importing
+      process's use of them, as the importers only map its device memory.
+    * Importing processes must be other processes than the exporter, and should be started with
+      the ``spawn`` or ``forkserver`` method: a forked process must not use CUDA or Metal if its
+      parent has already initialised them.
+    * For device arrays, importing processes must use the same GPU (selected before importing;
+      it is checked by PCI bus id), and the platform must be Linux (CUDA IPC).
 
     Parameters:
         model: The object to export.
-        min_bytes: Size from which a CuPy array of a shareable module is shared rather than copied.
+        min_bytes: Size from which an array of a shareable module is shared rather than copied.
+        move_host_arrays: Whether to make `model` itself use the shared copy of its exported
+            NumPy arrays. If False, `model` is left untouched and the exporting process holds
+            those arrays twice (its own and the shared copy).
 
     Returns:
         The serialised model.
     """
-    if not sys.platform.startswith("linux"):
-        raise NotImplementedError("CUDA IPC, used by export_model, is only available on Linux.")
-    try:
-        import cupy as cp
-    except ImportError:
-        cp, shared, holders = None, {}, set()
-    else:
-        shared = _shared_arrays(model, min_bytes)
-        holders = _shared_array_holders(model, shared)
+    shared = _shared_arrays(model, min_bytes)
+    holders = _shared_array_holders(model, shared)
     buffer = io.BytesIO()
-    _ExportPickler(buffer, shared, holders, cp).dump(model)
+    with _segments_lock:
+        try:
+            _ExportPickler(buffer, shared, holders, _cupy()).dump(model)
+            if move_host_arrays:
+                _rebind_host_arrays(model, shared)
+        finally:
+            _pending_locals.clear()
     return buffer.getvalue()
 
 
 def import_model(data: bytes) -> Any:
     """Rebuild a model serialised by :func:`export_model` in another process.
 
-    Its large GPU arrays are views of the exporting process's device memory, so they must be
-    treated as read-only. Shared modules (e.g. the amplitude generator) are entered into this
+    Its large arrays are views of the exporting process's device memory or of its shared host
+    memory, so they must be treated as read-only (the host arrays are marked as such). Shared
+    modules (e.g. the amplitude generator) are entered into this
     process's module cache, so waveform models built later in this process with the same options
     share them too.
     """

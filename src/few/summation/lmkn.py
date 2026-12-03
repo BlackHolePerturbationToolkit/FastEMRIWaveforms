@@ -232,8 +232,8 @@ class LMKNInterpolatedTDModeSum(
                 f"precision must be 'single', 'double' or 'half', got {precision!r}."
             )
         if precision == "half":
-            if not self.backend.uses_gpu:
-                raise ValueError("precision='half' is only available on GPU backends.")
+            if not self.backend.uses_cuda:
+                raise ValueError("precision='half' is only available on CUDA backends.")
             if self.mode_groups is not None:
                 raise ValueError("precision='half' does not support mode grouping.")
 
@@ -379,7 +379,7 @@ class LMKNInterpolatedFDModeSum(
 
     @property
     def _device(self) -> int:
-        return self.xp.cuda.Device().id if self.backend.uses_gpu else -1
+        return self.xp.cuda.Device().id if self.backend.uses_cuda else -1
 
     def bin_ranges(
         self,

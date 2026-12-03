@@ -50,6 +50,7 @@ The list of available backends is:
 - `cpu`: Use the CPU itself for accelerated computations
 - `cuda12x`: Use a NVIDIA GPU with CUDA 12.x drivers
 - `cuda13x`: Use a NVIDIA GPU with CUDA 13.x drivers
+- `metal`: Use the GPU of an Apple Silicon Mac for the time-domain mode summation (see [below](#apple-metal-backend))
 
 By default, all these backends can be used provided they are installed and have required software and hardware available.
 A class that supports only CPU will only attempt to use he `cpu` backend, whilst a class with hybrid GPU/CPU support will
@@ -66,6 +67,32 @@ Example:
 - On a computer with a NVIDIA GPU and CUDA 12.x drivers, setting `enabled_backends = ['cuda12x', 'cpu']` ensures that
   the CUDA 12.x backend will be loaded and that CPU only classes are still supported. If for any reason, the CUDA 12.x backend
   cannot be loaded, FEW will fail to run (and the message error should explain the failure and suggest mitigation strategies).
+
+#### Apple Metal backend
+
+On Apple Silicon Macs, the `metal` backend runs the interpolated time-domain mode summation (usually the most
+expensive step of generating a long waveform) on the GPU through [Metal](https://developer.apple.com/metal/). Everything
+else (trajectories, amplitudes, frequency-domain summation, ...) runs exactly as with the `cpu` backend, on NumPy arrays.
+
+Unlike the CUDA backends, `metal` is never selected automatically. Request it with `force_backend`:
+
+```python
+from few.waveform.models import GSFEccentricWaveform
+
+waveform = GSFEccentricWaveform(force_backend="metal")
+```
+
+Metal has no double-precision arithmetic, so the two `precision` settings of the summation are implemented as follows:
+
+- `precision="single"` (the default) works as on the other backends: the orbital phases are evaluated and reduced
+  modulo 2π in double precision on the CPU, and the rest of the sum is done in single precision on the GPU, with relative
+  errors of ~1e-6 against `"double"`.
+- `precision="double"` uses double-single arithmetic on the GPU (each value is held as the sum of two single-precision
+  numbers, giving about 48 significant bits). It agrees with the `cpu` backend to ~1e-12 or better, and takes several
+  times longer than `"single"`.
+
+`precision="half"` is specific to CUDA. Summations with mode grouping (`group_modes_by`) are not implemented on Metal
+and silently use the CPU kernel instead.
 
 
 ### File manager
@@ -171,7 +198,7 @@ General configuration options:
 |---|---|---|---|---|---|
 | `log_level` | `log-level` | `FEW_LOG_LEVEL` | `--log-level` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |  |
 | `log_format` | `log-format` | `FEW_LOG_FORMAT` | `--log-format` | Any format string supported by [`logging.Formatter`](https://docs.python.org/3/library/logging.html#logging.Formatter) |  |
-| `enabled_backends` | `enabled-backends` | `FEW_ENABLED_BACKENDS` | `--enable-backend` | `cpu`, `cuda12x`, `cuda13x` | ";"-separated list of values. The CLI parameter can be used multiple time for each enabled backend. |
+| `enabled_backends` | `enabled-backends` | `FEW_ENABLED_BACKENDS` | `--enable-backend` | `cpu`, `cuda12x`, `cuda13x`, `metal` | ";"-separated list of values. The CLI parameter can be used multiple time for each enabled backend. |
 | `file_registry_path` | `file-registry` | `FEW_FILE_REGISTRY` | `--file-registry` | Path to a `registry.yml` file |  |
 | `file_extra_registry_paths` | `file-extra-registries` | `FEW_FILE_EXTRA_REGISTRIES` | `--extra-file-registry` | ";"-separated list of registry files | (1) |
 | `file_storage_path` | `file-storage-dir` | `FEW_FILE_STORAGE_DIR` | `--storage-dir` | Absolute path, or relative to current working directory | Directory must already exist |

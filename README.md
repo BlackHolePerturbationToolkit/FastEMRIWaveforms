@@ -55,6 +55,8 @@ conda create --name few_cuda -c conda-forge --override-channels python=3.12 fast
 conda activate few_cuda
 ```
 
+On Apple Silicon Macs, builds from source include a `metal` backend which runs the time-domain mode summation on the GPU. It is never selected automatically: request it with `force_backend="metal"` (see the [backends documentation](https://fastemriwaveforms.readthedocs.io/en/stable/user/cfg.html)).
+
 In a Python file or Jupyter notebook, import the package as follows:
 
 ```py3

@@ -11,6 +11,7 @@
 # GPU backend need to be compiled. Let's retrieve these information here:
 get_target_property(FEW_WITH_CPU fastemriwaveforms WITH_CPU)
 get_target_property(FEW_WITH_GPU fastemriwaveforms WITH_GPU)
+get_target_property(FEW_WITH_METAL fastemriwaveforms WITH_METAL)
 
 # Adapter to let inplace editable install work: the compiled backend will be
 # placed into the source-tree in the 'src' directory:
@@ -178,6 +179,42 @@ if(FEW_WITH_GPU)
   target_sources(
     few_gpu_pyinterp PUBLIC FILE_SET HEADERS FILES cuda_complex.hpp global.h
                             interpolate.hh)
+endif()
+
+# IV. Declare the Metal backend: the time-domain mode summation on Apple GPUs. Its
+# other methods are those of the CPU backend (see few.cutils.MetalBackend).
+if(FEW_WITH_METAL)
+  add_custom_command(
+    OUTPUT "pymetal.cxx"
+    COMMENT "Cythonize pymetal.pyx into pymetal.cxx"
+    COMMAND
+      Python::Interpreter -m cython "${CMAKE_CURRENT_SOURCE_DIR}/pymetal.pyx"
+      --output-file "${CMAKE_CURRENT_BINARY_DIR}/pymetal.cxx" -3 -+
+      --module-name "pyinterp" -I "${CMAKE_CURRENT_SOURCE_DIR}"
+    DEPENDS "pymetal.pyx"
+    VERBATIM)
+
+  python_add_library(few_metal_pyinterp MODULE WITH_SOABI pymetal.cxx
+                     metal_sum.mm)
+  set_property(
+    TARGET few_metal_pyinterp
+    PROPERTY LIBRARY_OUTPUT_DIRECTORY
+             "${BACKEND_BASE_OUTPUT_DIRECTORY}/few_backend_metal")
+  set_property(TARGET few_metal_pyinterp PROPERTY OUTPUT_NAME pyinterp)
+  set_target_properties(
+    few_metal_pyinterp
+    PROPERTIES CXX_STANDARD 17
+               CXX_STANDARD_REQUIRED ON
+               OBJCXX_STANDARD 17
+               OBJCXX_STANDARD_REQUIRED ON)
+  set_source_files_properties(metal_sum.mm PROPERTIES COMPILE_OPTIONS
+                                                      "-fobjc-arc")
+  target_include_directories(few_metal_pyinterp
+                             PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(few_metal_pyinterp PRIVATE "-framework Metal"
+                                                   "-framework Foundation")
+  target_sources(few_metal_pyinterp PUBLIC FILE_SET HEADERS FILES metal_sum.hh)
+  install(TARGETS few_metal_pyinterp DESTINATION few_backend_metal)
 endif()
 
 # -------------

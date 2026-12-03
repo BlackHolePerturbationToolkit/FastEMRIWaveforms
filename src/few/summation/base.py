@@ -485,7 +485,7 @@ class InterpolatedTDSummationBase(SummationBase):
                 dense_knot_boundary_inds, 0, self.num_pts
             ).astype(np.int32)
 
-        device = self.xp.cuda.Device().id if self.backend.uses_gpu else -1
+        device = self.xp.cuda.Device().id if self.backend.uses_cuda else -1
 
         return (
             t0,
