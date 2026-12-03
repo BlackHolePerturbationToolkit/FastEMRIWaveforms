@@ -486,9 +486,10 @@ def test_tidal_resonance():
     with pytest.raises(TypeError, match="callable"):
         RecordingTidalResonance(np.array([[0, 0, 1, -1]]), lambda y, integrator: 1.0)
 
-    # resonance between the radial and a constant tidal frequency, picked from the inspiral
+    # resonance between the radial and a constant tidal frequency, picked from the inspiral.
+    # The tolerance is pinned, as the accuracy of the crossings tested below depends on it
     traj = EvolveTrajectory(model=ShimInspiralPEY)
-    result = traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
+    result = traj(dict(PEY_PARAMS), duration=4 * YRSID_SI, abs_tol=1e-10)
     # taken between two nodes: a resonance lying exactly on a trajectory node is found or
     # missed depending on rounding
     i_mid = len(result.t) // 2
@@ -500,7 +501,7 @@ def test_tidal_resonance():
     )
     np.testing.assert_array_equal(event.kappa_tidal, [-1])
     traj = EvolveTrajectory(model=ShimInspiralPEY, events=[event])
-    traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
+    traj(dict(PEY_PARAMS), duration=4 * YRSID_SI, abs_tol=1e-10)
 
     # f_r rises to a maximum and then falls towards the separatrix, so it passes through the
     # constant tidal frequency twice: upwards, then downwards
@@ -577,7 +578,9 @@ def test_resonance_crossed_twice(jump):
     result = traj(dict(PEY_PARAMS), duration=4 * YRSID_SI)
     p_index = traj.model.state_element_index("p")
     p_traj = result.y[p_index]
-    p1, p2 = p_traj[len(p_traj) // 3], p_traj[2 * len(p_traj) // 3]
+    # between knots, so that neither crossing falls exactly on a step boundary
+    i1, i2 = len(p_traj) // 3, 2 * len(p_traj) // 3
+    p1, p2 = 0.5 * (p_traj[i1] + p_traj[i1 + 1]), 0.5 * (p_traj[i2] + p_traj[i2 + 1])
     r_index = traj.model.state_element_index("Phi_r")
     c = 1e-2 * traj.model(result.y[:, 0])[r_index] / (2 * np.pi)
 
