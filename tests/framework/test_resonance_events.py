@@ -601,7 +601,11 @@ def test_resonance_crossed_twice(jump):
 
     assert len(event.crossings) == 2
     p_at_crossings = [values["p"] for _, values in event.calls]
-    np.testing.assert_allclose(p_at_crossings, [p1, p2], rtol=1e-8)
+    # The event takes f_r from the derivative of the dense output, while f_tidal takes it from
+    # the model, so the located crossing is offset from p1 and p2 by the error of that
+    # derivative divided by c |p1 - p2|: a few 1e-8 relative, depending on the step the
+    # crossing falls in.
+    np.testing.assert_allclose(p_at_crossings, [p1, p2], rtol=2e-7)
     # crossed downwards, then upwards
     assert event.crossings[0].frequency_derivative < 0
     assert event.crossings[1].frequency_derivative > 0

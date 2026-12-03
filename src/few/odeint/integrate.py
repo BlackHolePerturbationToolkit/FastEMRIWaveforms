@@ -33,6 +33,10 @@ MAX_ITER = 1000
 MAX_CONSECUTIVE_FAILED_STEPS = 100
 """Number of consecutive failed step attempts after which the integration gives up."""
 
+MAX_INITIAL_STEP_SHRINKS = 8
+"""Number of times the trial step used to tune the initial step size is shrunk (tenfold each
+time) to keep it inside the domain of the model, before that step size is used as it is."""
+
 DEFAULT_MAX_ITER = 10000
 """Default cap on accepted integrator steps.
 
@@ -238,7 +242,21 @@ class Integrate:
     ) -> float:
         """Tune the initial step size of the integrator if using adaptive stepping.
 
-        Adapted from scipy.integrate._ivp.common.select_initial_step
+        Follows the structure of scipy.integrate._ivp.common.select_initial_step (Hairer,
+        Norsett & Wanner, Solving ODEs I, II.4), but with a step size estimate that is
+        consistent in its units of time.
+
+        With the derivative norms scaled by the tolerances, :math:`d_1 = \\|f / s\\|` and
+        :math:`d_2 = \\|f' / s\\|`, the derivative of the state changes on a time scale
+        :math:`\\tau = d_1 / d_2`. Modelling the higher derivatives as
+        :math:`y^{(k)} \\sim f / \\tau^{k - 1}`, the error norm of an eighth-order step of
+        size `h` scales as :math:`h\\, d_1 (h / \\tau)^7`, so the step that meets the
+        tolerance is
+
+        .. math:: h = \\tau \\, (\\tau d_1)^{-1/8} = (d_1^6 / d_2^7)^{1/8}.
+
+        The estimate is never taken below Hairer's, which remains the fallback where the
+        model above breaks down (e.g. for a state starting at rest, with :math:`d_1 \\approx 0`).
 
         Args:
             t0: Initial time.
@@ -251,39 +269,59 @@ class Integrate:
 
         """
 
-        # Initialize step size based on the problem's scale
-        scale = self.dopr.abs_tol
+        # scale the state as the error norm of the integrator does
+        scale = self.dopr.abs_tol + np.abs(y0) * self.dopr.rel_tol
 
         f0 = self.model(y0)
         interval_length = abs(self.tmax - t0)
+        norm = self.nparams**0.5
 
-        d0 = np.linalg.norm(y0 / scale) / self.nparams**0.5
-        d1 = np.linalg.norm(f0 / scale) / self.nparams**0.5
+        d1 = np.linalg.norm(f0 / scale) / norm
 
-        if d0 < 1e-5 or d1 < 1e-5:
-            h0 = 1e-6
-        else:
-            h0 = float(0.01 * d0 / d1)
+        def derivative_change(h0: float) -> tuple[float, float] | None:
+            """Scaled norm of f' from an Euler step of size `h0`, and the step size used.
 
-        h0 = min(h0, interval_length)
+            The Euler step can leave the domain of the model, e.g. for a start close to a
+            plunge, so it is shrunk until it stays inside: starting with a step that is known
+            to cross the boundary would only cost rejections.
+            """
+            for _ in range(MAX_INITIAL_STEP_SHRINKS):
+                try:
+                    f1 = self.model(y0 + self.direction * h0 * f0)  # type: ignore
+                except ValueError:
+                    h0 *= 0.1
+                    continue
+                if np.all(np.isfinite(f1)):
+                    return np.linalg.norm((f1 - f0) / scale) / h0 / norm, h0
+                h0 *= 0.1
+            return None
 
-        y1 = y0 + self.direction * h0 * f0
+        h0 = 1e-6 if d1 < 1e-5 else (0.01 / d1) ** (1 / 8)
+        found = derivative_change(min(h0, interval_length))
+        if found is None:
+            return min(h0 * 0.1**MAX_INITIAL_STEP_SHRINKS, h_max)
+        d2, h0 = found
 
-        # It is possible for the trajectory to have already stepped past any boundaries, leading to error
-        # In this case it is hard to determine a good step size, so we just return the first estimate for h0
-        try:
-            f1 = self.model(y1)  # type: ignore
-        except ValueError:
-            return h0
-
-        d2 = np.linalg.norm((f1 - f0) / scale) / h0 / self.nparams**0.5
+        if d1 > 1e-15 and d2 > 1e-15:
+            # difference again over a fixed fraction of the time scale tau = d1 / d2, which
+            # the first, short step may resolve poorly against noise in the RHS
+            h_tau = min(0.01 * d1 / d2, interval_length)
+            if h_tau > h0:
+                found = derivative_change(h_tau)
+                if found is not None:
+                    d2, h0 = found
 
         if d1 <= 1e-15 and d2 <= 1e-15:
             h1 = max(1e-6, h0 * 1e-3)
+        elif d2 <= 1e-15:
+            # the derivative does not change: no limit from the error
+            h1 = np.inf
         else:
-            h1 = (0.01 / max(d1, d2)) ** (1 / 8)
+            # (d1**6 / d2**7) ** (1 / 8), without the overflow of the powers, capped at tau
+            h1 = min(d1**0.75 / d2**0.875, d1 / d2) if d1 > 1e-15 else 0.0
+            h1 = max(h1, (0.01 / max(d1, d2)) ** (1 / 8))
 
-        return min(100 * h0, h1, interval_length, h_max)
+        return min(h1, interval_length, h_max)
 
     def integrate(self, t0: float, y0: np.ndarray[tuple[int], np.dtype[np.float64]]):
         """Integrate from (t0, y0).
