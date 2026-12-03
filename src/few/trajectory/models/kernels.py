@@ -58,8 +58,11 @@ def _flux_kernel_supported(model) -> bool:
 
     The kernels evaluate the interpolants alone: they implement neither the optional
     out-of-bounds fallback nor the optional per-evaluation hard-edge checks, so either of
-    those disables the jitted path.
+    those disables the jitted path. Nor do they know of a subclass replacing the Python
+    right-hand side (see `few.odeint.base.ODEBase.rhs_kernel_matches_python_rhs`).
     """
     if model.flux_interpolant.fallback is not None:
         return False
-    return not model.check_bounds_every_step
+    if model.check_bounds_every_step:
+        return False
+    return model.rhs_kernel_matches_python_rhs

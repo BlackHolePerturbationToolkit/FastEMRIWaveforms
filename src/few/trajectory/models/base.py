@@ -274,6 +274,14 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         # one writer, so that the cached value and the state it belongs to always move together
         self.get_separatrix_cache(state_vector)
 
+    # The flux models' right-hand sides also go through these. `get_pex` is not listed: the stock
+    # coordinate variants define it below the class implementing `get_rhs_kernel`, and a
+    # different `get_pex` would come with different state vector labels anyway.
+    _RHS_KERNEL_METHODS = MultiscaleBinaryODEBase._RHS_KERNEL_METHODS + (
+        "get_forcing_functions",
+        "get_separatrix_cache",
+    )
+
     _boundary_kernel = None
     """The jitted boundary kernel (see `ODEBase.get_boundary_kernel`) of this model, if any."""
 

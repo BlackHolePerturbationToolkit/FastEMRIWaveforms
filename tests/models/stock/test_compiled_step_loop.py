@@ -176,6 +176,57 @@ def test_rhs_kernel_used_by_default_when_available():
     ).integrator.use_rhs_kernel
 
 
+@pytest.mark.parametrize("model_class", KERNEL_MODELS)
+def test_stock_models_provide_an_rhs_kernel(model_class):
+    model = model_class()
+    assert model.rhs_kernel_matches_python_rhs
+    assert model.get_rhs_kernel() is not None
+
+
+@pytest.mark.parametrize("method", ["evaluate_rhs", "__call__", "cache"])
+@pytest.mark.parametrize("model_class", KERNEL_MODELS)
+def test_rhs_kernel_disabled_when_the_python_rhs_is_overridden(model_class, method):
+    """The kernel of the parent knows nothing of an override, so must not be used for it."""
+
+    def passthrough(self, *args, **kwargs):
+        return getattr(super(type(self), self), method)(*args, **kwargs)
+
+    Modified = type("Modified", (model_class,), {method: passthrough})
+    model = Modified()
+    assert not model.rhs_kernel_matches_python_rhs
+    assert model.get_rhs_kernel() is None
+    assert not Integrate(Modified).use_rhs_kernel
+    with pytest.raises(ValueError, match="overrides a method of the Python right-hand side"):
+        Integrate(Modified, use_rhs_kernel=True)
+
+
+def test_rhs_kernel_kept_by_a_subclass_leaving_the_rhs_alone():
+    class Renamed(SchwarzEccentric0PAFluxPEX):
+        label = "renamed"
+
+    assert Renamed().get_rhs_kernel() is not None
+
+
+def test_overridden_rhs_changes_the_trajectory():
+    """The pattern of the custom trajectory models tutorial: a subclass perturbing the stock
+    right-hand side. The perturbation must reach the trajectory."""
+
+    class Modified(SchwarzEccentric0PAFluxPEX):
+        def evaluate_rhs(self, ydot, y):
+            super().evaluate_rhs(ydot, y)
+            ydot[0] -= 1e-8
+
+    params = dict(m1=1e5, m2=10.0, p=10.0, e=0.3)
+    stock = EvolveTrajectory(model=SchwarzEccentric0PAFluxPEX)(dict(params), duration=1e6)
+    modified = EvolveTrajectory(model=Modified)(dict(params), duration=1e6)
+    python = EvolveTrajectory(model=Modified, use_rhs_kernel=False)(dict(params), duration=1e6)
+    np.testing.assert_array_equal(modified.y, python.y)
+    # the extra -1e-8 in pdot lowers p by at least -1e-8 * t (more, as the inspiral speeds up)
+    t = np.array([0.5 * min(stock.t[-1], modified.t[-1])])
+    shift = modified(t).y[0, 0] - stock(t).y[0, 0]
+    assert shift < -1e-8 * t[0]
+
+
 @pytest.fixture
 def python_loop_only(monkeypatch):
     """Run the integration without the compiled step loop, for comparison."""

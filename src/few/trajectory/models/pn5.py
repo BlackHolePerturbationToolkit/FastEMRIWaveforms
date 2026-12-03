@@ -121,7 +121,7 @@ class PN5(InspiralPEXBase):
         return ["Phi_phi", "Phi_theta", "Phi_r"]
 
     def get_rhs_kernel(self):
-        if self.check_bounds_every_step:
+        if self.check_bounds_every_step or not self.rhs_kernel_matches_python_rhs:
             return None
         return pn5_rhs
 

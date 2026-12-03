@@ -106,6 +106,12 @@ class Integrate:
         self.batched = batched
         if use_rhs_kernel is None:
             use_rhs_kernel = not batched and self.model.get_rhs_kernel() is not None
+            if not use_rhs_kernel and not self.model.rhs_kernel_matches_python_rhs:
+                get_logger().info(
+                    "%s replaces the Python right-hand side of its parent; integrating it "
+                    "in Python, as the parent's jitted RHS kernel would ignore the change.",
+                    type(self.model).__name__,
+                )
         self.use_rhs_kernel = use_rhs_kernel
 
         if use_rhs_kernel:
@@ -115,12 +121,19 @@ class Integrate:
                 )
             rhs_kernel = self.model.get_rhs_kernel()
             if rhs_kernel is None:
+                reason = (
+                    ""
+                    if self.model.rhs_kernel_matches_python_rhs
+                    else " It overrides a method of the Python right-hand side "
+                    "(see ODEBase.rhs_kernel_matches_python_rhs), which the kernel of its "
+                    "parent would ignore."
+                )
                 raise ValueError(
                     f"use_rhs_kernel=True was requested, but the ODE model "
                     f"{type(self.model).__name__} does not provide a jitted RHS kernel "
-                    f"(get_rhs_kernel() returned None). Either implement get_rhs_kernel and "
-                    f"get_rhs_kernel_args on the model, or set use_rhs_kernel=False to use the "
-                    f"Python evaluation path."
+                    f"(get_rhs_kernel() returned None).{reason} Either implement "
+                    f"get_rhs_kernel and get_rhs_kernel_args on the model, or set "
+                    f"use_rhs_kernel=False to use the Python evaluation path."
                 )
             self.dopr = DOPR853Jitted(
                 rhs_kernel, state_vector_length=self.model.num_state_elements

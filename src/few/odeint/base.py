@@ -350,10 +350,37 @@ class ODEBase(ABC):
         the pure-Python `evaluate_rhs` path must be used instead. Subclass users can implement
         this method (together with `get_rhs_kernel_args`) to enable jitted integration.
 
+        A kernel reproduces the Python right-hand side of the class implementing this method,
+        so an implementation should return None when `rhs_kernel_matches_python_rhs` is False:
+        a subclass has then replaced one of the methods the Python right-hand side is
+        evaluated through (`_RHS_KERNEL_METHODS`), which the kernel would silently ignore.
+
         Returns:
             The jitted kernel, or None if this model has no jitted implementation.
         """
         return None
+
+    _RHS_KERNEL_METHODS: tuple[str, ...] = ("__call__", "cache", "evaluate_rhs")
+    """Methods through which the Python right-hand side is evaluated. A kernel reproduces them as
+    defined for the class implementing `get_rhs_kernel`, so it is not used if a subclass
+    replaces any of them (see `rhs_kernel_matches_python_rhs`)."""
+
+    @property
+    def rhs_kernel_matches_python_rhs(self) -> bool:
+        """
+        Whether no subclass has replaced a method the Python right-hand side is evaluated
+        through (`_RHS_KERNEL_METHODS`) since the class implementing `get_rhs_kernel`.
+
+        A subclass that modifies the ODE by overriding e.g. `evaluate_rhs` is then integrated
+        with its Python right-hand side, rather than with the kernel of its parent, which knows
+        nothing of the modification. To keep the jitted path, such a subclass must also
+        implement `get_rhs_kernel` (and `get_rhs_kernel_args`) for the modified ODE.
+        """
+        owner = next(cls for cls in type(self).__mro__ if "get_rhs_kernel" in cls.__dict__)
+        return all(
+            getattr(type(self), name, None) is getattr(owner, name, None)
+            for name in self._RHS_KERNEL_METHODS
+        )
 
     def get_rhs_kernel_args(self) -> tuple:
         """
