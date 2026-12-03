@@ -43,6 +43,7 @@ dynamic = [ "version" ]
 
 dependencies = [
   "exceptiongroup; python_version<'3.11'", # To access ExceptionGroup with Python 3.9 and 3.10
+  "filelock",                              # To download each file once when several processes need it
   "h5py",
   "jsonschema",                            # To validate content of file registry
   "lisaconstants",

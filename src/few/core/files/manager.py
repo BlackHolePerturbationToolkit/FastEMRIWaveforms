@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import os
 import pathlib
 import typing
+import uuid
 
 import pydantic
 import rich.progress
@@ -324,18 +326,25 @@ class FileManager:
             )
 
         errors: typing.List[Exception] = []
-        for attempt in range(self._options.download_max_attempts):
-            for repository_name in repository_names:
-                try:
-                    return self._download_file_from_repo(file_name, repository_name)
-                except exceptions.FileDownloadException as e:
-                    new_exception = exceptions.FileDownloadException(
-                        "Error while downloading {} from {} (attempt #{})".format(
-                            file_name, repository_name, attempt
+        with self._download_lock(file_name):
+            # Another process may have downloaded the file while this one waited for the lock
+            if (entry := self._try_get_downloaded_file(file_name)) is not None:
+                return entry
+
+            for attempt in range(self._options.download_max_attempts):
+                for repository_name in repository_names:
+                    try:
+                        return self._download_file_from_repo(
+                            file_name, repository_name
                         )
-                    )
-                    new_exception.__cause__ = e
-                    errors.append(new_exception)
+                    except exceptions.FileDownloadException as e:
+                        new_exception = exceptions.FileDownloadException(
+                            "Error while downloading {} from {} (attempt #{})".format(
+                                file_name, repository_name, attempt
+                            )
+                        )
+                        new_exception.__cause__ = e
+                        errors.append(new_exception)
         raise exceptions.FileDownloadException(
             "Failed downloading '{}' after {} attempts per repository.".format(
                 file_name, self._options.download_max_attempts
@@ -347,36 +356,98 @@ class FileManager:
             errors,
         )
 
+    @contextlib.contextmanager
+    def _download_lock(self, file_name: str) -> typing.Iterator[None]:
+        """
+        Hold the inter-process lock for the download of a file.
+
+        Processes that need the same file take turns, so that only the first one downloads
+        it. The lock is released by the operating system if its holder dies. On file systems
+        without lock support the download proceeds unlocked: it remains correct, since the
+        file is moved into place atomically, but may be repeated by each process.
+        """
+        import filelock
+
+        from ..globals import get_logger
+
+        self.download_dir.mkdir(parents=True, exist_ok=True)
+        lock = filelock.FileLock(self.download_dir / ".{}.lock".format(file_name))
+        try:
+            lock.acquire()
+        except (NotImplementedError, OSError) as e:
+            get_logger().warning(
+                "Could not lock the download of '{}' ({}): proceeding without a lock.".format(
+                    file_name, e
+                )
+            )
+            yield
+            return
+        try:
+            yield
+        finally:
+            lock.release()
+
+    def _try_get_downloaded_file(
+        self, file_name: str
+    ) -> typing.Optional[FileCacheEntry]:
+        """Entry for a file already present (and valid) in the download directory, if any."""
+        file_path = self.download_dir / file_name
+        if not file_path.is_file():
+            return None
+
+        if (
+            file_entry := self._registry.get_file(file_name)
+        ) is not None and self._options.integrity_check != FileIntegrityCheckMode.NEVER:
+            try:
+                file_entry.check_file_matches_checksums(file_path)
+            except exceptions.FileInvalidChecksum:
+                return None
+
+        return FileCacheEntry(name=file_name, path=file_path)
+
     def _download_file_from_repo(
         self, file_name: str, repository_name: str
     ) -> FileCacheEntry:
         """
         Try to download a file from a specific repository.
+
+        The file is written under a temporary name and moved to its final name only once it
+        is complete and has passed its integrity checks, so that the final name never holds
+        a partial file and concurrent downloads cannot corrupt one another.
         """
         repo_entry = self._registry.get_repository(repository_name)
         assert repo_entry is not None
 
         url = repo_entry.build_url(file_name=file_name)
         output_path = self.download_dir / file_name
+        partial_path = self.download_dir / ".{}.{}.part".format(
+            file_name, uuid.uuid4().hex
+        )
 
-        self._download_file(
-            url=url,
-            output_path=output_path,
-            description="Downloading '{}'...".format(file_name),
-        )  # Will raise a detailed FileDownloadException in case of errors
+        try:
+            self._download_file(
+                url=url,
+                output_path=partial_path,
+                description="Downloading '{}'...".format(file_name),
+            )  # Will raise a detailed FileDownloadException in case of errors
 
-        if (
-            (file_entry := self._registry.get_file(file_name)) is not None
-            and self._options.integrity_check is not FileIntegrityCheckMode.NEVER
-        ):
-            try:
-                file_entry.check_file_matches_checksums(output_path)
-            except exceptions.FileInvalidChecksum as e:
-                raise exceptions.FileDownloadIntegrityError(
-                    "File '{}' downloaded from '{}' failed integrity checks.".format(
-                        file_name, repository_name
-                    )
-                ) from e
+            if (
+                (file_entry := self._registry.get_file(file_name)) is not None
+                and self._options.integrity_check is not FileIntegrityCheckMode.NEVER
+            ):
+                try:
+                    file_entry.check_file_matches_checksums(partial_path)
+                except exceptions.FileInvalidChecksum as e:
+                    raise exceptions.FileDownloadIntegrityError(
+                        "File '{}' downloaded from '{}' failed integrity checks.".format(
+                            file_name, repository_name
+                        )
+                    ) from e
+
+            os.replace(partial_path, output_path)
+        finally:
+            # Left behind only if the download or its checks failed
+            partial_path.unlink(missing_ok=True)
 
         return FileCacheEntry(
             name=file_name,
@@ -410,15 +481,19 @@ class FileManager:
             raise exceptions.FileDownloadException() from e
 
         file_size = int(response.headers.get("content-length"))
-        with open(output_path, "wb") as file:
-            for chunk in rich.progress.track(
-                response.iter_content(chunk_size=chunk_size),
-                description=description
-                if description is not None
-                else "Downloading...",
-                total=file_size / chunk_size,
-            ):
-                file.write(chunk)
+        try:
+            with open(output_path, "wb") as file:
+                for chunk in rich.progress.track(
+                    response.iter_content(chunk_size=chunk_size),
+                    description=description
+                    if description is not None
+                    else "Downloading...",
+                    total=file_size / chunk_size,
+                ):
+                    file.write(chunk)
+        except requests.exceptions.RequestException as e:
+            # connection lost part-way through
+            raise exceptions.FileDownloadConnectionError() from e
 
     @staticmethod
     def _assert_not_disabled_entry(file_entry: File):
