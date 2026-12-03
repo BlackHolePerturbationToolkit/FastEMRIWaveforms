@@ -6,9 +6,11 @@ import pytest
 
 from few.trajectory.geodesic import (
     ELQ_to_pex,
+    Y_to_x,
     get_fundamental_frequencies,
     get_kerr_geo_constants_of_motion,
     get_separatrix,
+    x_to_Y,
 )
 
 GENERIC = [
@@ -113,3 +115,23 @@ def test_constants_of_motion_under_spin_axis_reversal(a, p, e, x):
     np.testing.assert_allclose(
         get_kerr_geo_constants_of_motion(-a, p, e, -x), expected, rtol=1e-13, atol=1e-15
     )
+
+
+# Y_to_x inverts x_to_Y. The retrograde cases (a * x < 0) need the larger root for E^2.
+
+
+@pytest.mark.parametrize("a", [0.0, 0.3, 0.9, 0.998, -0.7])
+@pytest.mark.parametrize("e", [0.0, 1e-8, 0.3, 0.7])
+@pytest.mark.parametrize("x", [-0.99, -0.5, -0.05, 0.05, 0.5, 0.99])
+def test_Y_to_x_inverts_x_to_Y(a, e, x):
+    p = get_separatrix(a, e, x) + 2.0
+    assert Y_to_x(a, p, e, x_to_Y(a, p, e, x)) == pytest.approx(x, abs=1e-13)
+
+
+def test_Y_to_x_inverts_x_to_Y_for_arrays():
+    num = 9
+    a = np.full(num, 0.9)
+    p = np.linspace(11.0, 20.0, num)
+    e = np.linspace(0.0, 0.6, num)
+    x = np.linspace(-0.95, 0.95, num)
+    np.testing.assert_allclose(Y_to_x(a, p, e, x_to_Y(a, p, e, x)), x, atol=1e-13)

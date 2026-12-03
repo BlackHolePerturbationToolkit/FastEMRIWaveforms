@@ -1746,12 +1746,8 @@ def _h1(q, p, e, Y):
 
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _h1")
-    elif e < CIRCULAR_E_SWITCH and Y == 1.0:
-        return 2.0 * q * p
     elif e < CIRCULAR_E_SWITCH:
         return (p2 - 2.0 * p + y2 * q2) / Y2
-    elif Y == 1.0:
-        return (-2.0 * p * e + p2 - 2.0 * p) * inv_ep2
     else:
         return (
             (y2 * q2 * e * e + (2.0 * y2 * q2 - 2.0 * p) * e + y2 * q2 + p2 - 2.0 * p)
@@ -1817,12 +1813,8 @@ def _h2(q, p, e, Y):
 
     if abs(q) >= 1.0 or abs(e) >= 1.0 or p <= 1.0 or abs(Y) > 1.0:
         raise ValueError("Parameter errors: _h2")
-    elif e < CIRCULAR_E_SWITCH and Y == 1.0:
-        return 2.0 * p - 2.0
     elif e < CIRCULAR_E_SWITCH:
         return (2.0 * p - 2.0) / Y2
-    elif Y == 1.0:
-        return (2.0 * p * e + p2 - 2.0 * p) * inv_em2
     else:
         return (
             (y2 * q2 * e * e + (-2.0 * y2 * q2 + 2.0 * p) * e + y2 * q2 + p2 - 2.0 * p)
@@ -1848,7 +1840,11 @@ def _PN_E(q, p, e, Y):
     rhs_numer = kappa * rho + 2.0 * epsilon * sigma
     rhs_denom = rho * rho + 4.0 * eta * sigma
 
-    E_square = (rhs_numer - 2.0 * sqrt(rhs_sqrt)) / rhs_denom
+    # The quadratic for E^2 has two roots: the smaller is the prograde orbit and the larger
+    # the retrograde one, where prograde means L_z has the same sign as the spin (q * Y > 0).
+    # This is the same choice as the sign sgn(a) * x in _KerrGeoEnergy.
+    sgnqY = 1 if q * Y > 0 else -1
+    E_square = (rhs_numer - sgnqY * 2.0 * sqrt(rhs_sqrt)) / rhs_denom
     return sqrt(E_square)
 
 
@@ -1924,13 +1920,6 @@ def Y_to_x(
 
     returns:
     :math:`x=\cos{I}` values with shape based on input shapes.
-
-    TODO: inaccurate for retrograde orbits (:math:`Y < 0`). Against the exact inverse
-    :func:`x_to_Y`, prograde inputs round-trip to machine precision, but ~98% of retrograde
-    inputs do not (median error in :math:`x` of ~1.5e-6, up to ~2e-4), independently of
-    :math:`e` and of the near-circular branch (``CIRCULAR_E_SWITCH``). Schwarzschild
-    (:math:`a = 0`) is unaffected. Likely a sign or root-selection issue for
-    :math:`Y < 0` in ``_PN_E`` / ``_PN_L``; not yet diagnosed.
     """
 
     # determines shape of input
