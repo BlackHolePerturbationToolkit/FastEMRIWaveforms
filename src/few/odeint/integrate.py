@@ -11,7 +11,9 @@ from ..core.globals import get_logger
 from ..numerics.tolerance import OUTER_EDGE_MARGIN
 from .base import ODEBase
 from .dopr853 import (
+    DEFAULT_ABS_TOL,
     DEFAULT_PREDICTIVE_STEP_SIZE,
+    DEFAULT_REL_TOL,
     DOPR853,
     DOPR853Batched,
     DOPR853Jitted,
@@ -881,8 +883,8 @@ class Integrate:
         self,
         t0,
         y0,
-        abs_tol: float = 1e-10,
-        rel_tol: float = 0.0,
+        abs_tol: float = DEFAULT_ABS_TOL,
+        rel_tol: float = DEFAULT_REL_TOL,
         fix_step_size: bool = False,
         integrate_backwards: bool = False,
         max_step_size: Optional[float] = None,

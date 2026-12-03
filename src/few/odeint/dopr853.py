@@ -15,8 +15,12 @@ MAX_FACTOR = 10  # Maximum allowed increase in a step size.
 MIN_ERROR_ACCEPTED = 1e-2
 
 # Default integrator settings, used by `initialise_integrator`.
-DEFAULT_ABS_TOL = 1e-11
+DEFAULT_ABS_TOL = 1e-9
+"""Default absolute tolerance of the integrator. The single definition of the default: the
+trajectory interface (:class:`few.trajectory.base.TrajectoryBase`) and
+:meth:`few.odeint.integrate.Integrate.initialize_integrator` default to it too."""
 DEFAULT_REL_TOL = 0.0
+"""Default relative tolerance of the integrator, shared as for :data:`DEFAULT_ABS_TOL`."""
 DEFAULT_FIX_STEP_SIZE = False
 DEFAULT_PREDICTIVE_STEP_SIZE = True
 
@@ -953,7 +957,7 @@ class DOPR853Batched:
 
     def initialise_integrator(
         self,
-        abs_tol=1e-10,
+        abs_tol=DEFAULT_ABS_TOL,
         rel_tol=DEFAULT_REL_TOL,
         fix_step_size=DEFAULT_FIX_STEP_SIZE,
         state_vector_length=None,
