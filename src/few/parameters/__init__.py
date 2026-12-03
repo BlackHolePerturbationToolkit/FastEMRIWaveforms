@@ -20,6 +20,7 @@ from .base import (
 from .definitions import COMMON_DEFINITIONS
 from .models import (
     STOCK_MODEL_PARAMETERS,
+    Circular1PAT1RModelParameters,
     KerrEccentricModelParameters,
     KerrSphericalModelParameters,
     PN5ModelParameters,
@@ -36,6 +37,7 @@ __all__ = [
     "Frame",
     "STOCK_ANGLE_PARAMETERS",
     "STOCK_MODEL_PARAMETERS",
+    "Circular1PAT1RModelParameters",
     "KerrEccentricModelParameters",
     "KerrSphericalModelParameters",
     "PN5ModelParameters",

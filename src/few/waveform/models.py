@@ -1,6 +1,15 @@
-from ..amplitude.models import KerrEccentricInterpAmplitude, KerrSphericalInterpAmplitude
+from ..amplitude.models import (
+    Circular1PAT1RInterpAmplitude,
+    KerrEccentricInterpAmplitude,
+    KerrSphericalInterpAmplitude,
+)
 from ..summation.aakwave import AAKSummation
-from ..trajectory.models import KerrEccentric0PAFluxPEX, KerrSpherical0PAFluxPEX, PN5
+from ..trajectory.models import (
+    PN5,
+    Circular1PAT1R,
+    KerrEccentric0PAFluxPEX,
+    KerrSpherical0PAFluxPEX,
+)
 from .base import WaveformModelBase
 
 
@@ -109,6 +118,32 @@ class GSFEccentricWaveform(WaveformModelBase):
     @property
     def amplitude_model(self):
         return KerrEccentricInterpAmplitude
+
+
+class GSFCircular1PAT1RWaveform(WaveformModelBase):
+    """
+    Waveform model for quasi-circular, non-precessing inspirals at first post-adiabatic order:
+    the 1PAT1R model of `arXiv:2510.16113 <https://arxiv.org/abs/2510.16113>`_, with a slowly
+    spinning primary (to linear order in its spin ``chi1``) and a spinning secondary (``chi2``).
+
+    The trajectory is :class:`few.trajectory.models.Circular1PAT1R` and the amplitudes are
+    :class:`few.amplitude.models.Circular1PAT1RInterpAmplitude`, with the modes ``(l, m, 0, 0)``
+    for ``2 <= l <= 5``. The input parameters are ``m1``, ``m2``, ``chi1``, ``chi2``, ``p``
+    (with ``p = Omega_phi^(-2/3)``, in units of the total mass), ``Phi_phi`` and the extrinsic
+    parameters.
+
+    The evolution of the primary's mass and spin can be switched off with
+    ``trajectory_model_kwargs=dict(evolve_primary=False)``, and the 1PA corrections to the
+    amplitudes with ``amplitude_model_kwargs=dict(zero_PA_amps_only=True)``.
+    """
+
+    @property
+    def trajectory_model(self):
+        return Circular1PAT1R
+
+    @property
+    def amplitude_model(self):
+        return Circular1PAT1RInterpAmplitude
 
 
 class GSFSphericalWaveform(WaveformModelBase):

@@ -23,6 +23,8 @@ COMMON_DEFINITIONS = {
     "q": "Small mass ratio, defined as m2/m1",
     "chi1": "Spin parameter of primary object (dimensionless)",
     "chi2": "Spin parameter of secondary object (dimensionless)",
+    "deltaM": "Change in the mass of the primary from its initial value, (m1(t) - m1) / (nu (m1 + m2))",
+    "delta_chit1": "Deviation of the reduced primary spin, chi1 * m1 / (m1 + m2), from its initial value",
     "l": "Angular mode number of spin-weighted spherical harmonics",
     "m": "Azimuthal mode number of spin-weighted spherical harmonics",
     "k": "Polar mode number of waveform harmonics",

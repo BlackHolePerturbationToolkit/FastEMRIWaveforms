@@ -2,6 +2,7 @@
 
 from ..base import ModelParameters
 from .schwarzeccentric import SchwarzEccentricModelParameters
+from .circular1pat1r import Circular1PAT1RModelParameters
 from .kerreccentric import KerrEccentricModelParameters
 from .kerrspherical import KerrSphericalModelParameters
 from .pn5 import PN5ModelParameters
@@ -18,4 +19,5 @@ STOCK_MODEL_PARAMETERS: dict[str, type[ModelParameters]] = RenamedKeyDict({
     "KerrEccentric": KerrEccentricModelParameters,
     "KerrSpherical": KerrSphericalModelParameters,
     "PN5": PN5ModelParameters,
+    "Circular1PAT1R": Circular1PAT1RModelParameters,
 }, {"SchwarzEcc": "SchwarzEccentric", "KerrEccEq": "KerrEccentric"})
