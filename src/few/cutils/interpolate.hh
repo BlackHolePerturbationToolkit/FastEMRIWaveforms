@@ -24,7 +24,8 @@ CuSparse error checking
 
 #endif
 
-void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, double *B, double *upper_diag, double *diag, double *lower_diag, void *stream);
+// not-a-knot cubic spline fit; B and the diagonals are float scratch if single_precision, else double
+void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, void *B, void *upper_diag, void *diag, void *lower_diag, bool single_precision, void *stream);
 
 void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                   cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,

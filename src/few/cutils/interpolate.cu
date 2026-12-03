@@ -34,42 +34,49 @@ inline void few_sincos(double x, double *s, double *c)
 #endif
 }
 
-// fills the coefficients of the cubic spline
-// according to scipy Cubic Spline
-CUDA_CALLABLE_MEMBER
-void fill_coefficients(int i, int length, double *dydx, double dx, double *y, double *coeff1, double *coeff2, double *coeff3)
-{
-  double slope, t, dydx_i;
+// Not-a-knot cubic spline fit (as scipy's CubicSpline), for many interpolants at once.
+//
+// The fit is templated on its compute type T: the knot values and spacings are rounded to T, and the
+// tridiagonal system for the knot derivatives is assembled and solved in T. The knots, the values and
+// the output coefficients are double in both cases, so the summation kernels read the same layout.
 
-  slope = (y[i + 1] - y[i]) / dx;
+// fills the coefficients of the cubic spline of interval i
+template <typename T>
+CUDA_CALLABLE_MEMBER
+void fill_coefficients(int i, int length, const T *dydx, T dx, const double *y, double *coeff1, double *coeff2, double *coeff3)
+{
+  T slope, t, dydx_i;
+
+  slope = ((T)y[i + 1] - (T)y[i]) / dx;
 
   dydx_i = dydx[i];
 
   t = (dydx_i + dydx[i + 1] - 2 * slope) / dx;
 
-  coeff1[i] = dydx_i;
-  coeff2[i] = (slope - dydx_i) / dx - t;
-  coeff3[i] = t / dx;
+  coeff1[i] = (double)dydx_i;
+  coeff2[i] = (double)((slope - dydx_i) / dx - t);
+  coeff3[i] = (double)(t / dx);
 }
 
 // fills the banded matrix that will be solved for spline coefficients
 // according to scipy Cubic Spline
 // this performs a not-a-knot spline
+template <typename T>
 CUDA_CALLABLE_MEMBER
-void prep_splines(int i, int length, double *b, double *ud, double *diag, double *ld, double *x, double *y)
+void prep_splines(int i, int length, T *b, T *ud, T *diag, T *ld, const double *x, const double *y)
 {
-  double dx1, dx2, d, slope1, slope2;
+  T dx1, dx2, d, slope1, slope2;
 
   // this performs a not-a-knot spline
   // need to adjust for ends of the splines
   if (i == length - 1)
   {
-    dx1 = x[length - 2] - x[length - 3];
-    dx2 = x[length - 1] - x[length - 2];
-    d = x[length - 1] - x[length - 3];
+    dx1 = (T)(x[length - 2] - x[length - 3]);
+    dx2 = (T)(x[length - 1] - x[length - 2]);
+    d = (T)(x[length - 1] - x[length - 3]);
 
-    slope1 = (y[length - 2] - y[length - 3]) / dx1;
-    slope2 = (y[length - 1] - y[length - 2]) / dx2;
+    slope1 = ((T)y[length - 2] - (T)y[length - 3]) / dx1;
+    slope2 = ((T)y[length - 1] - (T)y[length - 2]) / dx2;
 
     b[length - 1] = ((dx2 * dx2 * slope1 +
                       (2 * d + dx2) * dx1 * slope2) /
@@ -81,12 +88,12 @@ void prep_splines(int i, int length, double *b, double *ud, double *diag, double
 
   else if (i == 0)
   {
-    dx1 = x[1] - x[0];
-    dx2 = x[2] - x[1];
-    d = x[2] - x[0];
+    dx1 = (T)(x[1] - x[0]);
+    dx2 = (T)(x[2] - x[1]);
+    d = (T)(x[2] - x[0]);
 
-    slope1 = (y[1] - y[0]) / dx1;
-    slope2 = (y[2] - y[1]) / dx2;
+    slope1 = ((T)y[1] - (T)y[0]) / dx1;
+    slope2 = ((T)y[2] - (T)y[1]) / dx2;
 
     b[0] = ((dx1 + 2 * d) * dx2 * slope1 +
             dx1 * dx1 * slope2) /
@@ -98,13 +105,13 @@ void prep_splines(int i, int length, double *b, double *ud, double *diag, double
 
   else
   {
-    dx1 = x[i] - x[i - 1];
-    dx2 = x[i + 1] - x[i];
+    dx1 = (T)(x[i] - x[i - 1]);
+    dx2 = (T)(x[i + 1] - x[i]);
 
-    slope1 = (y[i] - y[i - 1]) / dx1;
-    slope2 = (y[i + 1] - y[i]) / dx2;
+    slope1 = ((T)y[i] - (T)y[i - 1]) / dx1;
+    slope2 = ((T)y[i + 1] - (T)y[i]) / dx2;
 
-    b[i] = 3.0 * (dx2 * slope1 + dx1 * slope2);
+    b[i] = 3 * (dx2 * slope1 + dx1 * slope2);
     diag[i] = 2 * (dx1 + dx2);
     ud[i] = dx1;
     ld[i] = dx2;
@@ -113,8 +120,9 @@ void prep_splines(int i, int length, double *b, double *ud, double *diag, double
 
 // wrapper to fill the banded matrix that will be solved for spline coefficients
 // according to scipy Cubic Spline
+template <typename T>
 CUDA_KERNEL
-void fill_B(double *t_arr, double *y_all, double *B, double *upper_diag, double *diag, double *lower_diag,
+void fill_B(const double *t_arr, const double *y_all, T *B, T *upper_diag, T *diag, T *lower_diag,
             int ninterps, int length)
 {
 
@@ -149,20 +157,20 @@ for (int interp_i = start1;
     {
 
       int lead_ind = interp_i * length;
-      prep_splines(i, length, &B[lead_ind], &upper_diag[lead_ind], &diag[lead_ind], &lower_diag[lead_ind], &t_arr[lead_ind], &y_all[interp_i * length]);
+      prep_splines<T>(i, length, &B[lead_ind], &upper_diag[lead_ind], &diag[lead_ind], &lower_diag[lead_ind], &t_arr[lead_ind], &y_all[interp_i * length]);
     }
   }
 }
 
 // wrapper to set spline coefficients
 // according to scipy Cubic Spline
+template <typename T>
 CUDA_KERNEL
-void set_spline_constants(double *t_arr, double *interp_array, double *B,
+void set_spline_constants(const double *t_arr, double *interp_array, const T *B,
                           int ninterps, int length)
 {
 
-  double dt;
-  InterpContainer mode_vals;
+  T dt;
 
 #ifdef __CUDACC__
   int start1 = blockIdx.y * blockDim.y + threadIdx.y;
@@ -195,14 +203,14 @@ void set_spline_constants(double *t_arr, double *interp_array, double *B,
          i += diff2)
     {
 
-      dt = t_arr[interp_i * length + i + 1] - t_arr[interp_i * length + i];
+      dt = (T)(t_arr[interp_i * length + i + 1] - t_arr[interp_i * length + i]);
 
       int lead_ind = interp_i * length;
-      fill_coefficients(i, length, &B[lead_ind], dt,
-                        &interp_array[0 * ninterps * length + lead_ind],
-                        &interp_array[1 * ninterps * length + lead_ind],
-                        &interp_array[2 * ninterps * length + lead_ind],
-                        &interp_array[3 * ninterps * length + lead_ind]);
+      fill_coefficients<T>(i, length, &B[lead_ind], dt,
+                           &interp_array[0 * ninterps * length + lead_ind],
+                           &interp_array[1 * ninterps * length + lead_ind],
+                           &interp_array[2 * ninterps * length + lead_ind],
+                           &interp_array[3 * ninterps * length + lead_ind]);
     }
   }
 }
@@ -221,7 +229,8 @@ void set_spline_constants(double *t_arr, double *interp_array, double *B,
 //         super-diagonal fill-in generated by row interchanges
 //
 // dl, d and du and rhs are overwritten in-place.
-int tridiagonal_solve(int n, double *dl, double *d, double *du, double *rhs, double *du2)
+template <typename T>
+int tridiagonal_solve(int n, T *dl, T *d, T *du, T *rhs, T *du2)
 {
   if (n <= 0)
     return 0;
@@ -232,22 +241,22 @@ int tridiagonal_solve(int n, double *dl, double *d, double *du, double *rhs, dou
     if (std::fabs(d[i]) >= std::fabs(dl[i]))
     {
       // pivot is already the largest entry: no row interchange needed
-      if (d[i] == 0.0)
+      if (d[i] == 0)
         return i + 1;
 
-      double fact = dl[i] / d[i];
+      T fact = dl[i] / d[i];
       d[i + 1] -= fact * du[i];
       rhs[i + 1] -= fact * rhs[i];
       if (i < n - 2)
-        du2[i] = 0.0;
+        du2[i] = 0;
     }
     else
     {
       // interchange rows i and i+1, which fills in the second super-diagonal
-      double fact = d[i] / dl[i];
+      T fact = d[i] / dl[i];
       d[i] = dl[i];
 
-      double temp = d[i + 1];
+      T temp = d[i + 1];
       d[i + 1] = du[i] - fact * temp;
       if (i < n - 2)
       {
@@ -262,7 +271,7 @@ int tridiagonal_solve(int n, double *dl, double *d, double *du, double *rhs, dou
     }
   }
 
-  if (d[n - 1] == 0.0)
+  if (d[n - 1] == 0)
     return n;
 
   // back substitution
@@ -275,10 +284,35 @@ int tridiagonal_solve(int n, double *dl, double *d, double *du, double *rhs, dou
   return 0;
 }
 
+#else
+
+// cuSPARSE batched tridiagonal solver, by precision
+static cusparseStatus_t gtsv_buffer_size(cusparseHandle_t h, int m, const double *a, const double *b, const double *c,
+                                         const double *x, int n, int stride, size_t *size)
+{
+  return cusparseDgtsv2StridedBatch_bufferSizeExt(h, m, a, b, c, x, n, stride, size);
+}
+static cusparseStatus_t gtsv_buffer_size(cusparseHandle_t h, int m, const float *a, const float *b, const float *c,
+                                         const float *x, int n, int stride, size_t *size)
+{
+  return cusparseSgtsv2StridedBatch_bufferSizeExt(h, m, a, b, c, x, n, stride, size);
+}
+static cusparseStatus_t gtsv_solve(cusparseHandle_t h, int m, const double *a, const double *b, const double *c,
+                                   double *x, int n, int stride, void *buffer)
+{
+  return cusparseDgtsv2StridedBatch(h, m, a, b, c, x, n, stride, buffer);
+}
+static cusparseStatus_t gtsv_solve(cusparseHandle_t h, int m, const float *a, const float *b, const float *c,
+                                   float *x, int n, int stride, void *buffer)
+{
+  return cusparseSgtsv2StridedBatch(h, m, a, b, c, x, n, stride, buffer);
+}
+
 #endif // __CUDACC__
 
 // wrapper for cusparse solution for coefficients from banded matrix
-void fit_wrap(int m, int n, double *a, double *b, double *c, double *d_in, void *stream)
+template <typename T>
+void fit_wrap(int m, int n, T *a, T *b, T *c, T *d_in, void *stream)
 {
 #ifdef __CUDACC__
   cudaStream_t s = (cudaStream_t)stream;
@@ -300,21 +334,21 @@ void fit_wrap(int m, int n, double *a, double *b, double *c, double *d_in, void 
   cusparseHandle_t handle = it->second;
   CUSPARSE_CALL(cusparseSetStream(handle, s));
 
-  CUSPARSE_CALL(cusparseDgtsv2StridedBatch_bufferSizeExt(handle, m, a, b, c, d_in, n, m, &bufferSizeInBytes));
+  CUSPARSE_CALL(gtsv_buffer_size(handle, m, a, b, c, d_in, n, m, &bufferSizeInBytes));
   // stream-ordered allocation (cudaMalloc/cudaFree would synchronise the whole device), from a
   // pool that keeps its memory between calls
   gpuErrchk(cudaMallocFromPoolAsync(&pBuffer, bufferSizeInBytes, few_scratch_pool(dev), s));
 
   // solve banded matrix problem
-  CUSPARSE_CALL(cusparseDgtsv2StridedBatch(handle,
-                                           m,
-                                           a, // dl
-                                           b, // diag
-                                           c, // du
-                                           d_in,
-                                           n,
-                                           m,
-                                           pBuffer));
+  CUSPARSE_CALL(gtsv_solve(handle,
+                           m,
+                           a, // dl
+                           b, // diag
+                           c, // du
+                           d_in,
+                           n,
+                           m,
+                           pBuffer));
 
   gpuErrchk(cudaFreeAsync(pBuffer, s));
 
@@ -323,13 +357,13 @@ void fit_wrap(int m, int n, double *a, double *b, double *c, double *d_in, void 
 // solve each system in turn on CPU
 
   // scratch for the second super-diagonal fill-in, reused across systems
-  std::vector<double> du2(m > 2 ? m - 2 : 0);
+  std::vector<T> du2(m > 2 ? m - 2 : 0);
 
   for (int j = 0;
        j < n;
        j += 1)
   {
-    tridiagonal_solve(m, &a[j * m + 1], &b[j * m], &c[j * m], &d_in[j * m], du2.data());
+    tridiagonal_solve<T>(m, &a[j * m + 1], &b[j * m], &c[j * m], &d_in[j * m], du2.data());
   }
 
 #endif // __CUDACC__
@@ -376,9 +410,9 @@ void fill_final_derivs(double *t_arr, double *interp_array,
         }
 }
 
-// interpolate many y arrays (interp_array) with a singular x array (t_arr)
-// see python documentation for shape necessary for this to be done
-void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, double *B, double *upper_diag, double *diag, double *lower_diag, void *stream)
+template <typename T>
+static void interpolate_arrays_impl(double *t_arr, double *interp_array, int ninterps, int length, T *B, T *upper_diag,
+                                    T *diag, T *lower_diag, void *stream)
 {
 
   // need to fill the banded matrix
@@ -399,13 +433,13 @@ void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int l
                 std::min((ninterps + INTERP_THREADS - 1) / INTERP_THREADS, 65535));
   // all launches go on the caller's stream
   cudaStream_t s = (cudaStream_t)stream;
-  fill_B<<<fit_grid, fit_block, 0, s>>>(t_arr, interp_array, B, upper_diag, diag, lower_diag, ninterps, length);
+  fill_B<T><<<fit_grid, fit_block, 0, s>>>(t_arr, interp_array, B, upper_diag, diag, lower_diag, ninterps, length);
   gpuErrchk(cudaGetLastError());
 
-  fit_wrap(length, ninterps, lower_diag, diag, upper_diag, B, stream);
+  fit_wrap<T>(length, ninterps, lower_diag, diag, upper_diag, B, stream);
 
-  set_spline_constants<<<fit_grid, fit_block, 0, s>>>(t_arr, interp_array, B,
-                                                      ninterps, length);
+  set_spline_constants<T><<<fit_grid, fit_block, 0, s>>>(t_arr, interp_array, B,
+                                                         ninterps, length);
   gpuErrchk(cudaGetLastError());
 
   int num_blocks_fill_derivs = std::ceil((ninterps + NUM_THREADS -1)/NUM_THREADS);
@@ -416,16 +450,31 @@ void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int l
 
 #else
 
-  fill_B(t_arr, interp_array, B, upper_diag, diag, lower_diag, ninterps, length);
+  fill_B<T>(t_arr, interp_array, B, upper_diag, diag, lower_diag, ninterps, length);
 
-  fit_wrap(length, ninterps, lower_diag, diag, upper_diag, B, stream);
+  fit_wrap<T>(length, ninterps, lower_diag, diag, upper_diag, B, stream);
 
-  set_spline_constants(t_arr, interp_array, B,
-                                 ninterps, length);
+  set_spline_constants<T>(t_arr, interp_array, B,
+                          ninterps, length);
 
   fill_final_derivs(t_arr, interp_array, ninterps, length);
 
 #endif
+}
+
+// interpolate many y arrays (interp_array) with a singular x array (t_arr)
+// see python documentation for shape necessary for this to be done.
+// B and the diagonals are scratch space of ninterps * length elements, of type float if
+// single_precision is set and double otherwise.
+void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, void *B, void *upper_diag,
+                        void *diag, void *lower_diag, bool single_precision, void *stream)
+{
+  if (single_precision)
+    interpolate_arrays_impl<float>(t_arr, interp_array, ninterps, length, (float *)B, (float *)upper_diag,
+                                   (float *)diag, (float *)lower_diag, stream);
+  else
+    interpolate_arrays_impl<double>(t_arr, interp_array, ninterps, length, (double *)B, (double *)upper_diag,
+                                    (double *)diag, (double *)lower_diag, stream);
 }
 
 /////////////////////////////////

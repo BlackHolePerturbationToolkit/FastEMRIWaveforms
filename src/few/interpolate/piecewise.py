@@ -33,12 +33,31 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
     args:
         t: t values as input for the spline. If 2D, must have shape (ninterps, length).
         y_all: y values for the spline; shape is (length,) or (ninterps, length).
+        precision: Floating-point precision of the fit, "double" (default) or "single". The
+            knots, the values and the stored coefficients are double precision either way, but
+            "single" rounds the knot spacings and values to single precision and assembles and
+            solves the spline equations in single precision, so the coefficients have relative
+            errors of ~1e-7. Inputs with fewer than :data:`MIN_SPLINE_KNOTS` knots are always
+            fitted in double precision.
         **kwargs: Optional keyword arguments for the base class:
             :class:`few.core.modules.ParallelModuleBase`.
     """
 
-    def __init__(self, t: "xp_ndarray", y_all: "xp_ndarray", **kwargs):
+    def __init__(
+        self,
+        t: "xp_ndarray",
+        y_all: "xp_ndarray",
+        precision: str = "double",
+        **kwargs,
+    ):
         ParallelModuleBase.__init__(self, **kwargs)
+
+        if precision not in ("double", "single"):
+            raise ValueError(
+                f"precision must be 'double' or 'single', got {precision!r}."
+            )
+        self.precision = precision
+        """str: Floating-point precision of the fit, "double" or "single"."""
 
         if self.xp.iscomplexobj(y_all):
             raise TypeError(
@@ -70,8 +89,11 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
 
         interp_array = interp_array.flatten()
 
-        # arrays to store banded matrix and solution
-        B = self.xp.zeros((ninterps * length,))
+        # arrays to store banded matrix and solution, in the precision of the fit
+        B = self.xp.zeros(
+            (ninterps * length,),
+            dtype=self.xp.float32 if precision == "single" else self.xp.float64,
+        )
         upper_diag = self.xp.zeros_like(B)
         diag = self.xp.zeros_like(B)
         lower_diag = self.xp.zeros_like(B)
@@ -124,6 +146,7 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
                 upper_diag,
                 diag,
                 lower_diag,
+                single_precision=precision == "single",
             )
 
         # set up storage of necessary arrays

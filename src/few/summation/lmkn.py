@@ -24,6 +24,9 @@ class LMKNInterpolatedModeSumBase(SummationBase):
     collects the 8-coefficient phase splines of the trajectory. Subclasses supply the output
     domain and the `sum` method.
 
+    The amplitude splines are fitted in double or single precision (see `amplitude_spline`), each
+    the first time it is needed (the precision of the summation is only known then), and kept.
+
     The amplitude splines (`spline`) may store the modes in a different order from
     `mode_result` due to internal sorting for improved mode-sum efficiency.
     See `mode_order` for the new ordering relative to `mode_result.modes_arr`, and
@@ -53,9 +56,27 @@ class LMKNInterpolatedModeSumBase(SummationBase):
         y_all = self.xp.concatenate((amp_modes.real, amp_modes.imag), axis=0)
 
         self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
-        self.spline = self.build_with_same_backend(
-            StackedCubicSplineInterpolant, args=[self.t_knots, y_all]
-        )
+        self._amplitude_knot_values = y_all
+        self._amplitude_splines: dict[str, StackedCubicSplineInterpolant] = {}
+
+    def amplitude_spline(self, precision: str = "double") -> StackedCubicSplineInterpolant:
+        """Mode amplitude splines fitted in `precision`, "double" or "single" (see
+        :class:`~few.interpolate.piecewise.StackedCubicSplineInterpolant`). The fit is made on
+        first use and kept."""
+        spline = self._amplitude_splines.get(precision)
+        if spline is None:
+            spline = self.build_with_same_backend(
+                StackedCubicSplineInterpolant,
+                args=[self.t_knots, self._amplitude_knot_values],
+                kwargs=dict(precision=precision),
+            )
+            self._amplitude_splines[precision] = spline
+        return spline
+
+    @property
+    def spline(self) -> StackedCubicSplineInterpolant:
+        """Mode amplitude splines fitted in double precision."""
+        return self.amplitude_spline("double")
 
     def _summation_mode_order(self) -> "xp_ndarray | None":
         """Order in which the kernels receive the modes, as indices into `mode_result.modes_arr`,
@@ -177,6 +198,9 @@ class LMKNInterpolatedTDModeSum(
     sharing `(m, k, n)` reuse it, and steps of 1 or 2 in `n` within an `(m, k)` run multiply it by
     exp(-i Phi_r) or its square, so sincos is evaluated only at the start of each `(m, k)` run.
     The sort is done once, on initialisation.
+
+    The amplitude splines are fitted in single precision for `precision="single"` and `"half"`,
+    and in double precision for `"double"`.
     """
 
     def _summation_mode_order(self) -> "xp_ndarray | None":
@@ -217,7 +241,8 @@ class LMKNInterpolatedTDModeSum(
                 or "half". The trajectory phases are always evaluated in double precision, but "single"
                 performs the rest of the summation (e.g. mode amplitudes, complex exponentials) in single
                 precision, which achieves relative errors of ~1e-6 (mismatches of ~1e-13) against "double".
-                Use "double" for high-accuracy comparisons or numerical derivatives.
+                The mode amplitude splines are also fitted in single precision, which adds relative errors
+                of ~1e-8. Use "double" for high-accuracy comparisons or numerical derivatives.
                 "half" (gpu-only) merges the modes over l and evaluates the sum as a matrix product on fp16 tensor
                 cores (fp32 accumulation), with relative errors of ~5e-4 (mismatches of ~3e-8) against
                 "double". Its cost scales with the range of n times the number of distinct (m, k), so it
@@ -252,8 +277,11 @@ class LMKNInterpolatedTDModeSum(
             device,
         ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
 
+        spline = self.amplitude_spline("double" if precision == "double" else "single")
+
         if precision == "half":
             self._sum_half(
+                spline,
                 t0,
                 dt,
                 dense_knot_boundary_inds,
@@ -273,13 +301,13 @@ class LMKNInterpolatedTDModeSum(
                 -1
             ),  # self.out is already C-contiguous (see _allocate_output_memory)
             self.t_knots,
-            self.spline.interp_array,
+            spline.interp_array,
             self.xp.asarray(self.phase_interp_array),
             self._ordered_summation_weights,
             self._mode_inds,
             dense_knot_boundary_inds,
             len(self.trajectory_result),
-            self.spline.ninterps
+            spline.ninterps
             // 2,  # number of modes is half the number of interpolants since we stacked real and imag parts
             self.out.shape[-1],
             use_custom_t_grid,
@@ -303,6 +331,7 @@ class LMKNInterpolatedTDModeSum(
 
     def _sum_half(
         self,
+        spline,
         t0,
         dt,
         dense_knot_boundary_inds,
@@ -320,7 +349,7 @@ class LMKNInterpolatedTDModeSum(
         self.backend.get_waveform_half_wrap(
             self.out.reshape(-1),
             self.t_knots,
-            self.spline.interp_array,
+            spline.interp_array,
             self.xp.asarray(self.phase_interp_array),
             self.xp.ascontiguousarray(
                 self.xp.asarray(self._ordered_summation_weights, dtype=np.complex128)
@@ -328,7 +357,7 @@ class LMKNInterpolatedTDModeSum(
             self._mode_inds,
             dense_knot_boundary_inds,
             len(self.trajectory_result),
-            self.spline.ninterps // 2,
+            spline.ninterps // 2,
             use_custom_t_grid,
             custom_t_grid,
             t0,
