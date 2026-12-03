@@ -54,7 +54,10 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
     from their initial values (see :class:`few.trajectory.models.Circular1PAT1R`). If ``nu`` is not supplied it is computed from
     ``m1`` and ``m2``.
 
-    This module is available for GPU and CPU.
+    This module is available for GPU and CPU. The amplitudes are evaluated on the host with
+    NumPy whatever the backend, and moved to the device once: the evaluation is a few small
+    array operations on the points of a sparse trajectory, for which the per-operation overhead
+    of a GPU array library far outweighs the arithmetic.
 
     args:
         filename: Name of the HDF5 file containing the amplitude data. If None, the default
@@ -74,6 +77,9 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
     mode_transform = SignedInclinationModeTransform()
     """Only the negative-``m`` symmetry is needed: the primary spin is signed, and the orbit is
     always ``x = 1``."""
+
+    evaluates_parameters_on_host = True
+    """The evaluation parameters stay on the host, where the amplitudes are evaluated."""
 
     amp_keys = list(AMPLITUDE_PIECES)
     """The pieces available from :meth:`get_amplitudes_single_piece`."""
@@ -100,12 +106,14 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         l_arr = np.asarray(self._to_host(self.mode_library.l_arr_no_mask)[0])
         m_arr = np.asarray(self._to_host(self.mode_library.m_arr_no_mask)[0])
         self._num_stored = len(l_arr)
-        self._m_modes = self.xp.asarray(m_arr, dtype=self.xp.float64)
-        self._odd_m = self.xp.asarray(m_arr % 2 != 0)
+        # everything used to evaluate the amplitudes lives on the host (see the class docstring)
+        self._m_modes = np.asarray(m_arr, dtype=np.float64)
+        self._odd_m = np.asarray(m_arr % 2 != 0)
 
         self.amp_spline: dict[str, StackedCubicSplineInterpolant] = {}
         """The interpolant of each stored piece: for every mode, ``|A / x^n|`` followed by
-        ``arg(A / x^n) - 2 w ln w``, splined in ``v = sqrt(x)``."""
+        ``arg(A / x^n) - 2 w ln w``, splined in ``v = sqrt(x)``. These are host (CPU)
+        interpolants on every backend."""
         self.r_min: dict[str, float] = {}
         """Smallest ``p`` covered by the data of each piece."""
         self.r_max: dict[str, float] = {}
@@ -127,7 +135,9 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
                 self.r_min[group] = max(self.r_min.get(group, 0.0), r_min)
                 self.r_max[group] = min(self.r_max.get(group, np.inf), r_max)
 
-                mode_data = np.zeros((2 * self._num_stored, len(grid)), dtype=np.float64)
+                mode_data = np.zeros(
+                    (2 * self._num_stored, len(grid)), dtype=np.float64
+                )
                 power = np.zeros(self._num_stored)
                 for k, (ell, emm) in enumerate(zip(l_arr, m_arr)):
                     if emm == 0:
@@ -138,10 +148,9 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
                     mode_data[k + self._num_stored] = tmp[:, 1]
                     power[k] = ds.attrs["n"]
 
-                self._piece_power[data_key] = self.xp.asarray(power)
-                self.amp_spline[data_key] = self.build_with_same_backend(
-                    StackedCubicSplineInterpolant,
-                    args=[self.xp.asarray(np.sqrt(grid)), self.xp.asarray(mode_data)],
+                self._piece_power[data_key] = power
+                self.amp_spline[data_key] = StackedCubicSplineInterpolant(
+                    np.sqrt(grid), mode_data, force_backend="cpu"
                 )
         # the 1PA and 1PAdeltam pieces also use the 0PA piece and its derivative
         self.r_min["1PA"] = max(self.r_min["1PA"], self.r_min["0PA"])
@@ -162,8 +171,8 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
 
     # -- the pieces of the post-adiabatic expansion ----------------------------------------
 
-    def _check_piece_range(self, p: xp_ndarray, data_key: str) -> None:
-        if self.xp.any(p > self.r_max[data_key]) or self.xp.any(p < self.r_min[data_key]):
+    def _check_piece_range(self, p: np.ndarray, data_key: str) -> None:
+        if np.any(p > self.r_max[data_key]) or np.any(p < self.r_min[data_key]):
             raise ValueError(
                 "(Circular1PAT1RInterpAmplitude) Some values of p lie outside the amplitude "
                 f"data range [{self.r_min[data_key]}, {self.r_max[data_key]}] for the "
@@ -172,27 +181,27 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
 
     def _amplitudes_single_piece(
         self,
-        p: xp_ndarray,
+        p: np.ndarray,
         data_key: str,
-        mode_indices: xp_ndarray,
+        mode_indices: np.ndarray,
         deriv_order: int = 0,
         zero_pa: Optional[tuple] = None,
-    ) -> xp_ndarray:
-        """Evaluate one contribution to the 1PA amplitudes of the stored (``m >= 0``) modes
-        ``mode_indices``, or its derivative with respect to ``p``.
+    ) -> np.ndarray:
+        """Evaluate, on the host, one contribution to the 1PA amplitudes of the stored
+        (``m >= 0``) modes ``mode_indices``, or its derivative with respect to ``p``.
 
         Args:
-            p: Semi-latus rectum (1D array).
+            p: Semi-latus rectum (1D host array).
             data_key: The piece: one of :data:`AMPLITUDE_PIECES`, or a stored spline key.
-            mode_indices: Indices of the stored modes to evaluate.
+            mode_indices: Indices of the stored modes to evaluate (host array).
             deriv_order: Order of the derivative with respect to ``p``. Default is 0.
             zero_pa: The 0PA piece and its ``p``-derivative at ``p`` (used by ``"1PA"`` and
                 ``"1PAdeltam"``; computed if None).
 
         Returns:
-            Array of complex amplitudes of shape ``(len(p), len(mode_indices))``.
+            Host array of complex amplitudes of shape ``(len(p), len(mode_indices))``.
         """
-        xp = self.xp
+        xp = np
         p = xp.asarray(p, dtype=xp.float64)
         pc = xp.reshape(p, (-1, 1))
 
@@ -233,7 +242,8 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
             A0, dA0_dp = zero_pa_pieces()
             return (
                 self._amplitudes_single_piece(p, "1PA/d2G", mode_indices)
-                + self._amplitudes_single_piece(p, "1PA/E1h1", mode_indices) / (pc - 6.0)
+                + self._amplitudes_single_piece(p, "1PA/E1h1", mode_indices)
+                / (pc - 6.0)
                 + A0
                 + (2.0 / 3.0) * (1.0 + dM) * pc * dA0_dp
             )
@@ -273,7 +283,9 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         dphi = dspl[:, mode_indices + self._num_stored]
         # d/dv of the full phase arg(A/x^n)
         dpsi = dphi + 6 * m * v**2 * (log_w + 1)
-        return v**2 * (-0.5 * teuk_modes * (2 * n * abs_A + v * (dabs_A + 1j * abs_A * dpsi)))
+        return v**2 * (
+            -0.5 * teuk_modes * (2 * n * abs_A + v * (dabs_A + 1j * abs_A * dpsi))
+        )
 
     def get_amplitudes_single_piece(
         self,
@@ -310,7 +322,8 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
                 f"amplitude pieces {self.amp_keys}"
             )
         xp = self.xp
-        p = xp.atleast_1d(xp.asarray(p, dtype=xp.float64))
+        (p,) = self._to_host(p)
+        p = np.atleast_1d(np.asarray(p, dtype=np.float64))
         self._check_piece_range(p, data_key)
 
         if specific_modes is not None:
@@ -318,8 +331,11 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         layout = self.mode_transform.transform_modes(
             xp, self.mode_library, specific_modes, 1
         ).finalise(xp)
-        amps = self._amplitudes_single_piece(
-            p, data_key, layout.mode_indices, deriv_order=deriv_order
+        (mode_indices,) = self._to_host(layout.mode_indices)
+        amps = xp.asarray(
+            self._amplitudes_single_piece(
+                p, data_key, mode_indices, deriv_order=deriv_order
+            )
         )
         transform = ModeTransformResult.from_parts(None, p, None, None, layout)
         return self._apply_mode_symmetry(amps, transform)
@@ -327,15 +343,16 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
     def _combine_pieces(
         self,
         data_pieces: dict,
-        nu: xp_ndarray,
-        chit1: xp_ndarray,
-        chit2: xp_ndarray,
-        deltaM: xp_ndarray,
-        mode_indices: xp_ndarray,
-    ) -> xp_ndarray:
-        xp = self.xp
+        nu: np.ndarray,
+        chit1: np.ndarray,
+        chit2: np.ndarray,
+        deltaM: np.ndarray,
+        mode_indices: np.ndarray,
+    ) -> np.ndarray:
+        xp = np
         nu, chit1, chit2, deltaM = (
-            xp.reshape(xp.asarray(v, dtype=xp.float64), (-1, 1)) for v in (nu, chit1, chit2, deltaM)
+            xp.reshape(xp.asarray(v, dtype=xp.float64), (-1, 1))
+            for v in (nu, chit1, chit2, deltaM)
         )
 
         combined = (
@@ -368,13 +385,16 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         for label in (*self.evaluation_labels, "e", "x"):
             value = get(label, None)
             if value is not None:
-                inputs[label] = value
+                (inputs[label],) = self._to_host(value)
         if "nu" not in inputs:
             m1, m2 = get("m1", None), get("m2", None)
             if m1 is not None and m2 is not None:
+                m1, m2 = self._to_host(m1, m2)
                 inputs["nu"] = m1 * m2 / (m1 + m2) ** 2
 
-        values = self.model_parameters.values_in_order(inputs, names=self.evaluation_labels)
+        values = self.model_parameters.values_in_order(
+            inputs, names=self.evaluation_labels
+        )
         named = dict(zip(self.evaluation_labels, values))
         self.model_parameters.check_bounds(named, xp=self.parameter_xp)
         named = self.model_parameters.normalise(named, xp=self.parameter_xp)
@@ -394,7 +414,9 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         """Bundle the evaluation parameters with the layout of the requested modes."""
         xp = self.xp
         orientation = 1
-        layout = None if mode_layout_cache is None else mode_layout_cache.get(orientation)
+        layout = (
+            None if mode_layout_cache is None else mode_layout_cache.get(orientation)
+        )
         if layout is None:
             layout = self.mode_transform.transform_modes(
                 xp, self.mode_library, specific_modes_arr, orientation
@@ -402,21 +424,22 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
             if mode_layout_cache is not None:
                 mode_layout_cache[orientation] = layout
 
-        p = xp.asarray(p, dtype=xp.float64)
+        # the evaluation parameters stay on the host; the mode layout is on the backend
+        p = np.asarray(p, dtype=np.float64)
         return Circular1PAT1RTransformResult(
-            a=xp.asarray(chi1, dtype=xp.float64),
+            a=np.asarray(chi1, dtype=np.float64),
             p=p,
-            e=xp.zeros_like(p),
-            x=xp.ones_like(p),
+            e=np.zeros_like(p),
+            x=np.ones_like(p),
             modes=layout.modes,
             mode_indices=layout.mode_indices,
             prefactors=layout.prefactors,
             conjugate_mask=layout.conjugate_mask,
             layout=layout,
-            chi2=xp.asarray(chi2, dtype=xp.float64),
-            nu=xp.asarray(nu, dtype=xp.float64),
-            deltaM=xp.asarray(deltaM, dtype=xp.float64),
-            delta_chit1=xp.asarray(delta_chit1, dtype=xp.float64),
+            chi2=np.asarray(chi2, dtype=np.float64),
+            nu=np.asarray(nu, dtype=np.float64),
+            deltaM=np.asarray(deltaM, dtype=np.float64),
+            delta_chit1=np.asarray(delta_chit1, dtype=np.float64),
         )
 
     def _evaluate_amplitudes(
@@ -442,12 +465,20 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
             mode_indices: Indices of the stored modes to be generated (optional; defaults to
                 all of them).
 
+        The inputs may be host or backend arrays; the evaluation runs on the host and the result
+        is moved to the backend once.
+
         Returns:
             Array of complex mode amplitudes, of shape ``(len(p), number of modes)``.
         """
-        xp = self.xp
+        xp = np
+        chi1, chi2, nu, p, deltaM, delta_chit1 = self._to_host(
+            chi1, chi2, nu, p, deltaM, delta_chit1
+        )
         if mode_indices is None:
-            mode_indices = xp.arange(self._num_stored)
+            mode_indices = np.arange(self._num_stored)
+        else:
+            (mode_indices,) = self._to_host(mode_indices)
 
         # (chi1, chi2, nu, delta_chit1) -> (chit1(t), chit2)
         chit1_0, chit2 = chi_to_chit(chi1, chi2, nu)
@@ -470,7 +501,9 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
                     p, key, mode_indices, zero_pa=zero_pa
                 )
 
-        return self._combine_pieces(data_pieces, nu, chit1, chit2, deltaM, mode_indices)
+        return self.xp.asarray(
+            self._combine_pieces(data_pieces, nu, chit1, chit2, deltaM, mode_indices)
+        )
 
     def _evaluate_amplitudes_from_transform(
         self, transform: Circular1PAT1RTransformResult
