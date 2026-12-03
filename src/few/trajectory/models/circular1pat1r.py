@@ -64,24 +64,24 @@ by ``p - 6``."""
 @jit
 def dEdOmega0PA(p):
     """Derivative of the specific binding energy with respect to the orbital frequency at
-    adiabatic order, for a circular orbit in a Schwarzschild background. Eq. (108a) of
-    arXiv:2510.16113; ``p = Omega_phi^(-2/3)``."""
+    adiabatic order, for a circular orbit in a Schwarzschild background: the derivative of the
+    binding energy of Eq. (108a) of arXiv:2510.16113; ``p = Omega_phi^(-2/3)``."""
     return p ** (1.0 / 2.0) * (-1.0 + 6.0 / p) / (3.0 * (1.0 - 3.0 / p) ** (3.0 / 2.0))
 
 
 @jit
 def dEdOmega_1PA_chit1(p):
     """Coefficient of the reduced primary spin ``chit1`` in the 1PA expansion of
-    ``dE/dOmega_phi``, at fixed symmetric mass ratio and total mass. From Eq. (108c) of
-    arXiv:2510.16113."""
+    ``dE/dOmega_phi``, at fixed symmetric mass ratio and total mass: the derivative of the
+    binding energy of Eq. (108c) of arXiv:2510.16113."""
     return -2.0 / p * (10.0 - 33.0 / p + 36.0 / p**2.0) / (9.0 * (1.0 - 3.0 / p) ** (5.0 / 2.0))
 
 
 @jit
 def dEdOmega_1PA_chit2(p):
     """Coefficient of the reduced secondary spin ``chit2`` in the 1PA expansion of
-    ``dE/dOmega_phi``, at fixed symmetric mass ratio and total mass. From Eq. (108e) of
-    arXiv:2510.16113."""
+    ``dE/dOmega_phi``, at fixed symmetric mass ratio and total mass: the derivative of the
+    binding energy of Eq. (108e) of arXiv:2510.16113."""
     return (12.0 / p - 5.0) / (3.0 * p * (1.0 - 3.0 / p) ** (3.0 / 2.0))
 
 
@@ -94,7 +94,8 @@ def dOmegadp(p):
 @jit
 def dEdeltaMdOmega(p):
     """Coefficient of ``deltaM`` in the 1PA expansion of ``dE/dOmega_phi``, from the evolution
-    of the primary's mass. From Eq. (108d) of arXiv:2510.16113."""
+    of the primary's mass: the derivative of the binding energy of Eq. (108d) of
+    arXiv:2510.16113."""
     return (
         p ** (1.0 / 2.0)
         * (-2.0 + 21.0 / p - 18.0 / p**2.0)
@@ -257,7 +258,7 @@ def _circular_1pat1r_core(p, nu, chit1, chit2, deltaM, outer_margin, p_min, p_ma
         p, nu, chit1, chit2, deltaM, powers, splines
     )
 
-    # 1PA derivative of the binding energy with respect to the orbital frequency, Eq. (108) of
+    # derivative with respect to the orbital frequency of the 1PA binding energy of Eq. (108) of
     # arXiv:2510.16113
     dEdOmega = (
         dEdOmega0PA(p)
