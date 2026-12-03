@@ -388,17 +388,24 @@ void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int l
 
 #ifdef __CUDACC__
   int NUM_THREADS = 64;
-  int num_blocks = std::ceil((length + NUM_THREADS - 1) / NUM_THREADS);
-  dim3 gridDim(num_blocks); //, num_teuk_modes);
+  // fill_B and set_spline_constants: x over knots (contiguous in memory, so a warp's accesses
+  // are coalesced), y over interpolants. Both kernels grid-stride in each dimension, so the
+  // grid is capped at the y-dimension limit for very many interpolants.
+  // (A 1D launch over knots alone left each thread looping over every interpolant in turn.)
+  const int KNOT_THREADS = 32;
+  const int INTERP_THREADS = 8;
+  dim3 fit_block(KNOT_THREADS, INTERP_THREADS);
+  dim3 fit_grid((length + KNOT_THREADS - 1) / KNOT_THREADS,
+                std::min((ninterps + INTERP_THREADS - 1) / INTERP_THREADS, 65535));
   // all launches go on the caller's stream
   cudaStream_t s = (cudaStream_t)stream;
-  fill_B<<<gridDim, NUM_THREADS, 0, s>>>(t_arr, interp_array, B, upper_diag, diag, lower_diag, ninterps, length);
+  fill_B<<<fit_grid, fit_block, 0, s>>>(t_arr, interp_array, B, upper_diag, diag, lower_diag, ninterps, length);
   gpuErrchk(cudaGetLastError());
 
   fit_wrap(length, ninterps, lower_diag, diag, upper_diag, B, stream);
 
-  set_spline_constants<<<gridDim, NUM_THREADS, 0, s>>>(t_arr, interp_array, B,
-                                                       ninterps, length);
+  set_spline_constants<<<fit_grid, fit_block, 0, s>>>(t_arr, interp_array, B,
+                                                      ninterps, length);
   gpuErrchk(cudaGetLastError());
 
   int num_blocks_fill_derivs = std::ceil((ninterps + NUM_THREADS -1)/NUM_THREADS);
