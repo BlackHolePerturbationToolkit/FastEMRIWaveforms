@@ -250,6 +250,14 @@ against. Where it goes depends on where the bug is:
 .. automodule:: few.tests.models.stock.test_pickling
     :members:
     :undoc-members:
+
+.. automodule:: few.tests.models.stock.test_sharing
+    :members:
+    :undoc-members:
+
+.. automodule:: few.tests.models.stock.test_metal_waveforms
+    :members:
+    :undoc-members:
 ```
 
 ### Regression tests
@@ -319,6 +327,14 @@ against. Where it goes depends on where the bug is:
     :undoc-members:
 
 .. automodule:: few.tests.framework.test_pickling
+    :members:
+    :undoc-members:
+
+.. automodule:: few.tests.framework.test_sharing_host_memory
+    :members:
+    :undoc-members:
+
+.. automodule:: few.tests.framework.test_metal_backend
     :members:
     :undoc-members:
 

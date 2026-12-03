@@ -258,7 +258,7 @@ dependency, and can be left out with
 `--config-settings=cmake.define.FEW_WITH_METAL=OFF`. To check that it works:
 
 ```sh
-python -m pytest --pyargs few.tests.test_metal_backend
+python -m few.tests -k metal
 ```
 
 
