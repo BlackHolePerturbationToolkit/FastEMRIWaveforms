@@ -37,6 +37,9 @@ MAX_INITIAL_STEP_SHRINKS = 8
 """Number of times the trial step used to tune the initial step size is shrunk (tenfold each
 time) to keep it inside the domain of the model, before that step size is used as it is."""
 
+MAX_INITIAL_STEP_INTERVAL_FRACTION = 1 / 3
+"""Largest initial step size, as a fraction of the integration interval."""
+
 DEFAULT_MAX_ITER = 10000
 """Default cap on accepted integrator steps.
 
@@ -299,7 +302,11 @@ class Integrate:
         h0 = 1e-6 if d1 < 1e-5 else (0.01 / d1) ** (1 / 8)
         found = derivative_change(min(h0, interval_length))
         if found is None:
-            return min(h0 * 0.1**MAX_INITIAL_STEP_SHRINKS, h_max)
+            return min(
+                h0 * 0.1**MAX_INITIAL_STEP_SHRINKS,
+                MAX_INITIAL_STEP_INTERVAL_FRACTION * interval_length,
+                h_max,
+            )
         d2, h0 = found
 
         if d1 > 1e-15 and d2 > 1e-15:
@@ -321,7 +328,9 @@ class Integrate:
             h1 = min(d1**0.75 / d2**0.875, d1 / d2) if d1 > 1e-15 else 0.0
             h1 = max(h1, (0.01 / max(d1, d2)) ** (1 / 8))
 
-        return min(h1, interval_length, h_max)
+        # a short integration is still split into a few steps, so that quantities interpolated
+        # between the knots (e.g. mode amplitudes) are not just interpolated linearly
+        return min(h1, MAX_INITIAL_STEP_INTERVAL_FRACTION * interval_length, h_max)
 
     def integrate(self, t0: float, y0: np.ndarray[tuple[int], np.dtype[np.float64]]):
         """Integrate from (t0, y0).
