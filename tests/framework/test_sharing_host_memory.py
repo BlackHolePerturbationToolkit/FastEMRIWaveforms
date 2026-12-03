@@ -1,11 +1,9 @@
-"""
-Tests for handing models to other processes with `export_model` / `import_model` when their
-data is in host memory (the CPU and Metal backends): the large arrays of shareable modules are
-mapped from POSIX shared memory by the importing process instead of being copied or reloaded.
-"""
+"""Handing models to other processes with `export_model` / `import_model` when their data is in
+host memory (the CPU and Metal backends): the large arrays of shareable modules are mapped from
+POSIX shared memory by the importing process instead of being copied or reloaded. These tests
+use toy modules; `tests/models/stock/test_sharing.py` exports a stock model."""
 
 import gc
-import multiprocessing as mp
 import os
 
 import numpy as np
@@ -14,6 +12,8 @@ import pytest
 from few.core import sharing
 from few.core.modules import PicklesByReconstruction
 from few.core.sharing import export_model, import_model
+
+from ..helpers import in_spawned_process
 
 MIN_BYTES = 1 << 10
 
@@ -41,11 +41,6 @@ class _Private(PicklesByReconstruction):
 
     def __init__(self):
         self.buffer = np.zeros(4096)
-
-
-def _in_spawned_process(function, *args):
-    with mp.get_context("spawn").Pool(1) as pool:
-        return pool.apply(function, args)
 
 
 def _inspect(data):
@@ -85,7 +80,7 @@ def _exported_names():
 def test_host_arrays_are_mapped_by_the_importing_process():
     model = _Shareable()
     before = _exported_names()
-    seen = _in_spawned_process(_inspect, export_model(model, min_bytes=MIN_BYTES))
+    seen = in_spawned_process(_inspect, export_model(model, min_bytes=MIN_BYTES))
 
     assert seen["pid"] != os.getpid()
     assert np.array_equal(seen["coeff"], model.coeff)
@@ -140,7 +135,7 @@ def test_exporter_switches_to_the_shared_copy():
     assert len(names) == 2 and all(_segment_exists(name) for name in names)
     assert export_model(model, min_bytes=MIN_BYTES) == data
     assert _exported_names() - before == names
-    seen = _in_spawned_process(_inspect, data)
+    seen = in_spawned_process(_inspect, data)
     assert np.array_equal(seen["coeff"], expected) and seen["aliased"]
 
 
@@ -149,7 +144,7 @@ def test_exporter_can_keep_its_own_arrays():
     coeff, flat = model.coeff, model.coeff_flatten
     data = export_model(model, min_bytes=MIN_BYTES, move_host_arrays=False)
     assert model.coeff is coeff and model.coeff_flatten is flat
-    seen = _in_spawned_process(_inspect, data)
+    seen = in_spawned_process(_inspect, data)
     assert np.array_equal(seen["coeff"], coeff)
     # a later export may still switch the model over, reusing the shared copy
     before = _exported_names()
@@ -169,7 +164,7 @@ def test_import_after_the_exporter_released_the_data_is_reported():
     del model
     gc.collect()
     with pytest.raises(RuntimeError, match="keep the model alive"):
-        _in_spawned_process(_inspect, data)
+        in_spawned_process(_inspect, data)
 
 
 def test_arrays_of_unflagged_objects_are_copied():
@@ -182,51 +177,7 @@ def test_attaching_does_not_take_ownership_of_a_segment():
     """An importing process exiting must leave the segment in place for the others."""
     model = _Shareable()
     data = export_model(model, min_bytes=MIN_BYTES)
-    _in_spawned_process(_inspect, data)
-    _in_spawned_process(_inspect, data)  # the first worker has exited by now
+    in_spawned_process(_inspect, data)
+    in_spawned_process(_inspect, data)  # the first worker has exited by now
     names = _exported_names()
     assert names and all(_segment_exists(name) for name in names)
-
-
-# ---------------------------------------------------------------------------------------
-# a real amplitude model
-# ---------------------------------------------------------------------------------------
-
-POINTS = dict(p=np.linspace(9, 12, 6), e=np.full(6, 0.2))
-
-
-def _amplitudes(model):
-    result = model.get_amplitudes_from_model_parameters(
-        dict(POINTS), require_mass_distance_amplitude_scaling=False
-    )
-    return np.asarray(result.amplitudes)
-
-
-def _imported_amplitudes(data):
-    model = import_model(data)
-    return _amplitudes(model), len(sharing._attached_segments)
-
-
-def _host_backends():
-    from few.core.globals import get_backend
-
-    names = ["cpu"]
-    try:
-        get_backend("metal")
-    except Exception:
-        pass
-    else:
-        names.append("metal")
-    return names
-
-
-@pytest.mark.parametrize("backend", _host_backends())
-def test_exported_amplitude_model_gives_identical_amplitudes(backend):
-    from few.amplitude.models.schwarzeccentric import SchwarzEccentricInterpAmplitude
-
-    model = SchwarzEccentricInterpAmplitude(force_backend=backend)
-    expected = _amplitudes(model)
-    data = export_model(model, min_bytes=1 << 16)
-    amplitudes, segments = _in_spawned_process(_imported_amplitudes, data)
-    assert segments > 0  # its data was mapped, not copied
-    assert np.array_equal(amplitudes, expected)
