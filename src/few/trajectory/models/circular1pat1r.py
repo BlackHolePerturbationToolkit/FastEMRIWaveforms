@@ -20,7 +20,6 @@ from ...numerics.splines import cubic_deriv, cubic_eval, pack_cubic_spline
 from ...numerics.tolerance import edge_tol_jit
 from ...parameters.mappings.common import chi_to_chit
 from ...parameters.models.circular1pat1r import Circular1PAT1RModelParameters
-from ..geodesic import get_separatrix
 from .base import InspiralPEXBase, InterpolantWithOptionalFallback
 from .kernels import (
     BOUNDS_OK,
@@ -535,9 +534,6 @@ class Circular1PAT1R(InspiralPEXBase):
     chit2: Optional[float] = None
     """Reduced secondary spin for the current parameters."""
 
-    r_isco: Optional[float] = None
-    """Innermost stable circular orbit of the primary for the current parameters."""
-
     p_flux_cancel: Optional[float] = None
     """The ``p`` at which the 1PA flux cancels the 0PA flux for the current parameters (see
     :meth:`Circular1PAT1RFluxInterpolant.p_flux_cancel`)."""
@@ -581,8 +577,6 @@ class Circular1PAT1R(InspiralPEXBase):
         chit1, chit2 = chi_to_chit(chi1, float(self.parameters["chi2"]), nu)
         self.chit1 = float(chit1)
         self.chit2 = float(chit2)
-        # the ISCO; a negative chi1 is a retrograde orbit
-        self.r_isco = float(get_separatrix(chi1, 0.0, 1.0))
         self.p_flux_cancel = float(self.flux_interpolant.p_flux_cancel(nu, self.chit1, self.chit2))
 
     @property
@@ -600,11 +594,7 @@ class Circular1PAT1R(InspiralPEXBase):
         if domain is None:
             edge = self.flux_interpolant.p_min
         else:
-            edge = domain.min_p(
-                chi1=self.parameters["chi1"],
-                p_sep=self.r_isco,
-                apply_edge_buffer=False,
-            )
+            edge = domain.min_p(chi1=self.parameters["chi1"], apply_edge_buffer=False)
         edge = max(edge, self.p_flux_cancel)
         return edge + self.edge_buffer if apply_edge_buffer else edge
 
