@@ -598,14 +598,6 @@ class Circular1PAT1R(InspiralPEXBase):
         edge = max(edge, self.p_flux_cancel)
         return edge + self.edge_buffer if apply_edge_buffer else edge
 
-    def distance_to_forward_boundary(self, state_vector: np.ndarray) -> float:
-        return state_vector[0] - self.get_min_p()
-
-    def distance_to_backward_boundary(self, state_vector: np.ndarray) -> float:
-        domain = self.model_parameters.domain
-        p_max = domain.p_max if domain is not None else self.flux_interpolant.p_max
-        return p_max - state_vector[0]
-
     def get_state_element_bounds(
         self,
         state_vector,

@@ -201,9 +201,8 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         Returns:
             Host array of complex amplitudes of shape ``(len(p), len(mode_indices))``.
         """
-        xp = np
-        p = xp.asarray(p, dtype=xp.float64)
-        pc = xp.reshape(p, (-1, 1))
+        p = np.asarray(p, dtype=np.float64)
+        pc = np.reshape(p, (-1, 1))
 
         def zero_pa_pieces():
             if zero_pa is not None:
@@ -212,6 +211,8 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
                 self._amplitudes_single_piece(p, "0PA", mode_indices),
                 self._amplitudes_single_piece(p, "0PA", mode_indices, deriv_order=1),
             )
+
+        self._check_piece_range(p, data_key)
 
         # "1PAdeltam" is not a spline key: the coefficient of deltaM in the 1PA amplitudes is
         # computed from the 0PA amplitudes using Eq. (120) of arXiv:2510.16113 and applying the
@@ -225,8 +226,6 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
             A0, dA0_dp = zero_pa_pieces()
             return -(2.0 / 3.0 * pc) * dA0_dp - A0
 
-        self._check_piece_range(p, data_key)
-
         # The 1PA piece, the first line of Eq. (2.13) of the technical document (the extra
         # 2 A_0PA of the odd-m modes is added when the pieces are combined):
         #   A_1PA + A_0PA + (2/3) (1 + dM) p dA_0PA/dp,   dM = -(1/p) / sqrt(1 - 3/p),
@@ -238,7 +237,7 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
                     "(Circular1PAT1RInterpAmplitude) only deriv_order 0 is available for the "
                     "1PA piece"
                 )
-            dM = -(1.0 / pc) / xp.sqrt(1.0 - 3.0 / pc)
+            dM = -(1.0 / pc) / np.sqrt(1.0 - 3.0 / pc)
             A0, dA0_dp = zero_pa_pieces()
             return (
                 self._amplitudes_single_piece(p, "1PA/d2G", mode_indices)
@@ -256,29 +255,29 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
 
         # A = |A/x^n| v^(2n) exp(i (arg(A/x^n) - 2 w ln w + 2 w ln w)), from the splines in
         # v = sqrt(x) = 1/sqrt(p)
-        v_1d = 1.0 / xp.sqrt(p)
-        v = xp.reshape(v_1d, (-1, 1))
+        v_1d = 1.0 / np.sqrt(p)
+        v = np.reshape(v_1d, (-1, 1))
         n = self._piece_power[data_key][mode_indices]
         m = self._m_modes[mode_indices]
         w = m * v**3
         # w ln w and v^2 ln w vanish at w = 0
-        log_w = xp.log(xp.where(w > 0, w, 1.0))
+        log_w = np.log(np.where(w > 0, w, 1.0))
 
         # all of the modes are evaluated, and the requested ones then selected
         spline = self.amp_spline[data_key]
-        spl = xp.atleast_2d(spline(v_1d).T)
+        spl = np.atleast_2d(spline(v_1d).T)
         abs_A = spl[:, mode_indices]
         phi = spl[:, mode_indices + self._num_stored]
         # FEW v2 multiplied these amplitudes by -1 to agree with its convention. FEW v3 adopts
         # a new polarisation convention, under which the amplitudes carry the opposite overall
         # sign to those of FEW v2, so here the stored data are used as they are: the 0PA piece
         # then agrees with KerrEccentricInterpAmplitude at chi1 = 0, e = 0.
-        teuk_modes = v ** (2 * n) * xp.exp(1j * (phi + 2 * w * log_w))
+        teuk_modes = v ** (2 * n) * np.exp(1j * (phi + 2 * w * log_w))
         if deriv_order == 0:
             return abs_A * teuk_modes
 
         # dA/dp = -(v^3/2) dA/dv
-        dspl = xp.atleast_2d(spline(v_1d, deriv_order=1).T)
+        dspl = np.atleast_2d(spline(v_1d, deriv_order=1).T)
         dabs_A = dspl[:, mode_indices]
         dphi = dspl[:, mode_indices + self._num_stored]
         # d/dv of the full phase arg(A/x^n)
@@ -324,7 +323,6 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         xp = self.xp
         (p,) = self._to_host(p)
         p = np.atleast_1d(np.asarray(p, dtype=np.float64))
-        self._check_piece_range(p, data_key)
 
         if specific_modes is not None:
             specific_modes = xp.asarray(specific_modes)
@@ -349,25 +347,26 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         deltaM: np.ndarray,
         mode_indices: np.ndarray,
     ) -> np.ndarray:
-        xp = np
         nu, chit1, chit2, deltaM = (
-            xp.reshape(xp.asarray(v, dtype=xp.float64), (-1, 1))
+            np.reshape(np.asarray(v, dtype=np.float64), (-1, 1))
             for v in (nu, chit1, chit2, deltaM)
         )
 
-        combined = (
-            data_pieces["0PA"]
-            + nu * data_pieces["1PA"]
-            + chit1 * data_pieces["1PAchi1"]
-            + chit2 * data_pieces["1PAchi2"]
-            + nu * deltaM * data_pieces["1PAdeltam"]
-        )
+        combined = data_pieces["0PA"]
+        if len(data_pieces) > 1:  # not zero_PA_amps_only
+            combined = (
+                combined
+                + nu * data_pieces["1PA"]
+                + chit1 * data_pieces["1PAchi1"]
+                + chit2 * data_pieces["1PAchi2"]
+                + nu * deltaM * data_pieces["1PAdeltam"]
+            )
 
         # the odd-m modes are resummed: a factor sqrt(1 - 4 nu) is factored out of their
         # mass-ratio expansion
         odd_m_mask = self._odd_m[mode_indices][None, :]
-        odd_m_correction = xp.where(odd_m_mask, 2 * nu * data_pieces["0PA"], 0.0)
-        scale = xp.where(odd_m_mask, xp.sqrt(1 - 4 * nu), 1.0)
+        odd_m_correction = np.where(odd_m_mask, 2 * nu * data_pieces["0PA"], 0.0)
+        scale = np.where(odd_m_mask, np.sqrt(1 - 4 * nu), 1.0)
         return scale * (combined + odd_m_correction)
 
     # -- hooks of the amplitude template ---------------------------------------------------
@@ -471,7 +470,6 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         Returns:
             Array of complex mode amplitudes, of shape ``(len(p), number of modes)``.
         """
-        xp = np
         chi1, chi2, nu, p, deltaM, delta_chit1 = self._to_host(
             chi1, chi2, nu, p, deltaM, delta_chit1
         )
@@ -485,12 +483,9 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         chit1 = chit1_0 + delta_chit1
 
         data_pieces = {"0PA": self._amplitudes_single_piece(p, "0PA", mode_indices)}
-        if self.zero_PA_amps_only:
-            # note the 0PA odd azimuthal modes are still resummed
-            zero = xp.zeros_like(data_pieces["0PA"])
-            for key in AMPLITUDE_PIECES[1:]:
-                data_pieces[key] = zero
-        else:
+        # with zero_PA_amps_only the 0PA piece is combined alone (its odd azimuthal modes are
+        # still resummed)
+        if not self.zero_PA_amps_only:
             # the 0PA piece and its p-derivative enter the 1PA and 1PAdeltam pieces
             zero_pa = (
                 data_pieces["0PA"],
