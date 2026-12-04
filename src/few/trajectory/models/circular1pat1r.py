@@ -55,6 +55,16 @@ frequency, tabulated on a uniform grid in ``p``."""
 INTERPOLATION_KEYS = FLUX_KEYS + (ENERGY_KEY,)
 """Every dataset interpolated by :class:`Circular1PAT1RFluxInterpolant`."""
 
+TOTAL_0PA_FLUX_KEY = "Flux/Energy/0PA/Total"
+"""Key of the spline of the total normalised 0PA flux, built from the two 0PA datasets; only its
+derivative is used."""
+
+KERNEL_SPLINE_KEYS = INTERPOLATION_KEYS + (TOTAL_0PA_FLUX_KEY,)
+"""The splines handed to the JIT kernels, in order."""
+
+ENERGY_SPLINE_INDEX = KERNEL_SPLINE_KEYS.index(ENERGY_KEY)
+"""Position of the spline of :data:`ENERGY_KEY` among the kernel splines."""
+
 P_ISCO_SCHW = 6.0
 """The Schwarzschild innermost stable circular orbit, where the 0PA rate of change of ``p``
 diverges. The 1PA flux contains terms proportional to that rate, which the data hold multiplied
@@ -166,8 +176,9 @@ def _circular_1pat1r_balance_law_numerator(p, nu, chit1, chit2, deltaM, powers, 
         chit2: Reduced secondary spin.
         deltaM: Change in the mass of the primary, ``(m1(t) - m1) / (nu (m1 + m2))``.
         powers: The powers ``k`` of the datasets in :data:`FLUX_KEYS`, in order.
-        splines: The packed splines of :data:`FLUX_KEYS`, in order, followed by that of
-            :data:`ENERGY_KEY` and by that of the total normalised 0PA flux (see
+        splines: The packed splines of :data:`KERNEL_SPLINE_KEYS`, in order: those of
+            :data:`FLUX_KEYS`, that of :data:`ENERGY_KEY` (unused here) and that of the total
+            normalised 0PA flux (see
             :meth:`Circular1PAT1RFluxInterpolant._build_kernel_data`).
     """
     (
@@ -180,7 +191,7 @@ def _circular_1pat1r_balance_law_numerator(p, nu, chit1, chit2, deltaM, powers, 
         s_chi1_hor,
         s_chi2_inf,
         s_chi2_hor,
-        _,
+        _s_dEdOmega_1PA,  # not a flux: used by _circular_1pat1r_core
         s_0PA_total,
     ) = splines
     (
@@ -260,11 +271,12 @@ def _circular_1pat1r_core(p, nu, chit1, chit2, deltaM, outer_margin, p_min, p_ma
 
     # derivative with respect to the orbital frequency of the 1PA binding energy of Eq. (108) of
     # arXiv:2510.16113
+    s_dEdOmega_1PA = splines[ENERGY_SPLINE_INDEX]
     dEdOmega = (
         dEdOmega0PA(p)
         + chit1 * dEdOmega_1PA_chit1(p)
         + chit2 * dEdOmega_1PA_chit2(p)
-        + nu * (deltaM * dEdeltaMdOmega(p) + cubic_eval(splines[9], p))
+        + nu * (deltaM * dEdeltaMdOmega(p) + cubic_eval(s_dEdOmega_1PA, p))
     )
 
     k_0PA_hor = powers[1]
@@ -401,7 +413,7 @@ class Circular1PAT1RFluxInterpolant(InterpolantWithOptionalFallback):
             grid = data["Flux/Energy/0PA/Grid"][::step]
             power = self.flux_power[FLUX_KEYS[1]] - self.flux_power[FLUX_KEYS[0]]
             value = data[FLUX_KEYS[0]][()][::step] + grid**power * data[FLUX_KEYS[1]][()][::step]
-            self.splines["Flux/Energy/0PA/Total"] = CubicSpline(grid, value)
+            self.splines[TOTAL_0PA_FLUX_KEY] = CubicSpline(grid, value)
 
         self.p_min = float(p_min)
         """Inner edge of the data: the smallest ``p`` covered by every dataset."""
@@ -414,10 +426,7 @@ class Circular1PAT1RFluxInterpolant(InterpolantWithOptionalFallback):
         return tuple(self.flux_power[key] for key in FLUX_KEYS)
 
     def _build_kernel_data(self) -> tuple:
-        return tuple(
-            pack_cubic_spline(self.splines[key])
-            for key in (*INTERPOLATION_KEYS, "Flux/Energy/0PA/Total")
-        )
+        return tuple(pack_cubic_spline(self.splines[key]) for key in KERNEL_SPLINE_KEYS)
 
     def interpolate(
         self,
