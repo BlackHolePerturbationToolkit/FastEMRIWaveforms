@@ -1008,3 +1008,53 @@ def test_default_grid_setup_is_reused_between_calls(generator, monkeypatch):
     )  # new window: recomputed
     assert calls
     assert second.shape[0] == 2 * fd.mode_result.modes_arr.shape[0]
+
+
+def test_amplitude_splines_are_fitted_once_per_precision(generator):
+    """Each precision's fit is made on first use and reused; `spline` gives the fit a
+    single-precision sum used when that is the only one, and the double fit otherwise."""
+    from few.summation.lmkn import LMKNInterpolatedTDModeSum
+
+    td = LMKNInterpolatedTDModeSum(
+        generator.trajectory_result,
+        generator.mode_result,
+        "source",
+        force_backend="cpu",
+    )
+    assert td._amplitude_splines == {}
+    knot_values = np.array(td._amplitude_knot_values)
+
+    single = td(dt=DT, precision="single").copy()
+    assert set(td._amplitude_splines) == {"single"}
+    single_fit = td.amplitude_spline("single")
+    assert single_fit.precision == "single"
+    assert td.spline is single_fit
+    # the knot values are not kept beside the fits
+    assert td._amplitude_knot_values is None
+    td(dt=DT, precision="single")
+    assert td.amplitude_spline("single") is single_fit
+
+    double = td(dt=DT, precision="double").copy()
+    assert set(td._amplitude_splines) == {"single", "double"}
+    double_fit = td.amplitude_spline("double")
+    assert double_fit.precision == "double"
+    assert td.spline is double_fit
+    assert td.amplitude_spline("single") is single_fit
+    # the second fit took its knot values from the first, unchanged
+    np.testing.assert_array_equal(double_fit.y, knot_values)
+    np.testing.assert_array_equal(single_fit.y, knot_values)
+
+    assert np.abs(single - double).max() <= 1e-5 * np.abs(double).max()
+
+
+def test_spline_property_fits_in_double_when_nothing_is_fitted(generator):
+    from few.summation.lmkn import LMKNInterpolatedTDModeSum
+
+    td = LMKNInterpolatedTDModeSum(
+        generator.trajectory_result,
+        generator.mode_result,
+        "source",
+        force_backend="cpu",
+    )
+    assert td.spline.precision == "double"
+    assert set(td._amplitude_splines) == {"double"}

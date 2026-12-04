@@ -12,6 +12,7 @@
 #include <utility>
 #include <cfloat>
 #include <stdexcept>
+#include <string>
 
 #ifdef __CUDACC__
 #include "cusparse.h"
@@ -36,9 +37,13 @@ inline void few_sincos(double x, double *s, double *c)
 
 // Not-a-knot cubic spline fit (as scipy's CubicSpline), for many interpolants at once.
 //
-// The fit is templated on its compute type T: the knot values and spacings are rounded to T, and the
-// tridiagonal system for the knot derivatives is assembled and solved in T. The knots, the values and
-// the output coefficients are double in both cases, so the summation kernels read the same layout.
+// The fit is templated on its compute type T: the knot spacings and value differences are formed in
+// double and rounded to T, and the tridiagonal system for the knot derivatives is assembled and solved
+// in T. The knots, the values and the output coefficients are double in both cases, so the summation
+// kernels read the same layout.
+//
+// With T = float the values must be of order unity. StackedCubicSplineInterpolant
+// normalises each interpolant by a power of two before a single-precision fit and rescales after.
 
 // fills the coefficients of the cubic spline of interval i
 template <typename T>
@@ -47,7 +52,7 @@ void fill_coefficients(int i, int length, const T *dydx, T dx, const double *y, 
 {
   T slope, t, dydx_i;
 
-  slope = ((T)y[i + 1] - (T)y[i]) / dx;
+  slope = (T)(y[i + 1] - y[i]) / dx;
 
   dydx_i = dydx[i];
 
@@ -75,8 +80,8 @@ void prep_splines(int i, int length, T *b, T *ud, T *diag, T *ld, const double *
     dx2 = (T)(x[length - 1] - x[length - 2]);
     d = (T)(x[length - 1] - x[length - 3]);
 
-    slope1 = ((T)y[length - 2] - (T)y[length - 3]) / dx1;
-    slope2 = ((T)y[length - 1] - (T)y[length - 2]) / dx2;
+    slope1 = (T)(y[length - 2] - y[length - 3]) / dx1;
+    slope2 = (T)(y[length - 1] - y[length - 2]) / dx2;
 
     b[length - 1] = ((dx2 * dx2 * slope1 +
                       (2 * d + dx2) * dx1 * slope2) /
@@ -92,8 +97,8 @@ void prep_splines(int i, int length, T *b, T *ud, T *diag, T *ld, const double *
     dx2 = (T)(x[2] - x[1]);
     d = (T)(x[2] - x[0]);
 
-    slope1 = ((T)y[1] - (T)y[0]) / dx1;
-    slope2 = ((T)y[2] - (T)y[1]) / dx2;
+    slope1 = (T)(y[1] - y[0]) / dx1;
+    slope2 = (T)(y[2] - y[1]) / dx2;
 
     b[0] = ((dx1 + 2 * d) * dx2 * slope1 +
             dx1 * dx1 * slope2) /
@@ -108,8 +113,8 @@ void prep_splines(int i, int length, T *b, T *ud, T *diag, T *ld, const double *
     dx1 = (T)(x[i] - x[i - 1]);
     dx2 = (T)(x[i + 1] - x[i]);
 
-    slope1 = ((T)y[i] - (T)y[i - 1]) / dx1;
-    slope2 = ((T)y[i + 1] - (T)y[i]) / dx2;
+    slope1 = (T)(y[i] - y[i - 1]) / dx1;
+    slope2 = (T)(y[i + 1] - y[i]) / dx2;
 
     b[i] = 3 * (dx2 * slope1 + dx1 * slope2);
     diag[i] = 2 * (dx1 + dx2);
@@ -363,7 +368,10 @@ void fit_wrap(int m, int n, T *a, T *b, T *c, T *d_in, void *stream)
        j < n;
        j += 1)
   {
-    tridiagonal_solve<T>(m, &a[j * m + 1], &b[j * m], &c[j * m], &d_in[j * m], du2.data());
+    int info = tridiagonal_solve<T>(m, &a[j * m + 1], &b[j * m], &c[j * m], &d_in[j * m], du2.data());
+    if (info != 0)
+      throw std::runtime_error("Spline fit failed: the tridiagonal system of interpolant " + std::to_string(j) +
+                               " is singular (zero pivot at row " + std::to_string(info) + ").");
   }
 
 #endif // __CUDACC__
@@ -419,6 +427,10 @@ static void interpolate_arrays_impl(double *t_arr, double *interp_array, int nin
   // solve it
   // fill the coefficient arrays
   // do that below on GPU or CPU
+
+  // nothing to fit (invalid launch)
+  if (ninterps <= 0 || length <= 0)
+    return;
 
 #ifdef __CUDACC__
   int NUM_THREADS = 64;

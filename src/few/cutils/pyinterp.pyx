@@ -8,7 +8,7 @@ assert sizeof(int) == sizeof(np.int32_t)
 
 cdef extern from "interpolate.hh" nogil:
     ctypedef void* cmplx 'cmplx'
-    void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, void *B, void *upper_diag, void *diag, void *lower_diag, bool single_precision, void *stream)
+    void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, void *B, void *upper_diag, void *diag, void *lower_diag, bool single_precision, void *stream) except+
 
     void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                     cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,

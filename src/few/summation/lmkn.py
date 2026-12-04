@@ -25,7 +25,9 @@ class LMKNInterpolatedModeSumBase(SummationBase):
     domain and the `sum` method.
 
     The amplitude splines are fitted in double or single precision (see `amplitude_spline`), each
-    the first time it is needed (the precision of the summation is only known then), and kept.
+    the first time it is needed (the precision of the summation is only known then), and kept. At
+    most one fit per precision is kept, and the knot values are taken from an existing fit rather
+    than stored separately.
 
     The amplitude splines (`spline`) may store the modes in a different order from
     `mode_result` due to internal sorting for improved mode-sum efficiency.
@@ -56,7 +58,8 @@ class LMKNInterpolatedModeSumBase(SummationBase):
         y_all = self.xp.concatenate((amp_modes.real, amp_modes.imag), axis=0)
 
         self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
-        self._amplitude_knot_values = y_all
+        # knot values, kept only until the first fit (which stores them exactly as its `y`)
+        self._amplitude_knot_values: "xp_ndarray | None" = y_all
         self._amplitude_splines: dict[str, StackedCubicSplineInterpolant] = {}
 
     def amplitude_spline(self, precision: str = "double") -> StackedCubicSplineInterpolant:
@@ -65,17 +68,32 @@ class LMKNInterpolatedModeSumBase(SummationBase):
         first use and kept."""
         spline = self._amplitude_splines.get(precision)
         if spline is None:
+            if self._amplitude_knot_values is not None:
+                y_all = self._amplitude_knot_values
+            else:
+                # the values are stored unchanged in every fit, whatever its precision
+                y_all = next(iter(self._amplitude_splines.values())).y
             spline = self.build_with_same_backend(
                 StackedCubicSplineInterpolant,
-                args=[self.t_knots, self._amplitude_knot_values],
+                args=[self.t_knots, y_all],
                 kwargs=dict(precision=precision),
             )
             self._amplitude_splines[precision] = spline
+            self._amplitude_knot_values = None
         return spline
 
     @property
     def spline(self) -> StackedCubicSplineInterpolant:
-        """Mode amplitude splines fitted in double precision."""
+        """Mode amplitude splines.
+
+        The double-precision fit if one has been made; otherwise the single-precision fit if that
+        is the only one (e.g. after a single-precision time-domain sum, so this is the fit the
+        waveform was summed with); otherwise a double-precision fit is made. Use
+        `amplitude_spline` to ask for a precision explicitly."""
+        for precision in ("double", "single"):
+            spline = self._amplitude_splines.get(precision)
+            if spline is not None:
+                return spline
         return self.amplitude_spline("double")
 
     def _summation_mode_order(self) -> "xp_ndarray | None":
@@ -241,8 +259,9 @@ class LMKNInterpolatedTDModeSum(
                 or "half". The trajectory phases are always evaluated in double precision, but "single"
                 performs the rest of the summation (e.g. mode amplitudes, complex exponentials) in single
                 precision, which achieves relative errors of ~1e-6 (mismatches of ~1e-13) against "double".
-                The mode amplitude splines are also fitted in single precision, which adds relative errors
-                of ~1e-8. Use "double" for high-accuracy comparisons or numerical derivatives.
+                The mode amplitude splines are also fitted in single precision, with errors of up to ~4e-7 of
+                each mode's peak amplitude --- well below the errors of the summation itself.
+                Use "double" for high-accuracy comparisons or numerical derivatives.
                 "half" (gpu-only) merges the modes over l and evaluates the sum as a matrix product on fp16 tensor
                 cores (fp32 accumulation), with relative errors of ~5e-4 (mismatches of ~3e-8) against
                 "double". Its cost scales with the range of n times the number of distinct (m, k), so it
@@ -595,7 +614,7 @@ class LMKNInterpolatedFDModeSum(
                 -1
             ),  # self.out is already C-contiguous (see _allocate_output_memory)
             self.t_knots,
-            self.spline.interp_array,
+            self.amplitude_spline("double").interp_array,
             phase,
             weights,
             mode_inds,
@@ -632,7 +651,7 @@ class LMKNInterpolatedFDModeSum(
             self.get_waveform_fd(
                 buffer.reshape(-1),
                 self.t_knots,
-                self.spline.interp_array,
+                self.amplitude_spline("double").interp_array,
                 phase,
                 weights,
                 mode_inds,

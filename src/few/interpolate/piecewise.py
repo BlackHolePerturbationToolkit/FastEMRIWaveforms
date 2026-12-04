@@ -35,10 +35,9 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
         y_all: y values for the spline; shape is (length,) or (ninterps, length).
         precision: Floating-point precision of the fit, "double" (default) or "single". The
             knots, the values and the stored coefficients are double precision either way, but
-            "single" rounds the knot spacings and values to single precision and assembles and
-            solves the spline equations in single precision, so the coefficients have relative
-            errors of ~1e-7. Inputs with fewer than :data:`MIN_SPLINE_KNOTS` knots are always
-            fitted in double precision.
+            "single" solves the spline equations in single precision. The interpolated values differ 
+            from the double-precision fit by up to ~4e-7 of each interpolant's peak magnitude. 
+            Inputs with fewer than :data:`MIN_SPLINE_KNOTS` knots are always fitted in double precision.
         **kwargs: Optional keyword arguments for the base class:
             :class:`few.core.modules.ParallelModuleBase`.
     """
@@ -136,6 +135,14 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
                 self.t.reshape(ninterps, length), y_all
             ).flatten()
         else:
+            single = precision == "single"
+            if single:
+                # Normalise each interpolant to a peak magnitude in [0.5, 1) before the fit.
+                scale = self._power_of_two_scale(y_all)
+                interp_array = interp_array.reshape(self.reshape_shape)
+                interp_array[0] /= scale
+                interp_array = interp_array.flatten()
+
             # perform interpolation
             self.interpolate_arrays(
                 self.t,
@@ -146,8 +153,15 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
                 upper_diag,
                 diag,
                 lower_diag,
-                single_precision=precision == "single",
+                single_precision=single,
             )
+
+            if single:
+                interp_array = interp_array.reshape(self.reshape_shape)
+                interp_array[1:] *= scale
+                # the input values exactly (the scaling round trip is exact, but skip it)
+                interp_array[0] = y_all
+                interp_array = interp_array.flatten()
 
         # set up storage of necessary arrays
 
@@ -161,6 +175,15 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
         # update reshape_shape
         self.reshape_shape = (self.degree + 1, length, ninterps)
         self.t = self.t.reshape((ninterps, length))
+
+    def _power_of_two_scale(self, y: "xp_ndarray") -> "xp_ndarray":
+        """Per-interpolant power of two at or above the peak of ``|y|``, shape (ninterps, 1).
+
+        Rows that are all zero (or not finite) get a scale of 1."""
+        peak = self.xp.max(self.xp.abs(y), axis=1, keepdims=True)
+        ok = self.xp.isfinite(peak) & (peak > 0)
+        _, exponent = self.xp.frexp(self.xp.where(ok, peak, 1.0))
+        return self.xp.where(ok, self.xp.ldexp(1.0, exponent), 1.0)
 
     def _polynomial_coefficients(
         self, t: "xp_ndarray", y: "xp_ndarray"
