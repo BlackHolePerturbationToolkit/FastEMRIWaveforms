@@ -590,6 +590,20 @@ def test_symmetric_mass_ratio_is_taken_from_the_masses(amplitude):
     )
 
 
+def test_symmetric_mass_ratio_inconsistent_with_the_masses_is_rejected(amplitude):
+    p = np.array([8.0, 12.0])
+    kwargs = dict(require_mass_distance_amplitude_scaling=False)
+    parameters = dict(chi1=0.1, chi2=0.2, m1=8.0, m2=2.0, p=p)
+    # nu = 0.16 for these masses: giving it as well is allowed
+    consistent = amplitude(dict(parameters, nu=0.16), **kwargs)
+    from_masses = amplitude(parameters, **kwargs)
+    np.testing.assert_allclose(
+        _to_host(consistent.amplitudes), _to_host(from_masses.amplitudes), rtol=1e-14
+    )
+    with pytest.raises(ValueError, match="inconsistent with"):
+        amplitude(dict(parameters, nu=0.2), **kwargs)
+
+
 def test_adiabatic_amplitudes_agree_with_the_kerr_amplitudes_in_the_schwarzschild_limit(
     amplitude,
 ):

@@ -52,7 +52,7 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
     parameters ``(chi1, chi2, nu, p, deltaM, delta_chit1)``, with ``chi1`` the initial primary
     spin, and ``deltaM`` and ``delta_chit1`` the changes in the primary's mass and reduced spin
     from their initial values (see :class:`few.trajectory.models.Circular1PAT1R`). If ``nu`` is not supplied it is computed from
-    ``m1`` and ``m2``.
+    ``m1`` and ``m2``; if all three are supplied they must be consistent.
 
     This module is available for GPU and CPU. The amplitudes are evaluated on the host with
     NumPy whatever the backend, and moved to the device once: the evaluation is a few small
@@ -375,9 +375,10 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         """
         Extracts ``(chi1, chi2, nu, p, deltaM, delta_chit1)`` from a dictionary or trajectory.
 
-        If ``nu`` is absent it is computed from ``m1`` and ``m2``. Defaults are filled in for
-        absent parameters (``deltaM`` and ``delta_chit1`` default to zero), the implicit
-        ``e = 0`` and ``x = 1`` are validated, and the values are bounds-checked.
+        If ``nu`` is absent it is computed from ``m1`` and ``m2``; if all three are given they
+        must be consistent. Defaults are filled in for absent parameters (``deltaM`` and
+        ``delta_chit1`` default to zero), the implicit ``e = 0`` and ``x = 1`` are validated,
+        and the values are bounds-checked.
         """
         get = parameter_getter(parameters)
         inputs = {}
@@ -385,11 +386,18 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
             value = get(label, None)
             if value is not None:
                 (inputs[label],) = self._to_host(value)
-        if "nu" not in inputs:
-            m1, m2 = get("m1", None), get("m2", None)
-            if m1 is not None and m2 is not None:
-                m1, m2 = self._to_host(m1, m2)
-                inputs["nu"] = m1 * m2 / (m1 + m2) ** 2
+        m1, m2 = get("m1", None), get("m2", None)
+        if m1 is not None and m2 is not None:
+            m1, m2 = self._to_host(m1, m2)
+            nu_from_masses = m1 * m2 / (m1 + m2) ** 2
+            if "nu" not in inputs:
+                inputs["nu"] = nu_from_masses
+            elif not np.allclose(inputs["nu"], nu_from_masses, rtol=1e-10, atol=0.0):
+                raise ValueError(
+                    f"(Circular1PAT1RInterpAmplitude) nu = {inputs['nu']} is inconsistent with "
+                    f"m1 m2 / (m1 + m2)^2 = {nu_from_masses} from the supplied m1 and m2; "
+                    "supply either nu or the masses."
+                )
 
         values = self.model_parameters.values_in_order(
             inputs, names=self.evaluation_labels

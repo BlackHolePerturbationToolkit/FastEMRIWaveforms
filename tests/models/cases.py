@@ -153,6 +153,8 @@ def _points(n=6, **params):
     }
 
 
+_NU_1PAT1R = 1e6 * 10.0 / (1e6 + 10.0) ** 2
+
 AMPLITUDE_CASES = [
     ModelCase(
         "SchwarzEccentricInterpAmplitude",
@@ -179,8 +181,12 @@ AMPLITUDE_CASES = [
     ModelCase(
         "Circular1PAT1RInterpAmplitude",
         STOCK_AMPLITUDE_OPTIONS["Circular1PAT1RInterpAmplitude"],
-        _points(chi1=1e-4, chi2=0.1, nu=1e-5, p=np.linspace(9.0, 12.0, 6)),
-        invalid_params=(_points(1, chi1=1e-4, chi2=0.1, nu=1e-5, p=np.array([5.0])),),
+        # nu is that of the masses (m1 = 1e6, m2 = 10) the amplitude tests add for the scale
+        # factor: the model rejects a nu inconsistent with the masses it is given
+        _points(chi1=1e-4, chi2=0.1, nu=_NU_1PAT1R, p=np.linspace(9.0, 12.0, 6)),
+        invalid_params=(
+            _points(1, chi1=1e-4, chi2=0.1, nu=_NU_1PAT1R, p=np.array([5.0])),
+        ),
     ),
 ]
 
