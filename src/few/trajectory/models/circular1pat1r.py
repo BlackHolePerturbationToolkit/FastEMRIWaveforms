@@ -585,12 +585,6 @@ class Circular1PAT1R(InspiralPEXBase):
         self.r_isco = float(get_separatrix(chi1, 0.0, 1.0))
         self.p_flux_cancel = float(self.flux_interpolant.p_flux_cancel(nu, self.chit1, self.chit2))
 
-    def get_separatrix_cache(self, state_vector: np.ndarray) -> float:
-        # circular orbits: the separatrix is the ISCO of the primary, fixed along a trajectory
-        self.p_sep_cache = self.r_isco
-        self._p_sep_cache_ex = (0.0, 1.0)
-        return self.r_isco
-
     @property
     def edge_buffer(self) -> float:
         """Distance from the inner edge at which trajectories are stopped."""
