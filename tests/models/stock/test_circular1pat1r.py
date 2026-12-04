@@ -299,15 +299,16 @@ def test_flux_cancellation_radius_matches_few_v2(name):
     case = UPSTREAM_CASES[name]
     model = _model(case)
     assert model.p_flux_cancel == pytest.approx(case["p_flux_cancel"], abs=1e-12)
-    assert model.get_min_p(apply_edge_buffer=False) == pytest.approx(
-        case["min_p"], abs=1e-12
-    )
+    domain = model.model_parameters.domain
+    assert domain.p_flux_cancel == model.p_flux_cancel
+    assert domain.min_p(
+        chi1=model.parameters["chi1"], apply_edge_buffer=False
+    ) == pytest.approx(case["min_p"], abs=1e-12)
     # trajectories stop a buffer above it
-    assert model.get_min_p() == pytest.approx(case["min_p"] + 0.01, abs=1e-12)
-    assert (
-        model.get_state_element_bounds(np.array([10.0, 0.0, 0.0, 0.0]), "p")[0]
-        == model.get_min_p()
-    )
+    assert model.get_min_p(0.0, 1.0) == pytest.approx(case["min_p"] + 0.01, abs=1e-12)
+    assert model.get_state_element_bounds(np.array([10.0, 0.0, 0.0, 0.0]), "p")[
+        0
+    ] == model.get_min_p(0.0, 1.0)
 
 
 @pytest.mark.parametrize("name", CASE_NAMES)
@@ -429,8 +430,15 @@ def test_initial_p_below_the_flux_cancellation_radius_is_rejected():
     # inside the data and outside the ISCO, but where the 1PA flux has cancelled the 0PA flux
     p0 = case["p_flux_cancel"] + 0.005
     trajectory = EvolveTrajectory(model=Circular1PAT1R)
-    with pytest.raises(ValueError, match="1PA flux cancels the 0PA flux"):
+    with pytest.raises(ValueError, match="'p'.*outside the domain"):
         trajectory(_trajectory_parameters(case, p=p0), duration=1e4)
+
+
+def test_a_model_without_a_domain_is_rejected():
+    from few.trajectory.models import Circular1PAT1R
+
+    with pytest.raises(ValueError, match="bounded=True"):
+        Circular1PAT1R(bounded=False)
 
 
 def test_parameters_the_model_does_not_support_are_rejected():

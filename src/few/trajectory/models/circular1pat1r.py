@@ -553,10 +553,15 @@ class Circular1PAT1R(InspiralPEXBase):
             **kwargs,
         )
         domain = self.model_parameters.domain
-        if domain is not None:
-            # the range of p is that of the data (which downsampling can narrow)
-            domain.p_min = self.flux_interpolant.p_min
-            domain.p_max = self.flux_interpolant.p_max
+        if domain is None:
+            raise ValueError(
+                "Circular1PAT1R requires model parameters with a domain (construct the model "
+                "with bounded=True): there is no fallback beyond the data, and the domain holds "
+                "the inner edge at which trajectories end."
+            )
+        # the range of p is that of the data (which downsampling can narrow)
+        domain.p_min = self.flux_interpolant.p_min
+        domain.p_max = self.flux_interpolant.p_max
 
     @classmethod
     def module_references(cls) -> list[REFERENCE]:
@@ -578,56 +583,8 @@ class Circular1PAT1R(InspiralPEXBase):
         self.chit1 = float(chit1)
         self.chit2 = float(chit2)
         self.p_flux_cancel = float(self.flux_interpolant.p_flux_cancel(nu, self.chit1, self.chit2))
-
-    @property
-    def edge_buffer(self) -> float:
-        """Distance from the inner edge at which trajectories are stopped."""
-        domain = self.model_parameters.domain
-        return domain.edge_buffer if domain is not None else 0.0
-
-    def get_min_p(self, e: float = 0.0, x: float = 1.0, apply_edge_buffer: bool = True) -> float:
-        """The smallest semi-latus rectum at which this model is valid for the current
-        parameters: the largest of the inner edge of the domain (the data, and the innermost
-        stable circular orbit of the primary) and :attr:`p_flux_cancel`, plus the domain's edge
-        buffer if ``apply_edge_buffer`` is set."""
-        domain = self.model_parameters.domain
-        if domain is None:
-            edge = self.flux_interpolant.p_min
-        else:
-            edge = domain.min_p(chi1=self.parameters["chi1"], apply_edge_buffer=False)
-        edge = max(edge, self.p_flux_cancel)
-        return edge + self.edge_buffer if apply_edge_buffer else edge
-
-    def get_state_element_bounds(
-        self,
-        state_vector,
-        label: str,
-        apply_edge_buffer: bool = True,
-    ):
-        bounds = super().get_state_element_bounds(
-            state_vector, label, apply_edge_buffer=apply_edge_buffer
-        )
-        if label == "p" and bounds is not None and self.p_flux_cancel is not None:
-            bounds = (
-                max(bounds[0], self.get_min_p(apply_edge_buffer=apply_edge_buffer)),
-                bounds[1],
-            )
-        return bounds
-
-    def check_state_element_bounds(self, state_vector, apply_edge_buffer: bool = True):
-        super().check_state_element_bounds(state_vector, apply_edge_buffer=apply_edge_buffer)
-        if isinstance(state_vector, dict):
-            state_vector = self.state_vector_dict_to_array(state_vector)
-        if self.model_parameters.domain is None:
-            return
-        p = state_vector[0]
-        p_min = self.get_min_p(apply_edge_buffer=apply_edge_buffer)
-        if p < p_min - 1e-12 * (1.0 + abs(p_min)):
-            raise ValueError(
-                f"Parameter 'p' with value {p!r} lies below the smallest value {p_min} at "
-                "which the 1PAT1R model is valid for these masses and spins: the 1PA flux "
-                f"cancels the 0PA flux at p = {self.p_flux_cancel}."
-            )
+        # the inner edge of the domain depends on the masses and spins through this radius
+        self.model_parameters.domain.p_flux_cancel = self.p_flux_cancel
 
     def recommended_bounds_p0_from_nu(
         self, nu: float, Delta_phip: float = 0.1

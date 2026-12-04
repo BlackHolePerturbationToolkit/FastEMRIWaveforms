@@ -28,11 +28,11 @@ DPMIN_1PAT1R = 0.01
 class Circular1PAT1RDomain(PEXDomain):
     """Domain of the 1PAT1R model: only ``p`` is constrained.
 
-    The inner edge is the larger of the inner edge of the data and the innermost stable circular
-    orbit of the primary; the outer edge is the outer edge of the data. Trajectories are
-    additionally stopped above the radius at which the first post-adiabatic flux cancels the
-    adiabatic one, which depends on the masses and spins and is therefore handled by the
-    trajectory model (:class:`~few.trajectory.models.Circular1PAT1R`) rather than here.
+    The inner edge is the largest of the inner edge of the data, the innermost stable circular
+    orbit of the primary, and the radius :attr:`p_flux_cancel` at which the first post-adiabatic
+    flux cancels the adiabatic one; the outer edge is the outer edge of the data. That radius
+    depends on the masses and spins, so the trajectory model that owns the domain
+    (:class:`~few.trajectory.models.Circular1PAT1R`) updates it whenever its parameters are set.
 
     Args:
         edge_buffer: Distance the domain of validity sits inside the inner edge.
@@ -56,9 +56,13 @@ class Circular1PAT1RDomain(PEXDomain):
         self.p_min = p_min
         self.p_max = p_max
         self.use_isco = use_isco
+        self.p_flux_cancel = 0.0
+        """Radius at which the 1PA flux cancels the 0PA flux, for the masses and spins the
+        trajectory model that owns the domain currently has (it sets this with its parameters).
+        Zero until then, and for amplitude models."""
 
     def min_p(self, e=0.0, x=1.0, chi1=0.0, p_sep=None, *, apply_edge_buffer=True):
-        edge = self.p_min
+        edge = max(self.p_min, self.p_flux_cancel)
         if self.use_isco:
             if p_sep is None:
                 from ...trajectory.geodesic import get_separatrix
