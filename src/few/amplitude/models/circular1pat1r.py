@@ -45,8 +45,8 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
     The data are organised into the terms of the post-adiabatic (PA) expansion: 0PA, 1PA,
     1PAchi1, 1PAchi2 and 1PAdeltam, corresponding to the amplitudes in Eq. (138) of
     `arXiv:2510.16113 <https://arxiv.org/abs/2510.16113>`_. The odd azimuthal modes are
-    additionally resummed as described in arXiv:2112.12265 (see the description of Fig. 2
-    therein).
+    additionally resummed with a factor ``sqrt(1 - 4 nu)``, as in Eqs. (2.11)-(2.13) of the
+    1PAT1R technical document.
 
     The model has the modes ``(l, m, 0, 0)`` with ``2 <= l <= 5``, and is evaluated on the
     parameters ``(chi1, chi2, nu, p, deltaM, delta_chit1)``, with ``chi1`` the initial primary
