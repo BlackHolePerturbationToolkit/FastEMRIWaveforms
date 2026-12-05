@@ -49,7 +49,8 @@ attribute ``"k"`` of the dataset."""
 
 ENERGY_KEY = "Energy/1PA/dEdOmega"
 """The 1PA correction to the derivative of the binding energy with respect to the orbital
-frequency, tabulated on a uniform grid in ``p``."""
+frequency. Like the fluxes it is tabulated on a uniform grid in ``1 / p``, and it is divided by
+``p^-k``, with ``k`` the attribute ``"k"`` of the dataset."""
 
 INTERPOLATION_KEYS = FLUX_KEYS + (ENERGY_KEY,)
 """Every dataset interpolated by :class:`Circular1PAT1RFluxInterpolant`."""
@@ -174,7 +175,8 @@ def _circular_1pat1r_balance_law_numerator(p, nu, chit1, chit2, deltaM, powers, 
         chit1: Reduced primary spin.
         chit2: Reduced secondary spin.
         deltaM: Change in the mass of the primary, ``(m1(t) - m1) / (nu (m1 + m2))``.
-        powers: The powers ``k`` of the datasets in :data:`FLUX_KEYS`, in order.
+        powers: The powers ``k`` of the datasets in :data:`INTERPOLATION_KEYS`, in order: those
+            of :data:`FLUX_KEYS` and that of :data:`ENERGY_KEY` (unused here).
         splines: The packed splines of :data:`KERNEL_SPLINE_KEYS`, in order: those of
             :data:`FLUX_KEYS`, that of :data:`ENERGY_KEY` (unused here) and that of the total
             normalised 0PA flux (see
@@ -203,6 +205,7 @@ def _circular_1pat1r_balance_law_numerator(p, nu, chit1, chit2, deltaM, powers, 
         k_chi1_hor,
         k_chi2_inf,
         k_chi2_hor,
+        _k_dEdOmega_1PA,  # not a flux: used by _circular_1pat1r_core
     ) = powers
 
     x = 1.0 / p
@@ -269,13 +272,15 @@ def _circular_1pat1r_core(p, nu, chit1, chit2, deltaM, outer_margin, p_min, p_ma
     )
 
     # derivative with respect to the orbital frequency of the 1PA binding energy of Eq. (108) of
-    # arXiv:2510.16113
+    # arXiv:2510.16113; its tabulated part is held on a grid in 1 / p, divided by p^-k
     s_dEdOmega_1PA = splines[ENERGY_SPLINE_INDEX]
+    k_dEdOmega_1PA = powers[ENERGY_SPLINE_INDEX]
+    dEdOmega_1PA = p**-k_dEdOmega_1PA * cubic_eval(s_dEdOmega_1PA, 1.0 / p)
     dEdOmega = (
         dEdOmega0PA(p)
         + chit1 * dEdOmega_1PA_chit1(p)
         + chit2 * dEdOmega_1PA_chit2(p)
-        + nu * (deltaM * dEdeltaMdOmega(p) + cubic_eval(s_dEdOmega_1PA, p))
+        + nu * (deltaM * dEdeltaMdOmega(p) + dEdOmega_1PA)
     )
 
     k_0PA_hor = powers[1]
@@ -333,9 +338,10 @@ def circular_1pat1r_rhs(t, y, ydot, args):
 class Circular1PAT1RFluxInterpolant(InterpolantWithOptionalFallback):
     """Interpolant of the 1PAT1R flux and binding-energy data (``Trajectory1PAT1R_v2.h5``).
 
-    Every flux is tabulated on a uniform grid in ``x = 1 / p`` (``x = 0`` being
-    ``p = infinity``) and divided by its leading post-Newtonian behaviour ``32/5 x^k``; the 1PA
-    correction to ``dE/dOmega_phi`` is tabulated on a uniform grid in ``p``.
+    Every dataset is tabulated on a uniform grid in ``x = 1 / p`` (``x = 0`` being
+    ``p = infinity``) and divided by ``x^k``, with ``k`` its attribute ``"k"``: its leading
+    post-Newtonian behaviour for a flux (which is also divided by ``32/5``) and for the 1PA
+    correction to ``dE/dOmega_phi``.
 
     Arguments:
         downsample: Dictionary of integer downsampling factors for each dataset, keyed by the
@@ -385,7 +391,7 @@ class Circular1PAT1RFluxInterpolant(InterpolantWithOptionalFallback):
         ``"Flux/Energy/0PA/Total"``), whose derivative enters the ``deltaM`` terms."""
 
         self.flux_power: dict[str, float] = {}
-        """The power ``k`` by which each flux dataset is scaled."""
+        """The power ``k`` by which each dataset is scaled."""
 
         p_min = 0.0
         p_max = np.inf
@@ -398,13 +404,9 @@ class Circular1PAT1RFluxInterpolant(InterpolantWithOptionalFallback):
                     raise ValueError(
                         f"(Circular1PAT1RFluxInterpolant) nans in the grid or values of {key}."
                     )
-                if key == ENERGY_KEY:
-                    p_min = max(p_min, grid[0])
-                    p_max = min(p_max, grid[-1])
-                else:
-                    p_min = max(p_min, 1.0 / grid[-1])
-                    p_max = min(p_max, np.inf if grid[0] == 0 else 1.0 / grid[0])
-                    self.flux_power[key] = float(data[key].attrs["k"])
+                p_min = max(p_min, 1.0 / grid[-1])
+                p_max = min(p_max, np.inf if grid[0] == 0 else 1.0 / grid[0])
+                self.flux_power[key] = float(data[key].attrs["k"])
                 self.splines[key] = CubicSpline(grid, value)
 
             # the total normalised 0PA flux, F_inf + x^(k_hor - k_inf) F_hor
@@ -421,8 +423,8 @@ class Circular1PAT1RFluxInterpolant(InterpolantWithOptionalFallback):
 
     @property
     def powers(self) -> tuple:
-        """The powers ``k`` of the flux datasets, in the order of :data:`FLUX_KEYS`."""
-        return tuple(self.flux_power[key] for key in FLUX_KEYS)
+        """The powers ``k`` of the datasets, in the order of :data:`INTERPOLATION_KEYS`."""
+        return tuple(self.flux_power[key] for key in INTERPOLATION_KEYS)
 
     def _build_kernel_data(self) -> tuple:
         return tuple(pack_cubic_spline(self.splines[key]) for key in KERNEL_SPLINE_KEYS)
@@ -511,9 +513,9 @@ class Circular1PAT1R(InspiralPEXBase):
     spin ``chit1 = chi1 m1 / M``. The eccentricity and inclination are implicitly ``e = 0`` and
     ``x = 1``.
 
-    Trajectories end a buffer above the largest of the inner edge of the data (``p = 6``), the
-    innermost stable circular orbit of the primary, and the radius :attr:`p_flux_cancel` at
-    which the 1PA flux cancels the 0PA flux.
+    Trajectories end a buffer above the largest of the inner edge of the data (just below
+    ``p = 6``), the innermost stable circular orbit of the primary, and the radius
+    :attr:`p_flux_cancel` at which the 1PA flux cancels the 0PA flux.
 
     Arguments:
         downsample: Dictionary of integer downsampling factors for each dataset; see

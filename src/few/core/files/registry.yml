@@ -270,7 +270,7 @@ files:
     repositories: [bhptk_1PAT1R]
     checksums:
       - algorithm: sha256
-        value: a1c0ca2ab845a75039e7520f670817eeebfacba2e515dd41c24b20edb21f3386
+        value: 1937e755c9200f4cf083ffaf0cce92118062b48dedd186b868629a88294d5fa4
     tags: [testfile]
   - name: Amplitudes1PAT1R_v2.h5
     repositories: [bhptk_1PAT1R]
