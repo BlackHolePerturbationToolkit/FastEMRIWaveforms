@@ -179,8 +179,8 @@ class TrajectoryCirc1PAT1R(ODEBase):
 
         min_p_grid = 0
         max_p_grid = np.inf
-        # the fluxes are tabulated on increasing grids in x = 1/p (x = 0 is p = infinity), each divided by
-        # 32/5 x^k with k the attribute "k" of the dataset; Energy/1PA/dEdOmega is tabulated on a grid in p
+        # every dataset is tabulated on an increasing grid in x = 1/p (x = 0 is p = infinity), divided by x^k with k its
+        # attribute "k" (the fluxes also by 32/5)
         self.flux_power = {}
         with h5py.File(file_path, "r") as trajectoryData:
             for key in self.interpolation_keys:
@@ -193,13 +193,9 @@ class TrajectoryCirc1PAT1R(ODEBase):
                     or np.isnan(value).any()
                 ):
                     raise ValueError(f"(TrajectoryCirc1PAT1R) Interpolation: nans in grids or values of interpolating functions of {key}")
-                if key.startswith("Flux/"):
-                    min_p_grid = max(min_p_grid, 1.0 / grid[-1])
-                    max_p_grid = min(max_p_grid, np.inf if grid[0] == 0 else 1.0 / grid[0])
-                    self.flux_power[key] = float(trajectoryData[key].attrs["k"])
-                else:
-                    min_p_grid = max(min_p_grid, grid[0])
-                    max_p_grid = min(max_p_grid, grid[-1])
+                min_p_grid = max(min_p_grid, 1.0 / grid[-1])
+                max_p_grid = min(max_p_grid, np.inf if grid[0] == 0 else 1.0 / grid[0])
+                self.flux_power[key] = float(trajectoryData[key].attrs["k"])
                 self.interpolant_dict[key] = CubicSpline(grid, value)
                 del grid, value # free memory
 
@@ -682,7 +678,9 @@ class TrajectoryCirc1PAT1R(ODEBase):
         Returns:
             float: dE/dOmega_phi at 1PA order.
         """
-        return (dEdOmega0PA(p) + chit1 * dEdOmega_1PA_chit1(p) + chit2 * dEdOmega_1PA_chit2(p) + nu *  (deltaM * dEdeltaMdOmega(p) + self.interpolant_dict["Energy/1PA/dEdOmega"](p)))
+        key = "Energy/1PA/dEdOmega"
+        dE1 = p**(-self.flux_power[key]) * self.interpolant_dict[key](1.0 / p)  # tabulated on x = 1/p, divided by x^k
+        return (dEdOmega0PA(p) + chit1 * dEdOmega_1PA_chit1(p) + chit2 * dEdOmega_1PA_chit2(p) + nu *  (deltaM * dEdeltaMdOmega(p) + dE1))
 
     def evaluate_rhs(self, y: Union[list[float], np.ndarray]
     ) -> list[Union[float, np.ndarray]]:
