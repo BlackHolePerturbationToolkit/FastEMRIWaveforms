@@ -35,9 +35,11 @@ static const char *_cudaGetErrorEnum(cublasStatus_t error)
 
         case CUBLAS_STATUS_INTERNAL_ERROR:
             return "CUBLAS_STATUS_INTERNAL_ERROR";
-    }
 
-    return "<unknown>";
+        default:
+            // statuses added by later cuBLAS releases
+            return "<unknown>";
+    }
 }
 #endif
 
