@@ -22,12 +22,12 @@ from ..geodesic import (
     _KerrGeoCoordinateFrequencies_kernel_inner,
     get_fundamental_frequencies,
 )
-from .base import InspiralPEXBase, InterpolantWithOptionalFallback
+from .base import FluxInterpolantBase, InspiralPEXBase
 from .common import _ELdot_PN
 from .kernels import (
     BOUNDS_OK,
-    BOUNDS_OUT_FALLBACK,
-    BOUNDS_OUT_NO_FALLBACK,
+    BOUNDS_OUT_INNER,
+    BOUNDS_OUT_OUTER,
     RHS_KERNEL_FAILURE,
     RHS_KERNEL_SUCCESS,
     SEPARATRIX_TOL,
@@ -37,12 +37,12 @@ from .kernels import (
 )
 
 
-class SchwarzEccentric0PAFluxInterpolant(InterpolantWithOptionalFallback):
+class SchwarzEccentric0PAFluxInterpolant(FluxInterpolantBase):
     def __init__(
         self,
         **kwargs,
     ):
-        super().__init__(**kwargs)  # call parent constructor to set up fallback
+        super().__init__(**kwargs)
         from ...core.globals import get_file_manager
 
         fp = "FluxNewMinusPNScaled_fixed_y_order.dat"
@@ -91,18 +91,18 @@ class SchwarzEccentric0PAFluxInterpolant(InterpolantWithOptionalFallback):
 @jit
 def _schwarz_flux_bounds_status(p, e):
     """Directional grid-bounds test for the Schwarzschild flux grid (indexed by ``p``/``e``
-    directly). Returns a :data:`~few.trajectory.models.kernels.BOUNDS_OK`-family code: below the
-    inner ``p``/``e`` edge is no-fallback, beyond the outer edge permits the fallback."""
+    directly). Returns a :data:`~few.trajectory.models.kernels.BOUNDS_OK`-family code: below an
+    inner ``p``/``e`` edge is ``BOUNDS_OUT_INNER``, beyond an outer edge ``BOUNDS_OUT_OUTER``."""
     if e < -edge_tol_jit(0.0):
-        return BOUNDS_OUT_NO_FALLBACK
+        return BOUNDS_OUT_INNER
     if e > EMAX_SCHW + edge_tol_jit(EMAX_SCHW):
-        return BOUNDS_OUT_FALLBACK
+        return BOUNDS_OUT_OUTER
     p_lo = 6 + 2 * e + DPMIN_SCHW
     if p < p_lo - edge_tol_jit(p_lo):
-        return BOUNDS_OUT_NO_FALLBACK
+        return BOUNDS_OUT_INNER
     p_hi = PMAX_SCHW + 2.0 * e
     if p > p_hi + edge_tol_jit(p_hi):
-        return BOUNDS_OUT_FALLBACK
+        return BOUNDS_OUT_OUTER
     return BOUNDS_OK
 
 
@@ -112,7 +112,7 @@ def _schwarz_flux_grid_point(p, e, outer_margin):
     the point at which to evaluate the splines. A point beyond an outer edge by at most
     ``outer_margin`` (relative to the edge) is clamped onto it and reported as in-grid."""
     status = _schwarz_flux_bounds_status(p, e)
-    if status == BOUNDS_OUT_FALLBACK and outer_margin > 0.0:
+    if status == BOUNDS_OUT_OUTER and outer_margin > 0.0:
         e = _clamp_to_outer_edge(e, EMAX_SCHW, outer_margin * EMAX_SCHW)
         p_hi = PMAX_SCHW + 2.0 * e
         p = _clamp_to_outer_edge(p, p_hi, outer_margin * p_hi)
@@ -203,7 +203,9 @@ def schwarz_eccentric_0pa_flux_elq_rhs(t, y, ydot, args):
 
 # not cached: it calls the separatrix root-finder, which numba cannot cache
 @jit_no_cache
-def _schwarz_eccentric_boundary_distance(p, e, x, chi1, edge_buffer, integrate_backwards):
+def _schwarz_eccentric_boundary_distance(
+    p, e, x, chi1, edge_buffer, integrate_backwards
+):
     """The boundary distance of the Schwarzschild eccentric models at the point ``(p, e, x)``:
     the jitted equivalent of `generic_distance_to_forward_boundary` (or, if
     `integrate_backwards`, `generic_distance_to_backward_boundary`) on a
@@ -247,7 +249,9 @@ def schwarz_eccentric_elq_boundary_distance(y, integrate_backwards, args):
     """
     chi1, edge_buffer = args
     p, e, x = _ELQ_to_pex_kernel_inner(0.0, y[0], y[1], 0.0)
-    return _schwarz_eccentric_boundary_distance(p, e, x, chi1, edge_buffer, integrate_backwards)
+    return _schwarz_eccentric_boundary_distance(
+        p, e, x, chi1, edge_buffer, integrate_backwards
+    )
 
 
 class _SchwarzEccentric0PAFluxBase(InspiralPEXBase):
@@ -261,9 +265,6 @@ class _SchwarzEccentric0PAFluxBase(InspiralPEXBase):
     flux_convention: str = "pe"
     """The flux output convention this variant integrates in (``"pe"`` or ``"EL"``). Set per
     coordinate variant, alongside :attr:`state_vector_coordinates` and :meth:`get_pex`."""
-
-    _fallback_convention: str = "peY"
-    """The convention passed to the out-of-grid fallback, matching :attr:`flux_convention`."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -284,12 +285,7 @@ class _SchwarzEccentric0PAFluxBase(InspiralPEXBase):
             e,
             Omega_phi,
             convention=self.flux_convention,
-            outer_margin=self.flux_outer_edge_margin,
-            fallback_args=(0.0, p, e, 1.0),
-            fallback_kwargs={
-                "convention": self._fallback_convention,
-                "p_sep": 6 + 2 * e,
-            },
+            outer_margin=self.outer_edge_margin,
         )
         return y1dot * self.parameters["nu"], y2dot * self.parameters["nu"]
 
@@ -304,7 +300,7 @@ class _SchwarzEccentric0PAFluxBase(InspiralPEXBase):
         splines = self.flux_interpolant.get_kernel_data()
         return (
             float(self.parameters["nu"]),
-            float(self.flux_outer_edge_margin),
+            float(self.outer_edge_margin),
             *splines,
         )
 
@@ -333,7 +329,6 @@ class _SchwarzEccentric0PAFluxBase(InspiralPEXBase):
 class SchwarzEccentric0PAFluxPEX(_SchwarzEccentric0PAFluxBase):
     state_vector_coordinates = "pex"
     flux_convention = "pe"
-    _fallback_convention = "peY"
     _boundary_kernel = staticmethod(schwarz_eccentric_pex_boundary_distance)
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
@@ -348,7 +343,6 @@ class SchwarzEccentric0PAFluxELQ(_SchwarzEccentric0PAFluxBase):
 
     state_vector_coordinates = "elq"
     flux_convention = "EL"
-    _fallback_convention = "ELQ"
     _boundary_kernel = staticmethod(schwarz_eccentric_elq_boundary_distance)
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:

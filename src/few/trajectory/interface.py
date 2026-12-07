@@ -60,7 +60,7 @@ class EvolveTrajectory(TrajectoryBase):
             `distance_to_forward_boundary` method of the ODE class on forwards integration
             (by default, the separatrix plus some buffer distance), and by its
             `distance_to_backward_boundary` method on backwards integration (by default, the
-            outer edge of the domain, unless a fallback extends the model beyond it). Default is
+            outer edge of the domain). Default is
             ``True``.
         error_on_forward_boundary: If ``True``, raise an error if the trajectory reaches the
             forward boundary of the model domain, rather than terminating there. As this boundary

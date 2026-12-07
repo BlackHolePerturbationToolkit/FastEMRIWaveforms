@@ -17,7 +17,6 @@ Every edge comes in two versions, selected by ``apply_edge_buffer``:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from functools import partial
 from typing import Mapping, Optional
 
 import numpy as np
@@ -64,14 +63,10 @@ class Domain(ABC):
         context: Mapping[str, float],
         *,
         apply_edge_buffer: bool = True,
-        outer_edges: bool = True,
         inner_edges: bool = True,
     ) -> Optional[tuple[float, float]]:
         """The ``(lo, hi)`` bounds of canonical coordinate ``name`` given the others in
         ``context``. ``None`` if ``name`` is not constrained by this domain.
-
-        ``outer_edges=False`` replaces the upper (outer) edges of the grid with the physical
-        ceilings, for a model whose fallback covers the region beyond them.
 
         ``inner_edges=False`` keeps only the outer edges: the lower (inner) edges are replaced
         by the physical floors, and an upper edge that is coupled to the inner edge (e.g. a
@@ -160,18 +155,13 @@ class PEXDomain(Domain):
         context,
         *,
         apply_edge_buffer=True,
-        outer_edges=True,
         inner_edges=True,
     ):
         chi1, _, _, x, _ = self.symmetry.reduce(
             context.get("chi1", 0.0), None, None, context.get("x", 1.0)
         )
         p_sep = context.get("p_sep")
-        # the outer edges without a grid are PEXDomain's own physical ceilings
-        max_p = self.max_p if outer_edges else partial(PEXDomain.max_p, self)
-        if not outer_edges:
-            max_e = partial(PEXDomain.max_e, self)
-        elif not inner_edges:
+        if not inner_edges:
             # the outer edge alone, which carries no buffer
             def max_e(p, x, chi1, p_sep=None, *, apply_edge_buffer=True):
                 return self.outer_max_e(p, x, chi1, p_sep=p_sep)
@@ -191,7 +181,7 @@ class PEXDomain(Domain):
             )
             return (
                 lo,
-                max_p(
+                self.max_p(
                     context.get("e"),
                     x,
                     chi1,

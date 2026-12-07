@@ -38,10 +38,10 @@ arguments (see the module docstring). Grid coordinates are ``O(1)``, so this is 
 magnitude above :data:`EDGE_ATOL` to absorb the conditioning of the maps."""
 
 OUTER_EDGE_MARGIN = 1e-3
-"""How far (in grid units) a backward integration may step beyond an outer grid edge, when no fallback
-is defined: within this margin a flux is evaluated at the edge (the coordinate clamped onto it) rather than
-failing. This lets the step that crosses the outer edge complete, so that the backward boundary event can
-locate the crossing on the step's dense output."""
+"""How far (in grid units) a backward integration may step beyond an outer grid edge: within this
+margin a flux is evaluated at the edge (the coordinate clamped onto it) rather than failing. This
+lets the step that crosses the outer edge complete, so that the backward boundary event can locate
+the crossing on the step's dense output."""
 
 
 # Scalar helpers come in two flavours with identical semantics: a plain-Python one for Python

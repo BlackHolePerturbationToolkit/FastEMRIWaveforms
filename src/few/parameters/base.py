@@ -551,7 +551,6 @@ class ModelParameters(Citable):
         name: str,
         parameter_values: Optional[Mapping[str, float]] = None,
         apply_edge_buffer: bool = True,
-        outer_edges: bool = True,
     ) -> Optional[tuple[float, float]]:
         """
         The bounds on parameter ``name``. Coupled parameters (those in the model's
@@ -564,8 +563,6 @@ class ModelParameters(Citable):
                 model's implicit assumptions. Used to evaluate coupled (domain) bounds.
             apply_edge_buffer: If True (default), return the domain-of-validity bounds; if False,
                 the hard edges, without the domain's edge buffer (coupled parameters only).
-            outer_edges: If False, the domain's outer edges are replaced by the physical
-                ceilings (coupled parameters only), for a model with a fallback beyond them.
 
         Returns:
             A ``(lo, hi)`` tuple, or ``None`` if the parameter is unbounded.
@@ -576,7 +573,6 @@ class ModelParameters(Citable):
                 name,
                 self._to_canonical(merged),
                 apply_edge_buffer=apply_edge_buffer,
-                outer_edges=outer_edges,
             )
         return self[name].resolve_bounds()
 
@@ -679,13 +675,12 @@ class ModelParameters(Citable):
         self,
         values: Mapping[str, float],
         apply_edge_buffer: bool = True,
-        outer_edges: bool = True,
     ) -> None:
         """
         Check a single point against the :attr:`domain`'s scalar edges, one constrained
         coordinate at a time, raising :class:`ValueError` naming the coordinate if it lies
         outside. This is the scalar counterpart of the vectorised :meth:`Domain.check` run by
-        :meth:`check_bounds`, and unlike it can relax the outer edges.
+        :meth:`check_bounds`.
 
         Skipped if this model has no domain, or the canonical point is incomplete.
 
@@ -694,8 +689,6 @@ class ModelParameters(Citable):
                 coordinates are mapped onto the domain's canonical ones.
             apply_edge_buffer: If True (default), check against the domain of validity; if
                 False, against the hard edges.
-            outer_edges: If False, only the inner edges are enforced (the outer ones are
-                replaced by the physical ceilings), for a model with a fallback beyond them.
         """
         if self.domain is None:
             return
@@ -710,7 +703,6 @@ class ModelParameters(Citable):
                 name,
                 canonical,
                 apply_edge_buffer=apply_edge_buffer,
-                outer_edges=outer_edges,
                 inner_edges=(owner is None or name == owner),
             )
             value = canonical[name]

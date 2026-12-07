@@ -135,16 +135,6 @@ class ODEBase(ABC):
     the duration of an integration: nonzero when integrating backwards, so the step crossing the
     backward boundary can complete and the boundary event locate the crossing, zero otherwise."""
 
-    @property
-    def fallback_covers_outer_edges(self) -> bool:
-        """
-        Whether this model can be evaluated beyond the outer edges of its domain (e.g. by
-        falling back to a post-Newtonian model outside a data grid). If so, only the inner
-        edges bound the state, and there is no backward boundary at the outer edge. False
-        unless a model says otherwise.
-        """
-        return False
-
     def bounds_context(
         self, state_vector: np.ndarray | dict[str, float]
     ) -> dict[str, float]:
@@ -192,7 +182,6 @@ class ODEBase(ABC):
             label,
             self.bounds_context(state_vector),
             apply_edge_buffer=apply_edge_buffer,
-            outer_edges=not self.fallback_covers_outer_edges,
         )
 
     def check_state_element_bounds(
@@ -218,8 +207,7 @@ class ODEBase(ABC):
 
         context = self.bounds_context(state_vector)
         # the static per-element bounds, then the domain's scalar edges on the canonical point
-        # (the vectorised domain map is left to array-valued callers); a model with a fallback
-        # beyond its outer edges is bounded by the inner edges alone
+        # (the vectorised domain map is left to array-valued callers)
         self.model_parameters.check_bounds(
             context,
             names=self.state_vector_labels,
@@ -230,7 +218,6 @@ class ODEBase(ABC):
         self.model_parameters.check_domain_intervals(
             context,
             apply_edge_buffer=apply_edge_buffer,
-            outer_edges=not self.fallback_covers_outer_edges,
         )
 
     @property
@@ -376,7 +363,9 @@ class ODEBase(ABC):
         nothing of the modification. To keep the jitted path, such a subclass must also
         implement `get_rhs_kernel` (and `get_rhs_kernel_args`) for the modified ODE.
         """
-        owner = next(cls for cls in type(self).__mro__ if "get_rhs_kernel" in cls.__dict__)
+        owner = next(
+            cls for cls in type(self).__mro__ if "get_rhs_kernel" in cls.__dict__
+        )
         return all(
             getattr(type(self), name, None) is getattr(owner, name, None)
             for name in self._RHS_KERNEL_METHODS
@@ -423,7 +412,7 @@ class ODEBase(ABC):
         loop, which then locates and applies the event with the Python methods. Steps ending
         within :data:`few.odeint.dopr853.BOUNDARY_HANDBACK_MARGIN` of the boundary are always
         handed back.
-        
+
         By default this returns None, in which case every step returns to Python.
 
         Returns:

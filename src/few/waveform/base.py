@@ -151,7 +151,7 @@ class WaveformModelBase(ParallelModuleBase):
 
         Parameters:
             trajectory_model_kwargs: Keyword arguments for the trajectory interface and model
-                only, e.g. ``use_rhs_kernel``, ``fallback``, ``downsample`` or ``bounded``.
+                only, e.g. ``use_rhs_kernel``, ``downsample`` or ``bounded``.
             amplitude_model_kwargs: Keyword arguments for the amplitude model only, e.g.
                 ``filename`` or ``downsample_Z``.
             mode_generator_kwargs: Keyword arguments for the mode generator only, e.g.
