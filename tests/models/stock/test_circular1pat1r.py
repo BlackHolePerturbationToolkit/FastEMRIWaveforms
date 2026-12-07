@@ -476,13 +476,6 @@ def test_downsampled_data_change_the_trajectory_slightly():
         Circular1PAT1R(downsample={INTERPOLATION_KEYS[0]: 1.5})
 
 
-def test_fallback_is_rejected():
-    from few.trajectory.models import Circular1PAT1R, PN5Fallback
-
-    with pytest.raises(ValueError, match="no out-of-grid fallback"):
-        Circular1PAT1R(fallback=PN5Fallback)
-
-
 def test_recommended_bounds():
     from few.trajectory.models import Circular1PAT1R
 

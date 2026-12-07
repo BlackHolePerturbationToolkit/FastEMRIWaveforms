@@ -19,11 +19,11 @@ from ...numerics.splines import cubic_deriv, cubic_eval, pack_cubic_spline
 from ...numerics.tolerance import edge_tol_jit
 from ...parameters.mappings.common import chi_to_chit
 from ...parameters.models.circular1pat1r import Circular1PAT1RModelParameters
-from .base import InspiralPEXBase, InterpolantWithOptionalFallback
+from .base import FluxInterpolantBase, InspiralPEXBase
 from .kernels import (
     BOUNDS_OK,
-    BOUNDS_OUT_FALLBACK,
-    BOUNDS_OUT_NO_FALLBACK,
+    BOUNDS_OUT_INNER,
+    BOUNDS_OUT_OUTER,
     RHS_KERNEL_FAILURE,
     RHS_KERNEL_SUCCESS,
     _clamp_to_outer_edge,
@@ -121,12 +121,13 @@ def Echi1(p):
 def _circular_1pat1r_bounds_status(p, p_min, p_max):
     """Directional grid-bounds test for the 1PAT1R data (indexed by ``p`` directly). Returns a
     :data:`~few.trajectory.models.kernels.BOUNDS_OK`-family code: below the inner edge (or on
-    the pole of the 1PA flux at ``p = 6``) is no-fallback, beyond the outer edge is the
-    recoverable out-of-bounds status."""
+    the pole of the 1PA flux at ``p = 6``) is
+    :data:`~few.trajectory.models.kernels.BOUNDS_OUT_INNER`, beyond the outer edge is
+    :data:`~few.trajectory.models.kernels.BOUNDS_OUT_OUTER`."""
     if p < p_min - edge_tol_jit(p_min) or p <= P_ISCO_SCHW:
-        return BOUNDS_OUT_NO_FALLBACK
+        return BOUNDS_OUT_INNER
     if p > p_max + edge_tol_jit(p_max):
-        return BOUNDS_OUT_FALLBACK
+        return BOUNDS_OUT_OUTER
     return BOUNDS_OK
 
 
@@ -136,7 +137,7 @@ def _circular_1pat1r_grid_point(p, p_min, p_max, outer_margin):
     evaluate the model. A point beyond the outer edge by at most ``outer_margin`` (relative to
     the edge) is clamped onto it and reported as in-grid."""
     status = _circular_1pat1r_bounds_status(p, p_min, p_max)
-    if status == BOUNDS_OUT_FALLBACK and outer_margin > 0.0:
+    if status == BOUNDS_OUT_OUTER and outer_margin > 0.0:
         p = _clamp_to_outer_edge(p, p_max, outer_margin * p_max)
         status = _circular_1pat1r_bounds_status(p, p_min, p_max)
     elif status == BOUNDS_OK and p > p_max:
@@ -363,7 +364,7 @@ def circular_1pat1r_rhs(t, y, ydot, args):
     return RHS_KERNEL_SUCCESS
 
 
-class Circular1PAT1RFluxInterpolant(InterpolantWithOptionalFallback):
+class Circular1PAT1RFluxInterpolant(FluxInterpolantBase):
     """Interpolant of the 1PAT1R flux and binding-energy data (``Trajectory1PAT1R_v2.h5``).
 
     Every dataset is tabulated on a uniform grid in ``x = 1 / p`` (``x = 0`` being
@@ -375,12 +376,11 @@ class Circular1PAT1RFluxInterpolant(InterpolantWithOptionalFallback):
         downsample: Dictionary of integer downsampling factors for each dataset, keyed by the
             names in :data:`INTERPOLATION_KEYS`. Useful for testing convergence. Defaults to
             ``None`` (no downsampling); :attr:`default_downsample` gives the full dictionary.
-        **kwargs: Passed to :class:`InterpolantWithOptionalFallback`. This model has no
-            out-of-grid fallback, so supplying one raises :class:`ValueError`.
+        **kwargs: Passed to :class:`FluxInterpolantBase`.
 
     Raises:
         ValueError: If a downsampling factor is not an integer, a downsampling key is not a
-            dataset name, the data contain NaN values, or a fallback is supplied.
+            dataset name, or the data contain NaN values.
     """
 
     filename = "Trajectory1PAT1R_v2.h5"
@@ -390,11 +390,6 @@ class Circular1PAT1RFluxInterpolant(InterpolantWithOptionalFallback):
     """The downsampling factors used when none are given."""
 
     def __init__(self, downsample: Optional[dict[str, int]] = None, **kwargs):
-        if kwargs.get("fallback") is not None:
-            raise ValueError(
-                "The 1PAT1R model has no out-of-grid fallback: its state includes the "
-                "evolution of the primary, which a flux fallback cannot supply."
-            )
         super().__init__(**kwargs)
 
         from ...core.globals import get_file_manager
@@ -568,8 +563,8 @@ class Circular1PAT1R(InspiralPEXBase):
         if domain is None:
             raise ValueError(
                 "Circular1PAT1R requires model parameters with a domain (construct the model "
-                "with bounded=True): there is no fallback beyond the data, and the domain holds "
-                "the inner edge at which trajectories end."
+                "with bounded=True): the model is not extended beyond the data, and the domain "
+                "holds the inner edge at which trajectories end."
             )
         # the range of p is that of the data (which downsampling can narrow)
         domain.p_min = self.flux_interpolant.p_min
@@ -659,7 +654,7 @@ class Circular1PAT1R(InspiralPEXBase):
             self.chit1,
             self.chit2,
             self.evolve_primary,
-            float(self.flux_outer_edge_margin),
+            float(self.outer_edge_margin),
             self.flux_interpolant.p_min,
             self.flux_interpolant.p_max,
             self.flux_interpolant.powers,
@@ -678,7 +673,7 @@ class Circular1PAT1R(InspiralPEXBase):
             self.chit1 + y[3],
             self.chit2,
             y[2],
-            outer_margin=self.flux_outer_edge_margin,
+            outer_margin=self.outer_edge_margin,
         )
         ydot[0] = pdot
         ydot[1] = p**-1.5
