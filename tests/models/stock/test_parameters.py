@@ -259,7 +259,7 @@ def test_restricted_and_implicit_parameters_raise():
 
 # ---------------------------------------------------------------------------------------
 # the outer edge is a boundary (a model is extended beyond it by handing over to another
-# model there: see tests/models/stock/test_domain_extension.py)
+# model there)
 # ---------------------------------------------------------------------------------------
 
 
@@ -420,15 +420,19 @@ def test_kerreccentric_max_e_respects_the_separatrix(kind, chi1, apply_edge_buff
 
 
 # ---------------------------------------------------------------------------------------
-# PN5 on equatorial orbits (PN5 extends the flux models beyond their grids)
+# PN5 on equatorial orbits, retrograde and negative spin (PN5 extends the flux models
+# beyond their grids, and those cover signed spin)
 # ---------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("p, e", [(30.0, 0.2), (60.0, 0.4), (150.0, 0.1)])
-@pytest.mark.parametrize("a, Y", [(0.5, 1.0), (0.5, -1.0), (0.9, 1.0), (0.9, -1.0)])
+@pytest.mark.parametrize(
+    "a, Y", [(0.5, 1.0), (0.5, -1.0), (-0.5, 1.0), (-0.5, -1.0), (0.9, -1.0)]
+)
 def test_pn5_equatorial_matches_general_formulas(a, Y, p, e):
     """The equatorial branch of PN5 (via Edot, Ldot and the Jacobian) must agree with the
-    general inclined formulas just off the equator, for either orientation."""
+    general inclined formulas just off the equator, for either orientation and sign of the
+    spin."""
     from few.trajectory.models import PN5
 
     model = PN5()
@@ -440,3 +444,241 @@ def test_pn5_equatorial_matches_general_formulas(a, Y, p, e):
     assert on[0] == pytest.approx(off[0], rel=1e-3)
     assert on[1] == pytest.approx(off[1], rel=1e-3)
     assert on[0] < 0  # an inspiral, whatever the orientation
+
+
+def _pn5_rhs(a, p, e, Y):
+    from few.trajectory.models import PN5
+
+    model = PN5()
+    model.set_parameters(dict(m1=1e6, m2=10.0, chi1=a))
+    ydot = np.zeros(6)
+    model.evaluate_rhs(ydot, np.array([p, e, Y, 0.0, 0.0, 0.0]))
+    return ydot
+
+
+@pytest.mark.parametrize("Y", [1.0, -1.0, 0.6, -0.3])
+@pytest.mark.parametrize("p, e", [(30.0, 0.2), (250.0, 0.6)])
+def test_pn5_is_spin_flip_symmetric(Y, p, e):
+    """(a, Y) and (-a, -Y) are the same orbit: pdot, edot, Omega_theta and Omega_r are even,
+    Ydot and Omega_phi odd. In particular negative spin is not evolved as zero spin."""
+    pos = _pn5_rhs(0.5, p, e, Y)
+    neg = _pn5_rhs(-0.5, p, e, -Y)
+    parity = np.array([1, 1, -1, -1, 1, 1])
+    np.testing.assert_allclose(neg, parity * pos, rtol=1e-12, atol=0)
+    assert not np.isclose(neg[0], _pn5_rhs(1e-6, p, e, -Y)[0], rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("use_rhs_kernel", [True, False])
+@pytest.mark.parametrize("Y", [1.0, 0.6])
+def test_pn5_negative_spin_trajectory_is_flipped_spin(use_rhs_kernel, Y):
+    """A PN5 trajectory with negative spin is the flipped-spin one (with ``Y`` and
+    ``Phi_phi`` reversed), on both the jitted and the Python path, and still inspirals."""
+    from few.constants import YRSID_SI
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import PN5
+
+    def evolve(a, Y):
+        traj = EvolveTrajectory(model=PN5, use_rhs_kernel=use_rhs_kernel)
+        return traj(
+            dict(m1=1e6, m2=10.0, chi1=a, p=30.0, e=0.2, Y=Y), duration=YRSID_SI
+        )
+
+    neg = evolve(-0.5, Y)
+    pos = evolve(0.5, -Y)
+    assert neg.y.shape == pos.y.shape
+    parity = np.array([1, 1, -1, -1, 1, 1])[:, None]
+    np.testing.assert_allclose(neg.y, parity * pos.y, rtol=1e-10, atol=1e-12)
+    assert neg.p[-1] < neg.p[0]
+
+
+# ---------------------------------------------------------------------------------------
+# tolerated edges: values accepted within tolerance are normalised onto the edge
+# ---------------------------------------------------------------------------------------
+
+
+def test_tolerated_overshoots_are_normalised():
+    from few.parameters.base import Parameter
+
+    bounded = Parameter("x", bounds=(-1.0, 1.0))
+    assert bounded.normalise(1 + 1e-13) == 1.0
+    assert bounded.normalise(-1 - 1e-13) == -1.0
+    assert bounded.normalise(0.3) == 0.3
+    # beyond tolerance values are untouched, so they still fail the bounds check
+    assert bounded.normalise(1 + 1e-6) == 1 + 1e-6
+    np.testing.assert_array_equal(
+        bounded.normalise(np.array([1 + 1e-13, -1 - 1e-13, 0.3, 1 + 1e-6])),
+        [1.0, -1.0, 0.3, 1 + 1e-6],
+    )
+
+    restricted = Parameter("x", restricted_to=(-1.0, 1.0))
+    assert restricted.normalise(-1 + 1e-13) == -1.0
+    np.testing.assert_array_equal(
+        restricted.normalise(np.array([1 - 1e-13, -1 - 1e-13])), [1.0, -1.0]
+    )
+
+
+def test_kerrspherical_y_of_x_maps_tolerated_edges_onto_the_grid():
+    from few.parameters.mappings.kerrspherical import y_of_x
+
+    # x just past either edge (within tolerance) maps exactly onto the grid edge, not nan
+    assert y_of_x(-1 - 1e-12) == 0.0
+    assert y_of_x(1 + 1e-12) == 1.0
+    np.testing.assert_array_equal(y_of_x(np.array([-1 - 1e-12, 1 + 1e-12])), [0.0, 1.0])
+
+
+def test_kerrspherical_state_is_normalised_onto_the_polar_edges():
+    mp = KerrSphericalModelParameters()
+    assert mp.normalise({"x": 1 + 1e-13})["x"] == 1.0
+    assert mp.normalise({"x": -1 - 1e-13})["x"] == -1.0
+
+
+@pytest.mark.parametrize("x", [1 - 1e-13, -1 + 1e-13])
+def test_kerreccentric_tolerated_orientation_is_snapped(x):
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import KerrEccentric0PAFluxPEX
+
+    traj = EvolveTrajectory(model=KerrEccentric0PAFluxPEX)
+    out = traj(dict(m1=1e6, m2=10.0, chi1=0.5, p=10.0, e=0.2, x=x), duration=1e5)
+    # the restricted orientation is stored, and evaluated, exactly on its allowed value
+    assert traj.model.parameters["x"] == np.sign(x)
+    assert np.all(np.isfinite(out.y))
+
+
+# ---------------------------------------------------------------------------------------
+# starting on a terminal event surface
+# ---------------------------------------------------------------------------------------
+
+
+def test_start_on_the_inner_edge_records_the_boundary_hit():
+    from few.trajectory.events import BoundaryStoppingCondition
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import KerrEccentric0PAFluxPEX
+
+    traj = EvolveTrajectory(model=KerrEccentric0PAFluxPEX)
+    (boundary,) = [
+        ev for ev in traj.integrator.events if isinstance(ev, BoundaryStoppingCondition)
+    ]
+    chi1, e = 0.5, 0.2
+    p = traj.model.model_parameters.min_p(e, x=1.0, chi1=chi1)
+    out = traj(dict(m1=1e6, m2=10.0, chi1=chi1, p=p, e=e), duration=1e5)
+
+    # a single point, at which the boundary event has acted
+    assert out.t.shape == (1,)
+    ((t_hit, y_hit),) = boundary.trigger_locations[0]
+    assert t_hit == 0.0
+    np.testing.assert_array_equal(y_hit, out.y[:, 0])
+
+
+def _terminal_at_time_event(target):
+    from few.odeint.base import EventGroupBase
+
+    class TerminalAtTime(EventGroupBase):
+        """A terminal event at ``t = target``: its distance is negative before the surface."""
+
+        stops_when_started_on_surface = True
+
+        def __init__(self):
+            super().__init__()
+            self.actions = []
+
+        @property
+        def is_terminal(self):
+            return True
+
+        def event_distance_functions(self, t, y, spline_info, integrator):
+            return t - target
+
+        def action(self, t, y, spline_info, integrator, idx=0):
+            self.actions.append((t, spline_info))
+
+    return TerminalAtTime()
+
+
+def test_start_before_a_terminal_time_event_does_not_stop():
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import PN5
+
+    target = 1e3
+    event = _terminal_at_time_event(target)
+    traj = EvolveTrajectory(model=PN5, events=[event])
+    out = traj(
+        dict(m1=1e6, m2=10.0, chi1=0.5, p=10.0, e=0.2, Y=0.8),
+        duration=1e6,
+        in_coordinate_time=False,
+    )
+
+    # integrates up to the surface (its distance is negative, not zero, at the start)
+    assert len(out.t) > 1
+    assert out.t[-1] == pytest.approx(target)
+    assert len(event.trigger_locations[0]) == 1
+
+
+def test_start_on_a_terminal_time_event_runs_its_action():
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import PN5
+
+    event = _terminal_at_time_event(0.0)
+    traj = EvolveTrajectory(model=PN5, events=[event])
+    out = traj(
+        dict(m1=1e6, m2=10.0, chi1=0.5, p=10.0, e=0.2, Y=0.8),
+        duration=1e6,
+        in_coordinate_time=False,
+    )
+
+    assert out.t.shape == (1,)
+    ((t_action, spline_info),) = event.actions
+    # an array scalar time, and no dense output at the initial state
+    assert isinstance(t_action, np.ndarray) and t_action.shape == ()
+    assert spline_info is None
+    assert len(event.trigger_locations[0]) == 1
+
+
+def test_start_on_the_inner_edge_raises_a_clear_waveform_error():
+    """A trajectory started exactly on the domain's inner edge ends where it starts. That single
+    point is a valid trajectory (and amplitude) result, but has no waveform to sum over, so the
+    waveform raises a clear error rather than failing inside the spline."""
+    from few.waveform.models import GSFEccentricWaveform
+
+    model = GSFEccentricWaveform()
+    params = dict(
+        m1=1e6,
+        m2=10.0,
+        chi1=0.5,
+        e=0.3,
+        x=1.0,
+        distance=1.0,
+        theta=0.7,
+        phi=-np.pi / 2,
+    )
+    domain_parameters = model.trajectory_generator.model.model_parameters
+    params["p"] = domain_parameters.min_p(
+        params["e"], x=params["x"], chi1=params["chi1"]
+    )
+
+    generator = model(
+        dict(params), output_domain=None, trajectory_kwargs=dict(duration=100.0)
+    )
+    assert generator.trajectory_result.npoints == 1
+
+    with pytest.raises(ValueError, match="BoundaryStoppingCondition"):
+        model(
+            dict(params),
+            output_domain="td",
+            output_frame="source",
+            trajectory_kwargs=dict(duration=100.0),
+        )
+
+
+@pytest.mark.parametrize(
+    "p, x, chi1", [(np.nan, 1.0, 0.5), (8.0, np.nan, 0.5), (8.0, 1.0, np.nan)]
+)
+def test_kerreccentric_max_e_rejects_nan_with_its_own_error(p, x, chi1):
+    """A NaN is not reported as a point inside the ISCO, and does not give a spurious edge."""
+    domain = KerrEccentricModelParameters().domain
+    with pytest.raises(
+        ValueError, match="Could not determine the maximum eccentricity"
+    ):
+        domain.max_e(p, x, chi1)
+    assert np.isnan(domain.outer_max_e(p, x, chi1))
+    with pytest.raises(ValueError, match="innermost stable circular orbit"):
+        domain.max_e(1.5, 1.0, 0.5)

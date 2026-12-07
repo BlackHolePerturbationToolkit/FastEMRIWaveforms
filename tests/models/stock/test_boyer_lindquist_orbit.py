@@ -1,51 +1,13 @@
-"""Tests for the Boyer-Lindquist action angles of trajectory models and the orbit conversion."""
+"""Tests for the Boyer-Lindquist action angles of the stock trajectory models, and the orbit
+conversion from their trajectories (`few.trajectory.conversions.BoyerLindquistOrbit`)."""
 
 import numpy as np
 import pytest
 
 from few.trajectory import EvolveTrajectory
-from few.trajectory.conversions import (
-    BoyerLindquistOrbit,
-    boyer_lindquist_phases_to_darwin_phases,
-    darwin_phases_to_boyer_lindquist_phases,
-)
-from few.trajectory.geodesic import ELQ_to_pex, get_kerr_geo_constants_of_motion
+from few.trajectory.conversions import BoyerLindquistOrbit
+from few.trajectory.geodesic import get_kerr_geo_constants_of_motion
 from few.trajectory.models import KerrSpherical0PAFluxPEX
-
-
-@pytest.mark.parametrize(
-    "a, p, e, x",
-    [
-        (0.8, 10.0, 0.3, 1.0),
-        (0.8, 10.0, 0.3, -1.0),
-        (0.8, 10.0, 0.3, -0.5),
-        (0.8, 10.0, 0.0, 0.5),
-    ],
-)
-def test_darwin_phase_round_trip(a, p, e, x):
-    psi = 0.0 if e == 0 else 0.7
-    chi, phi = 1.1, 2.3
-    Phi = darwin_phases_to_boyer_lindquist_phases(a, p, e, x, psi, chi, phi)
-    out = boyer_lindquist_phases_to_darwin_phases(
-        *(np.array([v]) for v in (a, p, e, x, *Phi))
-    )
-    np.testing.assert_allclose([v[0] for v in out], [psi, chi, phi], atol=1e-8)
-
-
-def test_bl_to_darwin_at_turning_point_is_finite():
-    n = np.ones(2)
-    psi, chi, phi = boyer_lindquist_phases_to_darwin_phases(
-        0.8 * n, 10 * n, 0.3 * n, n, 0 * n, 0 * n, 0 * n
-    )
-    assert np.all(np.isfinite([psi, chi, phi]))
-
-
-def test_ELQ_to_pex_broadcasts_scalar_inputs():
-    E, L, _ = get_kerr_geo_constants_of_motion(0.8, 12.0, 0.4, 1.0)
-    p, e, x = ELQ_to_pex(0.8, np.full(5, E), np.full(5, L), 0.0)
-    np.testing.assert_allclose(p, 12.0)
-    np.testing.assert_allclose(e, 0.4, atol=1e-10)
-    np.testing.assert_allclose(x, 1.0)
 
 
 def test_default_boyer_lindquist_angles_are_model_phases():

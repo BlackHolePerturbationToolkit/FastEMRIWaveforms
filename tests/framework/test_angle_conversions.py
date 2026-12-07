@@ -1,4 +1,4 @@
-"""Tests for the Boyer-Lindquist <-> Mino <-> Darwin phase conversions."""
+"""Tests for the Boyer-Lindquist <-> Mino <-> Darwin phase conversions (`few.trajectory.conversions`)."""
 
 import itertools
 
@@ -123,3 +123,22 @@ def test_bl_to_darwin_rejects_mismatched_inputs(bad_index, bad_value, match):
     inputs[bad_index] = bad_value
     with pytest.raises(ValueError, match=match):
         boyer_lindquist_phases_to_darwin_phases(*inputs)
+
+
+@pytest.mark.parametrize(
+    "a, p, e, x",
+    [
+        (0.8, 10.0, 0.3, 1.0),
+        (0.8, 10.0, 0.3, -1.0),
+        (0.8, 10.0, 0.3, -0.5),
+        (0.8, 10.0, 0.0, 0.5),
+    ],
+)
+def test_darwin_phase_round_trip(a, p, e, x):
+    psi = 0.0 if e == 0 else 0.7
+    chi, phi = 1.1, 2.3
+    Phi = darwin_phases_to_boyer_lindquist_phases(a, p, e, x, psi, chi, phi)
+    out = boyer_lindquist_phases_to_darwin_phases(
+        *(np.array([v]) for v in (a, p, e, x, *Phi))
+    )
+    np.testing.assert_allclose([v[0] for v in out], [psi, chi, phi], atol=1e-8)

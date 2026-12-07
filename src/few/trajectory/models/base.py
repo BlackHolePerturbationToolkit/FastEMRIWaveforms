@@ -116,8 +116,12 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         :attr:`model_parameters_class`.
 
         Arguments:
-            bounded: If True, the model parameters carry a grid domain and bounds are enforced;
-                if False, no domain is attached.
+            bounded: If True, the model parameters carry a domain and bounds are enforced;
+                if False, no domain is attached. Grid-interpolated models (the flux models)
+                need their grid domain to build the interpolant, so they require
+                ``bounded=True`` and raise a :class:`ValueError` otherwise; ``bounded=False``
+                is only meaningful for analytic models such as
+                :class:`~few.trajectory.models.PN5`.
             **kwargs: Additional keyword arguments, for flexibility.
         """
         self.model_parameters = self.model_parameters_class(
@@ -433,8 +437,7 @@ class FluxInterpolantBase(PicklesByReconstruction, ABC):
     They also implement safeguards against out-of-bounds interpolation: evaluating an
     interpolant outside its grid raises a :class:`ValueError`, which the integrator treats as a
     failed step. A model is not extended beyond its grid here; to cover a larger region, hand
-    the trajectory over between models at the domain edge (see the "Extending a model's
-    domain" tutorial).
+    the trajectory over between models at the domain edge.
 
     Instances pickle by reconstruction (:class:`~few.core.modules.PicklesByReconstruction`),
     reloading the data, as the compiled splines themselves cannot be pickled.

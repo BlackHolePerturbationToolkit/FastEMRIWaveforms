@@ -27,11 +27,15 @@ from ..mappings.kerreccentric import (
 from ..mappings.kerreccentric import (
     p_of_u as _p_of_u_ecceq,
 )
-from ..mappings.kerreccentric import u_of_p as _u_of_p_ecceq
+from ..mappings.kerreccentric import (
+    u_of_p as _u_of_p_ecceq,
+)
 from ..mappings.kerreccentric import (
     u_where_w_is_unity as _u_where_w_is_unity_ecceq,
 )
-from ..mappings.kerreccentric import w_of_euz as _w_of_euz_ecceq
+from ..mappings.kerreccentric import (
+    w_of_euz as _w_of_euz_ecceq,
+)
 from ..mappings.kerreccentric import (
     z_of_a as _z_of_a_ecceq,
 )
