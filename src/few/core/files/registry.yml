@@ -3,6 +3,8 @@ repositories:
     url_pattern: "https://download.bhptoolkit.org/few/data/15624459/%(filename)s"
   - name: bhptk_kerreq
     url_pattern: "https://download.bhptoolkit.org/few/data/KerrEq/%(filename)s"
+  - name: bhptk_1PAT1R
+    url_pattern: "https://download.bhptoolkit.org/few/data/1PAT1R/%(filename)s"
   - name: zenodo
     url_pattern: "https://zenodo.org/records/15624459/files/%(filename)s"
 files:
@@ -264,6 +266,18 @@ files:
       - algorithm: sha256
         value: ca29bde00dac996a579445aa996e98da7666d8da32fbaa429adb81dfc687b08d
     tags: [deprecated, high_memory, kerr]
+  - name: Trajectory1PAT1R_v2.h5
+    repositories: [bhptk_1PAT1R]
+    checksums:
+      - algorithm: sha256
+        value: 1937e755c9200f4cf083ffaf0cce92118062b48dedd186b868629a88294d5fa4
+    tags: [testfile]
+  - name: Amplitudes1PAT1R_v2.h5
+    repositories: [bhptk_1PAT1R]
+    checksums:
+      - algorithm: sha256
+        value: fd8d7883945d9b779a6725f983b5c329b6e78e1c975e1cf188738735d3805489
+    tags: [testfile]
   - name: LPA.txt
     checksums:
       - algorithm: sha256

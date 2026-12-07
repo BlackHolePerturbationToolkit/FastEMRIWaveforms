@@ -10,6 +10,7 @@ __all__ = [
     "pack_bicubic_spline",
     "pack_tricubic_spline",
     "cubic_eval",
+    "cubic_deriv",
     "bicubic_eval",
     "tricubic_eval",
 ]
@@ -95,6 +96,21 @@ def cubic_eval(spline, x):
     """
     coeffs, x0, dx, nx = spline
     return cubic_eval_d(coeffs, x0, dx, nx, x, 0)
+
+
+@jit(inline="always")
+def cubic_deriv(spline, x):
+    """Evaluate the first derivative of a packed cubic spline at ``x``.
+
+    Arguments:
+        spline: Tuple produced by :func:`pack_cubic_spline`.
+        x: Evaluation point.
+
+    Returns:
+        The derivative of the interpolant with respect to ``x``.
+    """
+    coeffs, x0, dx, nx = spline
+    return cubic_eval_d(coeffs, x0, dx, nx, x, 1)
 
 
 @jit(inline="always")

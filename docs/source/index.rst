@@ -31,6 +31,7 @@
    tutorial/Advanced/Trajectories/event_handling
    tutorial/Advanced/Amplitudes/custom_amplitude_models
    tutorial/Advanced/Waveforms/custom_waveform_construction
+   tutorial/Advanced/Waveforms/post_adiabatic_1pat1r
 
 .. toctree::
    :maxdepth: 2

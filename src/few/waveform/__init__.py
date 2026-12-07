@@ -21,9 +21,15 @@ generation interface `GenerateEMRIWaveform`.
 #     "Pn5AAKWaveform",
 # ]
 
-from .models import GSFEccentricWaveform, GSFSphericalWaveform, Pn5AAKWaveform
+from .models import (
+    GSFCircular1PAT1RWaveform,
+    GSFEccentricWaveform,
+    GSFSphericalWaveform,
+    Pn5AAKWaveform,
+)
 
 __all__ = [
+    "GSFCircular1PAT1RWaveform",
     "GSFEccentricWaveform",
     "GSFSphericalWaveform",
     "Pn5AAKWaveform",
