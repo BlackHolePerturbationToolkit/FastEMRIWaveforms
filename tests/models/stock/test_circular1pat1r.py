@@ -666,6 +666,26 @@ def test_amplitudes_outside_the_data_are_rejected(amplitude):
         amplitude(dict(parameters, nu=0.3, p=np.array([10.0])), **kwargs)
 
 
+def test_amplitudes_at_or_inside_the_pole_of_the_1pa_piece_are_rejected(amplitude):
+    """The 1PA piece diverges at ``p = 6``, so its range, and the domain of the model, start
+    there, with ``p = 6`` itself excluded."""
+    parameters = dict(chi1=0.0, chi2=0.0, nu=0.1)
+    kwargs = dict(require_mass_distance_amplitude_scaling=False)
+    assert amplitude.model_parameters.domain.p_min == 6.0
+    for p in (5.99, 6.0):
+        with pytest.raises(ValueError):
+            amplitude.get_amplitudes_single_piece(np.array([10.0, p]), data_key="1PA")
+        with pytest.raises(ValueError):
+            amplitude(dict(parameters, p=np.array([p])), **kwargs)
+    with pytest.raises(ValueError, match="diverges at p = 6.0"):
+        amplitude.get_amplitudes_single_piece(np.array([6.0]), data_key="1PA")
+    piece = amplitude.get_amplitudes_single_piece(np.array([6.01]), data_key="1PA")
+    assert np.all(np.isfinite(_to_host(piece)))
+    # the adiabatic piece has no pole
+    piece = amplitude.get_amplitudes_single_piece(np.array([5.99]), data_key="0PA")
+    assert np.all(np.isfinite(_to_host(piece)))
+
+
 def test_amplitude_pickles(amplitude):
     from few.amplitude.models import Circular1PAT1RInterpAmplitude
 

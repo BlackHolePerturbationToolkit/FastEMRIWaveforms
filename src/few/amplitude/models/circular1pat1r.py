@@ -11,6 +11,7 @@ from ...interpolate.piecewise import StackedCubicSplineInterpolant
 from ...parameters.containers import parameter_getter
 from ...parameters.mappings.common import chi_to_chit
 from ...parameters.models import Circular1PAT1RModelParameters
+from ...trajectory.models.circular1pat1r import P_ISCO_SCHW
 from ..base import (
     AmplitudeLMKNBase,
     ModeTransformResult,
@@ -115,7 +116,8 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
         ``arg(A / x^n) - 2 w ln w``, splined in ``v = sqrt(x)``. These are host (CPU)
         interpolants on every backend."""
         self.r_min: dict[str, float] = {}
-        """Smallest ``p`` covered by the data of each piece."""
+        """Inner edge in ``p`` of each piece: that of its data or, for the 1PA piece, its pole
+        at ``p = 6``, which is itself excluded."""
         self.r_max: dict[str, float] = {}
         """Largest ``p`` covered by the data of each piece."""
         self._piece_power = {}  # the power n of each mode of each stored piece
@@ -152,8 +154,9 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
                 self.amp_spline[data_key] = StackedCubicSplineInterpolant(
                     np.sqrt(grid), mode_data, force_backend="cpu"
                 )
-        # the 1PA and 1PAdeltam pieces also use the 0PA piece and its derivative
-        self.r_min["1PA"] = max(self.r_min["1PA"], self.r_min["0PA"])
+        # the 1PA and 1PAdeltam pieces also use the 0PA piece and its derivative, and the 1PA
+        # piece is used only outside its pole at p = 6
+        self.r_min["1PA"] = max(self.r_min["1PA"], self.r_min["0PA"], P_ISCO_SCHW)
         self.r_max["1PA"] = min(self.r_max["1PA"], self.r_max["0PA"])
         self.r_min["1PAdeltam"] = self.r_min["0PA"]
         self.r_max["1PAdeltam"] = self.r_max["0PA"]
@@ -237,12 +240,17 @@ class Circular1PAT1RInterpAmplitude(AmplitudeLMKNBase):
                     "(Circular1PAT1RInterpAmplitude) only deriv_order 0 is available for the "
                     "1PA piece"
                 )
+            if np.any(p <= P_ISCO_SCHW):
+                raise ValueError(
+                    "(Circular1PAT1RInterpAmplitude) The 1PA piece diverges at "
+                    f"p = {P_ISCO_SCHW} and is available only for larger p"
+                )
             dM = -(1.0 / pc) / np.sqrt(1.0 - 3.0 / pc)
             A0, dA0_dp = zero_pa_pieces()
             return (
                 self._amplitudes_single_piece(p, "1PA/d2G", mode_indices)
                 + self._amplitudes_single_piece(p, "1PA/E1h1", mode_indices)
-                / (pc - 6.0)
+                / (pc - P_ISCO_SCHW)
                 + A0
                 + (2.0 / 3.0) * (1.0 + dM) * pc * dA0_dp
             )
