@@ -39,6 +39,14 @@ src_dir = root_dir / "examples"
 trg_dir = root_dir / "docs" / "source" / "tutorial"
 trg_dir.mkdir(parents=True, exist_ok=True)
 
+# Remove links left behind by notebooks that were moved or deleted from examples/, and any
+# directories that leaves empty
+for path in sorted(trg_dir.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+    if path.is_symlink() and not path.exists():
+        path.unlink()
+    elif path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
+        path.rmdir()
+
 # Mirror every notebook of examples/ (Basic/, Advanced/, Tools/) as a symlink under the tutorial directory
 for notebook in sorted(src_dir.rglob("*.ipynb")):
     if ".ipynb_checkpoints" in notebook.parts:
@@ -47,10 +55,6 @@ for notebook in sorted(src_dir.rglob("*.ipynb")):
     link.parent.mkdir(parents=True, exist_ok=True)
     if not link.is_symlink() and not link.exists():
         os.symlink(notebook, link)
-try:
-    os.symlink(src_dir / "files", trg_dir / "files", target_is_directory=True)
-except FileExistsError:
-    pass
 
 # -- General configuration ---------------------------------------------------
 
