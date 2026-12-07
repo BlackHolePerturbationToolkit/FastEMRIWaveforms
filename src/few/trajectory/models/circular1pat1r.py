@@ -11,7 +11,6 @@ from typing import Optional
 import h5py
 import numpy as np
 from multispline.spline import CubicSpline
-from scipy.optimize import brentq
 
 from ...core.citations import REFERENCE
 from ...core.deprecation import _warn_renamed
@@ -247,6 +246,43 @@ def _circular_1pat1r_balance_law_numerator(p, nu, chit1, chit2, deltaM, powers, 
     return numerator, horizon_flux
 
 
+P_FLUX_CANCEL_BRACKET = (1e-12, 1.0)
+"""The range of ``p - 6`` searched for the flux-cancellation radius."""
+
+P_FLUX_CANCEL_TOL = 1e-13
+"""Absolute tolerance in ``p`` of the bisection for the flux-cancellation radius; smaller than
+:data:`few.numerics.tolerance.EDGE_ATOL`, as an edge computed by root-finding must be."""
+
+
+@jit
+def _circular_1pat1r_p_flux_cancel(nu, chit1, chit2, p_min, powers, splines):
+    """The zero of the flux-balance numerator with ``deltaM = 0``, by bisection between just
+    above ``p = 6`` (or ``p_min`` if that is larger), where the pole of the 1PA flux makes it
+    negative, and ``p = 7``, where it is positive; see
+    :meth:`Circular1PAT1RFluxInterpolant.p_flux_cancel`. Returns the outer end of the final
+    bracket, where the numerator is still positive, or ``p_min`` if the numerator is positive
+    at the inner end of the search.
+    """
+    p_lo = max(p_min, P_ISCO_SCHW + P_FLUX_CANCEL_BRACKET[0])
+    p_hi = P_ISCO_SCHW + P_FLUX_CANCEL_BRACKET[1]
+    if (
+        p_lo >= p_hi
+        or _circular_1pat1r_balance_law_numerator(p_lo, nu, chit1, chit2, 0.0, powers, splines)[0]
+        > 0.0
+    ):
+        return p_min
+    while p_hi - p_lo > P_FLUX_CANCEL_TOL:
+        p_mid = 0.5 * (p_lo + p_hi)
+        if (
+            _circular_1pat1r_balance_law_numerator(p_mid, nu, chit1, chit2, 0.0, powers, splines)[0]
+            > 0.0
+        ):
+            p_hi = p_mid
+        else:
+            p_lo = p_mid
+    return p_hi
+
+
 @jit
 def _circular_1pat1r_core(p, nu, chit1, chit2, deltaM, outer_margin, p_min, p_max, powers, splines):
     """The 1PAT1R evolution equations, written once for both the Python interpolant and the
@@ -464,19 +500,9 @@ class Circular1PAT1RFluxInterpolant(InterpolantWithOptionalFallback):
             ``p_c``, or the inner edge of the data if the numerator does not change sign
             between there and ``p = 7``.
         """
-
-        def f(p):
-            return self.balance_law_numerator(p, nu, chit1, chit2, 0.0)
-
-        p_hi = 7.0
-        # scan inwards, geometrically in p - 6, for the first sign change
-        for p_lo in P_ISCO_SCHW + np.geomspace(1.0, 1e-12, 241)[1:]:
-            if p_lo < self.p_min:
-                break
-            if not f(p_lo) > 0:
-                return brentq(f, p_lo, p_hi, xtol=1e-12, rtol=1e-12)
-            p_hi = p_lo
-        return self.p_min
+        return _circular_1pat1r_p_flux_cancel(
+            nu, chit1, chit2, self.p_min, self.powers, self.get_kernel_data()
+        )
 
 
 class Circular1PAT1R(InspiralPEXBase):
