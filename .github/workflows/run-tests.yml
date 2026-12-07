@@ -99,7 +99,8 @@ jobs:
           which python
           python --version
           python -m pip install '.[testing, doc]' \
-            --config-settings=cmake.define.FEW_WITH_GPU=OFF
+            --config-settings=cmake.define.FEW_WITH_GPU=OFF \
+            --config-settings=cmake.define.FEW_WARNINGS_AS_ERRORS=ON
       - name: Install coverage
         run: |
           python -m pip install coverage[toml]
