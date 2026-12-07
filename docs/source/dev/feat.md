@@ -32,7 +32,7 @@ references:
 ```py3
 from few.core.citations import Citable, REFERENCE
 
-MyOwnClass(Citable):
+class MyOwnClass(Citable):
 
     @classmethod
     def module_references(cls):
@@ -47,27 +47,56 @@ The citations related to your class can then be queried by running in a terminal
 
 ```bash
 $ few_citations few.amplitude.models.KerrEccentricInterpAmplitude  # replace by your class module and name
-@article{Chua:2018woh,
-  author        = "Chua, Alvin J. K. and Galley, Chad R. and Vallisneri, Michele",
-  title         = "{Reduced-Order Modeling with Artificial Neurons for Gravitational-Wave Inference}",
-  journal       = "Physical Review Letters",
-  year          = "2019",
-  month         = "5",
-  number        = "21",
-  publisher     = "American Physical Society",
-  pages         = "211101--211108",
-  issn          = "1079-7114",
-  doi           = "10.1103/physrevlett.122.211101",
+@article{Chapman-Bird:2025xtd,
+  author        = "Chapman-Bird, Christian E. A. and Speri, Lorenzo and Nasipak, Zachary and Burke, Ollie and Katz, Michael L. and Santini, Alessandro and Kejriwal, Shubham and Lynch, Philip and Mathews, Josh and Khalvati, Hassan and Thompson, Jonathan E. and Isoyama, Soichiro and Hughes, Scott A. and Warburton, Niels and Chua, Alvin J. K. and Pigou, Maxime",
+  title         = "{The Fast and the Frame-Dragging: Efficient waveforms for asymmetric-mass eccentric equatorial inspirals into rapidly-spinning black holes}",
+  year          = "2025",
+  month         = "6",
+  doi           = "10.48550/arXiv.2506.09470",
   archivePrefix = "arXiv",
-  eprint        = "1811.05491",
-  primaryClass  = "astro-ph.im"
+  eprint        = "2506.09470",
+  primaryClass  = "gr-qc"
 }
-...
+
+@article{Chua:2020stf,
+  author        = "Chua, Alvin J. K. and Katz, Michael L. and Warburton, Niels and Hughes, Scott A.",
+  title         = "{Rapid Generation of Fully Relativistic Extreme-Mass-Ratio-Inspiral Waveform Templates for LISA Data Analysis}",
+  journal       = "Physical Review Letters",
+  volume        = "126",
+  year          = "2021",
+  month         = "2",
+  number        = "5",
+  publisher     = "American Physical Society",
+  pages         = "051102",
+  issn          = "1079-7114",
+  doi           = "10.1103/PhysRevLett.126.051102",
+  archivePrefix = "arXiv",
+  eprint        = "2008.06071",
+  primaryClass  = "gr-qc"
+}
+
+@article{Katz:2021yft,
+  author        = "Katz, Michael L. and Chua, Alvin J. K. and Speri, Lorenzo and Warburton, Niels and Hughes, Scott A.",
+  title         = "{Fast extreme-mass-ratio-inspiral waveforms: New tools for millihertz gravitational-wave data analysis}",
+  journal       = "Physical Review D",
+  volume        = "104",
+  year          = "2021",
+  month         = "9",
+  number        = "6",
+  publisher     = "American Physical Society",
+  pages         = "064047",
+  issn          = "2470-0029",
+  doi           = "10.1103/physrevd.104.064047",
+  archivePrefix = "arXiv",
+  eprint        = "2104.04582",
+  primaryClass  = "gr-qc"
+}
+
 @software{FastEMRIWaveforms,
-  author     = "Katz, Michael and Speri, Lorenzo and Chapman-Bird, Christian and Chua, Alvin J. K. and Warburton, Niels and Hughes, Scott",
+  author     = "Akcay, Sarp and Burke, Ollie and Chapman-Bird, Christian and Chua, Alvin J. K. and Cui, Yaxin and Depoorter, Bert and Fujita, Ryuichi and Gamboa, Aldo and Honet, Loïc and Hughes, Scott and Isoyama, Soichiro and Katz, Michael and Keijzer, Robrecht and Kejriwal, Shubham and Leather, Benjamin and Lynch, Philip and Mathews, Josh and Meus, Maurice and Nasipak, Zachary and Pigou, Maxime and Pound, Adam and Raha, Rohan and Rizzo, Monica and Speri, Lorenzo and Thompson, Jonathan and Tiwari, Abhishek and Trestini, David and Warburton, Niels and Wardell, Barry and Whittall, Christopher",
   title      = "{FastEMRIWaveforms}",
-  license    = "GPL-3.0",
-  url        = "https://bhptoolkit.org/FastEMRIWaveforms/html/index.html",
+  license    = "MIT",
+  url        = "https://fastemriwaveforms.readthedocs.io/",
   repository = "https://zenodo.org/records/3969004",
   doi        = "10.5281/zenodo.3969004"
 }
@@ -80,10 +109,10 @@ You may also query the citations directly on an instance of your class:
 >>> print(foo.citation())
 ...
 @software{FastEMRIWaveforms,
-  author     = "Katz, Michael and Speri, Lorenzo and Chapman-Bird, Christian and Chua, Alvin J. K. and Warburton, Niels and Hughes, Scott",
+  author     = "Akcay, Sarp and Burke, Ollie and Chapman-Bird, Christian and Chua, Alvin J. K. and Cui, Yaxin and Depoorter, Bert and Fujita, Ryuichi and Gamboa, Aldo and Honet, Loïc and Hughes, Scott and Isoyama, Soichiro and Katz, Michael and Keijzer, Robrecht and Kejriwal, Shubham and Leather, Benjamin and Lynch, Philip and Mathews, Josh and Meus, Maurice and Nasipak, Zachary and Pigou, Maxime and Pound, Adam and Raha, Rohan and Rizzo, Monica and Speri, Lorenzo and Thompson, Jonathan and Tiwari, Abhishek and Trestini, David and Warburton, Niels and Wardell, Barry and Whittall, Christopher",
   title      = "{FastEMRIWaveforms}",
-  license    = "GPL-3.0",
-  url        = "https://bhptoolkit.org/FastEMRIWaveforms/html/index.html",
+  license    = "MIT",
+  url        = "https://fastemriwaveforms.readthedocs.io/",
   repository = "https://zenodo.org/records/3969004",
   doi        = "10.5281/zenodo.3969004"
 }

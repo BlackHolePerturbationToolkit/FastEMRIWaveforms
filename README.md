@@ -29,7 +29,7 @@ conda install -c conda-forge fastemriwaveforms
 ```
 which will detect the relevant CUDA version for your environment / hardware.
 
-For Apple Silicon, builds from source include a `metal` backend which runs the time-domain mode summation on the GPU. It is never selected automatically: request it with `force_backend="metal"` (see the [backends documentation](https://fastemriwaveforms.readthedocs.io/en/stable/user/cfg.html)).
+For Apple Silicon, [builds from source](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html#from-source) include a `metal` backend which runs the time-domain mode summation on the GPU. It is never selected automatically: request it with `force_backend="metal"` (see the [backends documentation](https://fastemriwaveforms.readthedocs.io/en/latest/user/cfg.html)).
 
 ## Quickstart
 

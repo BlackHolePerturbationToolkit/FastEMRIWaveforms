@@ -33,7 +33,7 @@ author = "Michael Katz, Alvin Chua, Niels Warburton"
 # The full version, including alpha/beta/rc tags
 release = few.__version__
 
-# -- Copy example notebook --
+# -- Link example notebooks (adding a notebook to examples/ needs no change here) --
 root_dir = pathlib.Path(__file__).parent.parent.parent
 src_dir = root_dir / "examples"
 trg_dir = root_dir / "docs" / "source" / "tutorial"

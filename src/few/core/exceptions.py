@@ -1,9 +1,6 @@
 """Definition of FEW package common exceptions"""
 
-try:
-    from exceptiongroup import ExceptionGroup
-except (ImportError, ModuleNotFoundError):
-    ExceptionGroup = ExceptionGroup
+ExceptionGroup = ExceptionGroup
 
 
 class FewException(Exception):

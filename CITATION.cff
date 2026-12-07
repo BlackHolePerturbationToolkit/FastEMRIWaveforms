@@ -115,7 +115,7 @@ identifiers:
     description: Zenodo repository of this project
 repository-code: >-
   https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms
-url: 'https://bhptoolkit.org/FastEMRIWaveforms/html/index.html'
+url: 'https://fastemriwaveforms.readthedocs.io/'
 repository: 'https://zenodo.org/records/3969004'
 repository-artifact: 'https://pypi.org/project/fastemriwaveforms/'
 abstract: >-

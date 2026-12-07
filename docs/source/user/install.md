@@ -91,21 +91,14 @@ you can replace `mamba create` by `conda create -c conda-forge --override-channe
 if you only have the base `conda` distribution available.
 :::
 
-To install the CPU version of FEW in a new conda environment, run:
+To install FEW in a new conda environment, run:
 
 ```sh
-mamba create -n few_env python=3.12 fastemriwaveforms  # You may use any python version >=3.10,<3.14
+mamba create -n few_env python=3.12 fastemriwaveforms  # You may use any python version >=3.12
 ```
 
-If your environment supports CUDA 12.x, you can install the GPU version with:
-
-```sh
-mamba create -n few_env python=3.12 fastemriwaveforms-cuda12x
-```
-
-:::{caution}
-There is no CUDA 11.x support for conda-based installations.
-:::
+conda detects the CUDA version supported by your environment and hardware, and installs the
+matching GPU backend if one is available.
 
 ### From source
 
@@ -396,12 +389,12 @@ All installation methods described [above](#generic-installation-instructions)
 are available on the CC-IN2P3 cluster but need little adjustments.
 
 - For a **conda installation**, you can use the `anaconda` module available on the cluster.
-  Load it and create a new environment named `few_env` with `fastemriwaveforms-cuda12x`:
+  Load it and create a new environment named `few_env` with `fastemriwaveforms`:
 
   ```sh
   $ module load Programming_Languages/anaconda/3.11
   $ conda create -n few_env -c conda-forge --override-channels \
-      python=3.13 fastemriwaveforms-cuda12x
+      python=3.13 fastemriwaveforms
   $ conda activate few_env
   ```
 
@@ -511,7 +504,7 @@ pip install . \
 ```
 
 If you enabled `GPU` support (or it was automatically enabled by the `AUTO` mode), you will also need to install the `nvidia-cuda-runtime`
-package corresponding to the CUDA version detected by `nvidia-smi` as explained in the *Getting Started* section above.
+package corresponding to the CUDA version detected by `nvidia-smi`, as explained in the [from-source instructions](#from-source).
 You will also need to manually install `cupy-cuda12x` or `cupy-cuda13x` according to your CUDA version.
 
 ### conda vs pip installation

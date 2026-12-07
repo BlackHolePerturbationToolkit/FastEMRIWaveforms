@@ -2,13 +2,13 @@
 
 Developing on FEW requires the following:
 
-- A Python 3.9+ interpreter (ideally in a dedicated virtualenv, or conda environment)
+- A Python 3.12+ interpreter (ideally in a dedicated virtualenv, or conda environment)
 - A C++ compiler to build the CPU backend
 - An IDE you are comfortable with
 
 If you have a local GPU available and want to also develop for the GPU backend, you will also need:
 
-- CUDA drivers properly installed (the command `nvidia-smi` should detect a CUDA version >=11.2 and a GPU)
+- CUDA drivers properly installed (the command `nvidia-smi` should detect a CUDA version >=12 and a GPU)
 - The NVIDIA CUDA compiler `nvcc`
 - The CUDA HPC Toolkit
 
@@ -205,4 +205,4 @@ cuda-toolkit |   12.5.1-1 | https://developer.download.nvidia.com/compute/cuda/r
 ```
 
 Actual GPU support in devcontainers has not been tested yet, please reach out by opening a GitHub issue
-if you have a Linux workstation with VScode, Docker and a NVIDIA GPU with CUDA >=11.2.
+if you have a Linux workstation with VScode, Docker and a NVIDIA GPU with CUDA >=12.

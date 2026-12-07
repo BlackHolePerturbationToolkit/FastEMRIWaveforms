@@ -42,7 +42,7 @@ By default, when building the documentation locally, notebook tutorials are exec
 You may force their execution by adding the option `--define nbsphinx_execute=always` to the `sphinx-build` command.
 You may also require the tutorials to run without error by adding the option `--define nbsphinx_allow_errors=0`.
 
-When ReadTheDocs build the documentation, tutorials are always executed and documentation fails to build on errors.
+When ReadTheDocs builds the documentation, tutorials are never executed: the outputs stored in the notebooks are rendered as they are. Run the notebooks and commit their outputs before adding them to the documentation.
 
 ### Code examples
 
@@ -89,6 +89,6 @@ build succeeded.
 
 ## Add a tutorial
 
-Tutorials (and example notebooks in general) are added to the `docs/source/tutorial` directory in the `-- Copy example notebook --` section of `docs/source/conf.py`. Adapt it to your needs to add supplementary tutorials and example notebooks.
+Tutorials are the example notebooks of the `examples/` directory (`Basic/`, `Advanced/` and `Tools/`). Every notebook in it is linked automatically into `docs/source/tutorial/` when the documentation is built, keeping the same sub-directories, so there is no need to copy notebooks or edit `docs/source/conf.py`.
 
-Remember to also declare these new notebooks in the documentation index (`index.rst`).
+To add a tutorial, add the notebook to `examples/` and declare it in the relevant table of contents of the documentation index (`docs/source/index.rst`), e.g. `tutorial/Advanced/Trajectories/my_notebook`.

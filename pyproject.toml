@@ -23,7 +23,7 @@ authors = [
   { name = "Niels Warburton" },
   { name = "Scott Hughes" },
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 
 classifiers = [
   "Environment :: GPU :: NVIDIA CUDA",
@@ -32,32 +32,30 @@ classifiers = [
   "Programming Language :: C++",
   "Programming Language :: Cython",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.10",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
 ]
 # version is deduced from the lattest git tag
 # description is the docstring at the top of src/few/__init__.py
 dynamic = [ "version" ]
 
 dependencies = [
-  "exceptiongroup; python_version<'3.11'", # To access ExceptionGroup with Python 3.9 and 3.10
-  "filelock",                              # To download each file once when several processes need it
+  "filelock",      # To download each file once when several processes need it
   "h5py",
-  "jsonschema",                            # To validate content of file registry
+  "jsonschema",    # To validate content of file registry
   "lisaconstants",
   "multispline",
   "numba",
   "numpy",
-  "nvidia-ml-py",                          # To detect CUDA version if any
-  "platformdirs",                          # To locate config and data dir on all platforms
-  "pydantic",                              # To handle citations and references with advanced dataclasses
-  "pyyaml",                                # To read file registry
-  "requests",                              # To download files automatically
-  "rich",                                  # To display downlaod progress bar
+  "nvidia-ml-py",  # To detect CUDA version if any
+  "platformdirs",  # To locate config and data dir on all platforms
+  "pydantic",      # To handle citations and references with advanced dataclasses
+  "pyyaml",        # To read file registry
+  "requests",      # To download files automatically
+  "rich",          # To display downlaod progress bar
   "scipy",
-  "spherical",                             # To compute spin-weighted spherical harmonics
+  "spherical",     # To compute spin-weighted spherical harmonics
   "tqdm",
   "wrapt",
   #@DEPS_CUPYCUDA@,
@@ -166,7 +164,7 @@ lint.extend-per-file-ignores."*.ipynb" = [ "T201" ]              # Allow "print"
 lint.extend-per-file-ignores.".github/scripts/*.py" = [ "T201" ] # CLI scripts: printing is their output
 
 [tool.pyproject-fmt]
-max_supported_python = "3.13"
+max_supported_python = "3.14"
 
 [tool.pytest.ini_options]
 testpaths = [ "tests" ]

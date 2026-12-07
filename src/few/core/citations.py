@@ -354,11 +354,12 @@ class Citable:
     @classmethod
     def citation(cls) -> str:
         """Return the module references as a printable BibTeX string."""
-        references = cls.module_references()
+        # A reference may be listed by both a class and its parents: keep the first occurrence
+        references = dict.fromkeys(str(key) for key in cls.module_references())
 
         registry = cls._get_registry()
 
-        bibtex_entries = [registry.get(str(key)).to_bibtex() for key in references]
+        bibtex_entries = [registry.get(key).to_bibtex() for key in references]
         return "\n\n".join(bibtex_entries)
 
     @classmethod
