@@ -172,6 +172,18 @@ JINJA_ENV_PER_DOC = {
             " Please see the [documentation](https://fastemriwaveforms.readthedocs.io/en/latest) for further information on these modules.": "",
         }
     },
+    "CONTRIBUTING": {
+        # CONTRIBUTING.md links to the online docs so that it works on GitHub;
+        # point those links to the local pages when it is included here.
+        "substitutions": {
+            "https://fastemriwaveforms.readthedocs.io/en/latest/dev/ide.html": "dev/ide.md",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/dev/feat.html": "dev/feat.md",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/dev/tests.html": "dev/tests.md",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/dev/doc.html": "dev/doc.md",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html": "user/install.md",
+            "(AI_POLICY.md)": "(https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/blob/master/AI_POLICY.md)",
+        }
+    },
     "PAPERS": {
         "context": {
             "inject_papers_bib": papers_bib,

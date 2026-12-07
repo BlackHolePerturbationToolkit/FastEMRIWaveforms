@@ -47,6 +47,7 @@
    :maxdepth: 4
    :caption: Developer guide:
 
+   CONTRIBUTING
    dev/ide
    dev/feat
    dev/tests

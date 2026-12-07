@@ -1,87 +1,114 @@
-# Contributing
+# Contributing to FastEMRIWaveforms
 
-When contributing to this repository, please first discuss the change you wish to make via issue,
-email, or any other method with the owners of this repository before making a change.
+Thank you for your interest in contributing to FastEMRIWaveforms! This guide explains how to set up a development environment, check your changes, build the documentation and submit a pull request.
 
-Please note we have a code of conduct, please follow it in all your interactions with the project.
+## Community and responsibility
 
-## Pull Request Process
+We request that contributors adhere to the following guidelines:
 
-1. Increase the version numbers in any examples files and the README.md to the new version that this
-   Pull Request would represent. The versioning scheme we use is [SemVer](http://semver.org/).
-2. The owners of the repository will merge in the pull request after review.
+- All interactions in this project are covered by the [Contributor Covenant, version 1.4](https://www.contributor-covenant.org/version/1/4/code-of-conduct/).
+- FEW is distributed under the MIT licence. By contributing, you agree that your contribution is distributed under the same licence, and you are responsible for making sure you have the right to submit it.
+- Contributions made with the help of generative AI tools are welcome, and are governed by our [AI policy](AI_POLICY.md). In short: you remain responsible for, and must be able to explain, everything you submit.
+- If you contribute code or data, add yourself to [CONTRIBUTORS.md](CONTRIBUTORS.md) and to the `authors` list of [CITATION.cff](CITATION.cff).
 
-## Code of Conduct
+## Scope of contributions
 
-### Our Pledge
+- Before starting work on a substantial change (a new model, a new dependency, or a change to the public API or to numerical results), please open an [issue](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/issues) to discuss it with the maintainers.
+- Keep each pull request focused on one problem. Smaller pull requests are reviewed and merged much faster.
+- Bug fixes should come with a test that fails without the fix.
 
-In the interest of fostering an open and welcoming environment, we as
-contributors and maintainers pledge to making participation in our project and
-our community a harassment-free experience for everyone, regardless of age, body
-size, disability, ethnicity, gender identity and expression, level of experience,
-nationality, personal appearance, race, religion, or sexual identity and
-orientation.
+## Development setup
 
-### Our Standards
+To begin, fork the repository on GitHub, then clone your fork and add the main repository as the `upstream` remote:
+  ```sh
+  git clone https://github.com/<your-username>/FastEMRIWaveforms.git
+  cd FastEMRIWaveforms
+  git remote add upstream https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms.git
+  ```
 
-Examples of behavior that contributes to creating a positive environment
-include:
+Then, create a branch for your work from an up-to-date `master`:
 
-* Using welcoming and inclusive language
-* Being respectful of differing viewpoints and experiences
-* Gracefully accepting constructive criticism
-* Focusing on what is best for the community
-* Showing empathy towards other community members
+```sh
+git checkout master
+git pull upstream master
+git checkout -b my-feature
+```
 
-Examples of unacceptable behavior by participants include:
+### Create a development environment
 
-* The use of sexualized language or imagery and unwelcome sexual attention or
-advances
-* Trolling, insulting/derogatory comments, and personal or political attacks
-* Public or private harassment
-* Publishing others' private information, such as a physical or electronic
-  address, without explicit permission
-* Other conduct which could reasonably be considered inappropriate in a
-  professional setting
+We suggest using `conda`, which also provides the necessary compilers:
 
-### Our Responsibilities
+```sh
+conda create -n few_dev -c conda-forge --override-channels python=3.12 cxx-compiler
+conda activate few_dev
+```
 
-Project maintainers are responsible for clarifying the standards of acceptable
-behavior and are expected to take appropriate and fair corrective action in
-response to any instances of unacceptable behavior.
+To build the GPU backend as well, see the from-source section of the [installation guide](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html#from-source). If the build fails, rerun it with `pip install -e '.[testing, doc]' -v -Cbuild.verbose=true -Clogging.level=INFO` to see the compiler output.
 
-Project maintainers have the right and responsibility to remove, edit, or
-reject comments, commits, code, wiki edits, issues, and other contributions
-that are not aligned to this Code of Conduct, or to ban temporarily or
-permanently any contributor for other behaviors that they deem inappropriate,
-threatening, offensive, or harmful.
+Install FEW from your clone in editable mode, together with the dependencies needed to run the tests and build the documentation:
 
-### Scope
+```sh
+pip install -e '.[testing, doc]'
+```
 
-This Code of Conduct applies both within project spaces and in public spaces
-when an individual is representing the project or its community. Examples of
-representing a project or community include using an official project e-mail
-address, posting via an official social media account, or acting as an appointed
-representative at an online or offline event. Representation of a project may be
-further defined and clarified by project maintainers.
+Note that changes to the C++/CUDA code are only picked up after reinstalling, unless you use the *rebuild editable* mode described in the [development environment guide](https://fastemriwaveforms.readthedocs.io/en/latest/dev/ide.html#install-the-project-with-backend-recompilation-rebuild-editable-mode), which recompiles the backends automatically.
 
-### Enforcement
+### Install the pre-commit hooks
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported by contacting the project team via email at mikekatz04@gmail.com. All
-complaints will be reviewed and investigated and will result in a response that
-is deemed necessary and appropriate to the circumstances. The project team is
-obligated to maintain confidentiality with regard to the reporter of an incident.
-Further details of specific enforcement policies may be posted separately.
+FEW uses [pre-commit](https://pre-commit.com/) to check every commit (formatting and linting with [Ruff](https://docs.astral.sh/ruff/), YAML, CMake and `pyproject.toml` formatting, and more). Install it once in your environment:
 
-Project maintainers who do not follow or enforce the Code of Conduct in good
-faith may face temporary or permanent repercussions as determined by other
-members of the project's leadership.
+```sh
+pip install pre-commit
+pre-commit install
+```
 
-### Attribution
+When a hook fails, it usually fixes the file for you: review the change, `git add` it and commit again. You can run all hooks on the whole repository with `pre-commit run --all-files`.
 
-This Code of Conduct is adapted from the [Contributor Covenant][homepage], version 1.4,
-available at [http://contributor-covenant.org/version/1/4][version]
+## Code style
 
-[homepage]: http://contributor-covenant.org
-[version]: http://contributor-covenant.org/version/1/4/
+- Python code is formatted and linted with Ruff through pre-commit.
+- Do not use `print`; use the FEW logger (`few.get_logger()`) instead. Ruff will flag `print` calls.
+- Document public classes and functions with docstrings: they are rendered in the API reference.
+- Classes implementing published results should derive from `Citable` and declare their references, so that users know what to cite. See [Adding features](https://fastemriwaveforms.readthedocs.io/en/latest/dev/feat.html) for this and for adding compiled modules, data files and configuration options.
+
+## Running the tests
+
+Run the test suite from the root of the repository:
+
+```sh
+pytest                     # the default test selection
+pytest tests/framework     # only the framework tests
+pytest -n 4                # in parallel, with pytest-xdist installed
+```
+
+Tests marked `heavy` are skipped unless `--run-heavy` is given. If your change modifies the output of a model on purpose, the regression tests will fail; regenerate their reference data and explain the change in your commit message. The [testing guide](https://fastemriwaveforms.readthedocs.io/en/latest/dev/tests.html) describes how the suite is organised, how to run subsets of it (e.g. a single model), and how to add tests.
+
+## Building the documentation
+
+The documentation sources are in `docs/source`, written in Markdown (MyST) or reStructuredText. New pages must be added to a table of contents in `docs/source/index.rst`.
+
+Building the documentation requires `pandoc` in addition to the `doc` dependencies installed above (with `conda`: `conda install -c conda-forge pandoc`). Then, from the root of the repository:
+
+```sh
+sphinx-build -b html docs/source docs/build
+python -m http.server -d docs/build
+```
+
+and open <http://localhost:8000> in your browser.
+
+The example notebooks in `examples/` are included as tutorials, and the documentation shows the outputs stored in them. As the notebooks are quite heavy, ReadTheDocs does not execute them. If you change a notebook, run it in full and commit it with its outputs.
+
+The code examples embedded in the documentation are tested with:
+
+```sh
+sphinx-build -M doctest docs/source docs/build
+```
+
+When you open a pull request, a preview of the documentation is built on ReadTheDocs and linked in the pull request. See [Writing documentation](https://fastemriwaveforms.readthedocs.io/en/latest/dev/doc.html) for more details.
+
+## Pull requests and review
+
+1. Before opening a pull request, make sure that the pre-commit hooks and the tests pass, and that the documentation builds if you changed it.
+2. Push your branch to your fork and open a pull request against `BlackHolePerturbationToolkit/FastEMRIWaveforms:master`. Describe what the change does and why, and link the related issue. Open a draft pull request if the work is not ready for review yet.
+3. Continuous integration runs the tests on every pull request. Please address any failures, and reply to the reviewers' comments.
+4. The maintainers will merge the pull request once it is approved and CI passes.
