@@ -18,8 +18,8 @@ class BoundaryStoppingCondition(EventGroupBase):
       triggers by default when the separatrix, plus some buffer distance
       (the domain's `edge_buffer`), is reached.
     - For backward integration, `distance_to_backward_boundary` is used. For inspiral models, this
-      triggers at the outer edge of the domain (e.g. the edge of a data grid), unless the model has
-      a fallback (e.g. PN) that extends it beyond that edge, in which case no boundary is imposed.
+      triggers at the outer edge of the domain (e.g. the edge of a data grid). Models without an
+      outer edge (e.g. PN5) impose no backward boundary.
 
     Both distances are expected to be positive within the domain of validity and to cross zero at
     the boundary. A model that defines neither boundary is never stopped by this condition.

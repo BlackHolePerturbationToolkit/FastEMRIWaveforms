@@ -26,7 +26,7 @@ from ..geodesic import (
     get_fundamental_frequencies,
     get_separatrix,
 )
-from .base import InspiralPEXBase, InterpolantWithOptionalFallback
+from .base import FluxInterpolantBase, InspiralPEXBase
 from .common import (
     _edot_PN,
     _pdot_PN,
@@ -34,8 +34,8 @@ from .common import (
 )
 from .kernels import (
     BOUNDS_OK,
-    BOUNDS_OUT_FALLBACK,
-    BOUNDS_OUT_NO_FALLBACK,
+    BOUNDS_OUT_INNER,
+    BOUNDS_OUT_OUTER,
     RHS_KERNEL_FAILURE,
     RHS_KERNEL_SUCCESS,
     SEPARATRIX_TOL,
@@ -45,7 +45,7 @@ from .kernels import (
 )
 
 
-class KerrEccentric0PAFluxInterpolant(InterpolantWithOptionalFallback):
+class KerrEccentric0PAFluxInterpolant(FluxInterpolantBase):
     """Flux interpolant over the KerrEccentric grid, which covers prograde orbits of signed spin.
 
     Retrograde orbits are recovered with the domain's
@@ -62,7 +62,7 @@ class KerrEccentric0PAFluxInterpolant(InterpolantWithOptionalFallback):
         flux_convention: str = "pe",
         **kwargs,
     ):
-        super().__init__(**kwargs)  # call parent constructor to set up fallback
+        super().__init__(**kwargs)
 
         # the grid nodes come from the domain's backward map; a grid interpolant needs one
         self._domain = self.model_parameters.domain
@@ -268,19 +268,19 @@ def _kerr_flux_bounds_status(u, w, z):
     """Directional grid-bounds test in unit-cube coordinates, shared by the flux cores.
 
     Returns one of :data:`~few.trajectory.models.kernels.BOUNDS_OK`,
-    :data:`~few.trajectory.models.kernels.BOUNDS_OUT_FALLBACK` (beyond an outer edge in ``u``
-    or ``w``) or :data:`~few.trajectory.models.kernels.BOUNDS_OUT_NO_FALLBACK` (below an inner
+    :data:`~few.trajectory.models.kernels.BOUNDS_OUT_OUTER` (beyond an outer edge in ``u``
+    or ``w``) or :data:`~few.trajectory.models.kernels.BOUNDS_OUT_INNER` (below an inner
     edge, or out of range in ``z``)."""
     if u < -GRID_ATOL:
-        return BOUNDS_OUT_NO_FALLBACK
+        return BOUNDS_OUT_INNER
     if u > 1 + GRID_ATOL:
-        return BOUNDS_OUT_FALLBACK
+        return BOUNDS_OUT_OUTER
     if w < -GRID_ATOL:
-        return BOUNDS_OUT_NO_FALLBACK
+        return BOUNDS_OUT_INNER
     if w > 1 + GRID_ATOL:
-        return BOUNDS_OUT_FALLBACK
+        return BOUNDS_OUT_OUTER
     if not within_grid_jit(z):
-        return BOUNDS_OUT_NO_FALLBACK
+        return BOUNDS_OUT_INNER
     return BOUNDS_OK
 
 
@@ -292,7 +292,7 @@ def _kerr_flux_grid_point(a, p, e, p_sep, outer_margin):
     :func:`~few.trajectory.models.kernels._clamp_to_outer_edge`)."""
     u, w, _, z, in_region_A = _kerrecceq_flux_forward_map(a, p, e, 1.0, p_sep)
     status = _kerr_flux_bounds_status(u, w, z)
-    if status == BOUNDS_OUT_FALLBACK and outer_margin > 0.0:
+    if status == BOUNDS_OUT_OUTER and outer_margin > 0.0:
         u = _clamp_to_outer_edge(u, 1.0, outer_margin)
         w = _clamp_to_outer_edge(w, 1.0, outer_margin)
         status = _kerr_flux_bounds_status(u, w, z)
@@ -485,7 +485,9 @@ def kerr_eccentric_0pa_flux_elq_rhs(t, y, ydot, args):
 
 
 @jit_no_cache
-def _kerr_eccentric_boundary_distance(p, e, x, chi1, alpha, beta, edge_buffer, max_p, integrate_backwards):
+def _kerr_eccentric_boundary_distance(
+    p, e, x, chi1, alpha, beta, edge_buffer, max_p, integrate_backwards
+):
     """The boundary distance of the Kerr eccentric-equatorial models at the point ``(p, e, x)``:
     the jitted equivalent of `generic_distance_to_forward_boundary` (or, if
     `integrate_backwards`, `generic_distance_to_backward_boundary`) on a
@@ -563,9 +565,6 @@ class _KerrEccentric0PAFluxBase(InspiralPEXBase):
     """The flux output convention this variant integrates in (``"pe"`` or ``"EL"``). Set per
     coordinate variant, alongside :attr:`state_vector_coordinates` and :meth:`get_pex`."""
 
-    _fallback_convention: str = "peY"
-    """The convention passed to the out-of-grid fallback, matching :attr:`flux_convention`."""
-
     r_isco: Optional[float] = None
     """The separatrix at zero eccentricity (the ISCO) for the current parameters. It depends
     only on the spin and orientation, so is fixed for a trajectory: it is computed once when
@@ -616,9 +615,7 @@ class _KerrEccentric0PAFluxBase(InspiralPEXBase):
             x,
             p_sep=p_sep,
             r_isco=r_isco,
-            outer_margin=self.flux_outer_edge_margin,
-            fallback_args=(a, p, e, x),
-            fallback_kwargs={"convention": self._fallback_convention, "p_sep": p_sep},
+            outer_margin=self.outer_edge_margin,
         )
         return y1dot * self.parameters["nu"], y2dot * self.parameters["nu"]
 
@@ -634,7 +631,7 @@ class _KerrEccentric0PAFluxBase(InspiralPEXBase):
             float(self.parameters.get("x", 1.0)),
             float(self.parameters["nu"]),
             self.r_isco,
-            float(self.flux_outer_edge_margin),
+            float(self.outer_edge_margin),
             *self.flux_interpolant.output_parities,
             *splines,
         )
@@ -672,7 +669,6 @@ class _KerrEccentric0PAFluxBase(InspiralPEXBase):
 class KerrEccentric0PAFluxPEX(_KerrEccentric0PAFluxBase):
     state_vector_coordinates = "pex"
     flux_convention = "pe"
-    _fallback_convention = "peY"
     _boundary_kernel = staticmethod(kerr_eccentric_pex_boundary_distance)
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
@@ -687,7 +683,6 @@ class KerrEccentric0PAFluxELQ(_KerrEccentric0PAFluxBase):
 
     state_vector_coordinates = "elq"
     flux_convention = "EL"
-    _fallback_convention = "ELQ"
     _boundary_kernel = staticmethod(kerr_eccentric_elq_boundary_distance)
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:

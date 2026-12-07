@@ -135,3 +135,11 @@ def test_Y_to_x_inverts_x_to_Y_for_arrays():
     e = np.linspace(0.0, 0.6, num)
     x = np.linspace(-0.95, 0.95, num)
     np.testing.assert_allclose(Y_to_x(a, p, e, x_to_Y(a, p, e, x)), x, atol=1e-13)
+
+
+def test_ELQ_to_pex_broadcasts_scalar_inputs():
+    E, L, _ = get_kerr_geo_constants_of_motion(0.8, 12.0, 0.4, 1.0)
+    p, e, x = ELQ_to_pex(0.8, np.full(5, E), np.full(5, L), 0.0)
+    np.testing.assert_allclose(p, 12.0)
+    np.testing.assert_allclose(e, 0.4, atol=1e-10)
+    np.testing.assert_allclose(x, 1.0)

@@ -97,9 +97,3 @@ class TrajectoryOffGridException(FewException):
 
 class InterpolantOutOfBoundsException(FewException):
     """Exception raised when an interpolant class is given out-of-bounds parameters."""
-
-
-class InterpolantOutOfBoundsNoFallbackException(FewException):
-    """Exception raised when an interpolant class is given out-of-bounds parameters, and a fallback
-    should not be used.
-    """

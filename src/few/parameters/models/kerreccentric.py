@@ -20,13 +20,25 @@ from ..domains import TwoRegionGridDomain
 from ..mappings import kerreccentric as kerreccentric_map
 from ..mappings.kerreccentric import (
     DELTAPMIN as _DELTAPMIN_ECCEQ,
+)
+from ..mappings.kerreccentric import (
     EMAX as _EMAX_ECCEQ,
+)
+from ..mappings.kerreccentric import (
     p_of_u as _p_of_u_ecceq,
+)
+from ..mappings.kerreccentric import (
+    u_of_p as _u_of_p_ecceq,
+)
+from ..mappings.kerreccentric import (
     u_where_w_is_unity as _u_where_w_is_unity_ecceq,
+)
+from ..mappings.kerreccentric import (
+    w_of_euz as _w_of_euz_ecceq,
+)
+from ..mappings.kerreccentric import (
     z_of_a as _z_of_a_ecceq,
 )
-from ..mappings.kerreccentric import u_of_p as _u_of_p_ecceq
-from ..mappings.kerreccentric import w_of_euz as _w_of_euz_ecceq
 from ..symmetries import RetrogradeSpinFlip
 
 STATE = ParameterRole.STATE
@@ -101,7 +113,12 @@ def _max_e_kernel(p, x, chi1, alpha, beta, buffer):
     the buffers, or for a NaN input (where the Python method raises)."""
     if np.isnan(p) or np.isnan(x) or np.isnan(chi1):
         return np.nan
-    if p < _get_separatrix_kernel_inner(chi1, 0.0, x, TOLERANCE) + _DELTAPMIN_ECCEQ + buffer:
+    if (
+        p
+        < _get_separatrix_kernel_inner(chi1, 0.0, x, TOLERANCE)
+        + _DELTAPMIN_ECCEQ
+        + buffer
+    ):
         return np.nan
     # max_e inverts min_p: the domain-of-validity edge sits `buffer` inside the grid edge, so
     # the grid edge is inverted at p - buffer.
@@ -165,12 +182,19 @@ class KerrEccentricDomain(TwoRegionGridDomain):
     def max_e(self, p, x, chi1, p_sep=None, *, apply_edge_buffer=True):
         buffer = self.edge_buffer if apply_edge_buffer else 0.0
         emax = _max_e_kernel(
-            float(p), float(x), float(chi1), float(self.alpha), float(self.beta), float(buffer)
+            float(p),
+            float(x),
+            float(chi1),
+            float(self.alpha),
+            float(self.beta),
+            float(buffer),
         )
         if np.isnan(emax):
             from ...trajectory.geodesic import get_separatrix
 
-            p_sep_min_buffer = get_separatrix(chi1, 0, x) + self.mapping.DELTAPMIN + buffer
+            p_sep_min_buffer = (
+                get_separatrix(chi1, 0, x) + self.mapping.DELTAPMIN + buffer
+            )
             if p < p_sep_min_buffer:
                 raise ValueError(
                     "Interpolation: p out of bounds. Must be greater than innermost stable "
@@ -210,7 +234,7 @@ class KerrEccentricModelParameters(VacuumGRModelParameters):
 
         tuning = "amplitude" if kind == "amplitude" else "flux"
         self.state = PEX if state_vector_coordinates == "pex" else ELQ
-        # bounded=False (out-of-grid fallback in place) -> no domain, no state bounds enforced
+        # bounded=False -> no domain, no state bounds enforced
         self.domain = (
             KerrEccentricDomain(tuning=tuning, edge_buffer=edge_buffer)
             if bounded

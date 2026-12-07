@@ -7,10 +7,7 @@ from typing import Callable, Optional, Union
 
 import numpy as np
 
-from ...core.exceptions import (
-    InterpolantOutOfBoundsException,
-    InterpolantOutOfBoundsNoFallbackException,
-)
+from ...core.exceptions import InterpolantOutOfBoundsException
 from ...core.modules import PicklesByReconstruction
 from ...odeint.base import ODEBase
 from ...parameters.base import ModelParameters
@@ -63,8 +60,8 @@ class MultiscaleBinaryODEBase(ODEBase):
         of the grid.
 
         Subclasses must implement this. Inspiral models (`InspiralPEXBase`) stop at the outer
-        edge of their domain unless a fallback extends them beyond it. Note that the returned
-        value must be positive within the domain of validity and cross zero at the boundary.
+        edge of their domain. Note that the returned value must be positive within the domain
+        of validity and cross zero at the boundary.
         """
         raise NotImplementedError(
             "distance_to_backward_boundary must be implemented when subclassing MultiscaleBinaryODEBase."
@@ -119,9 +116,13 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         :attr:`model_parameters_class`.
 
         Arguments:
-            bounded: If True, the model parameters carry a grid domain and bounds are enforced;
-                if False, no domain is attached (out-of-grid fallback in place).
-            **kwargs: Additional keyword arguments, for flexibility. Also passed to the fallback when it is instantiated.
+            bounded: If True, the model parameters carry a domain and bounds are enforced;
+                if False, no domain is attached. Grid-interpolated models (the flux models)
+                need their grid domain to build the interpolant, so they require
+                ``bounded=True`` and raise a :class:`ValueError` otherwise; ``bounded=False``
+                is only meaningful for analytic models such as
+                :class:`~few.trajectory.models.PN5`.
+            **kwargs: Additional keyword arguments, for flexibility.
         """
         self.model_parameters = self.model_parameters_class(
             kind="trajectory",
@@ -293,7 +294,6 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         "distance_to_backward_boundary",
         "generic_distance_to_forward_boundary",
         "generic_distance_to_backward_boundary",
-        "fallback_covers_outer_edges",
         "parameter_interval",
         "get_min_p",
         "get_separatrix_cache",
@@ -314,8 +314,7 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         return None
 
     def _boundary_kernel_supported(self) -> bool:
-        """Whether `_boundary_kernel` reproduces this model's boundary distances.
-        """
+        """Whether `_boundary_kernel` reproduces this model's boundary distances."""
         owner = self._boundary_kernel_owner()
         if owner is None:
             return False
@@ -324,8 +323,6 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         if domain_class is None or type(domain) is not domain_class:
             return False
         if type(domain.symmetry) is not type(domain_class.symmetry):
-            return False
-        if self.fallback_covers_outer_edges:
             return False
         return all(
             getattr(type(self), name) is getattr(owner, name)
@@ -358,9 +355,14 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
             key = None
         cache = self._boundary_kernel_args_cache
         if key is None or cache is None or cache[0] != key:
-            cache = self._boundary_kernel_args_cache = (key, self.get_boundary_kernel_args())
+            cache = self._boundary_kernel_args_cache = (
+                key,
+                self.get_boundary_kernel_args(),
+            )
         distance = kernel(
-            np.ascontiguousarray(state_vector, dtype=np.float64), integrate_backwards, cache[1]
+            np.ascontiguousarray(state_vector, dtype=np.float64),
+            integrate_backwards,
+            cache[1],
         )
         return None if np.isnan(distance) else float(distance)
 
@@ -392,37 +394,11 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
 
         return p - self.get_min_p(e, x)
 
-    @property
-    def fallback_covers_outer_edges(self) -> bool:
-        """
-        True when the flux interpolant has a fallback able to return this model's
-        ``_fallback_convention``: the fallback (e.g. PN) then takes over beyond the outer edges
-        of the grid, so the model extends past them. The inner edges are never covered by the
-        fallback. A fallback that does not declare its ``conventions`` is trusted to cover them.
-        """
-        interpolant = getattr(self, "flux_interpolant", None)
-        fallback = getattr(interpolant, "fallback", None)
-        if fallback is None:
-            return False
-        supported = getattr(fallback, "conventions", None)
-        convention = getattr(self, "_fallback_convention", None)
-        return supported is None or convention is None or convention in supported
-
-    @property
-    def flux_outer_edge_margin(self) -> float:
-        """The margin beyond the outer grid edges within which the flux is set to the value
-        at the edge: the :attr:`outer_edge_margin` set by the integrator, unless a fallback takes
-        over beyond the outer edges, in which case it is zero so that the fallback is used there."""
-        if self.fallback_covers_outer_edges:
-            return 0.0
-        return self.outer_edge_margin
-
     def distance_to_backward_boundary(self, state_vector: np.ndarray) -> float:
         """
         The distance to the backwards-in-time boundary of the model domain: the outer edges of
-        the domain (in ``p`` and ``e``), unless a fallback extends the model beyond them, in
-        which case no backward boundary is imposed. Models with a jitted boundary kernel
-        evaluate it there, which reproduces `generic_distance_to_backward_boundary`.
+        the domain (in ``p`` and ``e``). Models with a jitted boundary kernel evaluate it there,
+        which reproduces `generic_distance_to_backward_boundary`.
 
         Negative once the state lies beyond an outer edge. The user can overwrite this function
         to implement a different backwards termination condition.
@@ -436,7 +412,7 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         """`distance_to_backward_boundary` evaluated through the model parameters' domain in
         Python."""
         domain = self.model_parameters.domain
-        if self.fallback_covers_outer_edges or domain is None:
+        if domain is None:
             return 1e100
 
         p, e, x = self.get_pex(state_vector)
@@ -452,39 +428,29 @@ class InspiralPEXBase(MultiscaleBinaryODEBase):
         return -nearest if any(d < 0 for d in distances) else nearest
 
 
-class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
+class FluxInterpolantBase(PicklesByReconstruction, ABC):
     """
     This base class acts as a scaffold for the interpolation requirements of specific models.
     Subclasses are responsible for loading, storing and interpolating data. Multiple datasets
     can be handled by the same Interpolant class for more efficient access.
 
-    They also implement safeguards against out-of-bounds interpolation, and can be provided with a callable
-    fall-back for when accessing the interpolant out of bounds (e.g. Post-Newtonian information).
+    They also implement safeguards against out-of-bounds interpolation: evaluating an
+    interpolant outside its grid raises a :class:`ValueError`, which the integrator treats as a
+    failed step. A model is not extended beyond its grid here; to cover a larger region, hand
+    the trajectory over between models at the domain edge.
 
     Instances pickle by reconstruction (:class:`~few.core.modules.PicklesByReconstruction`),
     reloading the data, as the compiled splines themselves cannot be pickled.
     """
 
-    def __init__(
-        self,
-        model_parameters: ModelParameters,
-        fallback: Optional[Callable] = None,
-        **kwargs,
-    ):
+    def __init__(self, model_parameters: ModelParameters, **kwargs):
         """
         Initialise the interpolant.
 
         Arguments:
             model_parameters: The model parameters and their associated mapping, which describe the domain of validity and the physical meaning of the parameters.
-            fallback: Optional class that can be used when the interpolant is accessed with out-of-bounds
-            values. This should be a callable that takes the same arguments as `interpolate` and returns
-            the interpolated values in the same order.
-            **kwargs: Additional keyword arguments, for flexibility. Also passed to the fallback when it is instantiated.
+            **kwargs: Additional keyword arguments, for flexibility.
         """
-
-        self.fallback = fallback(**kwargs) if fallback is not None else None
-        """The fallback function to use when the interpolant is accessed with out-of-bounds values."""
-
         self.model_parameters = model_parameters
         """The model parameters and their associated mapping, which describe the domain of validity and the physical meaning of the parameters."""
 
@@ -495,12 +461,10 @@ class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
         but for the purposes of efficiency they are expected to be passed in as separate arguments rather than as a
         dictionary or other data structure.
 
-        To implement bounds checking and fallback usage, raise
-        `few.core.exceptions.InterpolantOutOfBoundsException` when the parameters lie beyond an
-        outer edge (the fallback may then take over), or
-        `few.core.exceptions.InterpolantOutOfBoundsNoFallbackException` when they lie beyond an
-        edge no fallback may cover. A numba flux core can return a directional status code
-        instead, translated into these by `_raise_for_status`.
+        To implement bounds checking, raise
+        `few.core.exceptions.InterpolantOutOfBoundsException` when the parameters lie outside
+        the grid. A numba flux core can return a directional status code instead, translated
+        into the exception by `_raise_for_status`.
 
         Ensure that the return values should be in the order expected by any dependent models.
 
@@ -516,40 +480,19 @@ class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
 
     def _raise_for_status(self, status: int) -> None:
         """
-        Translate a directional grid-bounds status (from a numba flux core) into the fallback
-        exceptions, so the Python interpolation path and the jitted kernel share one bounds
-        definition. ``BOUNDS_OK`` does nothing; ``BOUNDS_OUT_FALLBACK`` raises the recoverable
-        out-of-bounds exception (the fallback may take over); ``BOUNDS_OUT_NO_FALLBACK`` raises
-        the non-recoverable one.
+        Translate a directional grid-bounds status (from a numba flux core) into
+        `few.core.exceptions.InterpolantOutOfBoundsException`, so the Python interpolation path
+        and the jitted kernel share one bounds definition. ``BOUNDS_OK`` does nothing.
         """
-        from .kernels import BOUNDS_OUT_FALLBACK, BOUNDS_OUT_NO_FALLBACK
+        from .kernels import BOUNDS_OUT_INNER, BOUNDS_OUT_OUTER
 
-        if status == BOUNDS_OUT_NO_FALLBACK:
-            raise InterpolantOutOfBoundsNoFallbackException(
-                "Interpolation: parameters below an inner grid edge; no fallback permitted."
+        if status == BOUNDS_OUT_INNER:
+            raise InterpolantOutOfBoundsException(
+                "Interpolation: parameters below an inner grid edge."
             )
-        if status == BOUNDS_OUT_FALLBACK:
+        if status == BOUNDS_OUT_OUTER:
             raise InterpolantOutOfBoundsException(
                 "Interpolation: parameters beyond an outer grid edge."
-            )
-
-    def from_fallback(self, *args, **kwargs) -> tuple[float, ...]:
-        """
-        Method to return values from a fall-back method (e.g. Post-Newtonian information) for the given parameters.
-        This method is used when the parameters are out of bounds of the interpolant.
-        By default, this will call the `fallback` callable provided at initialisation, but this method can be
-        redefined to implement a different fall-back mechanism if desired.
-
-        The arguments and keyword arguments for this method map from the `fallback_args` and `fallback_kwargs`
-        arguments of the `__call__` method, which is required for flexibility with different models.
-
-        If no fallback is supplied (or this method is not redefined), this method will raise a NotImplementedError.
-        """
-        if self.fallback is not None:
-            return self.fallback(*args, **kwargs)
-        else:
-            raise NotImplementedError(
-                "This model does not have a fall-back method for out-of-bounds parameters."
             )
 
     def get_kernel_data(self) -> Optional[tuple]:
@@ -583,19 +526,9 @@ class InterpolantWithOptionalFallback(PicklesByReconstruction, ABC):
         """Release the packed spline data cached by `get_kernel_data`."""
         self.__dict__.pop("_kernel_data_cache", None)
 
-    def __call__(
-        self, *args, fallback_args=[], fallback_kwargs={}, **kwargs
-    ) -> tuple[float, ...]:
+    def __call__(self, *args, **kwargs) -> tuple[float, ...]:
         try:
             return self.interpolate(*args, **kwargs)
-        except InterpolantOutOfBoundsException:
-            try:
-                return self.from_fallback(*fallback_args, **fallback_kwargs)
-            except NotImplementedError:
-                raise ValueError(
-                    "Interpolant evaluated out of bounds with no fallback in place."
-                )
-        except InterpolantOutOfBoundsNoFallbackException:
-            raise ValueError(
-                "Interpolant evaluated out of bounds with no fallback permitted."
-            )
+        except InterpolantOutOfBoundsException as error:
+            # a ValueError is what the integrator treats as a failed step
+            raise ValueError(f"Interpolant evaluated out of bounds. {error}") from error

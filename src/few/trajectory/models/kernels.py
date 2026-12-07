@@ -26,15 +26,14 @@ SEPARATRIX_TOL = 1e-13
 
 # Directional grid-bounds status, shared by a family's numba flux core and its Python
 # interpolate wrapper so both agree on one bounds definition. The core reports which edge was
-# crossed; the jit RHS kernel treats any non-OK as a failed step, while the Python wrapper maps
-# the direction onto the fallback exceptions (outer edge -> PN fallback allowed; inner edge ->
-# no fallback).
+# crossed (the outer one may be clamped onto within a margin, see `_clamp_to_outer_edge`); the
+# jit RHS kernel treats any non-OK as a failed step, as the Python wrapper does by raising.
 BOUNDS_OK = 0
 """Inside the grid."""
-BOUNDS_OUT_FALLBACK = 1
-"""Beyond an outer grid edge; the out-of-grid fallback (e.g. Post-Newtonian) may take over."""
-BOUNDS_OUT_NO_FALLBACK = 2
-"""Below an inner grid edge (e.g. the separatrix); no fallback is permitted."""
+BOUNDS_OUT_OUTER = 1
+"""Beyond an outer grid edge."""
+BOUNDS_OUT_INNER = 2
+"""Below an inner grid edge (e.g. the separatrix)."""
 
 
 @jit
@@ -56,13 +55,11 @@ def _fill_nan(ydot):
 def _flux_kernel_supported(model) -> bool:
     """Whether the flux model `model` can be evaluated by a JIT-compiled kernel.
 
-    The kernels evaluate the interpolants alone: they implement neither the optional
-    out-of-bounds fallback nor the optional per-evaluation hard-edge checks, so either of
-    those disables the jitted path. Nor do they know of a subclass replacing the Python
-    right-hand side (see `few.odeint.base.ODEBase.rhs_kernel_matches_python_rhs`).
+    The kernels evaluate the interpolants alone: they do not implement the optional
+    per-evaluation hard-edge checks, which therefore disable the jitted path. Nor do they know
+    of a subclass replacing the Python right-hand side (see
+    `few.odeint.base.ODEBase.rhs_kernel_matches_python_rhs`).
     """
-    if model.flux_interpolant.fallback is not None:
-        return False
     if model.check_bounds_every_step:
         return False
     return model.rhs_kernel_matches_python_rhs

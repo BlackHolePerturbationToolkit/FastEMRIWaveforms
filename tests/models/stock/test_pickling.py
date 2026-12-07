@@ -17,7 +17,7 @@ def _round_trip(obj):
 
 @pytest.mark.parametrize(
     "model_name",
-["SchwarzEccentric0PAFluxPEX", "KerrEccentric0PAFluxPEX"],
+    ["SchwarzEccentric0PAFluxPEX", "KerrEccentric0PAFluxPEX"],
 )
 def test_flux_interpolant_round_trips(model_name):
     import few.trajectory.models as models
@@ -25,19 +25,15 @@ def test_flux_interpolant_round_trips(model_name):
     interpolant = getattr(models, model_name)().flux_interpolant
     restored = _round_trip(interpolant)
     assert type(restored) is type(interpolant)
-    assert restored.fallback is None
 
 
 def test_flux_interpolant_keeps_its_constructor_options():
     """Unpickling rebuilds the interpolant, so the options it was built with must survive."""
-    from few.trajectory.models import KerrEccentric0PAFluxPEX, PN5Fallback
+    from few.trajectory.models import KerrEccentric0PAFluxPEX
 
-    model = KerrEccentric0PAFluxPEX(
-        fallback=PN5Fallback, downsample=[(2, 2, 2), (1, 1, 1)]
-    )
+    model = KerrEccentric0PAFluxPEX(downsample=[(2, 2, 2), (1, 1, 1)])
     restored = _round_trip(model)
     interpolant = restored.flux_interpolant
-    assert isinstance(interpolant.fallback, PN5Fallback)
     assert (
         interpolant.y1dot_spl["regionA"].nx
         == model.flux_interpolant.y1dot_spl["regionA"].nx

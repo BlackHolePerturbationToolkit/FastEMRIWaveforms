@@ -9,18 +9,17 @@ import numpy as np
 import pytest
 
 from few.odeint.integrate import Integrate
+from few.parameters.masses import populate_dict_with_mass_parameters
 from few.trajectory.events import BoundaryStoppingCondition
-from few.trajectory.interface import EvolveTrajectory
 from few.trajectory.geodesic import get_kerr_geo_constants_of_motion
+from few.trajectory.interface import EvolveTrajectory
 from few.trajectory.models import (
     PN5,
     KerrEccentric0PAFluxELQ,
     KerrEccentric0PAFluxPEX,
-    PN5Fallback,
     SchwarzEccentric0PAFluxELQ,
     SchwarzEccentric0PAFluxPEX,
 )
-from few.parameters.masses import populate_dict_with_mass_parameters
 
 YRSID = 31558149.763545603
 
@@ -146,7 +145,6 @@ def test_model_distances_fall_back_where_the_kernel_gives_nan():
         "get_min_p",
         "generic_distance_to_forward_boundary",
         "generic_distance_to_backward_boundary",
-        "fallback_covers_outer_edges",
     ],
 )
 @pytest.mark.parametrize("model_class", KERNEL_MODELS)
@@ -172,7 +170,12 @@ def test_boundary_kernel_disabled_when_the_boundary_is_customised(model_class, m
 
 @pytest.mark.parametrize(
     "hook",
-    ["event_distance_functions", "get_distances_to_events", "get_sign_changes", "is_terminal"],
+    [
+        "event_distance_functions",
+        "get_distances_to_events",
+        "get_sign_changes",
+        "is_terminal",
+    ],
 )
 def test_boundary_event_subclass_is_not_the_model_boundary(hook):
     """The compiled loop skips every hook of the group on the steps it keeps, so a subclass
@@ -194,10 +197,6 @@ def test_rhs_kernel_used_by_default_when_available():
     assert EvolveTrajectory(model=KerrEccentric0PAFluxPEX).integrator.use_rhs_kernel
     assert not EvolveTrajectory(
         model=KerrEccentric0PAFluxPEX, use_rhs_kernel=False
-    ).integrator.use_rhs_kernel
-    # a fallback is not implemented by the kernels, so it keeps the Python RHS
-    assert not EvolveTrajectory(
-        model=KerrEccentric0PAFluxPEX, fallback=PN5Fallback
     ).integrator.use_rhs_kernel
 
 
@@ -221,7 +220,9 @@ def test_rhs_kernel_disabled_when_the_python_rhs_is_overridden(model_class, meth
     assert not model.rhs_kernel_matches_python_rhs
     assert model.get_rhs_kernel() is None
     assert not Integrate(Modified).use_rhs_kernel
-    with pytest.raises(ValueError, match="overrides a method of the Python right-hand side"):
+    with pytest.raises(
+        ValueError, match="overrides a method of the Python right-hand side"
+    ):
         Integrate(Modified, use_rhs_kernel=True)
 
 
@@ -242,9 +243,13 @@ def test_overridden_rhs_changes_the_trajectory():
             ydot[0] -= 1e-8
 
     params = dict(m1=1e5, m2=10.0, p=10.0, e=0.3)
-    stock = EvolveTrajectory(model=SchwarzEccentric0PAFluxPEX)(dict(params), duration=1e6)
+    stock = EvolveTrajectory(model=SchwarzEccentric0PAFluxPEX)(
+        dict(params), duration=1e6
+    )
     modified = EvolveTrajectory(model=Modified)(dict(params), duration=1e6)
-    python = EvolveTrajectory(model=Modified, use_rhs_kernel=False)(dict(params), duration=1e6)
+    python = EvolveTrajectory(model=Modified, use_rhs_kernel=False)(
+        dict(params), duration=1e6
+    )
     np.testing.assert_array_equal(modified.y, python.y)
     # the extra -1e-8 in pdot lowers p by at least -1e-8 * t (more, as the inspiral speeds up)
     t = np.array([0.5 * min(stock.t[-1], modified.t[-1])])
@@ -284,14 +289,42 @@ CASES = [
     (dict(chi1=0.9, p=8.4, e=0.5, x=1.0), {}, dict(duration=4 * YRSID)),  # to plunge
     (dict(chi1=0.9, p=12.8, e=0.5, x=-1.0), {}, dict(duration=4 * YRSID)),  # retrograde
     (dict(chi1=0.9, p=8.4, e=0.5, x=1.0), {}, dict(duration=1e6)),  # ends at tmax
-    (dict(chi1=0.9, p=8.0, e=0.3, x=1.0), {}, dict(duration=4 * YRSID, integration_direction="backwards")),
-    (dict(chi1=0.5, p=10.0, e=0.4, x=-1.0), {}, dict(duration=4 * YRSID, integration_direction="both")),
-    (dict(chi1=0.9, p=8.4, e=0.5, x=1.0), {}, dict(duration=4 * YRSID, max_step_size=1e5)),
-    (dict(chi1=0.9, p=8.4, e=0.5, x=1.0), {}, dict(duration=4 * YRSID, abs_tol=1e-12, rel_tol=1e-12)),
-    (dict(chi1=0.9, p=8.4, e=0.5, x=1.0), dict(buffer_length=5), dict(duration=4 * YRSID)),
-    (dict(chi1=0.9, p=8.4, e=0.5, x=1.0), dict(include_default_stopping_condition=False), dict(duration=YRSID)),
+    (
+        dict(chi1=0.9, p=8.0, e=0.3, x=1.0),
+        {},
+        dict(duration=4 * YRSID, integration_direction="backwards"),
+    ),
+    (
+        dict(chi1=0.5, p=10.0, e=0.4, x=-1.0),
+        {},
+        dict(duration=4 * YRSID, integration_direction="both"),
+    ),
+    (
+        dict(chi1=0.9, p=8.4, e=0.5, x=1.0),
+        {},
+        dict(duration=4 * YRSID, max_step_size=1e5),
+    ),
+    (
+        dict(chi1=0.9, p=8.4, e=0.5, x=1.0),
+        {},
+        dict(duration=4 * YRSID, abs_tol=1e-12, rel_tol=1e-12),
+    ),
+    (
+        dict(chi1=0.9, p=8.4, e=0.5, x=1.0),
+        dict(buffer_length=5),
+        dict(duration=4 * YRSID),
+    ),
+    (
+        dict(chi1=0.9, p=8.4, e=0.5, x=1.0),
+        dict(include_default_stopping_condition=False),
+        dict(duration=YRSID),
+    ),
     # leaves the grid while integrating backwards, which raises
-    (dict(chi1=0.3, p=9.0, e=0.6, x=1.0, m1=1e5), {}, dict(duration=4 * YRSID, integration_direction="backwards")),
+    (
+        dict(chi1=0.3, p=9.0, e=0.6, x=1.0, m1=1e5),
+        {},
+        dict(duration=4 * YRSID, integration_direction="backwards"),
+    ),
 ]
 
 
@@ -300,7 +333,9 @@ def test_compiled_step_loop_matches_python_loop(
     python_loop_only, parameters, trajectory_kwargs, call_kwargs
 ):
     trajectory = EvolveTrajectory(model=KerrEccentric0PAFluxPEX, **trajectory_kwargs)
-    assert trajectory.integrator._step_loop_supported() or not trajectory.integrator.events
+    assert (
+        trajectory.integrator._step_loop_supported() or not trajectory.integrator.events
+    )
 
     parameters = dict(dict(m1=1e6, m2=10.0, Phi_phi=0.0, Phi_r=0.0), **parameters)
     compiled = _run(trajectory, parameters, **call_kwargs)
@@ -317,24 +352,46 @@ def _failing_run_steps(monkeypatch, error):
     original = DOPR853Jitted.run_steps
     entered = []
 
-    def run_steps(self, boundary_kernel, boundary_args, integrate_backwards, y, float_state,
-                  int_state, *args):
+    def run_steps(
+        self,
+        boundary_kernel,
+        boundary_args,
+        integrate_backwards,
+        y,
+        float_state,
+        int_state,
+        *args,
+    ):
         entered.append(float(float_state[0]))
         # stop after a few committed steps, as a kernel failing mid-loop would
         max_iter = int_state[3] + 3
-        original(self, boundary_kernel, boundary_args, integrate_backwards, y, float_state,
-                 int_state, *args[:-2], max_iter, args[-1])
+        original(
+            self,
+            boundary_kernel,
+            boundary_args,
+            integrate_backwards,
+            y,
+            float_state,
+            int_state,
+            *args[:-2],
+            max_iter,
+            args[-1],
+        )
         raise error
 
     monkeypatch.setattr(DOPR853Jitted, "run_steps", run_steps)
     return entered
 
 
-def test_compiled_loop_left_after_a_kernel_value_error(monkeypatch, python_loop_only, caplog):
+def test_compiled_loop_left_after_a_kernel_value_error(
+    monkeypatch, python_loop_only, caplog
+):
     """A ValueError from a kernel is a failed step to the Python loop: the integration continues
     there, without re-entering the compiled loop, and gives the same trajectory."""
     trajectory = EvolveTrajectory(model=KerrEccentric0PAFluxPEX)
-    parameters = dict(m1=1e6, m2=10.0, chi1=0.9, p=8.4, e=0.5, x=1.0, Phi_phi=0.0, Phi_r=0.0)
+    parameters = dict(
+        m1=1e6, m2=10.0, chi1=0.9, p=8.4, e=0.5, x=1.0, Phi_phi=0.0, Phi_r=0.0
+    )
     entered = _failing_run_steps(monkeypatch, ValueError("root-finder failed"))
     with caplog.at_level("INFO", logger="few"):
         compiled = _run(trajectory, dict(parameters), duration=4 * YRSID)
@@ -350,7 +407,9 @@ def test_compiled_loop_propagates_other_kernel_errors(monkeypatch):
     """Anything but a ValueError is a defect (e.g. a numba typing error in a kernel), not a
     failed step, so it is not hidden by falling back to Python."""
     trajectory = EvolveTrajectory(model=KerrEccentric0PAFluxPEX)
-    parameters = dict(m1=1e6, m2=10.0, chi1=0.9, p=8.4, e=0.5, x=1.0, Phi_phi=0.0, Phi_r=0.0)
+    parameters = dict(
+        m1=1e6, m2=10.0, chi1=0.9, p=8.4, e=0.5, x=1.0, Phi_phi=0.0, Phi_r=0.0
+    )
     _failing_run_steps(monkeypatch, TypeError("mismatched args"))
     with pytest.raises(TypeError, match="mismatched args"):
         trajectory(parameters, duration=4 * YRSID)
@@ -373,10 +432,14 @@ def test_compiled_step_loop_matches_python_loop_for_each_model(
 ):
     trajectory = EvolveTrajectory(model=model_class)
     parameters = dict(dict(m1=1e6, m2=10.0), **parameters)
-    compiled = _run(trajectory, parameters, duration=4 * YRSID, integration_direction=direction)
+    compiled = _run(
+        trajectory, parameters, duration=4 * YRSID, integration_direction=direction
+    )
     assert trajectory.integrator._step_loop_supported()
     python_loop_only()
-    python = _run(trajectory, parameters, duration=4 * YRSID, integration_direction=direction)
+    python = _run(
+        trajectory, parameters, duration=4 * YRSID, integration_direction=direction
+    )
     _assert_same_outcome(compiled, python)
 
 
@@ -388,5 +451,7 @@ def test_rescale_scalar_path_matches_array_path():
         for s in (0.0, 1e-7, 0.3, 0.999, 1.0):
             coefficients = rng.normal(size=(4, length))
             fast = rescale_spline_coefficients_to_new_interval(coefficients, s)
-            array = rescale_spline_coefficients_to_new_interval(coefficients[None], s)[0]
+            array = rescale_spline_coefficients_to_new_interval(coefficients[None], s)[
+                0
+            ]
             np.testing.assert_array_equal(fast, array)

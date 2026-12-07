@@ -15,11 +15,11 @@ from ...parameters.mappings.kerrspherical import (
 from ...parameters.mappings.kerrspherical import _kerrspherical_flux_forward_map
 from ...parameters.models import KerrSphericalModelParameters
 from ..geodesic import get_fundamental_frequencies, get_separatrix
-from .base import InspiralPEXBase, InterpolantWithOptionalFallback
+from .base import FluxInterpolantBase, InspiralPEXBase
 from .kernels import (
     BOUNDS_OK,
-    BOUNDS_OUT_FALLBACK,
-    BOUNDS_OUT_NO_FALLBACK,
+    BOUNDS_OUT_INNER,
+    BOUNDS_OUT_OUTER,
     _clamp_to_outer_edge,
 )
 
@@ -44,13 +44,13 @@ def _Ldot_PN_scaling(p):
     return p ** (-7 / 2)
 
 
-class KerrSpherical0PAFluxInterpolant(InterpolantWithOptionalFallback):
+class KerrSpherical0PAFluxInterpolant(FluxInterpolantBase):
     def __init__(
         self,
         downsample: Optional[list[tuple[int, int, int]]] = None,
         **kwargs,
     ):
-        super().__init__(**kwargs)  # call parent constructor to set up fallback
+        super().__init__(**kwargs)
 
         # the grid nodes come from the domain's backward map; a grid interpolant needs one
         self._domain = self.model_parameters.domain
@@ -224,15 +224,15 @@ def _kerrspherical_flux_bounds_status(u, y, z):
     """Directional grid-bounds test in unit-cube coordinates for the KerrSpherical grid.
     Returns a :data:`~few.trajectory.models.kernels.BOUNDS_OK`-family code."""
     if u < -GRID_ATOL:
-        return BOUNDS_OUT_NO_FALLBACK
+        return BOUNDS_OUT_INNER
     if u > 1 + GRID_ATOL:
-        return BOUNDS_OUT_FALLBACK
+        return BOUNDS_OUT_OUTER
     if y < -GRID_ATOL:
-        return BOUNDS_OUT_NO_FALLBACK
+        return BOUNDS_OUT_INNER
     if y > 1 + GRID_ATOL:
-        return BOUNDS_OUT_FALLBACK
+        return BOUNDS_OUT_OUTER
     if not within_grid_jit(z):
-        return BOUNDS_OUT_NO_FALLBACK
+        return BOUNDS_OUT_INNER
     return BOUNDS_OK
 
 
@@ -246,7 +246,7 @@ def _kerrspherical_flux_core(a, p, x, p_sep, outer_margin, pdotA, xdotA, pdotB, 
     on the edge."""
     u, _, y, z, in_region_A = _kerrspherical_flux_forward_map(a, p, 0.0, x, p_sep)
     status = _kerrspherical_flux_bounds_status(u, y, z)
-    if status == BOUNDS_OUT_FALLBACK and outer_margin > 0.0:
+    if status == BOUNDS_OUT_OUTER and outer_margin > 0.0:
         u = _clamp_to_outer_edge(u, 1.0, outer_margin)
         y = _clamp_to_outer_edge(y, 1.0, outer_margin)
         status = _kerrspherical_flux_bounds_status(u, y, z)
@@ -280,11 +280,6 @@ class _KerrSpherical0PAFluxBase(InspiralPEXBase):
 
     model_parameters_class = KerrSphericalModelParameters
     """The model parameters class describing this family of models."""
-
-    _fallback_convention: str = "pex"
-    """The convention passed to the out-of-grid fallback. Not implemented by
-    :class:`~few.trajectory.models.PN5Fallback`, so a PN5 fallback does not extend this model
-    beyond its grid (see :attr:`fallback_covers_outer_edges`)."""
 
     def __init__(
         self,
@@ -335,9 +330,7 @@ class _KerrSpherical0PAFluxBase(InspiralPEXBase):
             x,
             p_sep=p_sep,
             convention="pex",
-            outer_margin=self.flux_outer_edge_margin,
-            fallback_args=(a, p, e, x),
-            fallback_kwargs={"convention": self._fallback_convention, "p_sep": p_sep},
+            outer_margin=self.outer_edge_margin,
         )
         return (y1dot * self.parameters["nu"], y2dot * self.parameters["nu"])
 

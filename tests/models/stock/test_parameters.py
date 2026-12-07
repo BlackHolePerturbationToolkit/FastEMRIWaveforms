@@ -258,17 +258,15 @@ def test_restricted_and_implicit_parameters_raise():
 
 
 # ---------------------------------------------------------------------------------------
-# the outer edge: a fallback extends the model beyond it, otherwise it is a boundary
+# the outer edge is a boundary (a model is extended beyond it by handing over to another
+# model there)
 # ---------------------------------------------------------------------------------------
 
 
-def _evolve(model, fallback, params, duration, direction="forwards", **kwargs):
+def _evolve(model, params, duration, direction="forwards", **kwargs):
     from few.constants import YRSID_SI
     from few.trajectory.interface import EvolveTrajectory
-    from few.trajectory.models import PN5Fallback
 
-    if fallback:
-        kwargs["fallback"] = PN5Fallback
     traj = EvolveTrajectory(model=model, use_rhs_kernel=False, **kwargs)
     return traj(
         dict(m1=1e6, m2=10.0, **params),
@@ -277,36 +275,31 @@ def _evolve(model, fallback, params, duration, direction="forwards", **kwargs):
     )
 
 
-def test_start_beyond_outer_edge_needs_a_fallback():
+def test_start_beyond_outer_edge_raises():
     from few.trajectory.models import KerrEccentric0PAFluxPEX
 
     outside = dict(chi1=0.5, p=205.0, e=0.1)  # beyond the grid's p_max = 200
-    out = _evolve(KerrEccentric0PAFluxPEX, True, outside, 0.01)
-    assert out.p[0] == pytest.approx(205.0)
     with pytest.raises(ValueError, match="outside the domain"):
-        _evolve(KerrEccentric0PAFluxPEX, False, outside, 0.01)
+        _evolve(KerrEccentric0PAFluxPEX, outside, 0.01)
 
 
-@pytest.mark.parametrize("fallback", [True, False])
-def test_start_below_inner_edge_always_raises(fallback):
+def test_start_below_inner_edge_raises():
     from few.trajectory.models import KerrEccentric0PAFluxPEX
 
-    # the fallback never covers the inner (separatrix-side) edge
     with pytest.raises(ValueError, match="outside the domain"):
-        _evolve(KerrEccentric0PAFluxPEX, fallback, dict(chi1=0.5, p=4.0, e=0.1), 0.01)
+        _evolve(KerrEccentric0PAFluxPEX, dict(chi1=0.5, p=4.0, e=0.1), 0.01)
 
 
-def test_backward_integration_stops_at_the_outer_edge_without_a_fallback():
+def test_backward_integration_stops_at_the_outer_edge():
     from few.trajectory.models import KerrEccentric0PAFluxPEX
 
     start = dict(chi1=0.5, p=190.0, e=0.1)
     # by default reaching the edge is an error ...
     with pytest.raises(ValueError, match="boundary of the model domain"):
-        _evolve(KerrEccentric0PAFluxPEX, False, start, 1e5, "backwards")
+        _evolve(KerrEccentric0PAFluxPEX, start, 1e5, "backwards")
     # ... or a clean stop, at the edge
     out = _evolve(
         KerrEccentric0PAFluxPEX,
-        False,
         start,
         1e5,
         "backwards",
@@ -330,9 +323,9 @@ def test_backward_integration_from_the_end_of_a_forward_one(model_name, params):
     from few.trajectory import models
 
     model = getattr(models, model_name)
-    fwd = _evolve(model, False, dict(params, p=10.0), 10.0)
+    fwd = _evolve(model, dict(params, p=10.0), 10.0)
     end = dict(params, p=float(fwd.p[-1]), e=float(fwd.e[-1]))
-    bwd = _evolve(model, False, end, 0.5, "backwards")
+    bwd = _evolve(model, end, 0.5, "backwards")
     assert len(bwd) > 2
     assert abs(bwd.t[-1] - bwd.t[0]) == pytest.approx(0.5 * YRSID_SI, rel=1e-6)
 
@@ -426,78 +419,76 @@ def test_kerreccentric_max_e_respects_the_separatrix(kind, chi1, apply_edge_buff
         assert get_separatrix(chi1, e, 1.0) + DELTAPMIN_ECC + buffer <= p + 1e-9
 
 
-def test_backward_integration_continues_past_the_outer_edge_with_a_fallback():
-    from few.trajectory.models import KerrEccentric0PAFluxPEX
-
-    out = _evolve(
-        KerrEccentric0PAFluxPEX, True, dict(chi1=0.5, p=190.0, e=0.1), 1e5, "backwards"
-    )
-    assert np.max(out.p) > 200.0
-
-
-def test_unsupported_fallback_convention_does_not_extend_the_model():
-    """A model whose fallback convention PN5 does not provide (here 'pex', as used by the
-    unreleased KerrSpherical model) must not be treated as covering the outer edges."""
-    from few.trajectory.models import KerrEccentric0PAFluxPEX, PN5Fallback
-
-    class PexConventionModel(KerrEccentric0PAFluxPEX):
-        _fallback_convention = "pex"
-
-    assert not PexConventionModel(fallback=PN5Fallback).fallback_covers_outer_edges
-    out = _evolve(
-        PexConventionModel,
-        True,
-        dict(chi1=0.5, p=190.0, e=0.1),
-        1e5,
-        "backwards",
-        error_on_backward_boundary=False,
-    )
-    assert np.max(out.p) == pytest.approx(200.0, abs=1e-6)
-
-
 # ---------------------------------------------------------------------------------------
-# the PN5 fallback on equatorial orbits: retrograde and negative spin
+# PN5 on equatorial orbits, retrograde and negative spin (PN5 extends the flux models
+# beyond their grids, and those cover signed spin)
 # ---------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("p, e", [(30.0, 0.2), (60.0, 0.4), (150.0, 0.1)])
-@pytest.mark.parametrize("a, Y", [(0.5, 1.0), (0.5, -1.0), (-0.5, 1.0), (0.9, -1.0)])
-def test_pn5_fallback_equatorial_matches_general_formulas(a, Y, p, e):
-    """The equatorial branch (via Edot, Ldot and the Jacobian) must agree with the general
-    inclined formulas just off the equator, for either orientation and sign of the spin."""
-    from few.trajectory.models import PN5Fallback
+@pytest.mark.parametrize(
+    "a, Y", [(0.5, 1.0), (0.5, -1.0), (-0.5, 1.0), (-0.5, -1.0), (0.9, -1.0)]
+)
+def test_pn5_equatorial_matches_general_formulas(a, Y, p, e):
+    """The equatorial branch of PN5 (via Edot, Ldot and the Jacobian) must agree with the
+    general inclined formulas just off the equator, for either orientation and sign of the
+    spin."""
+    from few.trajectory.models import PN5
 
-    fallback = PN5Fallback()
-    pdot, edot = fallback(a, p, e, Y, convention="peY")
-    pdot_gen, edot_gen, _ = fallback(a, p, e, Y * (1 - 1e-7), convention="peY")
+    model = PN5()
+    model.set_parameters(dict(m1=1e6, m2=10.0, chi1=a))
+    on, off = np.zeros(6), np.zeros(6)
+    model.evaluate_rhs(on, np.array([p, e, Y, 0.0, 0.0, 0.0]))
+    model.evaluate_rhs(off, np.array([p, e, Y * (1 - 1e-7), 0.0, 0.0, 0.0]))
     # the two PN series truncate differently, most visibly at small p
-    assert pdot == pytest.approx(pdot_gen, rel=1e-3)
-    assert edot == pytest.approx(edot_gen, rel=1e-3)
-    assert pdot < 0  # an inspiral, whatever the orientation
+    assert on[0] == pytest.approx(off[0], rel=1e-3)
+    assert on[1] == pytest.approx(off[1], rel=1e-3)
+    assert on[0] < 0  # an inspiral, whatever the orientation
 
 
-def test_pn5_fallback_equatorial_is_spin_flip_symmetric():
-    """(a, Y) and (-a, -Y) are the same orbit, so pdot and edot (both even) must agree."""
-    from few.trajectory.models import PN5Fallback
+def _pn5_rhs(a, p, e, Y):
+    from few.trajectory.models import PN5
 
-    fallback = PN5Fallback()
-    for p, e in [(30.0, 0.2), (250.0, 0.6)]:
-        retro = fallback(0.5, p, e, -1.0, convention="peY")
-        flipped = fallback(-0.5, p, e, 1.0, convention="peY")
-        assert np.allclose(retro, flipped, rtol=1e-12, atol=0)
+    model = PN5()
+    model.set_parameters(dict(m1=1e6, m2=10.0, chi1=a))
+    ydot = np.zeros(6)
+    model.evaluate_rhs(ydot, np.array([p, e, Y, 0.0, 0.0, 0.0]))
+    return ydot
 
 
-def test_retrograde_trajectory_beyond_the_grid_is_flipped_spin():
-    """Beyond the grid the fallback drives the inspiral; retrograde must still be the
-    flipped-spin prograde orbit, and still inspiral."""
-    from few.trajectory.models import KerrEccentric0PAFluxPEX
+@pytest.mark.parametrize("Y", [1.0, -1.0, 0.6, -0.3])
+@pytest.mark.parametrize("p, e", [(30.0, 0.2), (250.0, 0.6)])
+def test_pn5_is_spin_flip_symmetric(Y, p, e):
+    """(a, Y) and (-a, -Y) are the same orbit: pdot, edot, Omega_theta and Omega_r are even,
+    Ydot and Omega_phi odd. In particular negative spin is not evolved as zero spin."""
+    pos = _pn5_rhs(0.5, p, e, Y)
+    neg = _pn5_rhs(-0.5, p, e, -Y)
+    parity = np.array([1, 1, -1, -1, 1, 1])
+    np.testing.assert_allclose(neg, parity * pos, rtol=1e-12, atol=0)
+    assert not np.isclose(neg[0], _pn5_rhs(1e-6, p, e, -Y)[0], rtol=1e-6, atol=0)
 
-    start = dict(p=205.0, e=0.1)
-    retro = _evolve(KerrEccentric0PAFluxPEX, True, dict(start, chi1=0.5, x=-1.0), 1.0)
-    pro = _evolve(KerrEccentric0PAFluxPEX, True, dict(start, chi1=-0.5, x=1.0), 1.0)
-    assert np.allclose(retro.p, pro.p, rtol=1e-11, atol=0)
-    assert np.allclose(retro.e, pro.e, rtol=1e-11, atol=0)
-    assert retro.p[-1] < retro.p[0]
+
+@pytest.mark.parametrize("use_rhs_kernel", [True, False])
+@pytest.mark.parametrize("Y", [1.0, 0.6])
+def test_pn5_negative_spin_trajectory_is_flipped_spin(use_rhs_kernel, Y):
+    """A PN5 trajectory with negative spin is the flipped-spin one (with ``Y`` and
+    ``Phi_phi`` reversed), on both the jitted and the Python path, and still inspirals."""
+    from few.constants import YRSID_SI
+    from few.trajectory.interface import EvolveTrajectory
+    from few.trajectory.models import PN5
+
+    def evolve(a, Y):
+        traj = EvolveTrajectory(model=PN5, use_rhs_kernel=use_rhs_kernel)
+        return traj(
+            dict(m1=1e6, m2=10.0, chi1=a, p=30.0, e=0.2, Y=Y), duration=YRSID_SI
+        )
+
+    neg = evolve(-0.5, Y)
+    pos = evolve(0.5, -Y)
+    assert neg.y.shape == pos.y.shape
+    parity = np.array([1, 1, -1, -1, 1, 1])[:, None]
+    np.testing.assert_allclose(neg.y, parity * pos.y, rtol=1e-10, atol=1e-12)
+    assert neg.p[-1] < neg.p[0]
 
 
 # ---------------------------------------------------------------------------------------
@@ -684,7 +675,9 @@ def test_start_on_the_inner_edge_raises_a_clear_waveform_error():
 def test_kerreccentric_max_e_rejects_nan_with_its_own_error(p, x, chi1):
     """A NaN is not reported as a point inside the ISCO, and does not give a spurious edge."""
     domain = KerrEccentricModelParameters().domain
-    with pytest.raises(ValueError, match="Could not determine the maximum eccentricity"):
+    with pytest.raises(
+        ValueError, match="Could not determine the maximum eccentricity"
+    ):
         domain.max_e(p, x, chi1)
     assert np.isnan(domain.outer_max_e(p, x, chi1))
     with pytest.raises(ValueError, match="innermost stable circular orbit"):
