@@ -2,9 +2,9 @@
 
 [![Documentation Status](https://app.readthedocs.org/projects/fastemriwaveforms/badge/?version=latest)](https://fastemriwaveforms.readthedocs.io/en/latest/) [![DOI](https://zenodo.org/badge/223486766.svg)](https://doi.org/10.5281/zenodo.3969004) [![BHPToolkit](.github/badges/bhptoolkit.svg)](https://bhptoolkit.org/modules/FastEMRIWaveforms/)
 
-``few`` is a modular framework for efficient, hardware-accelerated waveform generation for asymmetric-mass binaries, building upon numerical results from gravitational self-force theory.
+``few`` is a modular framework for hardware-accelerated waveform generation for asymmetric-mass binaries, building upon numerical results from gravitational self-force theory.
 
-To reference FEW in your work, cite both the relevant publications in [this BibTeX file](PAPERS.bib) and the software's  [Zenodo](https://zenodo.org/records/3969004) deposit. Thanks!
+To reference FEW in your work, cite both the relevant publications in [this BibTeX file](PAPERS.bib) and the software's [Zenodo](https://zenodo.org/records/3969004) deposit. Thanks!
 - Additional citations may be required depending on the specific functionality used; consult the `citation` attribute of the relevant class.  A comprehensive list of all citations is maintained in the [CITATION.cff](CITATION.cff) file.
 * Required data products for waveform models will automatically download when required, and can be accessed directly on [Zenodo](https://zenodo.org/records/3981654).
 
@@ -31,7 +31,27 @@ which will detect the relevant CUDA version for your environment / hardware.
 
 For Apple Silicon, builds from source include a `metal` backend which runs the time-domain mode summation on the GPU. It is never selected automatically: request it with `force_backend="metal"` (see the [backends documentation](https://fastemriwaveforms.readthedocs.io/en/stable/user/cfg.html)).
 
-Once FEW is properly configured and the required backends are available, consult the [example notebooks](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/tree/master/examples/) to begin using the software.
+## Quickstart
+
+```py
+  from few.waveform import GSFEccentricWaveform
+
+  # Instantiate the model (once)
+  waveform_model = GSFEccentricWaveform()
+
+  # Build the waveform generator
+  generator = waveform_model(
+      dict(m1=1e6, m2=10.0, chi1=0.9, p=12.0, e=0.3, x=1.0,
+            distance=1.0, theta=np.pi / 3),
+      output_domain="td",
+      trajectory_kwargs=dict(duration=1e6),  # seconds
+  )
+
+  # Generate time-domain waveform
+  h = generator.get_polarisations(dt=10.0)  # h_plus - i h_cross
+```
+
+Consult the [example notebooks](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/tree/master/examples/) for more detailed information on using FEW.
 
 ## Contributing
 

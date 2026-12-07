@@ -6,22 +6,6 @@ Utilities
 
 .. automodule:: few.utils
 
-.. Mode Filtering
-.. ~~~~~~~~~~~~~~~
-
-.. .. automodule:: few.utils.modeselector
-..     :show-inheritance:
-..     :members:
-..     :inherited-members:
-
-.. (-2) Spin-Weighted Spherical Harmonics
-.. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. .. automodule:: few.utils.ylm
-..     :show-inheritance:
-..     :members:
-..     :inherited-members:
-
 Frequency Domain Utilities
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -64,6 +48,12 @@ Root finders
 .. automodule:: few.numerics.roots
     :members:
     :private-members: _solveCubic, _brentq_jit
+
+Floating-point tolerances
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: few.numerics.tolerance
+    :members:
 
 Array helpers
 ~~~~~~~~~~~~~~

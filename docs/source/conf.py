@@ -168,6 +168,8 @@ JINJA_ENV_PER_DOC = {
     "readme": {
         "substitutions": {
             "(PAPERS.bib)": "(PAPERS.md)",
+            # README.md is included from docs/source, so make repository paths relative to it
+            "(.github/badges/bhptoolkit.svg)": "(../../.github/badges/bhptoolkit.svg)",
             "https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html": "user/install.md",
             " Please see the [documentation](https://fastemriwaveforms.readthedocs.io/en/latest) for further information on these modules.": "",
         }

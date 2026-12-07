@@ -1,105 +1,87 @@
-Overall Waveform Models
-------------------------
 
-The Fast EMRI Waveform (few) package provides multiple complete models/waveforms to generate waveforms from start to finish. These are detailed in this section. Please note there are other modules available in each subpackage that may not be listed as a part of a complete model here. We will also provide documentation in this section for the base classes that help standardize and build complete waveform models.
+.. _waveform-label:
 
-.. Generic Waveform Generator
-.. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Waveform Models
+---------------
 
-.. .. autoclass:: few.waveform.waveform.GenerateEMRIWaveform
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+.. automodule:: few.waveform
 
-.. Prebuilt Waveform Models
-.. ~~~~~~~~~~~~~~~~~~~~~~~~~~
+Generating a waveform takes two steps. First, we instantiate the waveform model, which
+loads in data and sets up a specific backend.
+Then, calling the model with a dictionary of source parameters integrates the
+trajectory, computes mode amplitudes and returns a :class:`~few.waveform.base.WaveformGenerator`
+holding these intermediate results. The waveform itself is computed by the methods of the generator:
 
-.. Fast Kerr Eccentric Equatorial Flux-based Waveform
-.. ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.. code-block:: python
 
-.. .. autoclass:: few.waveform.waveform.FastKerrEccentricEquatorialFlux
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+    import numpy as np
+    from few.waveform import GSFEccentricWaveform
 
-.. Fast Schwarzschild Eccentric Flux-based Waveform
-.. ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    # 1. Build the model (once)
+    waveform_model = GSFEccentricWaveform()
 
-.. .. autoclass:: few.waveform.waveform.FastSchwarzschildEccentricFlux
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+    # 2. Compute the trajectory and mode amplitudes of a given source
+    generator = waveform_model(
+        dict(m1=1e6, m2=10.0, chi1=0.9, p=12.0, e=0.3, x=1.0,
+             distance=1.0, theta=np.pi / 3),
+        output_domain="td",
+        trajectory_kwargs=dict(duration=1e6),  # seconds
+    )
 
-.. .. autoclass:: few.waveform.waveform.FastSchwarzschildEccentricFluxBicubic
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+    # 3. Sum the modes into the waveform
+    h = generator.get_polarisations(dt=10.0)  # h_plus - i h_cross
 
-.. Slow Schwarzschild Eccentric Flux-based Waveform
-.. ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+See the :doc:`waveform tutorial <../tutorial/Basic/Waveforms/generating_a_waveform>` for a
+complete walk-through.
 
-.. .. autoclass:: few.waveform.waveform.SlowSchwarzschildEccentricFlux
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+Generic Waveform Construction
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. Generic Kerr AAK with 5PN Trajectory
-.. ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Waveform models pair a trajectory model (:mod:`few.trajectory.models`) with an amplitude
+model (:mod:`few.amplitude.models`). :func:`~few.waveform.models.construct_model` builds a
+waveform model class from any such pair, and :func:`~few.waveform.models.get_model` returns the
+default model matching a physical prescription.
 
-.. .. autoclass:: few.waveform.waveform.Pn5AAKWaveform
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+.. autofunction:: few.waveform.models.construct_model
 
-.. Base Classes
-.. ~~~~~~~~~~~~~
+.. autofunction:: few.waveform.models.construct_aak_model
 
-.. Spherical Harmonic (Flux-based) Waveforms
-.. ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.. autofunction:: few.waveform.models.get_model
 
-.. .. autoclass:: few.core.modules.SphericalHarmonic
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+Waveform Model Base Class
+^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. .. autoclass:: few.waveform.base.SphericalHarmonicWaveformBase
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+All waveform models derive from :class:`~few.waveform.base.WaveformModelBase`. Subclass it
+directly to customise the summation, mode generator or the harmonic content of a model.
 
-.. Schwarzschild Eccentric
-.. ^^^^^^^^^^^^^^^^^^^^^^^^^
+.. autoclass:: few.waveform.base.WaveformModelBase
+    :members:
+    :show-inheritance:
 
-.. .. autoclass:: few.core.modules.SchwarzschildEccentric
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+Waveform Generator
+^^^^^^^^^^^^^^^^^^
 
-.. Kerr Eccentric Equatorial
-.. ^^^^^^^^^^^^^^^^^^^^^^^^^
+.. autoclass:: few.waveform.base.WaveformGenerator
+    :members:
+    :show-inheritance:
 
-.. .. autoclass:: few.core.modules.KerrEccentricEquatorial
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+Prebuilt Waveform Models
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. 5PN + AAK Waveform for Generic Kerr
-.. ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The prebuilt models are importable from :mod:`few.waveform`. Their constructor and call
+arguments are those of :class:`~few.waveform.base.WaveformModelBase`.
 
-.. .. autoclass:: few.core.modules.Pn5AAK
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+Kerr Eccentric Equatorial Self-Force Waveform
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This is the same model as `FastKerrEccentricEquatorialFlux` in previous versions of `few`.
 
-.. .. autoclass:: few.waveform.waveform.AAKWaveformBase
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+.. autoclass:: few.waveform.models.GSFEccentricWaveform
+    :members:
+    :show-inheritance:
 
-.. GPU Module Base Class
-.. ^^^^^^^^^^^^^^^^^^^^^^^
+Generic Kerr AAK with 5PN Trajectory
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. .. autoclass:: few.core.modules.ParallelModuleBase
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+.. autoclass:: few.waveform.models.Pn5AAKWaveform
+    :members:
+    :show-inheritance:

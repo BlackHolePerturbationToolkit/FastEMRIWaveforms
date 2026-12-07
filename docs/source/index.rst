@@ -10,6 +10,7 @@
    user/traj
    user/amp
    user/sum
+   user/params
    user/cfg
    user/util
    user/install
@@ -54,9 +55,3 @@
    dev/deploy
    dev/doc
    dev/api
-
-.. toctree::
-   :maxdepth: 4
-   :caption: General Information:
-
-   general/docs_main

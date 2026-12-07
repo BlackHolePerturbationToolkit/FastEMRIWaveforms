@@ -34,6 +34,29 @@
     :inherited-members:
 ```
 
+## Module base classes
+
+```{eval-rst}
+.. automodule:: few.core.modules
+    :members:
+    :show-inheritance:
+```
+
+## Sharing model data
+
+```{eval-rst}
+.. automodule:: few.core.sharing
+    :members:
+```
+
+## Exceptions
+
+```{eval-rst}
+.. automodule:: few.core.exceptions
+    :members:
+    :show-inheritance:
+```
+
 ## Deferred values
 
 ```{eval-rst}
