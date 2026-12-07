@@ -8,7 +8,7 @@ assert sizeof(int) == sizeof(np.int32_t)
 
 cdef extern from "interpolate.hh" nogil:
     ctypedef void* cmplx 'cmplx'
-    void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, double *B, double *upper_diag, double *diag, double *lower_diag, void *stream)
+    void interpolate_arrays(double *t_arr, double *interp_array, int ninterps, int length, void *B, void *upper_diag, void *diag, void *lower_diag, bool single_precision, void *stream) except+
 
     void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, double *phase_interp_array,
                     cmplx *d_Ylms, int *mode_inds, int *dense_knot_bounds, int n_knots, int num_teuk_modes, int n_out_array,
@@ -36,7 +36,9 @@ cdef size_t _stream():
     return current_stream_ptr() if interpolate_gpu_build() else 0
 
 
-def interpolate_arrays_wrap(*args, **kwargs):
+def interpolate_arrays_wrap(*args, single_precision=False, **kwargs):
+    """Fit not-a-knot cubic splines. With single_precision, B and the diagonals must be float32
+    and the fit is computed in single precision; otherwise they must be float64."""
 
     targs, kwargs = wrapper(*args, **kwargs)
 
@@ -52,9 +54,10 @@ def interpolate_arrays_wrap(*args, **kwargs):
     cdef int ninterps_in = ninterps
     cdef int length_in = length
     cdef size_t stream_in = _stream()
+    cdef bool single_precision_in = single_precision
 
     with nogil:
-        interpolate_arrays(<double *>t_arr_in, <double *>interp_array_in, ninterps_in, length_in, <double *>B_in, <double *>upper_diag_in, <double *>diag_in, <double *>lower_diag_in, <void *>stream_in)
+        interpolate_arrays(<double *>t_arr_in, <double *>interp_array_in, ninterps_in, length_in, <void *>B_in, <void *>upper_diag_in, <void *>diag_in, <void *>lower_diag_in, single_precision_in, <void *>stream_in)
 
 
 def get_waveform_wrap(*args, time_derivative=False, **kwargs):
