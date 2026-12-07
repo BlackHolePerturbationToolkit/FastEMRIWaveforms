@@ -87,11 +87,13 @@ def _mismatch(a, b):
     return (np.linalg.norm(a - b) ** 2 - (na - nb) ** 2) / (2 * na * nb)
 
 
+@pytest.mark.parametrize("spline_precision", ["double", "single"])
 def test_single_precision_is_close_to_double_for_physical_amplitudes(
-    waveform, waveform_case
+    waveform, waveform_case, spline_precision
 ):
     """As `test_single_precision_is_close_to_double`, for an inspiral that plunges after a year,
-    summed in the detector frame. The mode amplitudes are then fitted with their mass and distance
+    summed in the detector frame, with the amplitude splines fitted in either precision. The mode
+    amplitudes are then fitted with their mass and distance
     scaling (~1e-22) on knots ~1e6 s apart, which puts their spline coefficients below float32's
     range unless the single-precision fit is normalised. The cadence is coarse: the precision of
     the sum does not depend on it."""
@@ -112,7 +114,12 @@ def test_single_precision_is_close_to_double_for_physical_amplitudes(
     assert len(generator.trajectory_result) >= 2 * MIN_SPLINE_KNOTS
     h = _polarisations(generator, "detector", dt=100.0)
     single = to_host(
-        generator.get_polarisations(dt=100.0, output_frame="detector", precision="single")
+        generator.get_polarisations(
+            dt=100.0,
+            output_frame="detector",
+            precision="single",
+            spline_precision=spline_precision,
+        )
     )
     _assert_same_signal(single, h, rtol=1e-5)
     assert _mismatch(single, h) < 1e-11

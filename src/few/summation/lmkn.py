@@ -87,8 +87,8 @@ class LMKNInterpolatedModeSumBase(SummationBase):
         """Mode amplitude splines.
 
         The double-precision fit if one has been made; otherwise the single-precision fit if that
-        is the only one (e.g. after a single-precision time-domain sum, so this is the fit the
-        waveform was summed with); otherwise a double-precision fit is made. Use
+        is the only one (e.g. after a time-domain sum with `spline_precision="single"`, so this is
+        the fit the waveform was summed with); otherwise a double-precision fit is made. Use
         `amplitude_spline` to ask for a precision explicitly."""
         for precision in ("double", "single"):
             spline = self._amplitude_splines.get(precision)
@@ -217,8 +217,8 @@ class LMKNInterpolatedTDModeSum(
     exp(-i Phi_r) or its square, so sincos is evaluated only at the start of each `(m, k)` run.
     The sort is done once, on initialisation.
 
-    The amplitude splines are fitted in single precision for `precision="single"` and `"half"`,
-    and in double precision for `"double"`.
+    The amplitude splines are fitted in the precision given by `spline_precision` (double by
+    default), independently of the precision of the summation.
     """
 
     def _summation_mode_order(self) -> "xp_ndarray | None":
@@ -241,6 +241,7 @@ class LMKNInterpolatedTDModeSum(
         dt: float | None = None,
         t_out: "xp_ndarray | None" = None,
         precision: str = "single",
+        spline_precision: str = "double",
         time_derivative: bool = False,
         **kwargs,
     ):
@@ -259,14 +260,16 @@ class LMKNInterpolatedTDModeSum(
                 or "half". The trajectory phases are always evaluated in double precision, but "single"
                 performs the rest of the summation (e.g. mode amplitudes, complex exponentials) in single
                 precision, which achieves relative errors of ~1e-6 (mismatches of ~1e-13) against "double".
-                The mode amplitude splines are also fitted in single precision, with errors of up to ~4e-7 of
-                each mode's peak amplitude --- well below the errors of the summation itself.
                 Use "double" for high-accuracy comparisons or numerical derivatives.
                 "half" (gpu-only) merges the modes over l and evaluates the sum as a matrix product on fp16 tensor
                 cores (fp32 accumulation), with relative errors of ~5e-4 (mismatches of ~3e-8) against
                 "double". Its cost scales with the range of n times the number of distinct (m, k), so it
                 is fastest relative to "single" for eccentric waveforms with many modes.
                 Does not support mode grouping.
+            spline_precision: Floating-point precision of the mode amplitude spline fit, "double"
+                (default) or "single", independent of `precision`. The stored coefficients are double
+                precision either way; a "single" fit differs from the "double" with a relative
+                precision of ~4e-7. Each precision's fit is made on first use and kept.
             time_derivative: If True, return the time derivative of the waveform instead of the
                 waveform itself. Default is False.
             **kwargs: For flexibility, not used in this module.
@@ -274,6 +277,10 @@ class LMKNInterpolatedTDModeSum(
         if precision not in ("single", "double", "half"):
             raise ValueError(
                 f"precision must be 'single', 'double' or 'half', got {precision!r}."
+            )
+        if spline_precision not in ("double", "single"):
+            raise ValueError(
+                f"spline_precision must be 'double' or 'single', got {spline_precision!r}."
             )
         if precision == "half":
             if not self.backend.uses_cuda:
@@ -296,7 +303,7 @@ class LMKNInterpolatedTDModeSum(
             device,
         ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
 
-        spline = self.amplitude_spline("double" if precision == "double" else "single")
+        spline = self.amplitude_spline(spline_precision)
 
         if precision == "half":
             self._sum_half(

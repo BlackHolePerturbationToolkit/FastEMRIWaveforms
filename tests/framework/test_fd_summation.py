@@ -1011,8 +1011,9 @@ def test_default_grid_setup_is_reused_between_calls(generator, monkeypatch):
 
 
 def test_amplitude_splines_are_fitted_once_per_precision(generator):
-    """Each precision's fit is made on first use and reused; `spline` gives the fit a
-    single-precision sum used when that is the only one, and the double fit otherwise."""
+    """The fit precision is set by `spline_precision` (double by default), independently of the
+    summation precision. Each precision's fit is made on first use and reused; `spline` gives the
+    single-precision fit when that is the only one, and the double fit otherwise."""
     from few.summation.lmkn import LMKNInterpolatedTDModeSum
 
     td = LMKNInterpolatedTDModeSum(
@@ -1024,21 +1025,28 @@ def test_amplitude_splines_are_fitted_once_per_precision(generator):
     assert td._amplitude_splines == {}
     knot_values = np.array(td._amplitude_knot_values)
 
-    single = td(dt=DT, precision="single").copy()
+    with pytest.raises(ValueError, match="spline_precision"):
+        td(dt=DT, spline_precision="half")
+    assert td._amplitude_splines == {}
+
+    single = td(dt=DT, precision="double", spline_precision="single").copy()
     assert set(td._amplitude_splines) == {"single"}
     single_fit = td.amplitude_spline("single")
     assert single_fit.precision == "single"
     assert td.spline is single_fit
     # the knot values are not kept beside the fits
     assert td._amplitude_knot_values is None
-    td(dt=DT, precision="single")
+    td(dt=DT, spline_precision="single")
     assert td.amplitude_spline("single") is single_fit
 
-    double = td(dt=DT, precision="double").copy()
+    # the default fit is double, whatever the summation precision
+    td(dt=DT, precision="single")
     assert set(td._amplitude_splines) == {"single", "double"}
     double_fit = td.amplitude_spline("double")
     assert double_fit.precision == "double"
     assert td.spline is double_fit
+    double = td(dt=DT, precision="double").copy()
+    assert td.amplitude_spline("double") is double_fit
     assert td.amplitude_spline("single") is single_fit
     # the second fit took its knot values from the first, unchanged
     np.testing.assert_array_equal(double_fit.y, knot_values)

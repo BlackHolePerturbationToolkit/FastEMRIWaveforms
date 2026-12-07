@@ -80,14 +80,6 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
         self.reshape_shape = (self.degree + 1, ninterps, length)
         """tuple: Shape of the spline coefficients array."""
 
-        # interp array is (y, c1, c2, c3)
-        interp_array = self.xp.zeros(self.reshape_shape)
-
-        # fill y
-        interp_array[0] = y_all
-
-        interp_array = interp_array.flatten()
-
         # arrays to store banded matrix and solution, in the precision of the fit
         B = self.xp.zeros(
             (ninterps * length,),
@@ -133,15 +125,18 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
             # too few knots for the banded solvers: interpolate with a single polynomial
             interp_array = self._polynomial_coefficients(
                 self.t.reshape(ninterps, length), y_all
-            ).flatten()
+            )
         else:
+            # interp array is (y, c1, c2, c3); kept 3D and contiguous, so the backend (which
+            # only needs its data pointer) can write into it without a flattened copy
+            interp_array = self.xp.zeros(self.reshape_shape)
             single = precision == "single"
             if single:
                 # Normalise each interpolant to a peak magnitude in [0.5, 1) before the fit.
                 scale = self._power_of_two_scale(y_all)
-                interp_array = interp_array.reshape(self.reshape_shape)
-                interp_array[0] /= scale
-                interp_array = interp_array.flatten()
+                interp_array[0] = y_all / scale
+            else:
+                interp_array[0] = y_all
 
             # perform interpolation
             self.interpolate_arrays(
@@ -157,17 +152,14 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
             )
 
             if single:
-                interp_array = interp_array.reshape(self.reshape_shape)
+                # undo the normalisation in place (scale broadcasts over the coefficient rows)
                 interp_array[1:] *= scale
                 # the input values exactly (the scaling round trip is exact, but skip it)
                 interp_array[0] = y_all
-                interp_array = interp_array.flatten()
 
         # set up storage of necessary arrays
 
-        self.interp_array = self.xp.transpose(
-            interp_array.reshape(self.reshape_shape), [0, 2, 1]
-        ).flatten()
+        self.interp_array = self.xp.transpose(interp_array, [0, 2, 1]).flatten()
 
         self.interp_array
         """Flattened array containing all spline coefficients."""
