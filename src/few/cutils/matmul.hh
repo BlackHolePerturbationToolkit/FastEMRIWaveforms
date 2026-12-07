@@ -8,7 +8,7 @@
 #ifdef __CUDACC__
 #include "cublas_v2.h"
 
-static char *_cudaGetErrorEnum(cublasStatus_t error)
+static const char *_cudaGetErrorEnum(cublasStatus_t error)
 {
     switch (error)
     {
@@ -35,9 +35,11 @@ static char *_cudaGetErrorEnum(cublasStatus_t error)
 
         case CUBLAS_STATUS_INTERNAL_ERROR:
             return "CUBLAS_STATUS_INTERNAL_ERROR";
-    }
 
-    return "<unknown>";
+        default:
+            // statuses added by later cuBLAS releases
+            return "<unknown>";
+    }
 }
 #endif
 

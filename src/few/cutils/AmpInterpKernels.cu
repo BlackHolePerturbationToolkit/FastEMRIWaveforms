@@ -720,7 +720,7 @@ void bivariate_bspline_evaluation_subroutine(
     // wx1 precomputed basis function values in x1 direction
     // wx2 precomputed basis function values in x2 direction
 
-    int i1, j1, kx1_1, kx2_1, l, l1, l2, nkx2_1;
+    int i1, j1, kx1_1, kx2_1, l1, l2, nkx2_1;
     double sp;
 
     kx1_1 = kx1 + 1; // degree + 1 gives number of nonzero basis functions
@@ -1014,7 +1014,7 @@ void trivariate_bspline_evaluation_subroutine(
     // wx1 precomputed basis function values in x1 direction
     // wx2 precomputed basis function values in x2 direction
     // wx3 precomputed basis function values in x3 direction
-    int i1, j1, k1, kx1_1, kx2_1, kx3_1, l, l1, l2, l3, nkx2_1, nkx3_1;
+    int i1, j1, k1, kx1_1, kx2_1, kx3_1, l1, l2, l3, nkx2_1, nkx3_1;
     double sp;
 
     kx1_1 = kx1 + 1; // degree + 1 gives number of nonzero basis functions
@@ -1132,17 +1132,11 @@ void interp3D_bivariate_bspline_plus_linear(
   int start_block = blockIdx.y;
   int block_inc = gridDim.y;
 
-  int start_thread = threadIdx.x;
-  int thread_inc = blockDim.x;
-
   int full_loop_start = threadIdx.x + blockDim.x * blockIdx.x;
   int full_loop_inc = blockDim.x * gridDim.x;
 #else
   int start_block = 0;
   int block_inc = 1;
-
-  int start_thread = 0;
-  int thread_inc = 1;
 
   int full_loop_start = 0;
   int full_loop_inc = 1;
