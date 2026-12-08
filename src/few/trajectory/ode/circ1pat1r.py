@@ -199,14 +199,6 @@ class TrajectoryCirc1PAT1R(ODEBase):
                 self.interpolant_dict[key] = CubicSpline(grid, value)
                 del grid, value # free memory
 
-            # Add derivative of 0PA flux manually
-            grid = trajectoryData['Flux/Energy/0PA/Grid'][::max(downsample["Flux/Energy/0PA/Infinity"], downsample["Flux/Energy/0PA/Horizon"])]
-            # the normalised total 0PA flux, F_inf + x^4 F_hor (F = 32/5 x^5 (F_inf + x^4 F_hor)), and its x-derivative
-            value = (trajectoryData['Flux/Energy/0PA/Infinity'][()][::max(downsample["Flux/Energy/0PA/Infinity"], downsample["Flux/Energy/0PA/Horizon"])]
-                + (grid**4) * trajectoryData['Flux/Energy/0PA/Horizon'][()][::max(downsample["Flux/Energy/0PA/Infinity"], downsample["Flux/Energy/0PA/Horizon"])])
-            self.interpolant_dict["Flux/Energy/0PA/Deriv"] = CubicSpline(grid, value).deriv
-            del grid, value # free memory
-
         self.evolve_primary = evolve_primary
         self._min_nu = 0.0
         self._max_nu = 0.25
@@ -610,6 +602,12 @@ class TrajectoryCirc1PAT1R(ODEBase):
         """32/5 p^-k times the interpolant of the dataset key on its grid in x = 1/p (k = flux_power[key])."""
         return (32.0/5.0) * p**(-self.flux_power[key]) * self.interpolant_dict[key](1.0 / p)
 
+    def _scaled_flux_and_deriv(self, key, p):
+        """_scaled_flux(key, p) and its derivative with respect to p."""
+        k = self.flux_power[key]
+        flux = self._scaled_flux(key, p)
+        return flux, -k * flux / p - (32.0/5.0) * p**(-k - 2.0) * self.interpolant_dict[key].deriv(1.0 / p)
+
     def Flux_Energy_1PA_Infinity(self, p):
         """The 1PA energy flux to infinity (the coefficient of nu).
 
@@ -641,25 +639,23 @@ class TrajectoryCirc1PAT1R(ODEBase):
         Returns:
             float: Numerator of the flux-balance law.
         """
-        FluxE0PAInf = self.interpolant_dict["Flux/Energy/0PA/Infinity"](1.0/p)
-        FluxE0PAHor = self.interpolant_dict["Flux/Energy/0PA/Horizon"](1.0/p)
-        FluxE0PADeriv = self.interpolant_dict["Flux/Energy/0PA/Deriv"](1.0/p)
-        # total normalised 0PA flux: F = 32/5 p^-5 FluxE0PANorm, with FluxE0PANorm = Finf + x^4 Fh
-        # (x = 1/p); FluxE0PADeriv is d/dx of FluxE0PANorm (see __init__)
-        FluxE0PANorm = FluxE0PAInf + (p**-4)*FluxE0PAHor
+        # the 0PA fluxes to infinity and through the horizon, and the p-derivative of their sum
+        FluxE0PAInf, dFluxE0PAInf = self._scaled_flux_and_deriv("Flux/Energy/0PA/Infinity", p)
+        FluxE0PAHor, dFluxE0PAHor = self._scaled_flux_and_deriv("Flux/Energy/0PA/Horizon", p)
+        FluxE0PA = FluxE0PAInf + FluxE0PAHor
+        dFluxE0PA = dFluxE0PAInf + dFluxE0PAHor
         return (
-            ((32.0/5.0*(p**-5))*FluxE0PAInf + (32.0/5.0*(p**-9))*FluxE0PAHor)
+            FluxE0PA
             + nu * (self.Flux_Energy_1PA_Infinity(p)
                 + chit1/nu * (self._scaled_flux("Flux/Energy/1PAchi1/Infinity", p)
                               + self._scaled_flux("Flux/Energy/1PAchi1/Horizon", p))
                 + chit2/nu * (self._scaled_flux("Flux/Energy/1PAchi2/Infinity", p)
                               + self._scaled_flux("Flux/Energy/1PAchi2/Horizon", p))
-                - 2 * deltaM * (32.0/5.0*(p**-5))*FluxE0PANorm
-                # -deltaM (2/3 p) dF/dp, with dF/dp = 32/5 (-5 p^-6 FluxE0PANorm - p^-7 FluxE0PADeriv)
-                - deltaM * (2./3.*p) * (32.0/5.0)*(-5.0*(p**-6)*FluxE0PANorm - (p**-7)*FluxE0PADeriv)
-                + EdeltaM(p) * (32.0/5.0*(p**-9))*FluxE0PAHor
+                - 2 * deltaM * FluxE0PA
+                - deltaM * (2./3.*p) * dFluxE0PA
+                + EdeltaM(p) * FluxE0PAHor
                 # horizon angular momentum flux = horizon energy flux / Omega_phi (circular orbits)
-                + Echi1(p) * (32.0/5.0*(p**-7.5))*FluxE0PAHor))
+                + Echi1(p) * p**1.5 * FluxE0PAHor))
 
     def dEdOmega(self, nu, p, chit1, chit2, deltaM):
         """1PA derivative of the binding energy with respect to the orbital frequency, Eq. (108) of Ref. 2510.16113.
