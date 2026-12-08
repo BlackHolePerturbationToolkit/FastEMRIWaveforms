@@ -39,7 +39,7 @@ class KerrSphericalInterpAmplitude(GridRegionAmplitudeBase):
 
     When called with arguments :math:`(a, p, e, x)`, these parameters are transformed into a set of
     interpolation coordinates and the bicubic spline interpolant is evaluated at these coordinates for
-    all sets of coefficients. To interpolate in the :math"`a` direction, the bicubic spline is evaluated at
+    all sets of coefficients. To interpolate in the :math:`a` direction, the bicubic spline is evaluated at
     the adjacent grid points and a linear interpolation is performed.
 
     This module is available for GPU and CPU.

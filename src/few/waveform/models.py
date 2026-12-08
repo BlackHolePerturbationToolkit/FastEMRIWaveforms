@@ -167,19 +167,6 @@ class GSFEccentricWaveform(WaveformModelBase):
     (the polar angle ``theta``; the azimuthal angle ``phi`` is fixed by convention) or in the
     observer frame (``alpha``, ``delta``, ``thetazS``, ``phizS``). The parameters declared by the model, and its domain of validity, are given by
     the ``model_parameters`` attribute of its trajectory and amplitude generators.
-
-    .. code-block:: python
-
-        import numpy as np
-        from few.waveform import GSFEccentricWaveform
-
-        waveform_model = GSFEccentricWaveform()
-        generator = waveform_model(
-            dict(m1=1e6, m2=10.0, chi1=0.9, p=12.0, e=0.3, x=1.0,
-                 distance=1.0, theta=np.pi / 3),
-            trajectory_kwargs=dict(duration=1e6),  # seconds
-        )
-        h = generator.get_polarisations(dt=10.0)  # h_plus - i h_cross
     """
 
     @property

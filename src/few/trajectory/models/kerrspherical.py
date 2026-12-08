@@ -375,6 +375,14 @@ class _KerrSpherical0PAFluxBase(InspiralPEXBase):
 
 
 class KerrSpherical0PAFluxPEX(_KerrSpherical0PAFluxBase):
+    """Adiabatic (0PA) trajectory for spherical (circular, inclined) orbits in Kerr spacetime,
+    evolving :math:`(p, x)` with interpolated Teukolsky fluxes.
+
+    .. warning::
+        This model is not available yet. Its flux data is not distributed with FEW, so
+        constructing it raises :class:`NotImplementedError`.
+    """
+
     state_vector_coordinates = "pex"
 
     def get_pex(self, y: np.ndarray) -> tuple[float, float, float]:
