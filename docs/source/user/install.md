@@ -1,66 +1,38 @@
 # Installation guide
 
-This page explains how to install FEW and check that it works, on most platforms and on some
-clusters used by the community. Install with **pip** or **conda** to use the package, or **from
-source** to modify it. The table below links to the instructions for each case.
+## Install released version
 
-| User Type / Platform      | Linux / Cluster | Mac OS | Windows | CNES Cluster | CC-IN2P3 Cluster |
-|--------------------------|-----------------|--------|---------|--------------|------------------|
-| **Install via pip (user)**      | [Generic pip](#using-pip) | [Generic pip](#using-pip) | Not available | [Generic pip](#using-pip) | [CC-IN2P3 pip](#on-the-cc-in2p3-cluster-with-gpu-support) |
-| **Install via conda (user)**    | [Generic conda](#using-conda) | [Generic conda](#using-conda) | [Windows conda](#on-windows) | [Generic conda](#using-conda) | [CC-IN2P3 conda](#on-the-cc-in2p3-cluster-with-gpu-support) |
-| **From source (developer)**          | [Generic source](#from-source) | [Mac source](#on-mac-os-from-sources) | [Windows source](#on-windows) | [CNES source](#on-cnes-cluster-with-gpu-and-jupyter-hub-supports) | [CC-IN2P3 source](#on-the-cc-in2p3-cluster-with-gpu-support) |
-| **GPU support**          | [See Generic](#generic-installation-instructions) | [Apple Silicon (Metal), from source](#on-mac-os-from-sources) | Not available | [CNES GPU](#on-cnes-cluster-with-gpu-and-jupyter-hub-supports) | [CC-IN2P3 GPU](#on-the-cc-in2p3-cluster-with-gpu-support) |
-| **Jupyter Hub**          | N/A | N/A | N/A | [CNES Jupyter](#make-the-conda-environment-available-as-a-jupyter-hub-kernel) | [CC-IN2P3 Jupyter](#enable-the-jupyter-hub-kernel) |
-
-## Generic installation instructions
-
-### Using pip
-
-You may install FEW in your environment with
+FEW is distributed on PyPI:
 
 ```sh
+# For CPU-only version
 pip install fastemriwaveforms
+
+# For GPU-enabled versions with CUDA 12.Y.Z
+pip install fastemriwaveforms-cuda12x
+
+# For GPU-enabled versions with CUDA 13.Y.Z
+pip install fastemriwaveforms-cuda13x
 ```
 
-If NVIDIA GPUs are available in your environment, you may install the GPU
-backend with
+Choose the GPU package matching the CUDA version reported by `nvidia-smi`. Nothing will happen if
+you install the wrong one, but you will not be able to use the GPU backend.
+
+FEW is also distributed on conda-forge, and `conda` installs the GPU backend matching your
+environment and hardware if one is available:
 
 ```sh
-pip install fastemriwaveforms-cuda12x  # For CUDA 12.x support
-# or
-pip install fastemriwaveforms-cuda13x  # For CUDA 13.x support
+conda create -n few_env -c conda-forge --override-channels python=3.12 fastemriwaveforms
 ```
 
-:::{attention}
-Be sure to select the right version of the package according to your CUDA driver
-version. Use `nvidia-smi` to check the version of your CUDA driver. Nothing will
-happen if you install the wrong version, but you will not be able to use the GPU
-backend.
+:::{note}
+No Windows wheels are published on PyPI: on Windows, install FEW with `conda` (CPU backend only),
+or [from source](#install-from-source) in a `conda` environment.
 :::
 
-### Using conda
+## Install from source
 
-When possible, we recommend using a `conda` distribution which defaults to the
-`conda-forge` channel, like `mamba` or `micromamba`.
-
-:::{important}
-In following instructions,
-you can replace `mamba create` by `conda create -c conda-forge --override-channels`
-if you only have the base `conda` distribution available.
-:::
-
-To install FEW in a new conda environment, run:
-
-```sh
-mamba create -n few_env python=3.12 fastemriwaveforms  # You may use any python version >=3.12
-```
-
-conda detects the CUDA version supported by your environment and hardware, and installs the
-matching GPU backend if one is available.
-
-### From source
-
-To install FEW from source in any environment, follow these steps:
+To install FEW from source, follow these steps:
 
 1. **Clone the repository:**
   ```sh
@@ -112,7 +84,19 @@ To install FEW from source in any environment, follow these steps:
 This will build and install FEW from source, allowing you to modify the code and
 have changes reflected immediately in your environment.
 
-### Configure file storage
+### On macOS
+
+On Apple Silicon, a from-source build also includes the `metal` backend, which
+runs the time-domain mode summation on the GPU (see the
+[backends documentation](backends.md#apple-metal-backend)). It needs no extra
+dependency, and can be left out with
+`--config-settings=cmake.define.FEW_WITH_METAL=OFF`. To check that it works:
+
+```sh
+python -m few.tests -k metal
+```
+
+## Configure file storage
 
 To configure where FEW stores its required data files, you need to create a
 configuration file specifying the storage directory. The location and content of
@@ -150,7 +134,7 @@ few_files fetch --tag testfile
 
 This includes the Kerr amplitude data, which takes several GB of disk space.
 
-### Test FEW is working correctly
+## Test FEW is working correctly
 
 To verify your installation, run the test suite shipped with FEW (with the `testing` extra installed) in the
 environment where FEW is installed:
@@ -161,40 +145,7 @@ python -m few.tests
 
 See the [testing guide](../dev/tests.md) for the available options, e.g. to choose the backends that are tested.
 
-## Platform-specific installation instructions
-
-### On Mac OS, from sources
-
-Follow the [from-source instructions](#from-source) with a `conda` environment, which provides the
-compilers. If you do not have a `conda` distribution yet, `micromamba` can be installed with
-`brew install micromamba`, and used in place of `conda` in these instructions.
-
-On Apple Silicon, a from-source build also includes the `metal` backend, which
-runs the time-domain mode summation on the GPU (see the
-[backends documentation](backends.md#apple-metal-backend)). It needs no extra
-dependency, and can be left out with
-`--config-settings=cmake.define.FEW_WITH_METAL=OFF`. To check that it works:
-
-```sh
-python -m few.tests -k metal
-```
-
-
-### On Windows
-
-```{attention}
-For now, only from-source and conda installations are supported on Windows.
-No Windows wheels are published on PyPI, so FEW cannot be installed with `pip install fastemriwaveforms` on Windows.
-```
-
-The [conda installation](#using-conda) works as on other platforms. To install FEW from source, follow the [from-source instructions](#from-source) with a `conda` environment.
-
-:::{attention}
-Only the CPU backend is available on Windows using conda packages.
-If you manage to compile the GPU backend using from-source install, please let
-us know so we can update this documentation.
-:::
-
+## Cluster-specific installation instructions
 
 ### On CNES cluster, with GPU and jupyter hub supports
 
@@ -225,7 +176,7 @@ Load the `nvhpc` module to access the CUDA compiler, as well as the `cuda` modul
 (few_env) $ module load nvhpc/22.9
 ```
 
-Then follow the instructions for from-source installation as [described above](#from-source)
+Then follow the instructions for from-source installation as [described above](#install-from-source)
 but replace the `pip install` command with:
 
 ```sh
@@ -293,7 +244,7 @@ First log into the CC-IN2P3 cluster and request an interactive session on a GPU 
 $ srun -p gpu_interactive -t 0-02:00 --mem 64G --gres=gpu:v100:1 --pty bash -i
 ```
 
-All installation methods described [above](#generic-installation-instructions)
+All installation methods described [above](#install-released-version)
 are available on the CC-IN2P3 cluster but need little adjustments.
 
 - For a **conda installation**, you can use the `anaconda` module available on the cluster.
@@ -316,7 +267,7 @@ are available on the CC-IN2P3 cluster but need little adjustments.
   $ pip install fastemriwaveforms-cuda12x
   ```
 
-- For a **from-source installation**, follow the instructions from [above](#from-source)
+- For a **from-source installation**, follow the instructions from [above](#install-from-source)
   but first load the `nvhpc` module to get access to the CUDA compilers and use
   the following `pip install` command:
 
@@ -384,9 +335,7 @@ in the `argv` field by replacing `.../bin/python` with `.../bin/wpython`.
 The kernel should be available in the Jupyter Hub interface and FEW should
 work correctly in this environment.
 
-## Knowledge base
-
-### Advanced installation options
+## Advanced installation options
 
 Many options are available to change the installation behaviour. These can be set by adding `--config-settings=cmake.define.OPTION_NAME=OPTION_VALUE` to the `pip` command. Available options are:
 
@@ -412,29 +361,4 @@ pip install . \
 ```
 
 If GPU support is enabled (explicitly or by the `AUTO` mode), also install CuPy and the CUDA runtime as explained in the
-[from-source instructions](#from-source).
-
-### conda vs pip installation
-
-Both `conda` and `pip+venv` installations are supported, but they have different
-advantages and disadvantages:
-
-- **conda**:
-  - Pros:
-    - Automatically manages compilers and dependencies which makes it easier to
-      define a build-from-source environment.
-    - Provides a consistent environment across different platforms.
-    - On some platforms, `conda` will automatically detect the capabilities of
-      your CPU and will install a package optimized for it (for x86_64 architectures on linux/macOS).
-  - Cons:
-    - May not always have the latest version of FEW available immediately.
-    - Requires conda/mamba/micromamba to be installed.
-- **pip+venv**:
-  - Pros:
-    - More flexible in terms of package versions and dependencies.
-    - Can be used in any Python environment without requiring conda.
-    - Allows for more control over the installation process.
-  - Cons:
-    - Requires manual installation of compilers and dependencies.
-    - May install non-optimized builds of the package to allow for broader
-      hardware compatibility.
+[from-source instructions](#install-from-source).

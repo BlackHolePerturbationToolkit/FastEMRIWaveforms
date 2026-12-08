@@ -46,7 +46,7 @@ conda create -n few_dev -c conda-forge --override-channels python=3.12 cxx-compi
 conda activate few_dev
 ```
 
-To build the GPU backend as well, see the from-source section of the [installation guide](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html#from-source). If the build fails, rerun it with `pip install -e '.[testing, doc]' -v -Cbuild.verbose=true -Clogging.level=INFO` to see the compiler output.
+To build the GPU backend as well, see the from-source section of the [installation guide](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html#install-from-source). If the build fails, rerun it with `pip install -e '.[testing, doc]' -v -Cbuild.verbose=true -Clogging.level=INFO` to see the compiler output.
 
 Install FEW from your clone in editable mode, together with the dependencies needed to run the tests and build the documentation:
 
