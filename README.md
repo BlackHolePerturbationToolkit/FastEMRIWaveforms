@@ -4,8 +4,10 @@
 
 ``few`` is a modular framework for hardware-accelerated waveform generation for asymmetric-mass binaries, building upon numerical results from gravitational self-force theory.
 
+**Documentation:** <https://fastemriwaveforms.readthedocs.io/en/latest/>
+
 To reference FEW in your work, cite both the relevant publications in [this BibTeX file](PAPERS.bib) and the software's [Zenodo](https://zenodo.org/records/3969004) deposit. Thanks!
-- Additional citations may be required depending on the specific functionality used; consult the `citation` attribute of the relevant class.  A comprehensive list of all citations is maintained in the [CITATION.cff](CITATION.cff) file.
+* Additional citations may be required depending on the specific functionality used; consult the `citation` attribute of the relevant class.  A comprehensive list of all citations is maintained in the [CITATION.cff](CITATION.cff) file.
 * Required data products for waveform models will automatically download when required, and can be accessed directly on [Zenodo](https://zenodo.org/records/3981654).
 
 ## Installation
@@ -29,11 +31,12 @@ conda install -c conda-forge fastemriwaveforms
 ```
 which will detect the relevant CUDA version for your environment / hardware.
 
-For Apple Silicon, [builds from source](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html#from-source) include a `metal` backend which runs the time-domain mode summation on the GPU. It is never selected automatically: request it with `force_backend="metal"` (see the [backends documentation](https://fastemriwaveforms.readthedocs.io/en/latest/user/cfg.html)).
+For Apple Silicon, [builds from source](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html#from-source) include a `metal` backend which runs the time-domain mode summation on the GPU. It is never selected automatically: request it with `force_backend="metal"` (see the [backends documentation](https://fastemriwaveforms.readthedocs.io/en/latest/user/backends.html)).
 
 ## Quickstart
 
 ```py
+  import numpy as np
   from few.waveform import GSFEccentricWaveform
 
   # Instantiate the model (once)
@@ -56,8 +59,6 @@ Consult the [example notebooks](https://github.com/BlackHolePerturbationToolkit/
 ## Contributing
 
 Please read [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up a development environment, run the tests, build the documentation and submit a pull request.
-
-To run the test suite, install it with the `[testing]` extra (e.g. `pip install 'fastemriwaveforms[testing]'`) and run `python -m few.tests`.
 
 ## Contributors and Acknowledgements
 
