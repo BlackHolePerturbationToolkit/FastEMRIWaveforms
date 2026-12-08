@@ -72,6 +72,14 @@ This page documents the helpers and the modules of the test suite, described in 
 .. automodule:: few.tests.models.stock.test_metal_waveforms
     :members:
     :undoc-members:
+
+.. automodule:: few.tests.models.stock.test_boyer_lindquist_orbit
+    :members:
+    :undoc-members:
+
+.. automodule:: few.tests.models.stock.test_compiled_step_loop
+    :members:
+    :undoc-members:
 ```
 
 ## Regression tests
@@ -105,6 +113,10 @@ This page documents the helpers and the modules of the test suite, described in 
     :undoc-members:
 
 .. automodule:: few.tests.framework.test_geodesic
+    :members:
+    :undoc-members:
+
+.. automodule:: few.tests.framework.test_angle_conversions
     :members:
     :undoc-members:
 
@@ -157,6 +169,14 @@ This page documents the helpers and the modules of the test suite, described in 
     :undoc-members:
 
 .. automodule:: few.tests.framework.test_package_layout
+    :members:
+    :undoc-members:
+
+.. automodule:: few.tests.framework.test_file_registries
+    :members:
+    :undoc-members:
+
+.. automodule:: few.tests.framework.test_file_downloads
     :members:
     :undoc-members:
 ```

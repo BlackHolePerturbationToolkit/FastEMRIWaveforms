@@ -100,7 +100,6 @@ linkcheck_ignore = [
     r"https://dx.doi.org/",
     r"https://hpc.pages.cnes.fr/.*",
     r"https://jupyterhub.cnes.fr/.*",
-    r"https://bhptoolkit.org/FastEMRIWaveforms/.*",
 ]
 
 myst_enable_extensions = [
@@ -172,9 +171,9 @@ JINJA_ENV_PER_DOC = {
             "(.github/badges/bhptoolkit.svg)": "(../../.github/badges/bhptoolkit.svg)",
             "https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html": "user/install.md",
             "https://fastemriwaveforms.readthedocs.io/en/latest/user/backends.html": "user/backends.md",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/user/migration.html": "user/migration.md",
             # The documentation link is redundant inside the documentation itself
             "**Documentation:** <https://fastemriwaveforms.readthedocs.io/en/latest/>\n": "",
-            " Please see the [documentation](https://fastemriwaveforms.readthedocs.io/en/latest) for further information on these modules.": "",
         }
     },
     "CONTRIBUTING": {

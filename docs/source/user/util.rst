@@ -24,6 +24,12 @@ Analysis and Other Tools
     :show-inheritance:
     :inherited-members:
 
+Constants
+~~~~~~~~~
+
+.. automodule:: few.constants
+    :members:
+
 Numerical Tools
 ----------------
 
@@ -68,3 +74,10 @@ Spline evaluation kernels
 
 .. automodule:: few.numerics.splines
     :members:
+
+Stacked cubic splines
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. autoclass:: few.interpolate.piecewise.StackedCubicSplineInterpolant
+    :members:
+    :show-inheritance:

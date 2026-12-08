@@ -30,7 +30,7 @@ See [here](deploy.md#understanding-the-cmake-compilation-mechanism) for details 
 
 Finally, expose the functions of the new module through the backends in `src/few/cutils/__init__.py`: declare them
 as fields of the `BackendMethods` class, and import them in `CpuBackend.cpu_methods_loader` and
-`_CudaBackend.module_loader`.
+`_CudaMajorBackend.module_loader`.
 
 ## Add a kernel to the Metal backend
 

@@ -27,7 +27,7 @@ the `few.tests` package. It is organised by what the tests exercise:
 From a source checkout, with FEW installed in the active environment:
 
 ```sh
-pytest                                    # everything
+pytest                                    # the default selection (heavy tests are skipped)
 pytest tests/framework                    # the framework tests
 pytest tests/models                       # the model tests, for every model
 pytest tests/models/test_trajectory.py    # the trajectory tests, for every trajectory model

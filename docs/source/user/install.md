@@ -1,51 +1,16 @@
 # Installation guide
 
-This page is a guide for installing and executing FEW tests on most platforms and
-some clusters available to members of the user community.
-
-## How to use this installation guide
-
-To quickly find the right installation instructions for your needs, follow these steps:
-
-1. **Identify your user type:**
-  - If you want to modify the source code, follow the **from source** installation instructions.
-  - If you just want to use the package, follow the **pip** or **conda** installation instructions.
-
-2. **Select your platform:**
-  - **Linux** (including Ubuntu and most clusters)
-  - **Mac OS**
-  - **Windows**
-  - **HPC/Cluster** (e.g., CNES, CC-IN2P3)
-
-3. **Decide if you need GPU support:**
-  - Look for instructions mentioning CUDA or GPU backends if you require GPU
-    acceleration.
-  - Otherwise, follow the standard CPU installation steps.
-
-4. **Choose your environment manager:**
-  - Use the **conda** instructions if you prefer conda/mamba/micromamba.
-  - Use the **pip** instructions if you prefer pip/venv.
-
-5. **Jupyter Hub integration:**
-  - If you need to use FEW in Jupyter Hub on a cluster, refer to the dedicated Jupyter Hub section in the relevant cluster instructions.
-
----
-
-**Quick navigation table:**
+This page explains how to install FEW and check that it works, on most platforms and on some
+clusters used by the community. Install with **pip** or **conda** to use the package, or **from
+source** to modify it. The table below links to the instructions for each case.
 
 | User Type / Platform      | Linux / Cluster | Mac OS | Windows | CNES Cluster | CC-IN2P3 Cluster |
 |--------------------------|-----------------|--------|---------|--------------|------------------|
 | **Install via pip (user)**      | [Generic pip](#using-pip) | [Generic pip](#using-pip) | Not available | [Generic pip](#using-pip) | [CC-IN2P3 pip](#on-the-cc-in2p3-cluster-with-gpu-support) |
 | **Install via conda (user)**    | [Generic conda](#using-conda) | [Generic conda](#using-conda) | [Windows conda](#on-windows) | [Generic conda](#using-conda) | [CC-IN2P3 conda](#on-the-cc-in2p3-cluster-with-gpu-support) |
 | **From source (developer)**          | [Generic source](#from-source) | [Mac source](#on-mac-os-from-sources) | [Windows source](#on-windows) | [CNES source](#on-cnes-cluster-with-gpu-and-jupyter-hub-supports) | [CC-IN2P3 source](#on-the-cc-in2p3-cluster-with-gpu-support) |
-| **GPU support**          | [See Generic](#generic-installation-instructions) | Not available | Not available | [CNES GPU](#on-cnes-cluster-with-gpu-and-jupyter-hub-supports) | [CC-IN2P3 GPU](#on-the-cc-in2p3-cluster-with-gpu-support) |
+| **GPU support**          | [See Generic](#generic-installation-instructions) | [Apple Silicon (Metal), from source](#on-mac-os-from-sources) | Not available | [CNES GPU](#on-cnes-cluster-with-gpu-and-jupyter-hub-supports) | [CC-IN2P3 GPU](#on-the-cc-in2p3-cluster-with-gpu-support) |
 | **Jupyter Hub**          | N/A | N/A | N/A | [CNES Jupyter](#make-the-conda-environment-available-as-a-jupyter-hub-kernel) | [CC-IN2P3 Jupyter](#enable-the-jupyter-hub-kernel) |
-
-:::{tip}
-Use the navigation table above to jump to the section that matches your needs.
-Each section provides both package and from-source installation instructions, as
-well as notes on GPU support and Jupyter Hub integration where relevant.
-:::
 
 ## Generic installation instructions
 
@@ -157,28 +122,33 @@ this file depend on your operating system:
 - **Mac OS:** `~/Library/Application Support/few.ini`
 - **Windows:** `%APPDATA%\few.ini`
 
-Example configuration for Linux:
+For example, on Linux, the following stores the files in `~/few_files` (the storage directory
+must already exist, and environment variables such as `${USER}` are not expanded in `few.ini`,
+so the heredoc below lets the shell substitute `${HOME}` when writing the file):
 
-```ini
+```sh
+mkdir -p ${HOME}/few_files
+cat << EOC > ~/.config/few.ini
 [few]
-file-storage-dir=/home/${USER}/few
-file-extra-paths=/home/${USER}/few;/home/${USER}/few/download
+file-storage-dir=${HOME}/few_files
+EOC
 ```
+
+Missing files are downloaded into the `download` subdirectory of the storage directory, and both
+directories are searched for files, so they do not need to be listed in `file-extra-paths`.
 
 :::{seealso}
 Available options and their descriptions can be found [here](cfg.md#summary-of-configuration-options).
 :::
 
-Replace the paths as needed for your environment or storage preferences.
-
-After creating the configuration file, you can pre-download all required files
-for testing with:
+After creating the configuration file, you can pre-download all the files needed
+by the tests with:
 
 ```sh
 few_files fetch --tag testfile
 ```
 
-This ensures all necessary files are available before running tests or using FEW.
+This includes the Kerr amplitude data, which takes several GB of disk space.
 
 ### Test FEW is working correctly
 
@@ -249,8 +219,8 @@ $ conda create -n few_env -c conda-forge --override-channels python=3.12
 $ conda activate few_env
 ```
 
-Load the `nvhpc` modules access the CUDA compiler, as well as the `cuda` module:
- ```sh
+Load the `nvhpc` module to access the CUDA compiler, as well as the `cuda` module:
+```sh
 (few_env) $ module load cuda/12.4.1
 (few_env) $ module load nvhpc/22.9
 ```
@@ -441,9 +411,8 @@ pip install . \
   --config-settings=cmake.define.FEW_CUDA_ARCH="native"
 ```
 
-If you enabled `GPU` support (or it was automatically enabled by the `AUTO` mode), you will also need to install the `nvidia-cuda-runtime`
-package corresponding to the CUDA version detected by `nvidia-smi`, as explained in the [from-source instructions](#from-source).
-You will also need to manually install `cupy-cuda12x` or `cupy-cuda13x` according to your CUDA version.
+If GPU support is enabled (explicitly or by the `AUTO` mode), also install CuPy and the CUDA runtime as explained in the
+[from-source instructions](#from-source).
 
 ### conda vs pip installation
 

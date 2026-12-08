@@ -8,6 +8,7 @@
 
    user/install
    user/overview
+   user/migration
 
 .. toctree::
    :hidden:
@@ -26,7 +27,6 @@
 
    tutorial/Advanced/Trajectories/custom_trajectory_models
    tutorial/Advanced/Trajectories/event_handling
-   tutorial/Advanced/Trajectories/domain_extension
    tutorial/Advanced/Amplitudes/custom_amplitude_models
    tutorial/Advanced/Waveforms/custom_waveform_construction
    tutorial/Advanced/Waveforms/post_adiabatic_1pat1r
@@ -50,6 +50,7 @@
    user/cfg
    user/backends
    user/files
+   user/multiprocessing
 
 .. toctree::
    :hidden:
