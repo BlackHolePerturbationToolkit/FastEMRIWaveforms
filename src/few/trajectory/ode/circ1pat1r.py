@@ -600,15 +600,11 @@ class TrajectoryCirc1PAT1R(ODEBase):
             float: p_c, or self._min_p.
         """
         f = lambda p: self.balance_law_numerator(nu, p, chit1, chit2, 0.0)
-        p_hi = 7.0
-        # scan inwards, geometrically in p - 6, for the first sign change
-        for p_lo in 6.0 + np.geomspace(1.0, 1e-12, 241)[1:]:
-            if p_lo < self._min_p:
-                break
-            if not f(p_lo) > 0:
-                return brentq(f, p_lo, p_hi, xtol=1e-12, rtol=1e-12)
-            p_hi = p_lo
-        return self._min_p
+        # the numerator is positive at p = 7 and changes sign at most once below it
+        p_lo = max(self._min_p, 6.0 + 1e-12)
+        if f(p_lo) > 0:
+            return self._min_p
+        return brentq(f, p_lo, 7.0, xtol=1e-12, rtol=1e-12)
 
     def _scaled_flux(self, key, p):
         """32/5 p^-k times the interpolant of the dataset key on its grid in x = 1/p (k = flux_power[key])."""
