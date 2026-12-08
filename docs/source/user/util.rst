@@ -4,7 +4,9 @@
 Utilities
 ----------
 
-.. automodule:: few.utils
+The ``few.utils`` package holds tools for working with the waveforms produced by FEW. Its other modules are
+deprecated aliases kept for backwards compatibility, whose contents have moved to ``few.core``,
+``few.numerics``, ``few.parameters`` and ``few.constants``.
 
 Frequency Domain Utilities
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

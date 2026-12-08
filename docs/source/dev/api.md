@@ -1,4 +1,7 @@
-# API Reference
+# Core Package
+
+The `few.core` package holds the infrastructure shared by all the modules of FEW: citations, the file manager,
+the configuration and global state, the base classes of the modules, and the exceptions.
 
 ## Citations
 

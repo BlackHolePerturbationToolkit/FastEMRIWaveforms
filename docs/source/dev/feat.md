@@ -2,7 +2,17 @@
 
 ## Add a new module to CPU and CUDA backends
 
-Currently, CPU and CUDA backends share the same set of compiled modules: `pyAAK`, `pyinterp`, `pyAmpInterp2D` and `pymatmul`.
+The CPU and CUDA backends share the same set of compiled modules, each built from a Cython wrapper in `src/few/cutils/`:
+
+| Module | Cython wrapper | Source | Content |
+|---|---|---|---|
+| `pyAAK` | `gpuAAKWrap.pyx` | `gpuAAK.cu` | AAK waveform summation |
+| `pyAmpInterp` | `pyampinterp.pyx` | `AmpInterpKernels.cu`, `AmpInterpWrappers.cu` | Amplitude interpolation |
+| `pyinterp` | `pyinterp.pyx` | `interpolate.cu` | Spline construction and interpolated mode summation |
+| `pymatmul` | `pymatmul.pyx` | `matmul.cu` | ROMAN network amplitude evaluation |
+
+The `metal` backend has a single compiled module of its own, `pyinterp` built from `pymetal.pyx` and `metal_sum.mm`
+(see [below](#add-a-kernel-to-the-metal-backend)).
 
 To add a new module to these backends, first define the core code of that module in a CUDA source file in `src/few/cutils/newmodule.cu` by making sure that
 the file can be compiled in both C++ and CUDA modes, and define a Cython file wrapping the main functions of that module `module.pyx`.
@@ -17,6 +27,28 @@ The compiled module will have to be declared in `src/few/cutils/CMakeLists.txt` 
 ```
 
 See [here](deploy.md#understanding-the-cmake-compilation-mechanism) for details about the compilations detailed in those sections.
+
+Finally, expose the functions of the new module through the backends in `src/few/cutils/__init__.py`: declare them
+as fields of the `BackendMethods` class, and import them in `CpuBackend.cpu_methods_loader` and
+`_CudaBackend.module_loader`.
+
+## Add a kernel to the Metal backend
+
+The `metal` backend (`few.cutils.MetalBackend`) is a hybrid backend for Apple Silicon: it uses NumPy arrays and the
+compiled modules of the CPU backend, and replaces only some of their methods with GPU kernels running through Metal. Built on macOS only, and never selected automatically.
+
+To add a kernel:
+
+1. Add the kernel to `metal_source` in a `.mm` file, and its host function to the C interface;
+2. Wrap it in `pymetal.pyx`, matching the signature of the CPU method it replaces;
+3. Declare any new source file in `src/few/cutils/CMakeLists.txt`, in the
+   `if(FEW_WITH_METAL)` block;
+4. In `MetalBackend.__init__` (`src/few/cutils/__init__.py`), replace the corresponding entry of the CPU `methods`
+   with the Metal one, falling back to the CPU method for the cases the kernel does not support;
+5. Add tests comparing the kernel with the CPU method to `tests/framework/test_metal_backend.py`.
+
+Metal has no double-precision arithmetic: kernels need a single-precision version, and a double-single (pairs of
+floats) version if double precision is required.
 
 ## Add a *Citable* class
 
@@ -121,19 +153,19 @@ You may also query the citations directly on an instance of your class:
 ## Implement access to a file
 
 The FastEMRIWaveforms contain a [File Manager](few.core.files.FileManager) utility to simplify access to
-files in a way configurable through [configuration options](../user/cfg.md#file-manager).
+files in a way configurable through [configuration options](../user/files.md).
 
 This file manager should be used to:
 
 - Read a downloadable file
-- Obtain the path to a write-only file (which should be located in the [storage directory](../user/cfg.md#file_storage_path))
+- Obtain the path to a write-only file (which should be located in the [storage directory](../user/files.md#file_storage_path))
 
 ### Declare a new downloadable file
 
 If you implement a class which requires access to a large file, the recommended approach is to
 
 1. Upload that file to a publicly available storage repository
-2. Declare the file in the [FileRegistry](few.core.files.FileRegistry) by editing `src/few/core/files/registry.yml``
+2. Declare the file in the [FileRegistry](few.core.files.FileRegistry) by editing `src/few/core/files/registry.yml`
   - If the public repository you are using is not declared yet, add it to the `repositories` section
   - Declare your file in the `files` section by defining:
     - its name (will be used to build the file URL from the `url_pattern` declared with the repository, and to access the file from the file manager)
@@ -143,23 +175,23 @@ If you implement a class which requires access to a large file, the recommended 
 Once this is done, the file can be accessed automatically using its path:
 
 ```py3
-from few import get_file_manager()
+from few import get_file_manager
 file_path = get_file_manager().get_file("filename")
 
 with open(file_path, "r") as fp:
-    # Do anything with the file
+    ...  # Do anything with the file
 ```
 
 or directly open it through the FileManager open method:
 
 ```py3
-from few import get_file_manager()
+from few import get_file_manager
 
 with get_file_manager().open("filename", "r") as fp:
-    # Do anything with the file
+    ...  # Do anything with the file
 ```
 
-The approach to use dopends on whether you need the file path itself (to open it through `h5py` for example), or if you'll directly open it.
+The approach to use depends on whether you need the file path itself (to open it through `h5py` for example), or if you'll directly open it.
 
 If the file is not locally present in one of the file manager search paths, it will be first downloaded automatically.
 
@@ -184,6 +216,8 @@ with open("relative_path/filename", "w") as fp:
 - Use a relative path, or only filename, relative to the file manager storage path:
 
 ```py3
+import few
+
 with few.get_file_manager().open("filename", "w") as fp:
   ...
 ```
@@ -200,7 +234,7 @@ Each configuration entry is defined by:
 - `label`: attribute name of that entry associated to the configuration (final value will be accessible as `few.get_config().label`)
 - `description`: short description, can be used in CLI help message for example
 - `type`: python datatype of this entry
-- `default`: default value, must be of the type defined in `type``
+- `default`: default value, must be of the type defined in `type`
 - `cfg_entry` (optional): name of the configuration entry in the FEW config file, if not provided, this entry is not affected by the configuration file
 - `env_var` (optional): environment variable whose value, if defined, will affect this configuration entry. Note that the variable name will be automatically prefixed with `FEW_`, so set `MYCFG` to have the variable `FEW_MYCFG` affect your entry.
 - `cli_flags` (optional): list of command-line parameter flags (e.g. `-x`, `--my-option`, ...) associated to the configuration entry
@@ -226,9 +260,9 @@ The list of action to take to add a new configuration option is thus:
 ## Adding log messages
 
 The recommended way to print messages in FEW is to use the package [logger](logging.Logger).
-[pre-commit](./ide.md#pre-commit-apply-common-guidelines-to-your-code) will, by default, complain about the use of {py:func}`print` statements which should be replaced by calls to the logger methods:
+[pre-commit](../CONTRIBUTING.md#install-the-pre-commit-hooks) will, by default, complain about the use of {py:func}`print` statements which should be replaced by calls to the logger methods:
 
-- `few_logger.debug(message)`: should contain detailed information about the innerworking of a piece of code to guide a user or developper during debugging phases
+- `few_logger.debug(message)`: should contain detailed information about the inner workings of a piece of code to guide a user or developer during debugging phases
 - `few_logger.info(message)`: should replace most print statements directed to the user
 - `few_logger.warning(message)`: should warn the user about unexpected states which are recoverable
 - `few_logger.error(message)`: should warn the user about unexpected state which are unrecoverable

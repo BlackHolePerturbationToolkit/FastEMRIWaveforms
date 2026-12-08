@@ -3,13 +3,6 @@
 This page is a guide for installing and executing FEW tests on most platforms and
 some clusters available to members of the user community.
 
-:::{important}
-Last updated in July 2025, after the release of `FastEMRIWaveforms v2.0.0` and the
-publication of a conda package on `conda-forge`.
-If you read this page at a significantly latter date, note that these instructions might be outdated.
-:::
-
-
 ## How to use this installation guide
 
 To quickly find the right installation instructions for your needs, follow these steps:
@@ -189,64 +182,26 @@ This ensures all necessary files are available before running tests or using FEW
 
 ### Test FEW is working correctly
 
-To verify your FEW installation, run the test suite provided with the package.
-This ensures that all dependencies are correctly installed and the code is
-functioning as expected.
-
-Simply execute, in the environment where FEW is installed:
+To verify your installation, run the test suite shipped with FEW (with the `testing` extra installed) in the
+environment where FEW is installed:
 
 ```sh
-python3 -m few.tests
+python -m few.tests
 ```
 
-This runs the test suite with `pytest` (any `pytest` options can be appended) and ends
-with a summary of the tests run, passed and skipped.
-
-If you want to restrict FEW to use only the CPU backend, set the environment
-variable before running the tests:
-
-```sh
-FEW_ENABLED_BACKENDS="cpu" python -m few.tests
-```
-
-To force the use of the GPU backend (and thus fail the test if it is not available),
-set the environment variable accordingly:
-
-```sh
-FEW_ENABLED_BACKENDS="cpu;cuda12x" python -m few.tests
-```
-
-If any test fails, review the error messages for missing dependencies or
-configuration issues. Refer to the relevant installation section above for
-troubleshooting tips.
+See the [testing guide](../dev/tests.md) for the available options, e.g. to choose the backends that are tested.
 
 ## Platform-specific installation instructions
 
 ### On Mac OS, from sources
 
-The recommended way to install `FastEMRIWaveforms` on a Mac OSX workstation
-from-sources is by using a `conda` environment to obtain the necessary
-compilers and dependencies.
-
-We recommend using the `micromamba` conda distribution which can be installed
-using `brew`:
-
-```sh
-brew install micromamba
-```
-
-Then, create a new conda environment `few_env` with the required compilers:
-
-```sh
-micromamba create -n few_env python=3.12 cxx-compiler
-```
-
-Then activate this environment and proceed with the installation of FEW
-as described [above](#from-source).
+Follow the [from-source instructions](#from-source) with a `conda` environment, which provides the
+compilers. If you do not have a `conda` distribution yet, `micromamba` can be installed with
+`brew install micromamba`, and used in place of `conda` in these instructions.
 
 On Apple Silicon, a from-source build also includes the `metal` backend, which
 runs the time-domain mode summation on the GPU (see the
-[backends documentation](cfg.md#apple-metal-backend)). It needs no extra
+[backends documentation](backends.md#apple-metal-backend)). It needs no extra
 dependency, and can be left out with
 `--config-settings=cmake.define.FEW_WITH_METAL=OFF`. To check that it works:
 
@@ -255,31 +210,14 @@ python -m few.tests -k metal
 ```
 
 
-## On Windows
+### On Windows
 
 ```{attention}
 For now, only from-source and conda installations are supported on Windows.
-The PyPI package is not available for Windows users.
+No Windows wheels are published on PyPI, so FEW cannot be installed with `pip install fastemriwaveforms` on Windows.
 ```
 
-To install FEW from sources, ensure you have a recent
-[Microsoft Visual Studio](https://visualstudio.microsoft.com/fr/downloads/)
-release installed locally. Tests were performed with *Visual Studio 2022 Community Edition*.
-Install the required dependencies in a new conda environment:
-
-```sh
-$ conda create -n few_env -c conda-forge --override-channels \
-    python=3.12 cxx-compiler
-```
-
-Then proceed with the installation of FEW as described [above](#from-source).
-
-
-You may also directly install the package from conda with:
-
-```sh
-$ conda install -n few_env -c conda-forge --override-channels fastemriwaveforms
-```
+The [conda installation](#using-conda) works as on other platforms. To install FEW from source, follow the [from-source instructions](#from-source) with a `conda` environment.
 
 :::{attention}
 Only the CPU backend is available on Windows using conda packages.
@@ -288,7 +226,7 @@ us know so we can update this documentation.
 :::
 
 
-## On CNES cluster, with GPU and jupyter hub supports
+### On CNES cluster, with GPU and jupyter hub supports
 
 To install FEW on the CNES cluster, you need to use a GPU node in an interactive
 session. Following instructions assume you have access to the `lisa` project but
@@ -324,7 +262,7 @@ but replace the `pip install` command with:
 (few_env) $ CXX=g++ CC=gcc pip install -e '.[testing]' --config-settings=cmake.define.FEW_WITH_GPU=ON
 ```
 
-### Configure file storage
+#### Configure file storage
 
 As [explained previously](#configure-file-storage), it is advised
 to create a configuration file to specify where the files should be downloaded.
@@ -341,7 +279,7 @@ file-storage-dir=/work/LISA/${USER}/few_files
 EOC
 ```
 
-### Make the conda environment available as a Jupyter Hub kernel
+#### Make the conda environment available as a Jupyter Hub kernel
 
 After ensuring that `few` is working as expected, enable support for Jupyter Hub.
 First install `ipykernel` and declare a new kernel named `few_env`:
@@ -376,7 +314,7 @@ replace the first item in the `argv` field by replacing `.../bin/python` with `.
 Now, when connected to the CNES Jupyter Hub, you
 should have access to the `few_env` kernel and FEW should work correctly in it.
 
-## On the CC-IN2P3 cluster with GPU support
+### On the CC-IN2P3 cluster with GPU support
 
 First log into the CC-IN2P3 cluster and request an interactive session on a GPU node:
 
@@ -437,7 +375,7 @@ EOC
 (few_env) $ mkdir /sps/lisaf/${USER}/few_files
 ```
 
-### Enable the Jupyter Hub kernel
+#### Enable the Jupyter Hub kernel
 
 If you installed FEW in a conda environment, you may enable support for
 [Jupyter Hub](https://notebook.cc.in2p3.fr/) by first adding the `ipykernel` package

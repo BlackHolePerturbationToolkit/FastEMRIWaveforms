@@ -80,7 +80,7 @@ $ sphinx-build -M doctest docs/source docs/build
 ...
 Doctest summary
 ===============
-    7 tests
+    N tests
     0 failures in tests
     0 failures in setup code
     0 failures in cleanup code

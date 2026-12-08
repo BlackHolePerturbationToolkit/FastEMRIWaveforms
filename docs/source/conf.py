@@ -171,6 +171,9 @@ JINJA_ENV_PER_DOC = {
             # README.md is included from docs/source, so make repository paths relative to it
             "(.github/badges/bhptoolkit.svg)": "(../../.github/badges/bhptoolkit.svg)",
             "https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html": "user/install.md",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/user/backends.html": "user/backends.md",
+            # The documentation link is redundant inside the documentation itself
+            "**Documentation:** <https://fastemriwaveforms.readthedocs.io/en/latest/>\n": "",
             " Please see the [documentation](https://fastemriwaveforms.readthedocs.io/en/latest) for further information on these modules.": "",
         }
     },
@@ -178,7 +181,6 @@ JINJA_ENV_PER_DOC = {
         # CONTRIBUTING.md links to the online docs so that it works on GitHub;
         # point those links to the local pages when it is included here.
         "substitutions": {
-            "https://fastemriwaveforms.readthedocs.io/en/latest/dev/ide.html": "dev/ide.md",
             "https://fastemriwaveforms.readthedocs.io/en/latest/dev/feat.html": "dev/feat.md",
             "https://fastemriwaveforms.readthedocs.io/en/latest/dev/tests.html": "dev/tests.md",
             "https://fastemriwaveforms.readthedocs.io/en/latest/dev/doc.html": "dev/doc.md",
