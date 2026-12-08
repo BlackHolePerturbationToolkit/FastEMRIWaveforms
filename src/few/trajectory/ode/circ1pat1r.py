@@ -713,9 +713,10 @@ class TrajectoryCirc1PAT1R(ODEBase):
 
         Omega_phi = 1/p**(3./2.)
         pdot = -self.balance_law_numerator(nu, p, chit1, chit2, deltaM)/self.dEdOmega(nu, p, chit1, chit2, deltaM)/dOmegadp(p)
-        # horizon angular momentum flux = horizon energy flux / Omega_phi (circular orbits)
-        chit1dot = nu * (32.0/5.0*(p**-7.5)) * self.interpolant_dict["Flux/Energy/0PA/Horizon"](1.0/p) if self.evolve_primary else 0.0
-        deltaMdot = (32.0/5.0*(p**-9.0)) * self.interpolant_dict["Flux/Energy/0PA/Horizon"](1.0/p) if self.evolve_primary else 0.0
+        # the primary absorbs the horizon flux; horizon angular momentum flux = horizon energy flux / Omega_phi
+        # (circular orbits)
+        deltaMdot = self._scaled_flux("Flux/Energy/0PA/Horizon", p) if self.evolve_primary else 0.0
+        chit1dot = nu * deltaMdot / Omega_phi
 
         return [pdot, 0.0, 0.0, Omega_phi, 0.0, 0.0, deltaMdot, chit1dot]
     
