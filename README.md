@@ -54,6 +54,8 @@ For Apple Silicon, [builds from source](https://fastemriwaveforms.readthedocs.io
   h = generator.get_polarisations(dt=10.0)  # h_plus - i h_cross
 ```
 
+Upgrading from FEW v2? See the [migration guide](https://fastemriwaveforms.readthedocs.io/en/latest/user/migration.html).
+
 Consult the [example notebooks](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/tree/master/examples/) for more detailed information on using FEW.
 
 ## Contributing
