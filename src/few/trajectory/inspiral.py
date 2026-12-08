@@ -254,6 +254,10 @@ class EMRIInspiral(TrajectoryBase):
         e0 = y2
         x0 = y3
 
+        # set this binary's parameters before checking the starting point: the bounds of a model may depend
+        # on them (the inner edge of 1PAT1R does), and would otherwise be those of the previous call
+        self.func.add_fixed_parameters(m1, m2, a, additional_args=args_in)
+
         if temp_kwargs["integrate_backwards"]:
             self.func.isvalid_pex(p=p0, e=e0, x=x0, a=a, p_buffer = [-1e-6, 0], separatrix_buffer=self.separatrix_buffer_dist, max_e_buffer = 0.0)
         else:
