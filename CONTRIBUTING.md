@@ -36,6 +36,9 @@ git checkout -b my-feature
 
 ### Create a development environment
 
+Developing FEW requires Python 3.12 or newer and a C++ compiler. To also develop the GPU backend, you need an NVIDIA GPU
+with CUDA drivers (`nvidia-smi` should report CUDA 12 or newer) and the CUDA compiler `nvcc`.
+
 We suggest using `conda`, which also provides the necessary compilers:
 
 ```sh
@@ -51,7 +54,23 @@ Install FEW from your clone in editable mode, together with the dependencies nee
 pip install -e '.[testing, doc]'
 ```
 
-Note that changes to the C++/CUDA code are only picked up after reinstalling, unless you use the *rebuild editable* mode described in the [development environment guide](https://fastemriwaveforms.readthedocs.io/en/latest/dev/ide.html#install-the-project-with-backend-recompilation-rebuild-editable-mode), which recompiles the backends automatically.
+Changes to the Python code in `src/` are picked up the next time `few` is imported, but changes to the C++/CUDA code are only picked up after reinstalling, unless you use the *rebuild editable* mode below.
+
+#### Recompiling the backends automatically
+
+If you work on the C++/CUDA code, the experimental [*rebuild* editable mode](https://scikit-build-core.readthedocs.io/en/latest/configuration/index.html#editable-installs) of scikit-build-core recompiles the backends when `few` loads them after a change. It needs the build dependencies to be installed beforehand:
+
+```sh
+pip install cython numpy scikit-build-core ninja cmake setuptools_scm
+pip install --no-build-isolation -Ceditable.mode=redirect -Ceditable.rebuild=true \
+    -Cbuild-dir=./build/editable -v -e '.[testing, doc]'
+```
+
+The build files are kept in `./build/editable`: do not delete that directory. Recompilation is silent by default, and only shows as a longer delay the first time a backend is loaded; set `SKBUILD_EDITABLE_VERBOSE=1` to see its output.
+
+#### Using a devcontainer
+
+If you use [VSCode](https://code.visualstudio.com/) with [Docker](https://www.docker.com/), the [Dev Containers](https://code.visualstudio.com/docs/devcontainers/containers) extension can set up a ready-made environment: run the `Dev Containers: Clone Repository in Container Volume` action on this repository. The container is based on Ubuntu 24.04 with GCC 14, and comes with a Python 3.12 virtualenv and pre-commit already set up. To build the CUDA backends in it, install the CUDA Toolkit with `CUDA_VERSION=<version> ./.devcontainer/install_cuda_toolkit.sh` (run the script without `CUDA_VERSION` to list the available versions). GPU support in the devcontainer has not been tested yet: please open an issue if you try it.
 
 ### Install the pre-commit hooks
 
@@ -62,7 +81,7 @@ pip install pre-commit
 pre-commit install
 ```
 
-When a hook fails, it usually fixes the file for you: review the change, `git add` it and commit again. You can run all hooks on the whole repository with `pre-commit run --all-files`.
+The hooks then run on the staged files at each commit. When a hook fails, the commit is cancelled, and the hook has usually fixed the file for you: review the change, `git add` it and commit again. You can run the hooks without committing with `pre-commit run` (staged files) or `pre-commit run --all-files`. To commit work in progress without running them, use `git commit --no-verify`.
 
 ## Code style
 
