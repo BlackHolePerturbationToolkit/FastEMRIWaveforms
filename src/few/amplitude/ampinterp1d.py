@@ -89,6 +89,8 @@ class AmplitudeCirc1PAT1R(AmplitudeBase, KerrCirc):
                         unique_interp, mode_data
                     ]
                 )
+            # the 1PA piece has a pole at p = 6 (see _amplitudes_single_piece), wherever its data end
+            self.r_min["1PA"] = max(self.r_min["1PA"], 6.0)
             self.r_min["1PAdeltam"] = self.r_min["0PA"]
             self.r_max["1PAdeltam"] = self.r_max["0PA"]
 
@@ -143,6 +145,8 @@ class AmplitudeCirc1PAT1R(AmplitudeBase, KerrCirc):
         if data_key == "1PA":
             if deriv_order != 0:
                 raise ValueError("(AmplitudeCirc1PAT1R) only deriv_order 0 is available for the 1PA piece")
+            if self.xp.any(p <= 6.0):
+                raise ValueError("(AmplitudeCirc1PAT1R) Some values of p lie at or below p = 6, where the 1PA piece diverges; it is available only for larger p")
             pc = self.xp.reshape(self.xp.asarray(p, dtype=self.xp.float64), (-1, 1))
             dM = -(1.0 / pc) / self.xp.sqrt(1.0 - 3.0 / pc)
             piece = lambda key, deriv_order=0: self._amplitudes_single_piece(
