@@ -79,6 +79,14 @@ This is the same model as `FastKerrEccentricEquatorialFlux` in previous versions
     :members:
     :show-inheritance:
 
+Quasi-Circular First Post-Adiabatic Waveform (1PAT1R)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+This is the same model as `Circ1PAT1R` in previous versions of `few`.
+
+.. autoclass:: few.waveform.models.GSFCircular1PAT1RWaveform
+    :members:
+    :show-inheritance:
+
 Generic Kerr AAK with 5PN Trajectory
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

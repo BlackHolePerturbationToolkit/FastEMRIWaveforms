@@ -47,6 +47,11 @@ Waveform models (:mod:`few.waveform`):
      - Eccentric, equatorial orbits in Kerr spacetime; adiabatic (0PA) self-force
      - :class:`~few.trajectory.models.KerrEccentric0PAFluxPEX`,
        :class:`~few.amplitude.models.KerrEccentricInterpAmplitude`; time or frequency domain
+   * - :class:`~few.waveform.models.GSFCircular1PAT1RWaveform`
+     - Quasi-circular, equatorial orbits around a slowly spinning primary, with a spinning
+       secondary; first post-adiabatic (1PA) self-force
+     - :class:`~few.trajectory.models.Circular1PAT1R`,
+       :class:`~few.amplitude.models.Circular1PAT1RInterpAmplitude`; time or frequency domain
    * - :class:`~few.waveform.models.Pn5AAKWaveform`
      - Generic (eccentric, inclined) orbits in Kerr spacetime; 5PN fluxes
      - :class:`~few.trajectory.models.PN5`, Augmented Analytic Kludge summation; time domain
@@ -70,6 +75,9 @@ Trajectory models (:mod:`few.trajectory.models`):
      - Schwarzschild eccentric orbits, 0PA fluxes, evolving :math:`(p, e, x)`
    * - :class:`~few.trajectory.models.SchwarzEccentric0PAFluxELQ`
      - Same as above, evolving :math:`(E, L)`
+   * - :class:`~few.trajectory.models.Circular1PAT1R`
+     - Quasi-circular orbits, 1PA fluxes, slowly spinning primary and spinning secondary,
+       including the evolution of the primary's mass and spin
    * - :class:`~few.trajectory.models.PN5`
      - Generic Kerr orbits, 5PN fluxes
 
@@ -85,5 +93,7 @@ Amplitude models (:mod:`few.amplitude.models`):
      - Kerr eccentric equatorial Teukolsky amplitudes, interpolated
    * - :class:`~few.amplitude.models.SchwarzEccentricInterpAmplitude`
      - Schwarzschild eccentric Teukolsky amplitudes, interpolated
+   * - :class:`~few.amplitude.models.Circular1PAT1RInterpAmplitude`
+     - Quasi-circular 1PA amplitudes (modes :math:`2 \le l \le 5`, :math:`k = n = 0`), interpolated
    * - :class:`~few.amplitude.models.SchwarzEccentricRomanAmplitude`
      - Schwarzschild eccentric Teukolsky amplitudes, from a reduced-order model with artificial neurons (ROMAN)

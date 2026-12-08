@@ -37,6 +37,13 @@ Schwarzschild Eccentric
     :members:
     :show-inheritance:
 
+Quasi-Circular 1PAT1R
+^^^^^^^^^^^^^^^^^^^^^
+
+.. automodule:: few.parameters.models.circular1pat1r
+    :members:
+    :show-inheritance:
+
 5PN Generic Kerr
 ^^^^^^^^^^^^^^^^
 

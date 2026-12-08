@@ -37,17 +37,20 @@ the model directly, with the observer-frame angles in the parameter dictionary.
 
 ## Renamed models
 
-Only the amplitude models keep a deprecated alias under their v2 name.
+Only the amplitude models and `TrajectoryCirc1PAT1R` keep a deprecated alias under their v2 name.
 
 | v2 | v3 |
 |---|---|
 | `FastKerrEccentricEquatorialFlux` | {class}`~few.waveform.models.GSFEccentricWaveform` |
 | `FastSchwarzschildEccentricFlux` | Build it with {func}`~few.waveform.models.construct_model` from the models below |
+| `Circ1PAT1R` | {class}`~few.waveform.models.GSFCircular1PAT1RWaveform` |
 | `KerrEccEqFlux` | {class}`~few.trajectory.models.KerrEccentric0PAFluxPEX` |
 | `SchwarzEccFlux` | {class}`~few.trajectory.models.SchwarzEccentric0PAFluxPEX` |
 | `AmpInterpKerrEccEq` | {class}`~few.amplitude.models.KerrEccentricInterpAmplitude` |
 | `AmpInterpSchwarzEcc` | {class}`~few.amplitude.models.SchwarzEccentricInterpAmplitude` |
 | `RomanAmplitude` | {class}`~few.amplitude.models.SchwarzEccentricRomanAmplitude` |
+| `TrajectoryCirc1PAT1R` | {class}`~few.trajectory.models.Circular1PAT1R` |
+| `AmplitudeCirc1PAT1R` | {class}`~few.amplitude.models.Circular1PAT1RInterpAmplitude` |
 | `EMRIInspiral` | {class}`~few.trajectory.interface.EvolveTrajectory` |
 
 The trajectory model is passed to {class}`~few.trajectory.interface.EvolveTrajectory` by class or by
