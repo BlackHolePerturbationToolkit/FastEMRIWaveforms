@@ -92,38 +92,15 @@ The hooks then run on the staged files at each commit. When a hook fails, the co
 
 ## Running the tests
 
-Run the test suite from the root of the repository:
+Run `pytest` from the root of the repository. Tests marked `heavy` are skipped unless `--run-heavy` is given. If your change modifies the output of a model on purpose, the regression tests will fail: regenerate their reference data and explain the change in your commit message.
 
-```sh
-pytest                     # the default test selection
-pytest tests/framework     # only the framework tests
-pytest -n 4                # in parallel, with pytest-xdist installed
-```
-
-Tests marked `heavy` are skipped unless `--run-heavy` is given. If your change modifies the output of a model on purpose, the regression tests will fail; regenerate their reference data and explain the change in your commit message. The [testing guide](https://fastemriwaveforms.readthedocs.io/en/latest/dev/tests.html) describes how the suite is organised, how to run subsets of it (e.g. a single model), and how to add tests.
+The [testing guide](https://fastemriwaveforms.readthedocs.io/en/latest/dev/tests.html) describes how the suite is organised, how to run subsets of it (e.g. a single model or in parallel), how to regenerate reference data, and how to add tests.
 
 ## Building the documentation
 
-The documentation sources are in `docs/source`, written in Markdown (MyST) or reStructuredText. New pages must be added to a table of contents in `docs/source/index.rst`.
+The documentation sources are in `docs/source`, and the example notebooks in `examples/` are included as tutorials. ReadTheDocs does not execute the notebooks: if you change one, run it in full and commit it with its outputs. When you open a pull request, a preview of the documentation is built on ReadTheDocs and linked in the pull request.
 
-Building the documentation requires `pandoc` in addition to the `doc` dependencies installed above (with `conda`: `conda install -c conda-forge pandoc`). Then, from the root of the repository:
-
-```sh
-sphinx-build -b html docs/source docs/build
-python -m http.server -d docs/build
-```
-
-and open <http://localhost:8000> in your browser.
-
-The example notebooks in `examples/` are included as tutorials, and the documentation shows the outputs stored in them. As the notebooks are quite heavy, ReadTheDocs does not execute them. If you change a notebook, run it in full and commit it with its outputs.
-
-The code examples embedded in the documentation are tested with:
-
-```sh
-sphinx-build -M doctest docs/source docs/build
-```
-
-When you open a pull request, a preview of the documentation is built on ReadTheDocs and linked in the pull request. See [Writing documentation](https://fastemriwaveforms.readthedocs.io/en/latest/dev/doc.html) for more details.
+See [Writing documentation](https://fastemriwaveforms.readthedocs.io/en/latest/dev/doc.html) for how to build the documentation locally, test its code examples and add a tutorial.
 
 ## Pull requests and review
 
