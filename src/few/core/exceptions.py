@@ -1,9 +1,8 @@
 """Definition of FEW package common exceptions"""
 
-try:
-    from exceptiongroup import ExceptionGroup
-except (ImportError, ModuleNotFoundError):
-    ExceptionGroup = ExceptionGroup
+# Built in since Python 3.11; re-exported here so that existing
+# ``from few.core.exceptions import ExceptionGroup`` imports keep working.
+from builtins import ExceptionGroup  # noqa: F401
 
 
 class FewException(Exception):

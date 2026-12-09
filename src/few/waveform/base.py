@@ -24,35 +24,40 @@ if TYPE_CHECKING:
 class WaveformModelBase(ParallelModuleBase):
     """
     Base class for all FEW waveform models. This class defines the interface that all waveform models must implement, which
-    maps a dictionary of input parameters to a `WaveformGenerator` object that provides methods for generating waveform-related quantities.
+    maps a dictionary of input parameters to a :class:`WaveformGenerator` object that provides methods for generating
+    waveform-related quantities.
 
     This base class defines the following properties that should be implemented when defining a new model:
-    - `trajectory_model`: The trajectory model (from `few.trajectory.models`) associated with this waveform model.
-        This constructs the compact binary dynamics given a set of input parameters.
-    - `amplitude_model`: The amplitude model (from `few.amplitude.models`) associated with this waveform model.
-        This computes the amplitude of each mode given the phase-space trajectory and other parameters.
+
+    - :attr:`trajectory_model`: The trajectory model (from :mod:`few.trajectory.models`) associated with this waveform
+      model. This constructs the compact binary dynamics given a set of input parameters.
+    - :attr:`amplitude_model`: The amplitude model (from :mod:`few.amplitude.models`) associated with this waveform
+      model. This computes the amplitude of each mode given the phase-space trajectory and other parameters.
 
     The following optional properties can also be implemented if further customisation is required:
-    - `summation_options`: A dictionary mapping output domains (e.g. "td", "fd") to the mode summation class that should be
-        used to construct the waveform in that domain. By default, time-domain summation uses
-        `few.summation.lmkn.LMKNInterpolatedTDModeSum` and frequency-domain summation uses
-        `few.summation.lmkn.LMKNInterpolatedFDModeSum`, for use with interpolated self-force models.
-        Users will typically not need to modify this unless either implementing a new summation method
-        or building a model that uses the AAK waveform generation scheme.
-    - `mode_generator_class`: The mode generator class associated with this waveform model.
-        This selects the modes that contribute to the waveform and pairs them with their respective spin-weighted spherical harmonics.
-        By default, the `few.amplitude.generator.ModeGenerator` class is used, which is designed to work with the in-built
-        amplitude models.
-    - `harmonic_generator_class`: The class used to generate the harmonics paired with each mode. By default, this is
-        `few.amplitude.ylm.ModeHarmonicGenerator`, which evaluates spin-weighted spherical harmonics. Override it for
-        a model whose mode basis is not the standard spin-weighted spherical harmonics.
-    - `trajectory_interface`: The class interfacing the trajectory model with the FEW integrator. By default, this is the
-        `few.trajectory.EvolveTrajectory` class, which is designed to work with in-built trajectory models.
+
+    - :attr:`summation_options`: A dictionary mapping output domains (e.g. ``"td"``, ``"fd"``) to the mode summation
+      class that should be used to construct the waveform in that domain. By default, time-domain summation uses
+      :class:`~few.summation.lmkn.LMKNInterpolatedTDModeSum` and frequency-domain summation uses
+      :class:`~few.summation.lmkn.LMKNInterpolatedFDModeSum`, for use with interpolated self-force models.
+      Users will typically not need to modify this unless either implementing a new summation method
+      or building a model that uses the AAK waveform generation scheme.
+    - :attr:`mode_generator_class`: The mode generator class associated with this waveform model.
+      This selects the modes that contribute to the waveform and pairs them with their respective spin-weighted
+      spherical harmonics. By default, the :class:`~few.amplitude.generator.ModeGenerator` class is used, which is
+      designed to work with the in-built amplitude models.
+    - :attr:`harmonic_generator_class`: The class used to generate the harmonics paired with each mode. By default,
+      this is :class:`~few.amplitude.ylm.ModeHarmonicGenerator`, which evaluates spin-weighted spherical harmonics.
+      Override it for a model whose mode basis is not the standard spin-weighted spherical harmonics.
+    - :attr:`trajectory_interface`: The class interfacing the trajectory model with the FEW integrator. By default,
+      this is the :class:`~few.trajectory.interface.EvolveTrajectory` class, which is designed to work with in-built
+      trajectory models.
 
     Threads and processes: a waveform model instance must not be called from several threads at once (its trajectory
     generator keeps per-call state), so give each host thread its own instance. Instances share their amplitude
-    generator and its data through a process-wide cache (see `share_amplitude_generator`), so this costs little memory.
-    To hand a model to other processes without copying its GPU data, see `few.core.sharing.export_model`.
+    generator and its data through a process-wide cache (see ``share_amplitude_generator``), so this costs little
+    memory. To hand a model to other processes without copying its GPU data, see
+    :func:`few.core.sharing.export_model`.
     """
 
     trajectory_generator: "TrajectoryBase"
@@ -228,8 +233,9 @@ class WaveformModelBase(ParallelModuleBase):
         Constructs a `WaveformGenerator` object given the input parameter dictionary.
 
         Parameters:
-            input_parameters: A dictionary mapping input parameter names to their values. The required keys will depend on the constituent
-            trajectory and amplitude models. Users should refer to the documentation for this waveform model for details on the required parameters.
+            input_parameters: A dictionary mapping input parameter names to their values. The required keys will depend on
+                the constituent trajectory and amplitude models. Users should refer to the documentation for this waveform
+                model for details on the required parameters.
             output_domain: The output domain for the waveform generator. This selects the mode summation method to be used in the `WaveformGenerator` object. If
                 set to None, no summation method will be selected (i.e., only the trajectory and amplitudes are generated).
             output_frame: The frame in which the waveform is to be output. Must be "source" or "detector". Defaults to "detector".
@@ -298,14 +304,22 @@ class WaveformGenerator(ParallelModuleBase):
     Waveform generator class, instantiated with trajectory and mode amplitude information corresponding to a specific system, as well
     as a specified output domain.
 
-    This class provides methods for constructing waveform modes / multipoles / polarisations in either the source frame (where supported) or
-    detector (SSB) frame. Waveform generation flexibility depends on the underlying summation module; see the documentation for further information.
-    Either source or detector frame outputs can be returned.
-    In general, the following methods may be supported:
-    - `get_polarisations`: Returns the two gravitational wave polarisations as functions of time or frequency.
-    - `get_modes`: Returns waveform modes as functions of time or frequency.
-    - `get_multipoles`: Returns waveform multipoles as functions of time or frequency.
-    - `get_interpolation_coefficients`: Returns the coefficients of the spline interpolants used for waveform generation, for use in external applications.
+    Waveform generators are not usually built directly: they are returned by calling a waveform model (see
+    :meth:`WaveformModelBase.__call__`).
+
+    This class provides methods for constructing waveform modes / multipoles / polarisations in either the source frame
+    (where supported) or detector (SSB) frame. Waveform generation flexibility depends on the underlying summation module;
+    see :mod:`few.summation` for further information. In general, the following methods may be supported:
+
+    - :meth:`get_polarisations`: Returns the two gravitational wave polarisations as functions of time or frequency.
+    - :meth:`get_modes`: Returns waveform modes as functions of time or frequency.
+    - :meth:`get_multipoles`: Returns waveform multipoles as functions of time or frequency.
+    - :meth:`get_interpolation_coefficients`: Returns the coefficients of the spline interpolants used for waveform
+      generation, for use in external applications.
+
+    The intermediate results are kept as the attributes ``trajectory_result`` (a
+    :class:`~few.trajectory.result.TrajectoryResult`) and ``mode_result`` (a
+    :class:`~few.amplitude.result.ModeResult`, or ``None`` for models without an amplitude model).
     """
 
     def __init__(
@@ -324,9 +338,10 @@ class WaveformGenerator(ParallelModuleBase):
 
         Parameters:
             input_parameters: A dictionary containing the original input parameters used to construct the result classes,
-            as well as any additional parameters required for waveform generation that were not needed for the trajectory or amplitude generation steps.
+                as well as any additional parameters required for waveform generation that were not needed for the
+                trajectory or amplitude generation steps.
             trajectory_result: The trajectory generation result object, containing the phase-space trajectory and other
-            relevant information about the system dynamics.
+                relevant information about the system dynamics.
             summation_class: The class to be used for mode summation in the specified output domain.
                 If None, no summation method will be selected (i.e., only the trajectory and amplitudes are generated).
             mode_result: The result of the mode generation step, containing mode amplitudes and indices.

@@ -1,4 +1,7 @@
-# API Reference
+# Core Package
+
+The `few.core` package holds the infrastructure shared by all the modules of FEW: citations, the file manager,
+the configuration and global state, the base classes of the modules, and the exceptions.
 
 ## Citations
 
@@ -32,6 +35,29 @@
     :members:
     :show-inheritance:
     :inherited-members:
+```
+
+## Module base classes
+
+```{eval-rst}
+.. automodule:: few.core.modules
+    :members:
+    :show-inheritance:
+```
+
+## Sharing model data
+
+```{eval-rst}
+.. automodule:: few.core.sharing
+    :members:
+```
+
+## Exceptions
+
+```{eval-rst}
+.. automodule:: few.core.exceptions
+    :members:
+    :show-inheritance:
 ```
 
 ## Deferred values

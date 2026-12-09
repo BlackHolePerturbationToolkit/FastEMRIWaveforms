@@ -786,11 +786,11 @@ class AmplitudeLMKNPEXBase(AmplitudeLMKNBase):
 
     The loaded amplitudes are assumed to be complex waveform amplitudes that correspond to the given
     modes provided in the mode_numbers parameter and are functions of the parameters:
-    and are functions of the parameters:
-        a: Dimensionless spin parameter of MBH.
-        p: Dimensionless semi-latus rectum.
-        e: Eccentricity.
-        x: Cosine of orbital inclination.
+
+    - a: Dimensionless spin parameter of MBH.
+    - p: Dimensionless semi-latus rectum.
+    - e: Eccentricity.
+    - x: Cosine of orbital inclination.
 
     By default, this class assumes that the amplitudes are computed for prograde orbits (a * x >= 0). If the user
     provides parameters for retrograde orbits (a * x < 0), the class will transform the parameters and modes to the

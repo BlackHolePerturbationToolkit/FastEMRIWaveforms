@@ -34,6 +34,25 @@ In-built ODE Models
     :show-inheritance:
     :inherited-members:
 
+Trajectory Events
+~~~~~~~~~~~~~~~~~~
+
+.. automodule:: few.trajectory.events
+
+Stopping Conditions
+^^^^^^^^^^^^^^^^^^^^
+
+.. automodule:: few.trajectory.events.defaults
+    :members:
+    :show-inheritance:
+
+Resonances
+^^^^^^^^^^^
+
+.. automodule:: few.trajectory.events.resonance
+    :members:
+    :show-inheritance:
+
 ODE Integrators
 ~~~~~~~~~~~~~~~~~
 

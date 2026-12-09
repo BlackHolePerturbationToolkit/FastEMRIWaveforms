@@ -16,6 +16,29 @@ from .base import WaveformModelBase
 def construct_model(traj, amp):
     """
     Build a waveform model class from the given trajectory and amplitude models.
+
+    The returned class derives from :class:`~few.waveform.base.WaveformModelBase` and uses the
+    default mode generation and summation of that base class, so it is used in the same way as
+    the prebuilt models:
+
+    .. code-block:: python
+
+        from few.amplitude.models import KerrEccentricInterpAmplitude
+        from few.trajectory.models import KerrEccentric0PAFluxPEX
+        from few.waveform.models import construct_model
+
+        MyWaveform = construct_model(KerrEccentric0PAFluxPEX, KerrEccentricInterpAmplitude)
+        waveform_model = MyWaveform()
+
+    To customise other parts of the model (e.g. the summation or the mode generator), subclass
+    :class:`~few.waveform.base.WaveformModelBase` directly instead.
+
+    Args:
+        traj: The trajectory model class (from :mod:`few.trajectory.models`).
+        amp: The amplitude model class (from :mod:`few.amplitude.models`).
+
+    Returns:
+        A waveform model class, to be instantiated before use.
     """
 
     class WaveformModel(WaveformModelBase):
@@ -33,6 +56,16 @@ def construct_model(traj, amp):
 def construct_aak_model(traj):
     """
     Build an Augmented Analytic Kludge waveform model class from the given trajectory model.
+
+    The returned model computes the waveform directly from the
+    trajectory by :class:`~few.summation.aakwave.AAKSummation`, in the time domain only. See
+    :class:`Pn5AAKWaveform` for the prebuilt AAK model.
+
+    Args:
+        traj: The trajectory model class (from :mod:`few.trajectory.models`).
+
+    Returns:
+        A waveform model class, to be instantiated before use.
     """
 
     class AAKWaveformModel(WaveformModelBase):
@@ -58,7 +91,9 @@ DEFAULT_MODEL_SPECIFICATION = {
             "spin_spin": None,
         },
         "non_precessing": {
-            "no_spin_spin": construct_model(KerrEccentric0PAFluxPEX, KerrEccentricInterpAmplitude),
+            "no_spin_spin": construct_model(
+                KerrEccentric0PAFluxPEX, KerrEccentricInterpAmplitude
+            ),
             "spin_spin": None,
         },
     },
@@ -82,9 +117,9 @@ def get_model(specification: dict):
     combinations are defined by :data:`DEFAULT_MODEL_SPECIFICATION`.
 
     Example:
-        >>> DEFAULT_MODEL_SPECIFICATION["eccentric"]["non_precessing"]["no_spin_spin"]
-        <class ...>
-        >>> model = get_model({"eccentric": True})
+        >>> from few.waveform.models import get_model
+        >>> get_model({"eccentric": True})
+        <class '...WaveformModel'>
 
     Args:
         specification: Model options, with optional ``eccentric``,
@@ -111,6 +146,29 @@ def get_model(specification: dict):
 
 
 class GSFEccentricWaveform(WaveformModelBase):
+    """
+    Waveform model for eccentric, equatorial inspirals into a Kerr black hole, built from
+    gravitational self-force results at adiabatic (0PA) order. Known as
+    ``FastKerrEccentricEquatorialFlux`` in previous FEW versions.
+
+    It combines:
+
+    - the trajectory model :class:`~few.trajectory.models.KerrEccentric0PAFluxPEX`, which
+      evolves :math:`(p, e, x)` with interpolated Teukolsky fluxes;
+    - the amplitude model :class:`~few.amplitude.models.KerrEccentricInterpAmplitude`, which
+      interpolates the Teukolsky mode amplitudes along the trajectory;
+    - the interpolated mode summations of :mod:`few.summation.lmkn`, in the time domain
+      (``output_domain="td"``, the default) or the frequency domain (``output_domain="fd"``).
+
+    The input parameters are the masses ``m1`` and ``m2`` (solar masses), the spin of the
+    primary ``chi1``, the initial semi-latus rectum ``p`` and eccentricity ``e``, the orbital
+    orientation ``x`` (``1`` for prograde, ``-1`` for retrograde orbits), the luminosity
+    distance ``distance`` (Gpc), and the viewing angles, given either in the source frame
+    (the polar angle ``theta``; the azimuthal angle ``phi`` is fixed by convention) or in the
+    observer frame (``alpha``, ``delta``, ``thetazS``, ``phizS``). The parameters declared by the model, and its domain of validity, are given by
+    the ``model_parameters`` attribute of its trajectory and amplitude generators.
+    """
+
     @property
     def trajectory_model(self):
         return KerrEccentric0PAFluxPEX
@@ -173,14 +231,16 @@ class GSFSphericalWaveform(WaveformModelBase):
 
 
 class Pn5AAKWaveform(WaveformModelBase):
-
     r"""
     Waveform model built on the Augmented Analytic Kludge (AAK).
 
     This class generates waveforms based on the Augmented Analytic Kludge
     given in the
-    `EMRI Kludge Suite <https://github.com/alvincjk/EMRI_Kludge_Suite/>`_.
-    The trajectory is chosen by user or by default in child classes.
+    `EMRI Kludge Suite <https://github.com/alvincjk/EMRI_Kludge_Suite/>`_,
+    driven by the 5PN trajectory model :class:`~few.trajectory.models.PN5`.
+    It has no amplitude model: the waveform is computed directly from the
+    trajectory by :class:`~few.summation.aakwave.AAKSummation`, in the time
+    domain and the detector frame only.
 
     The trajectory is calculated until the orbit reaches
     within 0.1 of the separatrix, determined from
@@ -192,23 +252,27 @@ class Pn5AAKWaveform(WaveformModelBase):
     frequency basis of the `Analytic Kludge <https://arxiv.org/abs/gr-qc/0310125>`_. This mapping
     takes the form of time evolving large mass and spin parameters, as
     well as the use of phases and frequencies in
-    :math:`(alpha, \Phi, \gamma)`:
+    :math:`(\alpha, \Phi, \gamma)`:
 
     .. math:: \Phi = \Phi_\phi,
 
     .. math:: \gamma = \Phi_\phi + \Phi_\Theta,
 
-    .. math:: alpha = \Phi_\phi + \Phi_\Theta + \Phi_r.
+    .. math:: \alpha = \Phi_\phi + \Phi_\Theta + \Phi_r.
 
     The frequencies in that basis are found by taking the time derivatives
     of each equation above.
 
     This class has GPU capabilities and works from the sparse trajectory
-    methodoligy with cubic spine interpolation of the smoothly varying
+    methodology with cubic spline interpolation of the smoothly varying
     waveform quantities.
 
+    The input parameters are the masses ``m1`` and ``m2`` (solar masses), the
+    spin of the primary ``chi1``, the initial semi-latus rectum ``p``,
+    eccentricity ``e`` and inclination ``Y``, the luminosity distance
+    ``distance`` (Gpc), and the observer-frame angles ``alpha``, ``delta``,
+    ``thetazS`` and ``phizS``.
     """
-
 
     @property
     def trajectory_model(self):

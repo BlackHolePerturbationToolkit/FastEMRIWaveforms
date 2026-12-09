@@ -1,20 +1,17 @@
-
 .. include:: readme.md
    :parser: myst_parser.sphinx_
 
 .. toctree::
-   :maxdepth: 4
-   :caption: User guide:
+   :hidden:
+   :maxdepth: 2
+   :caption: Getting started:
 
-   user/main
-   user/traj
-   user/amp
-   user/sum
-   user/cfg
-   user/util
    user/install
+   user/overview
+   user/migration
 
 .. toctree::
+   :hidden:
    :maxdepth: 2
    :caption: Tutorials (basic):
 
@@ -24,6 +21,7 @@
    tutorial/Basic/Waveforms/time_vs_frequency_domain
 
 .. toctree::
+   :hidden:
    :maxdepth: 2
    :caption: Tutorials (advanced):
 
@@ -34,6 +32,7 @@
    tutorial/Advanced/Waveforms/post_adiabatic_1pat1r
 
 .. toctree::
+   :hidden:
    :maxdepth: 2
    :caption: Tutorials (tools):
 
@@ -44,18 +43,36 @@
    tutorial/Tools/spin_weighted_spherical_harmonics
 
 .. toctree::
-   :maxdepth: 4
-   :caption: Developer guide:
+   :hidden:
+   :maxdepth: 2
+   :caption: User guide:
 
-   dev/ide
-   dev/feat
-   dev/tests
-   dev/deploy
-   dev/doc
+   user/cfg
+   user/backends
+   user/files
+   user/multiprocessing
+
+.. toctree::
+   :hidden:
+   :maxdepth: 4
+   :caption: API reference:
+
+   user/main
+   user/traj
+   user/amp
+   user/sum
+   user/params
+   user/util
    dev/api
 
 .. toctree::
+   :hidden:
    :maxdepth: 4
-   :caption: General Information:
+   :caption: Developer guide:
 
-   general/docs_main
+   CONTRIBUTING
+   dev/feat
+   dev/tests
+   dev/tests_api
+   dev/deploy
+   dev/doc

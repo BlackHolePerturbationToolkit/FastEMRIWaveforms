@@ -14,7 +14,7 @@ legacy `setup.py` approach).
 When installing `few` from sources, or simply building a wheel package, the main steps executed are:
 
 - Create a temporary isolated environment
-- Install in that environment the build system dependencies listed in `pyproject.toml`: `scikit-build-core`, `numpy`, `cython`, `setuptools_scm`, ...
+- Install in that environment the build system dependencies listed in `pyproject.toml` (`scikit-build-core`, `numpy`, `cython`), and `setuptools_scm`, which scikit-build-core requests to compute the version
 - Let `scikit-build-core` orchestrate the next steps:
   - Read the main `CMakeLists.txt` file to detect the required CMake version
   - Detect whether a corresponding `cmake` command is available, otherwise automatically install it in the current isolated environment
@@ -24,16 +24,18 @@ When installing `few` from sources, or simply building a wheel package, the main
 
 ## Building core and plugin packages
 
-By default, CMake will always compile at least the `CPU` backend, and will try to also compile the `GPU` backend if required dependencies are available. This results in a single wheel which contains (1) the pure-python core package, (2) the compiled `CPU` backend and optionally (3) a compiled `GPU` CUDA backend.
+By default, CMake will always compile at least the `CPU` backend, and will try to also compile the `GPU` backend if required dependencies are available (and the `metal` backend on Apple Silicon). This results in a single wheel which contains (1) the pure-python core package, (2) the compiled `CPU` backend and optionally (3) a compiled GPU backend.
 
 This is ideal for local development and installation from source, but different from how FEW is released on PyPI where 3 packages are deployed:
 
-- `fastemriwaveforms`: contains the python code and the CPU backend
-- `fastemriwaveforms-cuda12x`: contains only the `cuda12x` GPU backend
-- `fastemriwaveforms-cuda13x`: contains only the `cuda13x` GPU backend
+- `fastemriwaveforms`: contains the python code and the CPU backend (Linux x86_64 and aarch64, macOS arm64)
+- `fastemriwaveforms-cuda12x`: contains only the `cuda12x` GPU backend (Linux x86_64 and aarch64)
+- `fastemriwaveforms-cuda13x`: contains only the `cuda13x` GPU backend (Linux x86_64 and aarch64)
 
-The process for building these differenciated wheels is defined in `.github/workflows/publish.yml` which handles this build process and package deployment to PyPI.
-The core logic is handled by tweaking slightly the `pyproject.toml` file before building each category of wheels.
+The process for building these differentiated wheels is defined in `.github/workflows/publish.yml`, which builds them with
+[cibuildwheel](https://cibuildwheel.pypa.io) when a commit message contains `[ci:build-wheels]`, and also publishes them to PyPI
+when a `v*` tag is pushed. The core logic is handled by tweaking slightly the `pyproject.toml` file before building each
+category of wheels. The commands below show the equivalent steps for a manual build.
 
 ### Common steps
 
@@ -48,7 +50,7 @@ sed -i 's|local_scheme = "node-and-date"|local_scheme = "no-local-version"|g' py
 
 ### Building the core package
 
-To build the core package wheel, the following command is executed after the common steps for python 3.9 to 3.13:
+To build the core package wheel, the following command is executed after the common steps for python 3.12 to 3.14:
 
 ```sh
 pip wheel ./ --no-deps -w ./dist \
@@ -59,11 +61,12 @@ The wheels built on Linux are, by default, distribution specific and must be mad
 
 ```sh
 for whl in ./dist/*.whl; do
-    auditwheel repair "${whl}" -w ./wheelhouse/ --plat manylinux_2_27_x86_64
+    auditwheel repair "${whl}" -w ./wheelhouse/ --plat manylinux_2_28_x86_64
 done
 ```
 
-The `manylinux` wheels will be put into `./wheelhouse`.
+The `manylinux` wheels will be put into `./wheelhouse`. In CI, cibuildwheel builds the wheels in `manylinux_2_28` containers
+and repairs them automatically, then runs `python -m few.tests --disable testfile` on each of them.
 
 ### Building the GPU plugin packages
 
@@ -77,12 +80,12 @@ sed -i 's|" #@NAMESUFFIX@|-cuda12x"|g' pyproject.toml
 # Add `cupy-cuda12x` to the project dependencies
 sed -i 's|#@DEPS_CUPYCUDA@|"cupy-cuda12x"|g' pyproject.toml
 
-# Add a dependency of the project core package
-sed -i 's|#@DEPS_FEWCORE@|"fastemriwaveforms"|g' pyproject.toml
+# Add a dependency on the core package, pinned to the same version
+sed -i 's|#@DEPS_FEWCORE@|"fastemriwaveforms==X.Y.Z"|g' pyproject.toml
 
-# Delete the line containing the falg @SKIP_PLUGIN@ from pyproject.toml
-# that line instruct scikit-build-core to add the directory src/few to the wheel
-# so deleting it removes all python sources from the generated wheel
+# Delete the lines containing the flag @SKIP_PLUGIN@ from pyproject.toml:
+# they instruct scikit-build-core to add the directory src/few to the wheel,
+# so deleting them removes all python sources from the generated wheel
 sed -i '/@SKIP_PLUGIN@/d' pyproject.toml
 ```
 
@@ -108,22 +111,22 @@ cuSPARSE, which FEW requires, so it is installed from the (already configured) N
 dnf install -y --setopt=obsoletes=0 libcusparse-devel-12-9  # or libcusparse-devel-13-1
 ```
 
-The wheels are then built for python 3.9 to 3.13 with the command:
+The wheels are then built for python 3.12 to 3.14 with the command:
 
 ```sh
 pip wheel ./ --no-deps -w ./dist \
   --config-settings=cmake.define.FEW_WITH_GPU=ONLY
 ```
 
-The option `FEW_WITH_GPU=ONLY` instructs CMake to build a GPU backend and to skip the CPU one. therefore, in the end, the wheel contains only the compiled modules for the GPU backend.
+The option `FEW_WITH_GPU=ONLY` instructs CMake to build a GPU backend and to skip the CPU one. Therefore, in the end, the wheel contains only the compiled modules for the GPU backend.
 
 Just like for the core package, the wheels must be *repaired* to become `manylinux` wheels. Since they depend on NVIDIA dynamic libraries, they are not strictly-speaking `manylinux` compatible, but mechanisms are in place on the core package Python code to detect issues with these dependencies and advise the user about required steps.
 `auditwheel` must be instructed to ignore those external dependencies like so:
 
 ```sh
 for whl in ./dist/*.whl; do
-    auditwheel repair "${whl}" -w /wheelhouse/ \
-        --plat manylinux_2_27_x86_64 \
+    auditwheel repair "${whl}" -w ./wheelhouse/ \
+        --plat manylinux_2_28_x86_64 \
         --exclude "libcudart.so.12" \
         --exclude "libcublas.so.12" \
         --exclude "libcublasLt.so.12" \
@@ -163,15 +166,7 @@ with a declaration like
 # ----------------
 
 # I. Process pymatmul.pyx into a C++ file
-add_custom_command(
-  OUTPUT "pymatmul.cxx"
-  COMMENT "Cythonize pymatmul.pyx into pymatmul.cxx"
-  COMMAND
-    Python::Interpreter -m cython "${CMAKE_CURRENT_SOURCE_DIR}/pymatmul.pyx"
-    --output-file "${CMAKE_CURRENT_BINARY_DIR}/pymatmul.cxx" -3 -+ --module-name
-    "pymatmul" -I "${CMAKE_CURRENT_SOURCE_DIR}"
-  DEPENDS "pymatmul.pyx"
-  VERBATIM)
+few_cythonize(pymatmul pymatmul)
 
 # II. Declare the CPU backend
 if(FEW_WITH_CPU)
@@ -199,10 +194,10 @@ if(FEW_WITH_GPU)
 endif()
 ```
 
-The steps are clearly decomposed into three partsexecuted:
+The steps are decomposed into three parts:
 
-1. CMake calls the equivalent of following command to process the Cython file
-  `pymatmul.pyx` into a C++ file:
+- The `few_cythonize` function (defined at the top of `src/few/cutils/CMakeLists.txt`) makes CMake call the
+  equivalent of the following command to process the Cython file `pymatmul.pyx` into a C++ file:
 
 ```bash
 $ python -m cython pymatmul.pyx \
@@ -219,9 +214,9 @@ $ python -m cython pymatmul.pyx \
   - The call to `apply_cpu_backend_common_options(pymatmul)` mainly ensures
   that the library will be installed in the right directory and can properly include NumPy header files
 
-- If a GPU backend needs to be build, declare that a dynamic library `few_backend_cuda12x/pymatmul.cpython-3X-${arch}.so` must be built with:
-  - C++ source files: `pymatmul.cxx``
+- If a GPU backend needs to be built, declare that a dynamic library `few_backend_cuda12x/pymatmul.cpython-3X-${arch}.so` (or `few_backend_cuda13x/...`) must be built with:
+  - C++ source files: `pymatmul.cxx`
   - CUDA source file (compiled with nvcc): `matmul.cu`
-  - The same headers files that for the CPU backend
+  - The same header files as for the CPU backend
   - The call to `apply_gpu_backend_common_options(pymatmul)` also make sure that the library is installed in the right directory.
   It also applies compilations flags specific to the CUDA compiler.

@@ -65,18 +65,9 @@ edge terms where the window cuts the signal abruptly, so bins swept close to the
 .. autoclass:: few.summation.base.FrequencyGrid
     :members:
 
-.. Direct Summation
-.. ~~~~~~~~~~~~~~~~~~
+AAK Summation
+~~~~~~~~~~~~~~
 
-.. .. automodule:: few.summation.directmodesum
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
-
-.. AAK Summation / Waveform Generator
-.. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. .. automodule:: few.summation.aakwave
-..     :members:
-..     :show-inheritance:
-..     :inherited-members:
+.. automodule:: few.summation.aakwave
+    :members:
+    :show-inheritance:

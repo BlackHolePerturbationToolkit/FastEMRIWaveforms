@@ -4,23 +4,9 @@
 Utilities
 ----------
 
-.. automodule:: few.utils
-
-.. Mode Filtering
-.. ~~~~~~~~~~~~~~~
-
-.. .. automodule:: few.utils.modeselector
-..     :show-inheritance:
-..     :members:
-..     :inherited-members:
-
-.. (-2) Spin-Weighted Spherical Harmonics
-.. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. .. automodule:: few.utils.ylm
-..     :show-inheritance:
-..     :members:
-..     :inherited-members:
+The ``few.utils`` package holds tools for working with the waveforms produced by FEW. Its other modules are
+deprecated aliases kept for backwards compatibility, whose contents have moved to ``few.core``,
+``few.numerics``, ``few.parameters`` and ``few.constants``.
 
 Frequency Domain Utilities
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -37,6 +23,12 @@ Analysis and Other Tools
     :members:
     :show-inheritance:
     :inherited-members:
+
+Constants
+~~~~~~~~~
+
+.. automodule:: few.constants
+    :members:
 
 Numerical Tools
 ----------------
@@ -65,6 +57,12 @@ Root finders
     :members:
     :private-members: _solveCubic, _brentq_jit
 
+Floating-point tolerances
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: few.numerics.tolerance
+    :members:
+
 Array helpers
 ~~~~~~~~~~~~~~
 
@@ -76,3 +74,10 @@ Spline evaluation kernels
 
 .. automodule:: few.numerics.splines
     :members:
+
+Stacked cubic splines
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. autoclass:: few.interpolate.piecewise.StackedCubicSplineInterpolant
+    :members:
+    :show-inheritance:

@@ -27,7 +27,7 @@ the `few.tests` package. It is organised by what the tests exercise:
 From a source checkout, with FEW installed in the active environment:
 
 ```sh
-pytest                                    # everything
+pytest                                    # the default selection (heavy tests are skipped)
 pytest tests/framework                    # the framework tests
 pytest tests/models                       # the model tests, for every model
 pytest tests/models/test_trajectory.py    # the trajectory tests, for every trajectory model
@@ -57,7 +57,7 @@ the reason shown in the summary at the end of the run. Tags are disabled with th
 `FEW_DISABLED_TAGS` environment variable, or with `--disable TAG` (repeatable) when running
 `python -m few.tests`. `--disable testfile` skips every test needing a downloaded file. The
 backends tested are those FEW selects by default: set `FEW_ENABLED_BACKENDS` (see
-[Configuration](../user/cfg.md)) to choose them, e.g. `FEW_ENABLED_BACKENDS="cpu" pytest`.
+[Backends](../user/backends.md)) to choose them, e.g. `FEW_ENABLED_BACKENDS="cpu" pytest`.
 
 The model tests build each model once per test module, so running them for the large amplitude models needs a corresponding amount of memory.
 
@@ -186,163 +186,4 @@ against. Where it goes depends on where the bug is:
 - a property every model should have: a model test;
 - specific to one stock model or family: a test in `tests/models/stock/`.
 
-## API reference
-
-### Model cases
-
-```{eval-rst}
-.. autoclass:: few.tests.models.cases.ModelCase
-    :members:
-```
-
-```{eval-rst}
-.. automodule:: few.tests.helpers
-    :members:
-```
-
-### Shim models
-
-```{eval-rst}
-.. automodule:: few.tests.framework.shims
-    :members:
-    :show-inheritance:
-```
-
-### Model tests
-
-```{eval-rst}
-.. automodule:: few.tests.models.test_trajectory
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.models.test_amplitude
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.models.test_waveform
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.models.test_consistency
-    :members:
-    :undoc-members:
-```
-
-### Stock model tests
-
-```{eval-rst}
-.. automodule:: few.tests.models.stock.test_parameters
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.models.stock.test_kerreccentric_caches
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.models.stock.test_kerrspherical
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.models.stock.test_gsfeccentric_options
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.models.stock.test_pickling
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.models.stock.test_sharing
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.models.stock.test_metal_waveforms
-    :members:
-    :undoc-members:
-```
-
-### Regression tests
-
-```{eval-rst}
-.. automodule:: few.tests.regression.reference
-    :members:
-
-.. automodule:: few.tests.regression.test_reference_outputs
-    :members:
-    :undoc-members:
-```
-
-### Framework tests
-
-```{eval-rst}
-.. automodule:: few.tests.framework.test_odeint
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_events
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_interpolation
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_elliptic
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_geodesic
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_harmonics
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_trajectory_interface
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_trajectory_caches
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_resonance_events
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_mode_transforms
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_mode_dictionaries
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_fd_summation
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_waveform_interface
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_pickling
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_sharing_host_memory
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_metal_backend
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_core
-    :members:
-    :undoc-members:
-
-.. automodule:: few.tests.framework.test_package_layout
-    :members:
-    :undoc-members:
-```
+The test modules and their helpers are documented in the [test suite reference](tests_api.md).
