@@ -1,6 +1,6 @@
 # few: FastEMRIWaveforms
 
-[![Documentation Status](https://app.readthedocs.org/projects/fastemriwaveforms/badge/?version=latest)](https://fastemriwaveforms.readthedocs.io/en/latest/) [![DOI](https://zenodo.org/badge/223486766.svg)](https://doi.org/10.5281/zenodo.3969004) [![BHPToolkit](.github/badges/bhptoolkit.svg)](https://bhptoolkit.org/modules/FastEMRIWaveforms/)
+[![Documentation Status](https://app.readthedocs.org/projects/fastemriwaveforms/badge/?version=latest)](https://fastemriwaveforms.readthedocs.io/en/latest/) [![DOI](https://zenodo.org/badge/223486766.svg)](https://doi.org/10.5281/zenodo.3969004) [![BHPToolkit](.github/badges/bhptoolkit.svg)](https://bhptoolkit.org/modules/FastEMRIWaveforms/) [![GitHub](https://img.shields.io/badge/GitHub-FastEMRIWaveforms-181717?logo=github)](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms)
 
 ``few`` is a modular framework for hardware-accelerated waveform generation for asymmetric-mass binaries, building upon numerical results from gravitational self-force theory.
 
@@ -31,7 +31,7 @@ conda install -c conda-forge fastemriwaveforms
 ```
 which will detect the relevant CUDA version for your environment / hardware.
 
-For Apple Silicon, [builds from source](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html#install-from-source) include a `metal` backend which runs the time-domain mode summation on the GPU. It is never selected automatically: request it with `force_backend="metal"` (see the [backends documentation](https://fastemriwaveforms.readthedocs.io/en/latest/user/backends.html)).
+To build from source, e.g. for development, see the [installation guide](https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html#install-from-source). On Apple Silicon, builds from source also include a `metal` backend that runs the time-domain mode summation on the GPU. It is never selected automatically: request it with `force_backend="metal"` (see the [Metal backend documentation](https://fastemriwaveforms.readthedocs.io/en/latest/user/backends.html#apple-metal-backend)).
 
 ## Quickstart
 
