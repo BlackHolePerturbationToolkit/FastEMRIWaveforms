@@ -60,6 +60,13 @@ the configuration and global state, the base classes of the modules, and the exc
     :show-inheritance:
 ```
 
+## Unused keyword arguments
+
+```{eval-rst}
+.. automodule:: few.core.kwargs
+    :members:
+```
+
 ## Deferred values
 
 ```{eval-rst}
