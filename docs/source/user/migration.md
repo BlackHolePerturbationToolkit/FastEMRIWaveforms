@@ -12,6 +12,8 @@ In v3, the model is called with a dictionary of parameters and returns a
 {class}`~few.waveform.base.WaveformGenerator`, from which the waveform is computed:
 
 ```python
+import numpy as np
+
 # v2
 from few.waveform import FastKerrEccentricEquatorialFlux
 
@@ -34,6 +36,14 @@ The generator holds the trajectory and the mode amplitudes, so several outputs (
 The time or frequency domain is chosen with `output_domain="td"` or `"fd"` when calling the model,
 and the source or detector frame with `output_frame`. `GenerateEMRIWaveform` is replaced by calling
 the model directly, with the observer-frame angles in the parameter dictionary.
+
+```{important}
+v3 adopts a new polarisation convention, under which the self-force waveform models
+({class}`~few.waveform.models.GSFEccentricWaveform`, {class}`~few.waveform.models.GSFCircular1PAT1RWaveform`
+and the Schwarzschild eccentric models) produce waveforms with the **opposite overall sign** to v2:
+for the same parameters, `h_v3 = -h_v2`. Comparisons against v2 outputs, or against stored injections
+made with v2, need to account for this flip.
+```
 
 ## Renamed models
 
