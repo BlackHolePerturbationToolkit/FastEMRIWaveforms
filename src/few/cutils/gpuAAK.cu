@@ -1,4 +1,5 @@
 #include "global.h"
+#include <algorithm>
 
 #define  NUM_THREADS 32
 
@@ -183,8 +184,28 @@ void make_waveform(cmplx *waveform,
               double* interp_array,
               double M_phys, double S_phys, double mu, double qS, double phiS, double qK, double phiK, double dist,
               int nmodes, bool mich,
-              double delta_t, double start_t, int old_ind, int start_ind, int end_ind, int init_length, double segwidth)
+              double t0, double delta_t, double *t_grid, bool use_custom_t_grid,
+              const double *h_t, const int *knot_boundary_inds, int seg, int init_length)
 {
+      // knot segment of this block (GPU: one grid row per segment, from `seg` on) or call (CPU);
+      // its samples are [knot_boundary_inds[old_ind], knot_boundary_inds[old_ind + 1])
+      #ifdef __CUDACC__
+      const int old_ind = seg + blockIdx.y;
+      #else
+      const int old_ind = seg;
+      #endif
+      const int start_ind = knot_boundary_inds[old_ind];
+      const int end_ind = knot_boundary_inds[old_ind + 1];
+      const double start_t = h_t[old_ind];
+      const double segwidth = h_t[old_ind + 1] - start_t;
+
+      #ifdef __CUDACC__
+      // the grid is sized for the longest segment: blocks past the end of a shorter one have no
+      // samples (the whole block leaves together, before any barrier)
+      if (start_ind + (int)(blockIdx.x * blockDim.x) >= end_ind)
+          return;
+      #endif
+
 
       #ifdef __CUDACC__
 
@@ -310,7 +331,8 @@ void make_waveform(cmplx *waveform,
 
           waveform[i] = cmplx(0.0, 0.0);
 
-          double t=delta_t * i;
+          // knot times, start_t and segwidth may all decrease for backwards trajectories
+          double t = use_custom_t_grid ? t_grid[i] : t0 + delta_t * i;
 
           double s = (t - start_t) / segwidth;
           double s1 = (1.0 - s);
@@ -319,7 +341,6 @@ void make_waveform(cmplx *waveform,
           double s4 = s * s3;
           double s5 = s * s4;
           double s6 = s * s5;
-          double s7 = s * s6;
 
           double e = e_y + s * (e_c1 + s1 * (e_c2 + s * (e_c3 + s1 * (e_c4 + s * (e_c5 + s1 * (e_c6 + s * e_c7))))));
           double Y = Y_y + s * (Y_c1 + s1 * (Y_c2 + s * (Y_c3 + s1 * (Y_c4 + s * (Y_c5 + s1 * (Y_c6 + s * Y_c7))))));
@@ -474,105 +495,80 @@ void make_waveform(cmplx *waveform,
     }
 }
 
-// with uneven spacing in t in the sparse arrays, need to determine which timesteps the dense arrays fall into
-// for interpolation
-// effectively the boundaries and length of each interpolation segment of the dense array in the sparse array
-void find_start_inds(int start_inds[], int unit_length[], double *t_arr, double delta_t, int *length, int new_length)
-{
-
-    double T = (new_length - 1) * delta_t;
-  start_inds[0] = 0;
-  int i = 1;
-  for (i = 1;
-       i < *length;
-       i += 1){
-
-          double t = t_arr[i];
-
-          // adjust for waveforms that hit the end of the trajectory
-          if (t < T){
-              start_inds[i] = (int)std::ceil(t/delta_t);
-              unit_length[i-1] = start_inds[i] - start_inds[i-1];
-          } else {
-            start_inds[i] = new_length;
-            unit_length[i-1] = new_length - start_inds[i-1];
-            break;
-        }
-
-      }
-
-  // fixes for not using certain segments for the interpolation
-  *length = i + 1;
-}
-
 // function for building interpolated EMRI waveform from python
+// knot_boundary_inds[i] is the first output sample in knot segment i (length init_len); the samples
+// of segment i are [knot_boundary_inds[i], knot_boundary_inds[i+1]). h_t and knot_boundary_inds
+// are host arrays; waveform, interp_array and t_grid live on the device for the GPU build.
+// On the GPU, all segments are computed by one launch on the caller's stream (one grid row per
+// segment), so that the work is ordered after whatever the caller queued on that stream.
 void get_waveform(cmplx *waveform, double* interp_array,
               double M_phys, double S_phys, double mu, double qS, double phiS, double qK, double phiK, double dist,
               int nmodes, bool mich,
-              int init_len, int out_len,
-              double delta_t, double *h_t){
-
-    // arrays for determining spline windows for new arrays
-    int *start_inds, *unit_length;
-    start_inds = (int*)malloc(init_len * sizeof(int));
-    unit_length = (int*)malloc((init_len-1) * sizeof(int));
-
-
-    int number_of_old_spline_points = init_len;
-
-    // find the spline window information based on equally spaced new array
-    find_start_inds(start_inds, unit_length, h_t, delta_t, &number_of_old_spline_points, out_len);
+              int init_len, double *h_t, int *knot_boundary_inds,
+              double t0, double delta_t, double *t_grid, bool use_custom_t_grid, void *stream)
+{
+    const int n_segs = init_len - 1;
+    if (n_segs < 1)
+        return;
 
     #ifdef __CUDACC__
 
-    // prepare streams for CUDA
-    cudaStream_t streams[number_of_old_spline_points-1];
+    cudaStream_t s = (cudaStream_t)stream;
+
+    // the grid is sized by the longest segment
+    int max_blocks = 1;
+    for (int i = 0; i < n_segs; i++)
+        max_blocks = std::max(max_blocks, (knot_boundary_inds[i + 1] - knot_boundary_inds[i] + NUM_THREADS - 1) / NUM_THREADS);
+
+    // the kernel reads the knot times and segment bounds on the device
+    const size_t h_t_bytes = ((size_t)init_len * sizeof(double) + 255) & ~(size_t)255;
+    int dev;
+    gpuErrchk(cudaGetDevice(&dev));
+    char *scratch = nullptr;
+    gpuErrchk(cudaMallocFromPoolAsync((void **)&scratch, h_t_bytes + (size_t)init_len * sizeof(int),
+                                      few_scratch_pool(dev), s));
+    double *d_h_t = (double *)scratch;
+    int *d_bounds = (int *)(scratch + h_t_bytes);
+    gpuErrchk(cudaMemcpyAsync(d_h_t, h_t, (size_t)init_len * sizeof(double), cudaMemcpyHostToDevice, s));
+    gpuErrchk(cudaMemcpyAsync(d_bounds, knot_boundary_inds, (size_t)init_len * sizeof(int), cudaMemcpyHostToDevice, s));
+
+    // gridDim.y is limited to 65535 rows
+    const int max_rows = 65535;
+    for (int seg = 0; seg < n_segs; seg += max_rows)
+    {
+        dim3 gridDim(max_blocks, std::min(max_rows, n_segs - seg));
+        make_waveform<<<gridDim, NUM_THREADS, 0, s>>>(waveform,
+                      interp_array,
+                      M_phys, S_phys, mu, qS, phiS, qK, phiK, dist,
+                      nmodes, mich,
+                      t0, delta_t, t_grid, use_custom_t_grid,
+                      d_h_t, d_bounds, seg, init_len);
+        gpuErrchk(cudaGetLastError());
+    }
+    gpuErrchk(cudaFreeAsync(scratch, s));
+    gpuErrchk(cudaStreamSynchronize(s));
+
+    #else
+
+    // CPU waveform generation
+    for (int seg = 0; seg < n_segs; seg++)
+        make_waveform(waveform,
+                      interp_array,
+                      M_phys, S_phys, mu, qS, phiS, qK, phiK, dist,
+                      nmodes, mich,
+                      t0, delta_t, t_grid, use_custom_t_grid,
+                      h_t, knot_boundary_inds, seg, init_len);
 
     #endif
+}
 
-    for (int i = 0; i < number_of_old_spline_points-1; i++) {
-          #ifdef __CUDACC__
-
-          // create and execute with streams
-          cudaStreamCreate(&streams[i]);
-          int num_blocks = std::ceil((unit_length[i] + NUM_THREADS -1)/NUM_THREADS);
-
-          // sometimes a spline interval will have zero points
-          if (num_blocks <= 0) continue;
-
-          dim3 gridDim(num_blocks, 1);
-
-          // launch one worker kernel per stream
-          make_waveform<<<gridDim, NUM_THREADS, 0, streams[i]>>>(waveform,
-                        interp_array,
-                        M_phys, S_phys, mu, qS, phiS, qK, phiK, dist,
-                        nmodes, mich,
-                        delta_t, h_t[i], i, start_inds[i], start_inds[i+1], init_len,
-                        h_t[i+1] - h_t[i]);
-         #else
-
-         // CPU waveform generation
-         make_waveform(waveform,
-                       interp_array,
-                       M_phys, S_phys, mu, qS, phiS, qK, phiK, dist,
-                       nmodes, mich,
-                       delta_t, h_t[i], i, start_inds[i], start_inds[i+1], init_len,
-                       h_t[i+1] - h_t[i]);
-         #endif
-
-      }
-
-      //synchronize after all streams finish
-      #ifdef __CUDACC__
-      cudaDeviceSynchronize();
-      gpuErrchk(cudaGetLastError());
-
-      for (int i = 0; i < number_of_old_spline_points-1; i++) {
-            //destroy the streams
-            cudaStreamDestroy(streams[i]);
-        }
-      #endif
-
-      free(unit_length);
-      free(start_inds);
+// 1 if this translation unit was compiled for the GPU backend; the Cython wrappers use it to
+// decide whether to look up the caller's CUDA stream
+int aak_gpu_build()
+{
+#ifdef __CUDACC__
+    return 1;
+#else
+    return 0;
+#endif
 }

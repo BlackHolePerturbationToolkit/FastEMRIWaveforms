@@ -1,681 +1,617 @@
-from copy import deepcopy
-from typing import Generic, Optional, TypeVar, Union
+from abc import abstractmethod
+from typing import TYPE_CHECKING, Any, Literal, Tuple, Type, overload
 
 import numpy as np
-from tqdm import tqdm
 
-from ..utils.baseclasses import BackendLike, ParallelModuleBase, Pn5AAK
-from ..utils.citations import REFERENCE
-from ..utils.constants import MRSUN_SI, Gpc
-from ..utils.globals import get_logger
-from ..utils.mappings.schwarzecc import (
-    schwarzecc_p_to_y,
-)
-from ..utils.ylm import GetYlms
+from ..amplitude.generator import ModeGenerator
+from ..amplitude.ylm import ModeHarmonicGenerator
+from ..core.modules import BackendLike, ParallelModuleBase
+from ..core.sharing import get_shared_module
+from ..parameters.inputs import check_input_names
+from ..parameters.masses import populate_dict_with_mass_parameters
+from ..summation.lmkn import LMKNInterpolatedFDModeSum, LMKNInterpolatedTDModeSum
+from ..trajectory import EvolveTrajectory
 
-InspiralModule = TypeVar("InspiralModule", bound=ParallelModuleBase)
-"""Used for type hinting the Inspiral generator classes."""
-
-AmplitudeModule = TypeVar("AmplitudeModule", bound=ParallelModuleBase)
-"""Used for type hinting the Amplitude generator classes."""
-
-SumModule = TypeVar("SumModule", bound=ParallelModuleBase)
-"""Used for type hinting the Sum classes."""
-
-ModeSelectorModule = TypeVar("ModeSelectorModule", bound=ParallelModuleBase)
-"""Used for type hinting the Mode selector classes."""
-
-WaveformModule = TypeVar("WaveformModule", bound=ParallelModuleBase)
-"""Used for type hinting Waveform Generator classes"""
+if TYPE_CHECKING:
+    from ..amplitude.base import AmplitudeBase
+    from ..amplitude.generator import ModeResult
+    from ..core.modules import xp_ndarray
+    from ..summation.base import SummationBase
+    from ..trajectory.base import TrajectoryBase
+    from ..trajectory.models.base import MultiscaleBinaryODEBase
+    from ..trajectory.result import TrajectoryResult
 
 
-class SphericalHarmonicWaveformBase(
-    ParallelModuleBase,
-    Generic[InspiralModule, AmplitudeModule, SumModule, ModeSelectorModule],
-):
-    """Base class for waveforms built with amplitudes expressed in a spherical harmonic basis.
+class WaveformModelBase(ParallelModuleBase):
+    """
+    Base class for all FEW waveform models. This class defines the interface that all waveform models must implement, which
+    maps a dictionary of input parameters to a :class:`WaveformGenerator` object that provides methods for generating
+    waveform-related quantities.
 
-    This class contains the methods required to build the core waveform for Kerr equatorial eccentric
-    (to be upgraded to Kerr generic once that is available). Stock waveform classes constructed in
-    this basis can subclass this class and implement their own "__call__" method to fill in the
-    relevant data.
+    This base class defines the following properties that should be implemented when defining a new model:
 
-    Args:
-        inspiral_module: Class object representing the module for creating the inspiral.
-            This returns the phases and orbital parameters. See :ref:`trajectory-label`.
-        amplitude_module: Class object representing the module for creating the amplitudes.
-            This returns the complex amplitudes of the modes. See :ref:`amplitude-label`.
-        sum_module: Class object representing the module for summing the final waveform from the
-            amplitude and phase information. See :ref:`summation-label`.
-        mode_selector_module: Class object representing the module for selecting modes that contribute
-            to the waveform. See :ref:`utilities-label`.
-        inspiral_kwargs: Optional kwargs to pass to the inspiral generator. Default is {}.
-        amplitude_kwargs: Optional kwargs to pass to the amplitude generator. Default is {}.
-        sum_kwargs: Optional kwargs to pass to the sum module during instantiation. Default is {}.
-        Ylm_kwargs: Optional kwargs to pass to the Ylm generator. Default is {}.
-        mode_selector_kwargs: Optional kwargs to pass to the mode selector module. Default is {}.
+    - :attr:`trajectory_model`: The trajectory model (from :mod:`few.trajectory.models`) associated with this waveform
+      model. This constructs the compact binary dynamics given a set of input parameters.
+    - :attr:`amplitude_model`: The amplitude model (from :mod:`few.amplitude.models`) associated with this waveform
+      model. This computes the amplitude of each mode given the phase-space trajectory and other parameters.
+
+    The following optional properties can also be implemented if further customisation is required:
+
+    - :attr:`summation_options`: A dictionary mapping output domains (e.g. ``"td"``, ``"fd"``) to the mode summation
+      class that should be used to construct the waveform in that domain. By default, time-domain summation uses
+      :class:`~few.summation.lmkn.LMKNInterpolatedTDModeSum` and frequency-domain summation uses
+      :class:`~few.summation.lmkn.LMKNInterpolatedFDModeSum`, for use with interpolated self-force models.
+      Users will typically not need to modify this unless either implementing a new summation method
+      or building a model that uses the AAK waveform generation scheme.
+    - :attr:`mode_generator_class`: The mode generator class associated with this waveform model.
+      This selects the modes that contribute to the waveform and pairs them with their respective spin-weighted
+      spherical harmonics. By default, the :class:`~few.amplitude.generator.ModeGenerator` class is used, which is
+      designed to work with the in-built amplitude models.
+    - :attr:`harmonic_generator_class`: The class used to generate the harmonics paired with each mode. By default,
+      this is :class:`~few.amplitude.ylm.ModeHarmonicGenerator`, which evaluates spin-weighted spherical harmonics.
+      Override it for a model whose mode basis is not the standard spin-weighted spherical harmonics.
+    - :attr:`trajectory_interface`: The class interfacing the trajectory model with the FEW integrator. By default,
+      this is the :class:`~few.trajectory.interface.EvolveTrajectory` class, which is designed to work with in-built
+      trajectory models.
+
+    Threads and processes: a waveform model instance must not be called from several threads at once (its trajectory
+    generator keeps per-call state), so give each host thread its own instance. Instances share their amplitude
+    generator and its data through a process-wide cache (see ``share_amplitude_generator``), so this costs little
+    memory. To hand a model to other processes without copying its GPU data, see
+    :func:`few.core.sharing.export_model`.
     """
 
-    inspiral_kwargs: dict
-    """Keyword arguments passed to the inspiral generator call function"""
-
-    inspiral_generator: InspiralModule
+    trajectory_generator: "TrajectoryBase"
     """Instance of the trajectory module"""
 
-    amplitude_generator: AmplitudeModule
+    amplitude_generator: "AmplitudeBase | None"
     """Instance of the amplitude module"""
 
-    create_waveform: SumModule
-    """Instance of the summation module"""
+    harmonic_generator: ModeHarmonicGenerator | None
+    """Instance of the harmonic generator (that of the mode generator), built from
+    `harmonic_generator_class`"""
 
-    ylm_gen: GetYlms
-    """Instance of the Ylm module"""
-
-    mode_selector: ModeSelectorModule
+    mode_generator: "ModeGenerator | None"
     """Instance of the mode selector module"""
 
-    def __init__(
-        self,
-        /,  # force use of keyword arguments for readability
-        inspiral_module: type[InspiralModule],
-        amplitude_module: type[AmplitudeModule],
-        sum_module: type[SumModule],
-        mode_selector_module: type[ModeSelectorModule],
-        inspiral_kwargs: Optional[dict] = None,
-        amplitude_kwargs: Optional[dict] = None,
-        sum_kwargs: Optional[dict] = None,
-        Ylm_kwargs: Optional[dict] = None,
-        mode_selector_kwargs: Optional[dict] = None,
-        force_backend: BackendLike = None,
-    ):
-        ParallelModuleBase.__init__(self, force_backend=force_backend)
-
-        self.inspiral_kwargs = (
-            {} if inspiral_kwargs is None else deepcopy(inspiral_kwargs)
-        )
-        self.inspiral_generator = inspiral_module(
-            **self.inspiral_kwargs
-        )  # The inspiral generator does not rely on backend adjustement
-
-        self.amplitude_generator = self.build_with_same_backend(
-            amplitude_module, kwargs=amplitude_kwargs
-        )
-        self.create_waveform = self.build_with_same_backend(
-            sum_module, kwargs=sum_kwargs
-        )
-        self.ylm_gen = self.build_with_same_backend(GetYlms, kwargs=Ylm_kwargs)
-
-        # selecting modes that contribute at threshold to the waveform
-        self.mode_selector = self.build_with_same_backend(
-            mode_selector_module,
-            args=[self.amplitude_generator, self.ylm_gen],
-            kwargs=mode_selector_kwargs,
-        )
-
-    def _generate_waveform(
-        self,
-        m1: float,
-        m2: float,
-        a: float,
-        p0: float,
-        e0: float,
-        xI0: float,
-        theta: float,
-        phi: float,
-        *args: Optional[tuple],
-        dist: Optional[float] = None,
-        Phi_phi0: float = 0.0,
-        Phi_theta0: float = 0.0,
-        Phi_r0: float = 0.0,
-        dt: float = 10.0,
-        T: float = 1.0,
-        mode_selection_threshold: float = 1e-5,
-        show_progress: bool = False,
-        batch_size: int = -1,
-        mode_selection: Optional[Union[str, list, np.ndarray]] = None,
-        include_minus_mkn: bool = None,
-        **kwargs: Optional[dict],
-    ) -> np.ndarray:
-        r"""Call function for waveform models built in the spherical harmonic basis.
-
-        This function will take input parameters and produce waveforms. It will use all of the modules preloaded to
-        compute desired outputs.
-
-        args:
-            m1: Mass of larger black hole in solar masses.
-            m2: Mass of compact object in solar masses.
-            a: Dimensionless spin parameter of larger black hole.
-            p0: Initial semilatus rectum of inspiral trajectory.
-            e0: Initial eccentricity of inspiral trajectory.
-            xI0: Initial inclination parameter of inspiral trajectory.
-            theta: Polar viewing angle in radians (:math:`-\pi/2\leq\Theta\leq\pi/2`).
-            phi: Azimuthal viewing angle in radians.
-            *args: extra args for trajectory model.
-            dist: Luminosity distance in Gpc. Default is None. If None,
-                will return source frame.
-            Phi_phi0: Initial phase for :math:`\Phi_\phi`.
-                Default is 0.0.
-            Phi_theta0: Initial phase for :math:`\Phi_\Theta`.
-                Default is 0.0.
-            Phi_r0: Initial phase for :math:`\Phi_r`.
-                Default is 0.0.
-            dt: Time between samples in seconds (inverse of
-                sampling frequency). Default is 10.0.
-            T: Total observation time in years.
-                Default is 1.0.
-            mode_selection_threshold: Controls the fractional accuracy during mode
-                filtering (as described in Sec IIIC of https://doi.org/10.48550/arXiv.2506.09470). 
-                Raising this parameter will remove modes. Lowering
-                this parameter will add modes. Default that gives a good overalp
-                is 1e-5.
-            show_progress: If True, show progress through
-                amplitude/waveform batches using
-                `tqdm <https://tqdm.github.io/>`_. Default is False.
-            batch_size (int, optional): If less than 0, create the waveform
-                without batching. If greater than zero, create the waveform
-                batching in sizes of batch_size. Default is -1.
-            mode_selection: Determines the type of mode
-                filtering to perform. If None, use default mode filtering provided
-                by :code:`mode_selector`. If 'all', it will run all modes without
-                filtering. If 'eps' it will override other options to filter by the
-                threshold value set by :code:`eps`. If a list of tuples (or lists) of
-                mode indices (e.g. [(:math:`l_1,m_1,k_1,n_1`), (:math:`l_2,m_2,k_2,n_2`)]) is
-                provided, it will return those modes combined into a
-                single waveform. If :code:`include_minus_mkn = True`, we require that :math:`m \geq 0` for this list.
-                Default is None.
-            include_minus_mkn: If True, then include :math:`(-m, -k, -n)` mode when
-                computing a :math:`(m, k, n)` mode. This only affects modes if :code:`mode_selection`
-                is a list of specific modes. Default is True.
-
-        Returns:
-            The output waveform.
-
-        Raises:
-            ValueError: user selections are not allowed.
-
+    @property
+    def trajectory_interface(self):
         """
-
-        # switch to internal convention of xI > 0
-        if xI0 < 0.0:
-            a = -a
-            xI0 = -xI0
-            theta = np.pi - theta
-            phi = -phi
-
-        # define total mass and reduced mass
-        M = m1 + m2
-        mu = m1 * m2 / (m1 + m2)
-
-        if dist is not None:
-            if dist <= 0.0:
-                raise ValueError("Luminosity distance must be greater than zero.")
-
-            dist_dimensionless = (dist * Gpc) / (mu * MRSUN_SI)
-
-        else:
-            dist_dimensionless = 1.0
-
-        # makes sure viewing angles are allowable
-        theta, phi = self.sanity_check_viewing_angles(theta, phi)
-
-        a, xI0 = self.sanity_check_init(m1, m2, a, p0, e0, xI0)
-
-        # Ensure kwargs['inspiral_kwargs'] exists and is a dictionary
-        # Essential if inspiral_kwargs passed into waveform generator
-        kwargs_inspiral = kwargs.get("inspiral_kwargs", {})
-        # Merge kwargs_inspiral into self.inspiral_kwargs
-        self.inspiral_kwargs.update(kwargs_inspiral)
-        # get trajectory
-        self.inspiral_kwargs.setdefault(
-            "err", 1e-11
-        )  # Will only set default if "err" is not supplied
-
-        t, p, e, xI, Phi_phi, Phi_theta, Phi_r, *add_inspiral_args = self.inspiral_generator(
-            m1,
-            m2,
-            a,
-            p0,
-            e0,
-            xI0,
-            *args,
-            Phi_phi0=Phi_phi0,
-            Phi_theta0=Phi_theta0,
-            Phi_r0=Phi_r0,
-            T=T,
-            dt=dt,
-            **self.inspiral_kwargs,
-        )
-        # makes sure p and e are generally within the model
-        self.sanity_check_traj(a, p, e, xI)
-
-        self.end_time = t[-1]
-
-        # convert for gpu
-        t = self.xp.asarray(t)
-        p = self.xp.asarray(p)
-        e = self.xp.asarray(e)
-        xI = self.xp.asarray(xI)
-        Phi_phi = self.xp.asarray(Phi_phi)
-        Phi_theta = self.xp.asarray(Phi_theta)
-        Phi_r = self.xp.asarray(Phi_r)
-        add_inspiral_args= self.xp.asarray(add_inspiral_args)
-
-        if self.xp.isnan(p).any() or self.xp.isnan(e).any() or self.xp.isnan(xI).any():
-            raise ValueError(
-                "Trajectory contains NaN values. Please check the input parameters."
-            )
-
-        # split into batches
-        if batch_size == -1 or self.allow_batching is False:
-            inds_split_all = [self.xp.arange(len(t))]
-        else:
-            split_inds = []
-            i = 0
-            while i < len(t):
-                i += batch_size
-                if i >= len(t):
-                    break
-                split_inds.append(i)
-
-            inds_split_all = self.xp.split(self.xp.arange(len(t)), split_inds)
-
-        # select tqdm if user wants to see progress
-        iterator = enumerate(inds_split_all)
-        iterator = (
-            tqdm(iterator, desc="time batch", total=len(inds_split_all))
-            if show_progress
-            else iterator
-        )
-
-        for i, inds_in in iterator:
-            # get subsections of the arrays for each batch
-            t_temp = t[inds_in]
-            p_temp = p[inds_in]
-            e_temp = e[inds_in]
-            xI_temp = xI[inds_in]
-            Phi_phi_temp = Phi_phi[inds_in]
-            Phi_theta_temp = Phi_theta[inds_in]
-            Phi_r_temp = Phi_r[inds_in]
-            add_inspiral_args_temp = self.xp.array([add_inspiral_arg[inds_in] for add_inspiral_arg in add_inspiral_args])
-
-            # get frequencies to pass to mode selection
-            # TODO: write a method that just returns the derivatives at each spline knot (vectorises easier).
-            if self.mode_selector.mode_selection != "all":
-                freqs = self.inspiral_generator.inspiral_generator.eval_integrator_derivative_spline(
-                    self.xp.asnumpy(t_temp) if hasattr(self.xp, "asnumpy") else t_temp, order=1
-                )[:,3:6] / 2 / np.pi
-
-                online_mode_selection_args = dict(
-                    f_phi = freqs[:,0],
-                    f_theta = freqs[:,1],
-                    f_r = freqs[:,2],
-                )
-            else:
-                # handles slow waveform
-                online_mode_selection_args = None
-
-            # get amplitudes that have been selected / sorted to user requirements
-            from ..trajectory.ode.circ1pat1r import TrajectoryCirc1PAT1R
-            if isinstance(self.inspiral_generator.func, TrajectoryCirc1PAT1R):
-                deltaM, delta_chit1 = add_inspiral_args
-                nu = self.inspiral_generator.func.args['nu']
-                chi2 = self.inspiral_generator.func.args['chi2']
-                add_amp_args = [nu, chi2, delta_chit1, deltaM]
-                (
-                    teuk_modes_in,
-                    ylms_in,
-                    self.ls,
-                    self.ms,
-                    self.ks,
-                    self.ns,
-                ) = self.mode_selector(
-                    t_temp,
-                    a,
-                    p_temp,
-                    e_temp,
-                    xI_temp,
-                    theta,
-                    phi,
-                    *add_amp_args,
-                    online_mode_selection_args=online_mode_selection_args,
-                    mode_selection=mode_selection,
-                    include_minus_mkn=include_minus_mkn,
-                    mode_selection_threshold=mode_selection_threshold,
-                )
-            else:
-                (
-                    teuk_modes_in,
-                    ylms_in,
-                    self.ls,
-                    self.ms,
-                    self.ks,
-                    self.ns,
-                ) = self.mode_selector(
-                    t_temp,
-                    a,
-                    p_temp,
-                    e_temp,
-                    xI_temp,
-                    theta,
-                    phi,
-                    *add_inspiral_args_temp,
-                    online_mode_selection_args=online_mode_selection_args,
-                    mode_selection=mode_selection,
-                    include_minus_mkn=include_minus_mkn,
-                    mode_selection_threshold=mode_selection_threshold,
-                )
-
-            if self.xp.isnan(teuk_modes_in).any():
-                raise ValueError(
-                    "Amplitudes contain NaN values. Please check the input parameters."
-                )
-            # store number of modes for external information
-            self.num_modes_kept = teuk_modes_in.shape[1]
-
-            # prepare phases for summation modules
-            if not self.inspiral_generator.dense_stepping:
-                # prepare phase spline coefficients
-                phase_information_in = self.xp.asarray(
-                    self.inspiral_generator.integrator_spline_phase_coeff
-                )
-
-                phase_t_in = self.inspiral_generator.integrator_spline_t
-            else:
-                phase_information_in = self.xp.asarray(
-                    [Phi_phi_temp, Phi_theta_temp, Phi_r_temp]
-                )
-
-                phase_t_in = None
-
-            # flip azimuthal phase for retrograde inspirals
-            if a > 0:
-                phase_information_in[0] *= self.xp.sign(xI0)
-
-            # create waveform
-            waveform_temp = self.create_waveform(
-                t_temp,
-                teuk_modes_in,
-                ylms_in,
-                phase_t_in,
-                phase_information_in,
-                self.ls,
-                self.ms,
-                self.ks,
-                self.ns,
-                M,  # waveform generation will also be done with respect to total mass
-                a,
-                p,
-                e,
-                xI,
-                dt=dt,
-                T=T,
-                integrate_backwards=self.inspiral_generator.integrate_backwards,
-                **kwargs,
-            )
-
-            if self.xp.isnan(waveform_temp).any():
-                raise ValueError(
-                    "Generated waveform contains NaN values. Please check the input parameters."
-                )
-
-            # if batching, need to add the waveform
-            if i > 0:
-                waveform = self.xp.concatenate([waveform, waveform_temp])  # noqa: F821
-
-            # return entire waveform
-            else:
-                waveform = waveform_temp
-
-        return waveform / dist_dimensionless
-
-
-class AAKWaveformBase(Pn5AAK, ParallelModuleBase, Generic[InspiralModule, SumModule]):
-    r"""Waveform generation class for AAK with arbitrary trajectory.
-
-    This class generates waveforms based on the Augmented Analytic Kludge
-    given in the
-    `EMRI Kludge Suite <https://github.com/alvincjk/EMRI_Kludge_Suite/>`_.
-    The trajectory is chosen by user or by default in child classes.
-
-    The trajectory is calculated until the orbit reaches
-    within 0.1 of the separatrix, determined from
-    `arXiv:1912.07609 <https://arxiv.org/abs/1912.07609/>`_. The
-    fundamental frequencies along the trajectory at each point are then
-    calculated from the orbital parameters and the spin value given by (`Schmidt 2002 <https://arxiv.org/abs/gr-qc/0202090>`_).
-
-    These frequencies along the trajectory are then used to map to the
-    frequency basis of the `Analytic Kludge <https://arxiv.org/abs/gr-qc/0310125>`_. This mapping
-    takes the form of time evolving large mass and spin parameters, as
-    well as the use of phases and frequencies in
-    :math:`(alpha, \Phi, \gamma)`:
-
-    .. math:: \Phi = \Phi_\phi,
-
-    .. math:: \gamma = \Phi_\phi + \Phi_\Theta,
-
-    .. math:: alpha = \Phi_\phi + \Phi_\Theta + \Phi_r.
-
-    The frequencies in that basis are found by taking the time derivatives
-    of each equation above.
-
-    This class has GPU capabilities and works from the sparse trajectory
-    methodoligy with cubic spine interpolation of the smoothly varying
-    waveform quantities.
-
-    **Please note:** the AAK waveform takes the parameter
-    :math:`Y\equiv\cos{\iota}=L/\sqrt{L^2 + Q}` rather than :math:`x_I` as is accepted
-    for relativistic waveforms and in the generic waveform interface discussed above.
-    The generic waveform interface directly converts :math:`x_I` to :math:`Y`.
-
-    args:
-        inspiral_module: Class object representing the module
-            for creating the inspiral. This returns the phases and orbital
-            parameters. See :ref:`trajectory-label`.
-        sum_module: Class object representing the module for summing the
-            final waveform from the amplitude and phase information. See
-            :ref:`summation-label`.
-        inspiral_kwargs: Optional kwargs to pass to the
-            inspiral generator. **Important Note**: These kwargs are passed
-            online, not during instantiation like other kwargs here. Default is
-            {}. This is stored as an attribute.
-        sum_kwargs: Optional kwargs to pass to the
-            sum module during instantiation. Default is {}.
-    """
-
-    inspiral_kwargs: dict
-    """Keyword arguments passed to the inspiral generator call function"""
-
-    inspiral_generator: InspiralModule
-    """Instance of the trajectory module"""
-
-    create_waveform: SumModule
-    """Instance of the summation module"""
-
-    num_modes_kept: int
-    """Number of modes for final waveform (unset before call). For this model, it is solely determined from the eccentricity."""
-
-    def __init__(
-        self,
-        inspiral_module: type[InspiralModule],
-        sum_module: type[SumModule],
-        inspiral_kwargs: Optional[dict] = None,
-        sum_kwargs: Optional[dict] = None,
-        force_backend: BackendLike = None,
-    ):
-        Pn5AAK.__init__(self)
-        ParallelModuleBase.__init__(self, force_backend=force_backend)
-
-        self.inspiral_kwargs = {} if inspiral_kwargs is None else inspiral_kwargs
-        self.inspiral_generator = inspiral_module(
-            **self.inspiral_kwargs
-        )  # The inspiral generator does not rely on backend adjustement
-        self.create_waveform = self.build_with_same_backend(
-            sum_module, kwargs=sum_kwargs
-        )
-
-        self.num_modes_kept = None
-
-    @classmethod
-    def module_references(cls) -> list[REFERENCE]:
-        """Return citations related to this module"""
-        return [
-            REFERENCE.FD,
-            REFERENCE.AAK1,
-            REFERENCE.AAK2,
-            REFERENCE.AK,
-            REFERENCE.KERR_SEPARATRIX,
-        ] + super().module_references()
+        The class interfacing the trajectory model with the FEW integrator.
+        By default, this is the `few.trajectory.EvolveTrajectory` class, which is designed to
+        work with all in-built trajectory models.
+        """
+        return EvolveTrajectory
 
     @classmethod
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
 
     @property
-    def allow_batching(self):
-        return False
+    def mode_generator_class(self):
+        """
+        The mode generator class associated with this waveform model.
+        By default, this is the `few.amplitude.generator.ModeGenerator` class, which is designed to
+        work with all in-built mode amplitude models. Note that the mode generator will not
+        be used if `amplitude_model` is set to `None`.
+        """
+        return ModeGenerator
+
+    @property
+    def harmonic_generator_class(self):
+        """
+        The class used to generate the harmonics paired with each mode. By default, this is
+        `few.amplitude.ylm.ModeHarmonicGenerator`, which evaluates spin-weighted spherical harmonics.
+        This should be overridden if the mode basis of the `amplitude_model` is not the standard
+        spin-weighted spherical harmonics, or if a different method for computing the harmonics is
+        desired.
+
+        It is constructed as ``harmonic_generator_class(mode_library=..., force_backend=...,
+        **harmonic_generator_kwargs)`` and handed to the mode generator, unless a
+        ``harmonic_generator`` instance is given in ``mode_generator_kwargs``, which takes
+        precedence.
+        """
+        return ModeHarmonicGenerator
+
+    @property
+    @abstractmethod
+    def trajectory_model(self) -> Type["MultiscaleBinaryODEBase"]:
+        """
+        The trajectory model class associated with this waveform model.
+        """
+
+    @property
+    @abstractmethod
+    def amplitude_model(self):
+        """
+        The amplitude model class associated with this waveform model.
+        For waveform models which proceed directly to the summation step,
+        this property should be set to `None` to indicate it is not required.
+        """
+
+    @property
+    def summation_options(self) -> dict:
+        """
+        A dictionary mapping output domains (e.g. "td", "fd") to the mode summation class that should be
+        used to construct the waveform in that domain. By default, time-domain summation uses
+        `LMKNInterpolatedTDModeSum` and frequency-domain summation uses
+        `LMKNInterpolatedFDModeSum`, both for use with interpolated self-force models.
+        """
+        return {"td": LMKNInterpolatedTDModeSum, "fd": LMKNInterpolatedFDModeSum}
+
+    def __init__(
+        self,
+        /,
+        trajectory_model_kwargs: dict[str, Any] | None = None,
+        amplitude_model_kwargs: dict[str, Any] | None = None,
+        mode_generator_kwargs: dict[str, Any] | None = None,
+        force_backend: BackendLike = None,
+        share_amplitude_generator: bool = True,
+    ):
+        """
+        Build the trajectory, amplitude and mode generators of this model.
+
+        Each generator gets only its own options: they are distinct from the ``trajectory_kwargs``
+        and ``amplitude_kwargs`` of :meth:`__call__`, which are passed when the generators are
+        run rather than built.
+
+        Parameters:
+            trajectory_model_kwargs: Keyword arguments for the trajectory interface and model
+                only, e.g. ``use_rhs_kernel``, ``downsample`` or ``bounded``.
+            amplitude_model_kwargs: Keyword arguments for the amplitude model only, e.g.
+                ``filename`` or ``downsample_Z``.
+            mode_generator_kwargs: Keyword arguments for the mode generator only, e.g.
+                ``harmonic_generator`` (an instance, taking precedence over `harmonic_generator_class`),
+                ``harmonic_generator_kwargs`` (passed to `harmonic_generator_class`), ``mode_selector`` or
+                ``specific_modes``.
+            force_backend: The backend to use, passed to every generator.
+            share_amplitude_generator: If True (default), and the amplitude model is
+                ``shareable``, take the amplitude generator from the process-wide module cache
+                (:mod:`few.core.sharing`): every waveform model in this process built with the
+                same amplitude model, ``amplitude_model_kwargs``, backend and GPU then uses one
+                amplitude generator, so its data is loaded and stored once. Set it to False for
+                a private copy, e.g. to modify the amplitude generator.
+        """
+        super().__init__(force_backend=force_backend)
+
+        def with_backend(options):
+            options = dict(options or {})
+            if force_backend is not None:
+                options.setdefault("force_backend", force_backend)
+            return options
+
+        # trajectories run on the CPU only, so they are not given the backend
+        self.trajectory_generator = self.trajectory_interface(
+            model=self.trajectory_model, **(trajectory_model_kwargs or {})
+        )
+
+        amplitude_kwargs = with_backend(amplitude_model_kwargs)
+        if self.amplitude_model is None:
+            self.amplitude_generator = None
+        elif share_amplitude_generator and getattr(
+            self.amplitude_model, "shareable", False
+        ):
+            self.amplitude_generator = get_shared_module(
+                self.amplitude_model, amplitude_kwargs
+            )
+        else:
+            self.amplitude_generator = self.amplitude_model(**amplitude_kwargs)
+
+        self.mode_generator = None
+        if self.amplitude_generator is not None:
+            mode_generator_kwargs = with_backend(mode_generator_kwargs)
+            if mode_generator_kwargs.get("harmonic_generator") is None:
+                mode_generator_kwargs["harmonic_generator"] = (
+                    self.harmonic_generator_class(
+                        mode_library=self.amplitude_generator.mode_library,
+                        force_backend=force_backend,
+                        **(
+                            mode_generator_kwargs.pop("harmonic_generator_kwargs", None)
+                            or {}
+                        ),
+                    )
+                )
+            self.mode_generator = self.mode_generator_class(
+                self.amplitude_generator, **mode_generator_kwargs
+            )
+
+        self.harmonic_generator = (
+            self.mode_generator.harmonic_generator
+            if self.mode_generator is not None
+            else None
+        )
+
+    extra_input_parameters: tuple[str, ...] = ()
+    """Names accepted in the input parameters besides those declared by the trajectory and
+    amplitude models, the mass parameters, the viewing angles and the distance. Set it on a
+    model whose stages read other parameters."""
+
+    def _names_read_after_the_trajectory(self) -> set[str]:
+        names = set(self.extra_input_parameters)
+        model_parameters = getattr(self.amplitude_generator, "model_parameters", None)
+        if model_parameters is not None:
+            names |= model_parameters.known_input_names
+        angle_parameters = getattr(self.harmonic_generator, "angle_params", None)
+        if angle_parameters is not None:
+            names |= set(angle_parameters.source_angles)
+            names |= set(angle_parameters.observer_angles)
+        return names
+
+    @property
+    def known_input_parameters(self) -> "set[str] | None":
+        """Names understood in the dictionary of input parameters, or ``None`` if they cannot
+        be listed (the trajectory model does not declare its parameters). A dictionary with any
+        other key is rejected when the model is called, as the key would be ignored."""
+        known = getattr(self.trajectory_generator, "known_input_parameters", None)
+        if known is None:
+            return None
+        return set(known) | self._names_read_after_the_trajectory()
 
     def __call__(
         self,
-        m1: float,
-        m2: float,
-        a: float,
-        p0: float,
-        e0: float,
-        Y0: float,
-        dist: float,
-        qS: float,
-        phiS: float,
-        qK: float,
-        phiK: float,
-        *args: Optional[tuple],
-        Phi_phi0: float = 0.0,
-        Phi_theta0: float = 0.0,
-        Phi_r0: float = 0.0,
-        mich: bool = False,
-        dt: float = 10.0,
-        T: float = 1.0,
-        nmodes: Optional[int] = None,
-    ) -> np.ndarray:
-        r"""Call function for AAK + 5PN model.
-
-        This function will take input parameters and produce AAK waveforms with 5PN trajectories in generic Kerr.
-
-        args:
-            m1: Mass of larger black hole in solar masses.
-            m2: Mass of compact object in solar masses.
-            a: Dimensionless spin of massive black hole.
-            p0: Initial semilatus rectum (Must be greater than
-                the separatrix at the the given e0 and Y0).
-                See documentation for more information.
-            e0: Initial eccentricity.
-            Y0: Initial cosine of :math:`\iota`. :math:`Y=\cos{\iota}\equiv L_z/\sqrt{L_z^2 + Q}`
-                in the semi-relativistic formulation.
-            dist: Luminosity distance in Gpc.
-            qS: Sky location polar angle in ecliptic
-                coordinates.
-            phiS: Sky location azimuthal angle in
-                ecliptic coordinates.
-            qK: Initial BH spin polar angle in ecliptic
-                coordinates.
-            phiK: Initial BH spin azimuthal angle in
-                ecliptic coordinates.
-            *args: Any additional arguments required for the
-                trajectory.
-            Phi_phi0 : Initial phase for :math:`\Phi_\phi`.
-                Default is 0.0.
-            Phi_theta0 : Initial phase for :math:`\Phi_\Theta`.
-                Default is 0.0.
-            Phi_r0 : Initial phase for :math:`\Phi_r`.
-                Default is 0.0.
-            mich: If True, produce waveform with
-                long-wavelength response approximation (hI, hII). Please
-                note this is not TDI. If False, return hplus and hcross.
-                Default is False.
-            dt : Time between samples in seconds
-                (inverse of sampling frequency). Default is 10.0.
-            T : Total observation time in years.
-                Default is 1.0.
-
-        Returns:
-            The output waveform.
-
-        Raises:
-            ValueError: user selections are not allowed.
-
+        /,
+        input_parameters: dict[str, float],
+        output_domain: str = "td",
+        output_frame: str = "detector",
+        trajectory_kwargs: dict[str, Any] | None = None,
+        amplitude_kwargs: dict[str, Any] | None = None,
+        **kwargs,
+    ) -> "WaveformGenerator":
         """
+        Constructs a `WaveformGenerator` object given the input parameter dictionary.
 
-        # makes sure angular extrinsic parameters are allowable
-        qS, phiS, qK, phiK = self.sanity_check_angles(qS, phiS, qK, phiK)
+        Parameters:
+            input_parameters: A dictionary mapping input parameter names to their values. The required keys will depend on
+                the constituent trajectory and amplitude models. Users should refer to the documentation for this waveform
+                model for details on the required parameters.
+                A key which no stage of the model understands (see `known_input_parameters`) is
+                reported according to the ``unused_kwargs`` configuration option (by default a
+                `ValueError`), as it would otherwise be ignored.
+            output_domain: The output domain for the waveform generator. This selects the mode summation method to be used in the `WaveformGenerator` object. If
+                set to None, no summation method will be selected (i.e., only the trajectory and amplitudes are generated).
+            output_frame: The frame in which the waveform is to be output. Must be "source" or "detector". Defaults to "detector".
+            trajectory_kwargs: A dictionary of keyword arguments to be passed to the trajectory generator.
+            amplitude_kwargs: A dictionary of keyword arguments to be passed to the amplitude generator.
+            **kwargs: Additional keyword arguments to be passed to the `WaveformGenerator` constructor.
+        """
+        # the trajectory generator is handed the whole parameter dictionary: tell it the names
+        # read by the other stages, so that it only rejects those no stage understands
+        if hasattr(self.trajectory_generator, "extra_input_parameters"):
+            self.trajectory_generator.extra_input_parameters |= (
+                self._names_read_after_the_trajectory()
+            )
+        known = self.known_input_parameters
+        if known is not None:
+            check_input_names(input_parameters, known, type(self).__name__)
 
-        a, Y0 = self.sanity_check_init(m1, m2, a, p0, e0, Y0)
+        # work on a copy: the derived masses are added to it, not to the caller's dict
+        input_parameters = dict(input_parameters)
+        populate_dict_with_mass_parameters(input_parameters)
 
-        # define total mass and reduced mass
-        M = m1 + m2
-        mu = m1 * m2 / (m1 + m2)
-
-        # get trajectory
-        t, p, e, Y, Phi_phi, Phi_theta, Phi_r = self.inspiral_generator(
-            m1,
-            m2,
-            a,
-            p0,
-            e0,
-            Y0,
-            *args,
-            Phi_phi0=Phi_phi0,
-            Phi_theta0=Phi_theta0,
-            Phi_r0=Phi_r0,
-            T=T,
-            dt=dt,
-            **self.inspiral_kwargs,
-        )
-
-        if nmodes is None:
-            if (p[0] - p[1]) < 0:  # Integrating backwards
-                # Need to keep the number of modes equivalent
-                initial_e = e[-1]
-                self.num_modes_kept = self.nmodes = int(30 * initial_e)
-            else:
-                # number of modes to use (from original AAK model)
-                self.num_modes_kept = self.nmodes = int(30 * e0)
-
-            if self.num_modes_kept < 4:
-                self.num_modes_kept = self.nmodes = 4
+        if output_domain is None:
+            summation_class = None
         else:
-            self.num_modes_kept = self.nmodes = nmodes
+            summation_class = self.summation_options.get(output_domain, None)
+            if summation_class is None:
+                raise ValueError(
+                    f"Output domain '{output_domain}' not supported for this waveform model."
+                )
 
-        # makes sure p, Y, and e are generally within the model
-        self.sanity_check_traj(p, e, Y)
-
-        self.end_time = t[-1]
-
-        # prepare phase spline coefficients
-        traj_spline_coeff = self.xp.asarray(
-            self.inspiral_generator.integrator_spline_coeff
+        trajectory_result = self.trajectory_generator(
+            input_parameters, **(trajectory_kwargs or {})
         )
 
-        # scale coefficients here by the (symmetric) mass ratio
-        traj_spline_coeff_in = traj_spline_coeff.copy()
-        traj_spline_coeff_in[:, 3:, :] /= mu / M
+        if summation_class is not None and trajectory_result.npoints < 2:
+            triggered = [
+                name
+                for name, hits in (
+                    trajectory_result.event_trigger_locations or {}
+                ).items()
+                if any(hits.values())
+            ]
+            reason = (
+                f"it started on the surface of the terminal event(s) {triggered}"
+                if triggered
+                else "it has zero duration"
+            )
+            raise ValueError(
+                "Cannot generate a waveform: the trajectory has a single point, as "
+                f"{reason}. Start the inspiral inside the model's domain (e.g. at a larger p) "
+                "or before the stopping condition."
+            )
 
-        # TODO: Check that the mass conventions here are consistent with adiabatic model
-        waveform = self.create_waveform(
-            t,
-            M,  # for the AAK waveform this parameter sets the dimensionless frequency with which to scale the amplitude
-            a,
-            dist,
-            mu,  # this is also used to scale the amplitude, so we want to scale with reduced mass
-            qS,
-            phiS,
-            qK,
-            phiK,
-            self.nmodes,
-            self.inspiral_generator.integrator_spline_t,
-            traj_spline_coeff_in,
-            mich=mich,
-            dt=dt,
-            T=T,
-            integrate_backwards=self.inspiral_generator.integrate_backwards,
+        mode_result = (
+            self.mode_generator(
+                trajectory_result,
+                **(amplitude_kwargs or {}),
+            )
+            if self.mode_generator is not None
+            else None
+        )  # TODO: Mode Generator: if mode selection is set to None, then just generate all the modes
+
+        return WaveformGenerator(
+            input_parameters=input_parameters,
+            trajectory_result=trajectory_result,
+            mode_result=mode_result,
+            summation_class=summation_class,
+            output_frame=output_frame,
+            force_backend=self.backend,
+            **kwargs,
         )
 
-        return waveform
+
+class WaveformGenerator(ParallelModuleBase):
+    """
+    Waveform generator class, instantiated with trajectory and mode amplitude information corresponding to a specific system, as well
+    as a specified output domain.
+
+    Waveform generators are not usually built directly: they are returned by calling a waveform model (see
+    :meth:`WaveformModelBase.__call__`).
+
+    This class provides methods for constructing waveform modes / multipoles / polarisations in either the source frame
+    (where supported) or detector (SSB) frame. Waveform generation flexibility depends on the underlying summation module;
+    see :mod:`few.summation` for further information. In general, the following methods may be supported:
+
+    - :meth:`get_polarisations`: Returns the two gravitational wave polarisations as functions of time or frequency.
+    - :meth:`get_modes`: Returns waveform modes as functions of time or frequency.
+    - :meth:`get_multipoles`: Returns waveform multipoles as functions of time or frequency.
+    - :meth:`get_interpolation_coefficients`: Returns the coefficients of the spline interpolants used for waveform
+      generation, for use in external applications.
+
+    The intermediate results are kept as the attributes ``trajectory_result`` (a
+    :class:`~few.trajectory.result.TrajectoryResult`) and ``mode_result`` (a
+    :class:`~few.amplitude.result.ModeResult`, or ``None`` for models without an amplitude model).
+    """
+
+    def __init__(
+        self,
+        /,
+        input_parameters: dict[str, float],
+        trajectory_result: "TrajectoryResult",
+        summation_class: "Type[SummationBase] | None",
+        mode_result: "ModeResult | None" = None,
+        output_frame: str = "detector",
+        **kwargs,
+    ):
+        """
+        Initialises the waveform generator with the provided trajectory and mode information,
+        as well as the summation class to be used for generating modes/polarisations/multipoles in the specified output domain.
+
+        Parameters:
+            input_parameters: A dictionary containing the original input parameters used to construct the result classes,
+                as well as any additional parameters required for waveform generation that were not needed for the
+                trajectory or amplitude generation steps.
+            trajectory_result: The trajectory generation result object, containing the phase-space trajectory and other
+                relevant information about the system dynamics.
+            summation_class: The class to be used for mode summation in the specified output domain.
+                If None, no summation method will be selected (i.e., only the trajectory and amplitudes are generated).
+            mode_result: The result of the mode generation step, containing mode amplitudes and indices.
+                This should be set to `None` for waveform models that proceed directly to the summation step.
+            output_frame: The frame in which the waveform is to be output. Must be "source" or "detector". Defaults to "detector".
+        """
+        force_backend = kwargs.get("force_backend", None)
+        super().__init__(force_backend=force_backend)
+
+        self.input_parameters = input_parameters
+        self.trajectory_result = trajectory_result
+        self.mode_result = mode_result
+        self.summation_class = summation_class
+        self.output_frame = output_frame
+        if self.summation_class is not None:
+            self.instantiated_summation_module = self.build_with_same_backend(
+                self.summation_class,
+                args=[self.trajectory_result, self.mode_result, self.output_frame],
+                kwargs=kwargs,
+            )
+        else:
+            self.instantiated_summation_module = None
+
+        self.polarization_angle = (
+            self.mode_result.polarization_angle if self.mode_result is not None else 0.0
+        )
+        self.rescaling_factor = (
+            self.mode_result.mass_distance_amplitude_scale_factor
+            if self.mode_result is not None
+            else 1.0
+        )
+
+    def _to_frame(self, frame: str, complex_strain: "xp_ndarray") -> "xp_ndarray":
+        if self.instantiated_summation_module is None:
+            raise ValueError(
+                "No summation module instantiated; cannot convert to source or detector frame."
+            )
+
+        module_frame = self.instantiated_summation_module.output_frame
+
+        # the summation module already emits strain in its configured output frame (it applies
+        # the polarization rotation and mass/distance scaling for that frame), so a request for
+        # the same frame is returned unchanged.
+        if frame == module_frame:
+            return complex_strain
+
+        if frame == "detector" and module_frame == "source":
+            # apply polarisation rotation and mass/distance scaling
+            if self.mode_result is None:
+                raise NotImplementedError(
+                    "Detector frame output requires a mode result to take the polarization angle from."
+                )
+            if self.rescaling_factor is None:
+                raise ValueError(
+                    "Detector frame output requires 'm1', 'm2' and 'distance' in the input parameters."
+                )
+            psi = self.polarization_angle or 0.0
+            complex_strain *= self.rescaling_factor * np.exp(-2j * psi)
+            return complex_strain
+
+        # frame == "source" and module_frame == "detector": the detector-frame polarization
+        # rotation cannot be undone here.
+        raise NotImplementedError(
+            "Source frame output is not currently supported for waveform generators "
+            "instantiated with a detector-frame summation module."
+        )
+
+    def get_interpolation_coefficients(self) -> Tuple["xp_ndarray", ...]:
+        if self.instantiated_summation_module is None:
+            raise ValueError(
+                "No summation module instantiated, so no interpolation coefficients available."
+            )
+        return self.instantiated_summation_module.coefficients
+
+    @overload
+    def get_modes(
+        self,
+        *args,
+        group_modes_by: "str | xp_ndarray",
+        output_frame: str = "source",
+        return_dict: Literal[False] = False,
+        apply_harmonics: bool = False,
+        **kwargs,
+    ) -> "xp_ndarray": ...
+
+    @overload
+    def get_modes(
+        self,
+        *args,
+        group_modes_by: "str | xp_ndarray",
+        output_frame: str = "source",
+        return_dict: Literal[True] = True,
+        apply_harmonics: bool = False,
+        **kwargs,
+    ) -> "dict[int | tuple[int, ...], xp_ndarray]": ...
+
+    def get_modes(
+        self,
+        *args,
+        group_modes_by: "str | xp_ndarray",
+        output_frame: str = "source",
+        return_dict: bool = False,
+        apply_harmonics: bool = False,
+        **kwargs,
+    ) -> "xp_ndarray | dict[int | tuple[int, ...], xp_ndarray]":
+        """
+        Returns waveform modes as functions of time or frequency, in either the source or detector frame.
+
+        By default the modes are not weighted by the spin-weighted spherical harmonics, so they
+        carry no dependence on the viewing angles.
+
+        Parameters:
+            *args: Positional arguments to be passed to the underlying summation module.
+            group_modes_by: Grouping of modes in the summation. See `few.summation.base.SummationBase`
+                for the supported options.
+            output_frame: The frame in which to return the waveform modes. Can be either "source" or "detector".
+            return_dict: Whether to return the modes in a dictionary keyed by mode indices, or as a single
+                array containing all modes. Requires `group_modes_by` to name a grouping option.
+            apply_harmonics: If True, weight the modes by the spin-weighted spherical harmonics at the
+                source-frame viewing angles. Default is False.
+            kwargs: Keyword arguments to be passed to the underlying summation module.
+        """
+        if self.instantiated_summation_module is None:
+            raise ValueError(
+                "No summation module instantiated; cannot generate modes. Please ensure the waveform model is instantiated with a valid output_domain corresponding to a supported summation method."
+            )
+        if return_dict and not isinstance(group_modes_by, str):
+            raise ValueError(
+                "return_dict=True requires group_modes_by to name a grouping option; "
+                f"got {group_modes_by!r}."
+            )
+        out = self.instantiated_summation_module(
+            *args,
+            group_modes_by=group_modes_by,
+            apply_harmonics=apply_harmonics,
+            **kwargs,
+        )
+        if output_frame != "source":
+            raise ValueError(
+                "We currently do not support mode or multipole output in non-source frames."
+            )
+        # out = self._to_frame(output_frame, out)
+        if return_dict:
+            return self.instantiated_summation_module.get_mode_group_dict(out)
+        else:
+            return out
+
+    @overload
+    def get_multipoles(
+        self,
+        *args,
+        output_frame: str = "source",
+        return_dict: Literal[False] = False,
+        apply_harmonics: bool = False,
+        **kwargs,
+    ) -> "xp_ndarray": ...
+
+    @overload
+    def get_multipoles(
+        self,
+        *args,
+        output_frame: str = "source",
+        return_dict: Literal[True] = True,
+        apply_harmonics: bool = False,
+        **kwargs,
+    ) -> "dict[tuple[int, int], xp_ndarray]": ...
+
+    def get_multipoles(
+        self,
+        *args,
+        output_frame: str = "source",
+        return_dict: bool = False,
+        apply_harmonics: bool = False,
+        **kwargs,
+    ) -> "xp_ndarray | dict[tuple[int, int], xp_ndarray]":
+        """
+        Returns the waveform multipoles as functions of time or frequency, in either the source or detector frame.
+
+        By default the multipoles are not weighted by the spin-weighted spherical harmonics, so they
+        carry no dependence on the viewing angles.
+
+        Parameters:
+            *args: Positional arguments to be passed to the underlying summation module.
+            output_frame: The frame in which to return the waveform multipoles. Can be either "source" or "detector".
+            return_dict: Whether to return the multipoles in a dictionary keyed by `(l, m)`, or as a single array containing all multipoles.
+            apply_harmonics: If True, weight the multipoles by the spin-weighted spherical harmonics at the
+                source-frame viewing angles. Default is False.
+            kwargs: Keyword arguments to be passed to the underlying summation module.
+        """
+        if self.instantiated_summation_module is None:
+            raise ValueError(
+                "No summation module instantiated; cannot generate multipoles. Please ensure the waveform model is instantiated with a valid output_domain corresponding to a supported summation method."
+            )
+        out = self.instantiated_summation_module(
+            *args,
+            group_modes_by="multipole",
+            apply_harmonics=apply_harmonics,
+            **kwargs,
+        )
+        if output_frame != "source":
+            raise ValueError(
+                "We currently do not support mode or multipole output in non-source frames."
+            )
+        # out = self._to_frame(output_frame, out)
+        if return_dict:
+            return self.instantiated_summation_module.get_mode_group_dict(out)
+        else:
+            return out
+
+    def get_polarisations(
+        self, *args, output_frame: str = "detector", **kwargs
+    ) -> "xp_ndarray":
+        """
+        Returns complex strain containing the two gravitational wave polarisations in either the source or detector frame.
+        The output is of the form `h = h_plus - i * h_cross`, where `h_plus` and `h_cross` are the plus and cross polarisations respectively.
+
+        Parameters:
+            args: Positional arguments to be passed to the underlying summation module.
+            output_frame: The frame in which to return the waveform polarisations. Can be either "source" or "detector".
+            kwargs: Keyword arguments to be passed to the underlying summation module.
+        """
+        if self.instantiated_summation_module is None:
+            raise ValueError(
+                "No summation module instantiated; cannot generate polarisations. Please ensure the waveform model is instantiated with a valid output_domain corresponding to a supported summation method."
+            )
+        out = self.instantiated_summation_module(
+            *args,
+            apply_harmonics=True,
+            **kwargs,
+        )
+        out = self._to_frame(output_frame, out)
+        return out

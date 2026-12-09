@@ -11,9 +11,6 @@ project(fastemriwaveforms VERSION ${SKBUILD_PROJECT_VERSION} LANGUAGES CXX)
 # ---- Find required dependencies ----
 find_package(Python COMPONENTS Interpreter Development.Module NumPy REQUIRED)
 
-# ---- Define a list of FEW specific options ----
-set_property(GLOBAL PROPERTY FEW_OPTION_NAMES)
-
 # ---- Define project specific options ----
 
 # FEW_WITH_GPU controls the activation of both GPU and CPU backend compilations.
@@ -30,7 +27,6 @@ set_property(GLOBAL PROPERTY FEW_OPTION_NAMES)
 set(FEW_WITH_GPU "AUTO" CACHE STRING "Whether to compile GPU backend")
 set_property(CACHE FEW_WITH_GPU PROPERTY STRINGS "AUTO" "ON" "OFF" "ONLY"
                                          "BARE")
-set_property(GLOBAL APPEND PROPERTY FEW_OPTION_NAMES FEW_WITH_GPU)
 
 # FEW_CUDA_ARCH will be passed as the CUDA_ARCHITECTURES property for the CUDA
 # backend if it is compiled. See the documentation of CUDA_ARCHITECTURES:
@@ -38,11 +34,31 @@ set_property(GLOBAL APPEND PROPERTY FEW_OPTION_NAMES FEW_WITH_GPU)
 set(FEW_CUDA_ARCH "native"
     CACHE STRING "CUDA Architecture targetted for FEW compilation (see doc of \
           CMAKE_CUDA_ARCHITECTURES).")
-set_property(GLOBAL APPEND PROPERTY FEW_OPTION_NAMES FEW_CUDA_ARCH)
 
 set(FEW_MARCH "native"
     CACHE STRING "Value of the -march compiler option if supported by compiler")
-set_property(GLOBAL APPEND PROPERTY FEW_OPTION_NAMES FEW_MARCH)
+
+# FEW_WITH_METAL controls the compilation of the Apple Metal backend, which runs
+# the time-domain mode summation on the GPU of Apple Silicon Macs and uses the
+# CPU backend for everything else. It defaults to ON on Apple Silicon and to OFF
+# elsewhere, and requires the CPU backend.
+set(_few_apple_silicon OFF)
+if(APPLE)
+  if(CMAKE_OSX_ARCHITECTURES)
+    if(CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
+      set(_few_apple_silicon ON)
+    endif()
+  elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+    set(_few_apple_silicon ON)
+  endif()
+endif()
+option(FEW_WITH_METAL "Whether to compile the Apple Metal backend"
+       ${_few_apple_silicon})
+
+# FEW_WARNINGS_AS_ERRORS compiles the hand-written sources of the backends with
+# -Wall and makes their warnings fail the build (see apply_warnings_as_errors in
+# src/few/cutils/CMakeLists.txt). Used in CI to guard against regressions.
+option(FEW_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 # ---- Phony target for project specific properties ----
 add_library(fastemriwaveforms INTERFACE)
@@ -118,6 +134,28 @@ if(_FEW_WITH_GPU)
   find_package(CUDAToolkit REQUIRED)
 endif()
 
+# ---- Handle Metal support ----
+get_target_property(_FEW_WITH_CPU_FOR_METAL fastemriwaveforms WITH_CPU)
+if(FEW_WITH_METAL AND DEFINED ENV{READTHEDOCS})
+  message(
+    STATUS
+      "FEW Metal backend generation is disabled in ReadTheDocs build context.")
+  set_target_properties(fastemriwaveforms PROPERTIES WITH_METAL OFF)
+elseif(FEW_WITH_METAL AND NOT _few_apple_silicon)
+  message(FATAL_ERROR "FEW_WITH_METAL=ON requires an Apple Silicon Mac.")
+elseif(FEW_WITH_METAL AND NOT _FEW_WITH_CPU_FOR_METAL)
+  message(
+    STATUS "FEW Metal backend is disabled as the CPU backend is not compiled.")
+  set_target_properties(fastemriwaveforms PROPERTIES WITH_METAL OFF)
+elseif(FEW_WITH_METAL)
+  message(STATUS "FEW Metal backend is enabled.")
+  set_target_properties(fastemriwaveforms PROPERTIES WITH_METAL ON)
+  enable_language(OBJCXX)
+else()
+  message(STATUS "FEW Metal backend is disabled.")
+  set_target_properties(fastemriwaveforms PROPERTIES WITH_METAL OFF)
+endif()
+
 # ---- Include sources ----
 add_subdirectory(src)
 
@@ -128,19 +166,3 @@ if(SKBUILD_STATE STREQUAL "sdist" OR SKBUILD_STATE STREQUAL "wheel")
     install(FILES CITATION.cff DESTINATION few)
   endif()
 endif()
-
-# ---- Print the list of options used for this build ----
-get_property(ALL_FEW_OPTION_NAMES GLOBAL PROPERTY FEW_OPTION_NAMES)
-
-# We assume here that:
-#
-# 1. The list of options is not empty (at least one FEW option was registered)
-# 2. All registered options exist as cache variables (since they are all defined
-#    in this same file before being registered)
-# 3. All cache variables have values (CMake cache variables always have a value,
-#    even if it's an empty string)
-message(STATUS "FEW options used for this build:")
-foreach(few_option_name ${ALL_FEW_OPTION_NAMES})
-  get_property(FEW_OPTION_VALUE CACHE ${few_option_name} PROPERTY VALUE)
-  message(STATUS "  ${few_option_name}: ${FEW_OPTION_VALUE}")
-endforeach()

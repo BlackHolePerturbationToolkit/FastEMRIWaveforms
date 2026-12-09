@@ -39,6 +39,7 @@ def annotate(file: str, message: str) -> None:
     flattened = " ".join(message.split())
     print(f"::error file={file}::{flattened}")
 
+
 # Names that are spelled differently in the two files and refer to the same
 # person. Keys and values are matched after normalisation, so only genuine
 # spelling differences need an entry here.

@@ -1,0 +1,102 @@
+from typing import Optional, Union
+
+import numpy as np
+
+from ...core.citations import REFERENCE
+from ...core.modules import (
+    xp_ndarray,
+)
+from ...interpolate.bsplines import (
+    StackedLinearBicubicBSplineEvaluator,
+)
+from ...parameters.models import KerrEccentricModelParameters
+from ..base import GridRegionAmplitudeBase
+from .common import load_region_amplitude_data
+
+
+class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
+    """Calculate waveform mode amplitudes in the Kerr eccentric equatorial regime with a bicubic spline + linear
+    interpolation scheme.
+
+    When called with arguments :math:`(a, p, e, x)`, these parameters are transformed into a set of
+    interpolation coordinates and the bicubic spline interpolant is evaluated at these coordinates for
+    all sets of coefficients. To interpolate in the :math"`a` direction, the bicubic spline is evaluated at
+    the adjacent grid points and a linear interpolation is performed.
+
+    This module is available for GPU and CPU.
+
+    args:
+        fp: The coefficients file name in `file_directory`.
+        **kwargs: Optional keyword arguments for the base classes:
+            :class:`few.amplitude.base.GridRegionAmplitudeBase`.
+    """
+
+    interp_dict: dict[str, StackedLinearBicubicBSplineEvaluator]
+    z_values: xp_ndarray
+
+    model_parameters_class = KerrEccentricModelParameters
+    default_filename = "ZNAmps_l10_m10_n55_DS2Outer.h5"
+    mode_builder_kwargs = dict(lmax=10, nmax=55)
+
+    shareable = True  # read-only once the interpolants are loaded
+
+    def _load_interpolants(self, file_path: str) -> None:
+        self.interp_dict = {}
+        for region_ref in ["A", "B"]:
+            w_knots, u_knots, z_knots, coeffs = load_region_amplitude_data(
+                file_path, region_ref=region_ref
+            )
+            # FEW v3 adopts a new polarisation convention under which these self-force amplitudes
+            # carry the opposite overall sign to the stored data, so flip the sign after loading.
+            coeffs *= -1
+            self.interp_dict[region_ref] = self.build_with_same_backend(
+                StackedLinearBicubicBSplineEvaluator,
+                args=[w_knots, u_knots, z_knots, coeffs],
+            )
+
+        num_modes_A = self.interp_dict["A"].num_grids
+        num_modes_B = self.interp_dict["B"].num_grids
+        assert num_modes_A == num_modes_B, (
+            "Number of modes in region A and region B must be the same."
+        )
+        assert num_modes_A == self.num_modes, (
+            "Number of modes in region A must match the number of modes specified by the mode indices."
+        )
+        self.z_values = self.xp.asarray(z_knots)
+
+    @classmethod
+    def module_references(cls) -> list[REFERENCE]:
+        """Return citations related to this module"""
+        return [REFERENCE.KERR_ECC_EQ] + super().module_references()
+
+    def _evaluate_amplitudes(
+        self,
+        a: Union[float, xp_ndarray],
+        p: Union[float, xp_ndarray],
+        e: Union[float, xp_ndarray],
+        x: Union[float, xp_ndarray],
+        mode_indices: Optional[Union[list, xp_ndarray]] = None,
+    ) -> xp_ndarray:
+        """
+        Subfunction for evaluating waveform mode amplitudes for a given set of parameters (a,p,e,x). This function must be implemented in child classes.
+
+        Args:
+            a: Dimensionless spin parameter of MBH.
+            p: Dimensionless semi-latus rectum.
+            e: Eccentricity.
+            x: Cosine of orbital inclination.
+            mode_indices: Indices of modes to be generated (optional; defaults to all modes). Must be
+                a 1D array of mode indices (i1, i2, i3, ...) where i1 is the index of the first mode
+                (l[i1], m[i1], k[i1], n[i1]), i2 is the index of the second mode (l[i2], m[i2], k[i2], n[i2]), etc.
+        Returns:
+            An array of complex mode amplitudes.
+        """
+        u, w, y, z, region_mask = self._grid_coordinates(a, p, e, x)
+        # evaluated at the spin coordinate of the first point (a trajectory has a single spin)
+        z = np.full(u.shape, z[0])
+        return self._evaluate_regions(
+            region_mask,
+            (w, u, z),
+            (self.interp_dict["A"], self.interp_dict["B"]),
+            mode_indices,
+        )

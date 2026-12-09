@@ -8,7 +8,11 @@ permissions:
 jobs:
   documentation-links:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.base.repo.full_name == 'BlackHolePerturbationToolkit/FastEMRIWaveforms'
+    # Skip all CI in repositories that opt out (e.g. private mirrors with
+    # no available runners): set repository variable FEW_CI_DISABLED=true.
+    if: >-
+      github.event.pull_request.base.repo.full_name == 'BlackHolePerturbationToolkit/FastEMRIWaveforms'
+      && vars.FEW_CI_DISABLED != 'true'
     steps:
       - uses: readthedocs/actions/preview@v1
         with:

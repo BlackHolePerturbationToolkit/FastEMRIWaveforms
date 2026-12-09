@@ -14,10 +14,13 @@
 # import sys
 # sys.path.insert(0, os.path.abspath('.'))
 
+import datetime
 import os
 import pathlib
 import typing
 from textwrap import dedent
+
+import yaml
 
 import few
 
@@ -26,38 +29,41 @@ if typing.TYPE_CHECKING:
 
 # -- Project information -----------------------------------------------------
 
+# Authors come from CITATION.cff, which also enters the Zenodo deposit
+with open(pathlib.Path(__file__).parents[2] / "CITATION.cff") as citation_file:
+    _citation = yaml.safe_load(citation_file)
+
 project = "few: Fast EMRI Waveforms"
-copyright = "2020, Michael Katz, Alvin Chua, Niels Warburton"
-author = "Michael Katz, Alvin Chua, Niels Warburton"
+author = ", ".join(
+    f"{a['given-names']} {a['family-names']}" for a in _citation["authors"]
+)
+copyright = f"2019-{datetime.date.today().year}, the FastEMRIWaveforms developers"
 
 # The full version, including alpha/beta/rc tags
 release = few.__version__
 
-
-# -- Copy example notebook --
+# -- Link example notebooks (adding a notebook to examples/ needs no change here) --
 root_dir = pathlib.Path(__file__).parent.parent.parent
 src_dir = root_dir / "examples"
 trg_dir = root_dir / "docs" / "source" / "tutorial"
 trg_dir.mkdir(parents=True, exist_ok=True)
 
-for example in (
-    "Trajectory_tutorial",
-    "Amplitude_tutorial",
-    "modeselect",
-    "modesummation",
-    "cubicspline",
-    "swsh",
-    "utility",
-    "waveform",
-    "Tutorial_1PAT1R"
-):
-    filename = example + ".ipynb"
-    if not (trg_dir / filename).is_file():
-        os.symlink(src_dir / filename, trg_dir / filename)
-try:
-    os.symlink(src_dir / "files", trg_dir / "files", target_is_directory=True)
-except FileExistsError:
-    pass
+# Remove links left behind by notebooks that were moved or deleted from examples/, and any
+# directories that leaves empty
+for path in sorted(trg_dir.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+    if path.is_symlink() and not path.exists():
+        path.unlink()
+    elif path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
+        path.rmdir()
+
+# Mirror every notebook of examples/ (Basic/, Advanced/, Tools/) as a symlink under the tutorial directory
+for notebook in sorted(src_dir.rglob("*.ipynb")):
+    if ".ipynb_checkpoints" in notebook.parts:
+        continue
+    link = trg_dir / notebook.relative_to(src_dir)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if not link.is_symlink() and not link.exists():
+        os.symlink(notebook, link)
 
 # -- General configuration ---------------------------------------------------
 
@@ -92,25 +98,24 @@ doctest_global_setup = """
 import few
 """
 doctest_global_cleanup = """
-few.utils.globals.reset(True)
+few.core.globals.reset(True)
 """
 
 intersphinx_mapping = {
-    "python": ("https://docs.python.org/3.11", None),
+    "python": ("https://docs.python.org/3", None),
 }
 
 linkcheck_ignore = [
     r"https://dx.doi.org/",
     r"https://hpc.pages.cnes.fr/.*",
     r"https://jupyterhub.cnes.fr/.*",
-    r"https://bhptoolkit.org/FastEMRIWaveforms/.*",
 ]
 
 myst_enable_extensions = [
     "colon_fence",
 ]
 
-myst_heading_anchors = 2
+myst_heading_anchors = 4
 myst_url_schemes = {
     "http": None,
     "https": None,
@@ -171,8 +176,24 @@ JINJA_ENV_PER_DOC = {
     "readme": {
         "substitutions": {
             "(PAPERS.bib)": "(PAPERS.md)",
-            "https://fastemriwaveforms.readthedocs.io/en/stable/user/install.html": "user/install.md",
-            " Please see the [documentation](https://fastemriwaveforms.readthedocs.io/en/stable) for further information on these modules.": "",
+            # README.md is included from docs/source, so make repository paths relative to it
+            "(.github/badges/bhptoolkit.svg)": "(../../.github/badges/bhptoolkit.svg)",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html": "user/install.md",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/user/backends.html": "user/backends.md",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/user/migration.html": "user/migration.md",
+            # The documentation link is redundant inside the documentation itself
+            "**Documentation:** <https://fastemriwaveforms.readthedocs.io/en/latest/>\n": "",
+        }
+    },
+    "CONTRIBUTING": {
+        # CONTRIBUTING.md links to the online docs so that it works on GitHub;
+        # point those links to the local pages when it is included here.
+        "substitutions": {
+            "https://fastemriwaveforms.readthedocs.io/en/latest/dev/feat.html": "dev/feat.md",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/dev/tests.html": "dev/tests.md",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/dev/doc.html": "dev/doc.md",
+            "https://fastemriwaveforms.readthedocs.io/en/latest/user/install.html": "user/install.md",
+            "(AI_POLICY.md)": "(https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms/blob/master/AI_POLICY.md)",
         }
     },
     "PAPERS": {

@@ -9,6 +9,9 @@ env:
 jobs:
   select:
     runs-on: ubuntu-latest
+    # Skip all CI in repositories that opt out (e.g. private mirrors with
+    # no available runners): set repository variable FEW_CI_DISABLED=true.
+    if: vars.FEW_CI_DISABLED != 'true'
     outputs:
       build: ${{ steps.select.outputs.build }}
       publish: ${{ steps.select.outputs.publish }}
@@ -44,6 +47,9 @@ jobs:
           echo "doc-tag=$FEWWHL_DOC_TAG" >> $GITHUB_OUTPUT
   version:
     runs-on: ubuntu-latest
+    # Skip all CI in repositories that opt out (e.g. private mirrors with
+    # no available runners): set repository variable FEW_CI_DISABLED=true.
+    if: vars.FEW_CI_DISABLED != 'true'
     outputs:
       version: ${{ steps.setuptools_scm.outputs.value }}
     steps:
@@ -127,7 +133,7 @@ jobs:
             cuda_image_tag: '13_1'
             cuda_pkg_tag: '13-1'
           - release: cpu
-            os: macos-15
+            os: macos-14
             kind: core
             arch: arm64
             macos_ver: 14.0
@@ -181,7 +187,6 @@ jobs:
           CIBW_ARCHS_MACOS: ${{ matrix.arch }}
           CIBW_CONFIG_SETTINGS: >
             cmake.define.FEW_WITH_GPU=OFF
-            cmake.define.FEW_MARCH=armv8.4-a
           CIBW_TEST_COMMAND: python -m few.tests --disable testfile
           CIBW_ENVIRONMENT: >
             SETUPTOOLS_SCM_PRETEND_VERSION="${{ needs.version.outputs.version }}"
@@ -196,7 +201,6 @@ jobs:
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
           CIBW_CONFIG_SETTINGS: >
             cmake.define.FEW_WITH_GPU=OFF
-            cmake.define.FEW_MARCH=${{ matrix.arch == 'x86_64' && 'x86-64-v2' || 'armv8-a' }}
           CIBW_ENVIRONMENT: >
             SETUPTOOLS_SCM_PRETEND_VERSION="${{ needs.version.outputs.version }}"
           CIBW_TEST_COMMAND: python -m few.tests --disable testfile

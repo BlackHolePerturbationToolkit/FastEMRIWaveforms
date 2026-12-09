@@ -6,31 +6,53 @@ Amplitude Package
 
 .. automodule:: few.amplitude
 
-.. autoclass:: few.amplitude.base.AmplitudeBase
+Amplitude Models
+~~~~~~~~~~~~~~~~
+
+.. automodule:: few.amplitude.models
     :members:
     :show-inheritance:
     :inherited-members:
 
-ROMAN Network
-^^^^^^^^^^^^^^
+Mode Generation
+~~~~~~~~~~~~~~~
 
-.. automodule:: few.amplitude.romannet
+.. automodule:: few.amplitude.generator
     :members:
     :show-inheritance:
-    :inherited-members:
 
-1D Cubic Spline Interpolation
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-.. automodule:: few.amplitude.ampinterp1d
+Mode Selection
+~~~~~~~~~~~~~~
+
+.. automodule:: few.amplitude.selector
     :members:
     :show-inheritance:
-    :inherited-members:
 
+Spin-Weighted Spherical Harmonics
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-2D Cubic Spline Interpolation
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.. automodule:: few.amplitude.ylm
+    :members:
+    :show-inheritance:
 
-.. automodule:: few.amplitude.ampinterp2d
+Mode Library
+~~~~~~~~~~~~
+
+.. automodule:: few.amplitude.library
+    :members:
+    :show-inheritance:
+
+Amplitude Results
+~~~~~~~~~~~~~~~~~
+
+.. automodule:: few.amplitude.result
+    :members:
+    :show-inheritance:
+
+Amplitude Base Classes
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: few.amplitude.base
     :members:
     :show-inheritance:
     :inherited-members:

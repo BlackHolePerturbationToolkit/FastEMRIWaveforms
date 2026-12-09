@@ -3,8 +3,13 @@ from typing import Optional
 
 import numpy as np
 
-from few.utils.citations import Citable
-from few.utils.constants import MTSUN_SI, YRSID_SI
+from ..core.citations import Citable
+from ..odeint.dopr853 import (
+    DEFAULT_ABS_TOL,
+    DEFAULT_PREDICTIVE_STEP_SIZE,
+    DEFAULT_REL_TOL,
+)
+from .result import TrajectoryResult
 
 
 class TrajectoryBase(Citable, abc.ABC):
@@ -19,161 +24,175 @@ class TrajectoryBase(Citable, abc.ABC):
     def __init__(self, *args, **kwargs):
         pass
 
-    @classmethod
     @abc.abstractmethod
-    def get_inspiral(self, *args, **kwargs):
-        """Inspiral Generator
+    def get_trajectory(
+        self,
+        input_parameters: dict[str, float]
+        | dict[str, np.ndarray[tuple[int], np.dtype[np.float64]]],
+        *args,
+        **kwargs,
+    ) -> TrajectoryResult:
+        """
+        Get the trajectory for the given input parameters. This is the main function that should be implemented by each trajectory module.
+        The specific arguments required will depend on the trajectory module being used.
 
-        @classmethod that requires a child class to have a get_inspiral method.
+        Parameters:
+            input_parameters: Dictionary of input parameters for the trajectory.
+            *args: Further arguments passed to the trajectory module.
+            **kwargs: kwargs passed to trajectory module.
 
-        raises:
-            NotImplementedError: The child class does not have this method.
-
+        Returns:
+            TrajectoryResult object containing the trajectory and associated information.
         """
         raise NotImplementedError
 
     def __call__(
         self,
+        input_parameters: dict[str, float]
+        | dict[str, np.ndarray[tuple[int], np.dtype[np.float64]]],
         *args,
+        duration: float,
+        integration_direction: str = "forwards",
+        fix_step_size: bool = False,
+        abs_tol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = DEFAULT_ABS_TOL,
+        rel_tol: float | np.ndarray[tuple[int], np.dtype[np.float64]] = DEFAULT_REL_TOL,
         in_coordinate_time: bool = True,
-        dt: float = 10.0,
-        T: float = 1.0,
         new_t: Optional[np.ndarray] = None,
-        spline_kwargs: Optional[dict] = None,
-        DENSE_STEPPING: bool = False,
-        buffer_length: int = 1000,
-        upsample: bool = False,
-        err: float = 1e-11,
-        fix_t: bool = False,
-        integrate_backwards: bool = False,
-        max_step_size: Optional[float] = None,
+        dt: Optional[float] = None,
+        t0: float = 0.0,
+        max_step_size: float = np.inf,
+        predictive_step_size: bool = DEFAULT_PREDICTIVE_STEP_SIZE,
+        output_forwards_result: bool = False,
         **kwargs,
-    ) -> tuple[np.ndarray]:
-        """Call function for trajectory interface.
+    ) -> TrajectoryResult:
+        """Call function for trajectory interface. Returns a TrajectoryResult object containing the trajectory and associated information.
 
-        This is the function for calling the creation of the
-        trajectory. Inputs define the output time spacing.
-
-        args:
-            *args: Input of variable number of arguments specific to the
-                inspiral model (see the trajectory class' `get_inspiral` method).
-                **Important Note**: M must be the first parameter of any model
-                that uses this base class.
-            in_coordinate_time: If True, the trajectory will be
-                outputted in coordinate time. If False, the trajectory will be
-                outputted in units of M. Default is True.
-            dt: Time step for output waveform in seconds. Also sets
-                initial step for integrator. Default is 10.0.
-            T: Total observation time in years. Sets the maximum time
-                for the integrator to run. Default is 1.0.
-            new_t: If given, this represents the final
-                time array at which the trajectory is analyzed. This is
-                performed by using a cubic spline on the integrator output.
-                Default is None.
-            spline_kwargs: If using upsampling, spline_kwargs
-                provides the kwargs desired for scipy.interpolate.CubicSpline.
-                Default is {}.
-            DENSE_STEPPING: If True, the trajectory used in the
+        Parameters:
+            input_parameters: Dictionary of input parameters for the trajectory. This should
+                include all necessary parameters to specify the initial state of the system, such as
+                mass ratio, eccentricity, etc. The specific parameters required will
+                depend on the trajectory module being used.
+            *args: Further arguments passed to the trajectory module.
+            duration: Total observation time in seconds. Sets the maximum time
+                for the integrator to run, and must be specified. If `integration_direction` is "both",
+                the trajectory will be integrated forwards until either the end of the trajectory is reached or time duration is reached,
+                and then (if any duration remains) is integrated backwards until the total duration has elapsed.
+            integration_direction: If "forwards", the trajectory will be integrated forwards in time.
+                If "backwards", the trajectory will be integrated backwards in time; time then decreases
+                along the returned trajectory, running from `t0` down to `-duration`, unless
+                `output_forwards_result` is set. If "both", the
+                trajectory will be integrated both forwards and backwards in time,
+                and the resulting `TrajectoryResult` will contain the full trajectory, spanning
+                negative to positive times about `t0`. Default is "forwards".
+            fix_step_size: If True, the trajectory used in the
                 integrator will be densely stepped at steps of :obj:`dt`. If False,
                 the integrator will determine its stepping. Default is False.
-            buffer_length: Sets the allocation of memory for
-                trajectory parameters. This should be the maximum length
-                expected for a trajectory. If it is reached, output arrays will be
-                extended, but this is more expensive than allocating a larger array
-                initially. Trajectories with default settings
-                will be ~100 points. Default is 1000.
-            upsample: If True, upsample, with a cubic spline,
-                the trajectories from 0 to T in steps of dt. Default is False.
-            err: Tolerance for integrator. Default is 1e-10.
+            abs_tol: Absolute tolerance for integrator.
                 Decreasing this parameter will give more steps over the
-                trajectory, but if it is too small, memory issues will occur as
-                the trajectory length will blow up. We recommend not adjusting
-                this parameter.
-            fix_T: If upsampling, this will affect excess
-                points in the t array. If True, it will shave any excess on the
-                trajectories arrays where the time is greater than the overall
-                time of the trajectory requested.
-            integrate_backwards: If True, the integrator will
-                run backwards in time. Default is False.
+                trajectory, but at a higher computational cost.
+                This is only used when `fix_step_size` is False.
+                If a single float is given, this will be applied to all state variables, with
+                the tolerance for orbital phase variables being scaled by the symmetric mass ratio.
+                If an array is given, it should have shape (num_state_variables,) and specify
+                the absolute tolerance for each state variable separately.
+                Default is :data:`few.odeint.dopr853.DEFAULT_ABS_TOL` (1e-9).
+            rel_tol: Relative tolerance for integrator.
+                Decreasing this parameter will give more steps over the
+                trajectory, but at a higher computational cost.
+                If a single float is given, this will be applied to all state variables.
+                If an array is given, it should have shape (num_state_variables,) and specify the
+                relative tolerance for each state variable separately.
+                This is only used when `fix_step_size` is False.
+                Default is 0.0 (no relative tolerance).
+            in_coordinate_time: If True, the trajectory will be
+                outputted in coordinate time. If False, the trajectory will be
+                outputted in units of M (total mass). Default is True.
+            dt: Time step for the output trajectory in seconds, when using dense stepping.
+                This is only used when `fix_step_size` is True. Default is None (not set).
+            new_t: If given, this represents the final time array at which the trajectory is
+                analyzed. For trajectory modules that perform adaptive ODE integration,
+                the output `TrajectoryResult` will be interpolated to this time array.
+                Assumed to follow the convention according to `in_coordinate_time`.
+                Default is None.
             max_step_size: If given, this will set the maximum step size for
                 the integrator (matching the convention according to `in_coordinate_time`).
-                Default is None (no maximum step size).
+                Default is `np.inf` (no maximum step size).
+            predictive_step_size: If True, the integrator's step-size controller also uses
+                a predictive (Gustafsson) estimate based on the previous accepted step, which
+                reduces the number of rejected steps. If False, only the standard error-based
+                controller is used. This is only used when `fix_step_size` is False.
+                Default is True.
+            output_forwards_result: If True, when `integration_direction` is "backwards",
+                the returned `TrajectoryResult` will be converted to a forward-integration result
+                (i.e., the initial conditions specified will be at the end of the trajectory, and
+                phase variables will be converted as if they were integrated forwards). Default is False.
             **kwargs: kwargs passed to trajectory module.
                 Default is {}.
 
         Returns:
-            Tuple of (t, p, e, Phi_phi, Phi_r, flux_norm).
-
-        Raises:
-            ValueError: If input parameters are not allowed in this model.
+            TrajectoryResult object containing the trajectory and associated information.
 
         """
-        if spline_kwargs is None:
-            spline_kwargs = {}
 
-        # add call kwargs to kwargs dictionary
-        kwargs["dt"] = dt
-        kwargs["T"] = T
-        kwargs["buffer_length"] = buffer_length
-        kwargs["err"] = err
-        kwargs["DENSE_STEPPING"] = DENSE_STEPPING
-        kwargs["integrate_backwards"] = integrate_backwards
+        if integration_direction not in ["forwards", "backwards", "both"]:
+            raise ValueError(
+                "Invalid integration direction. Must be 'forwards', 'backwards', or 'both'."
+            )
 
-        # convert from years to seconds
-        T = T * YRSID_SI
+        common_kwargs = dict(
+            abs_tol=abs_tol,
+            rel_tol=rel_tol,
+            fix_step_size=fix_step_size,
+            in_coordinate_time=in_coordinate_time,
+            dt=dt,
+            t0=t0,
+            max_step_size=max_step_size,
+            predictive_step_size=predictive_step_size,
+        )
 
-        # m1, m2 must be the first arguments
-        m1, m2 = args[:2]
-        # validate masses before any arithmetic so invalid inputs raise a clear
-        # ValueError rather than a ZeroDivisionError from the mass-ratio below
-        self.func.isvalid_m1(m1)
-        self.func.isvalid_m2(m2)
-        mu = m1 * m2 / (m1 + m2)
-        M = m1 + m2
-        Msec = M * MTSUN_SI
+        forwards_result = backwards_result = None
 
-        if max_step_size is None:
-            max_step_size = np.inf
+        if integration_direction != "backwards":
+            forwards_result = self.get_trajectory(
+                input_parameters,
+                *args,
+                duration=duration,
+                integrate_backwards=False,
+                output_forwards_result=output_forwards_result,
+                **common_kwargs,
+                **kwargs,
+            )
 
-        if in_coordinate_time:
-            kwargs["max_step_size"] = max_step_size * (mu / M) / Msec
-        else:
-            # convert max_step_size to coordinate time
-            if max_step_size is not None:
-                kwargs["max_step_size"] = max_step_size * (mu / M)
+        if integration_direction != "forwards":
+            if integration_direction == "both":
+                output_forwards_result = True
+                duration = duration - forwards_result.t[-1]
 
-        # inspiral generator that must be added to each trajectory class
-        out = self.get_inspiral(*args, **kwargs)
+            if duration > 0:
+                backwards_result = self.get_trajectory(
+                    input_parameters,
+                    *args,
+                    duration=duration,
+                    integrate_backwards=True,
+                    output_forwards_result=output_forwards_result,
+                    **common_kwargs,
+                    **kwargs,
+                )
 
-        # get time separate from the rest of the params
-        t = out[0]
-        params = out[1:]
+        if integration_direction == "forwards":
+            result = forwards_result
+        elif integration_direction == "backwards":
+            result = backwards_result
+        elif integration_direction == "both":
+            if backwards_result is not None:
+                # the backwards leg was converted to a forwards result above, so it runs from
+                # zero up to its duration; shift it onto negative times to meet the forwards leg
+                backwards_result.t -= backwards_result.t[-1] - backwards_result.t[0]
+                result = backwards_result + forwards_result
+            else:
+                result = forwards_result
 
-        # convert to dimensionless time
-        if in_coordinate_time is False:
-            t = t / Msec
+        if not fix_step_size and new_t is not None:
+            result = result(new_t)
 
-        if not upsample:
-            return (t,) + params
-        else:
-            if DENSE_STEPPING:
-                raise NotImplementedError  # TODO: support cubic spline for dense
-
-        if new_t is not None:
-            if isinstance(new_t, np.ndarray) is False:
-                raise ValueError("new_t parameter, if provided, must be numpy array.")
-
-        else:
-            # new time array for upsampling
-            new_t = np.arange(int(T / dt)) * dt
-
-        # upsample everything
-        upsamp_traj = self.inspiral_generator.eval_integrator_spline(new_t).T
-        if fix_t:
-            if np.any(upsamp_traj[1] == 0):
-                trunc_ind = np.where(upsamp_traj[1] == 0)[0][0]
-                upsamp_traj = upsamp_traj[:, :trunc_ind]
-                new_t = new_t[:trunc_ind]
-        out = tuple(upsamp_traj)
-
-        return (new_t,) + out
+        return result

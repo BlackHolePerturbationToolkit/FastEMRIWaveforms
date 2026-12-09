@@ -181,3 +181,6 @@ src/few/CITATION.cff
 *.DS_Store
 
 memray*
+
+# Ignore development environment folder
+/dev/

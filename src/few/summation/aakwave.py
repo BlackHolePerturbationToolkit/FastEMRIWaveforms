@@ -1,15 +1,16 @@
 # AAK summation module for Fast EMRI Waveforms
 
+from typing import Any, Mapping
+
 import numpy as np
 
-from few.utils.globals import get_logger
-
 # Python imports
-from ..utils.baseclasses import BackendLike, Pn5AAK
-from .base import SummationBase
+from ..core.modules import BackendLike
+from ..parameters.angles import OBSERVER_ANGLES, SOURCE_ANGLES
+from .base import InterpolatedTDSummationBase, SummationBase
 
 
-class AAKSummation(Pn5AAK, SummationBase):
+class AAKSummation(InterpolatedTDSummationBase):
     """Calculate an AAK waveform from an input trajectory.
 
     Please see the documentations for
@@ -23,13 +24,57 @@ class AAKSummation(Pn5AAK, SummationBase):
 
     args:
         **kwargs: Optional keyword arguments for the base classes:
-            :class:`few.utils.baseclasses.Pn5AAK`.
-            :class:`few.utils.baseclasses.SummationBase`.
+            :class:`few.summation.base.SummationBase`.
+
     """
 
-    def __init__(self, force_backend: BackendLike = None, **kwargs):
-        Pn5AAK.__init__(self)
-        SummationBase.__init__(self, **kwargs, force_backend=force_backend)
+    def __init__(
+        self,
+        trajectory_result,
+        mode_result=None,
+        output_frame: str = "detector",
+        /,
+        force_backend: BackendLike = None,
+        **kwargs,
+    ):
+        if output_frame != "detector":
+            raise NotImplementedError("AAK only produces detector-frame waveforms.")
+
+        SummationBase.__init__(
+            self,
+            trajectory_result,
+            mode_result,
+            output_frame,
+            **kwargs,
+            force_backend=force_backend,
+        )
+        self._check_observer_angles(trajectory_result.initial_conditions)
+
+        self.t_knots = self.xp.asarray(self.trajectory_result.t, dtype=np.float64)
+
+    @staticmethod
+    def _check_observer_angles(initial_conditions: Mapping[str, Any]) -> None:
+        """Raise if the observer-frame angles the AAK kernel needs are not all given.
+        Needed as the AAK doesn't trigger the normal angular parameter checks, as it
+        doesn't have a dedicated amplitude module.
+        """
+        observer = tuple(p.name for p in OBSERVER_ANGLES)
+        missing = [name for name in observer if name not in initial_conditions]
+        given_source = [p.name for p in SOURCE_ANGLES if p.name in initial_conditions]
+        if not missing and not given_source:
+            return
+        message = (
+            f"The AAK waveform needs the observer-frame angles ({', '.join(observer)})"
+        )
+        if missing:
+            message += f"; missing: {', '.join(missing)}"
+        message += "."
+        if given_source:
+            message += (
+                f" Source-frame angles ({', '.join(given_source)}) were given, but AAK does not "
+                "support source-frame viewing angles."
+            )
+        raise ValueError(message)
 
     @property
     def waveform_generator(self):
@@ -42,101 +87,66 @@ class AAKSummation(Pn5AAK, SummationBase):
 
     def sum(
         self,
-        tvec: np.ndarray,
-        m1: float,
-        a: float,
-        dist: float,
-        m2: float,
-        qS: float,
-        phiS: float,
-        qK: float,
-        phiK: float,
-        nmodes: int,
-        interp_t: np.ndarray,
-        interp_coeffs: np.ndarray,
         *args,
-        mich: bool = False,
-        dt: float = 10.0,
-        integrate_backwards: bool = False,
+        t0=None,
+        nmodes=None,
+        mich=False,
+        dt=None,
+        t_out=None,
+        time_derivative: bool = False,
         **kwargs,
-    ) -> None:
-        r"""Compute an AAK waveform from an input trajectory.
-
-        This function performs the AAK waveform summation and fills the waveform array in-place.
-
-        **Please note:** the 5PN trajectory and AAK waveform take the parameter
-        :math:`Y\equiv\cos{\iota}=L/\sqrt{L^2 + Q}` rather than :math:`x_I` as is accepted
-        for relativistic waveforms and in the generic waveform interface discussed above.
-        The generic waveform interface directly converts :math:`x_I` to :math:`Y`.
-
-        args:
-            tvec: Array containing the time values
-                associated with the sparse trajectory.
-            m1: Mass of massive black hole in solar masses.
-            a: Dimensionless spin of massive black hole.
-            p: Array containing the trajectory for values of
-                the semi-latus rectum.
-            e: Array containing the trajectory for values of
-                the eccentricity.
-            Y: Array containing the trajectory for values of
-                :math:`\cos{\iota}`. **Note**: This value is different from :math:`x_I`
-                used in the relativistic waveforms.
-            dist: Luminosity distance in Gpc.
-            Phi_phi: Array containing the trajectory for
-                :math:`\Phi_\phi`.
-            Phi_theta: Array containing the trajectory for
-                :math:`\Phi_\theta`.
-            Phi_r: Array containing the trajectory for
-                :math:`\Phi_r`.
-            m2: Mass of compact object in solar masses.
-            qS: Sky location polar angle in ecliptic
-                coordinates.
-            phiS: Sky location azimuthal angle in
-                ecliptic coordinates.
-            qK: Initial BH spin polar angle in ecliptic
-                coordinates.
-            phiK: Initial BH spin azimuthal angle in
-                ecliptic coordinates.
-            nmodes: Number of modes to analyze. This is determined by
-                the eccentricity.
-            *args (tuple, placeholder): Added to create flexibility when calling different
-                amplitude modules. It is not used.
-            mich: If True, produce waveform with
-                long-wavelength response approximation (hI, hII). Please
-                note this is not TDI. If False, return hplus and hcross.
-                Default is False.
-            dt: Time between samples in seconds
-                (inverse of sampling frequency). Default is 10.0.
-            **kwargs: Added to create flexibility when calling different
-                amplitude modules. It is not used.
-
+    ):
         """
+        Sum the waveform from the trajectory and mode data.
+
+        Note that the optional argument time_derivative is not supported by this summation module.
+        """
+        self._check_unused_sum_kwargs(kwargs)
+
+        if time_derivative:
+            raise NotImplementedError(
+                "time_derivative is not supported by AAKSummation; use LMKNInterpolatedTDModeSum."
+            )
+
+        # pull trajectory data off self.trajectory_result rather than taking it positionally
+        res = self.trajectory_result
+        t = np.ascontiguousarray(res.t, dtype=np.float64)
+        initial_params = res.initial_conditions
+        interp_coeffs = np.asarray(res.spline_coeffs[: len(t) - 1]).copy()
+
+        if nmodes is None:
+            # maximum eccentricity at any node
+            emax = max(res.get("e"))
+            nmodes = max(4, int(30 * emax))
+
+        # the kernel takes the sky location as a polar angle rather than a declination
+        # TODO: verify this is consistent with the GSF model choices?
+        qS = np.pi / 2 - initial_params["delta"]
+        phiS = initial_params["alpha"]
+        qK = initial_params["thetazS"]
+        phiK = initial_params["phizS"]
 
         fill_val = 1e-6
-        if qK < fill_val or qK > np.pi - fill_val:
-            get_logger().warning(
-                "qK is within 1e-6 of the poles. We shift this value automatically away from poles by 1e-6."
-            )
-            if qK < fill_val:
-                qK = fill_val
-            else:
-                qK = np.pi - fill_val
+        qK = min(max(qK, fill_val), np.pi - fill_val)
+        qS = min(max(qS, fill_val), np.pi - fill_val)
 
-        if qS < fill_val or qS > np.pi - fill_val:
-            get_logger().warning(
-                "qS is within 1e-6 of the poles. We shift this value automatically away from poles by 1e-6."
-            )
-            if qS < fill_val:
-                qS = fill_val
-            else:
-                qS = np.pi - fill_val
-
-        init_len = len(interp_t)
-
-        if integrate_backwards:
-            # For consistency with forward integration, we slightly shift the knots so that they line up at t=0
-            offset = tvec[-1] - int(tvec[-1] / dt) * dt
-            interp_t = interp_t - offset
+        (
+            t0,
+            delta_t,
+            knot_boundary_inds,
+            t_grid,
+            use_custom_t_grid,
+            unsorted,
+            inverse_sort_order,
+            _,
+        ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
+        # get_waveform reads the segment boundaries on the host to size its launch
+        knot_boundary_inds = np.asarray(
+            knot_boundary_inds.get()
+            if hasattr(knot_boundary_inds, "get")
+            else knot_boundary_inds,
+            dtype=np.int32,
+        )
 
         # if equatorial, set theta phase coefficients equal to phi counterparts
         # we check this by inspecting the first coefficient of Y
@@ -149,24 +159,29 @@ class AAKSummation(Pn5AAK, SummationBase):
             self.xp.asarray(interp_coeffs), [2, 0, 1]
         ).flatten()
 
-        # generate the waveform
+        # the knot times and segment boundaries stay on the host for every backend: get_waveform
+        # reads them on the CPU to size its launch, and copies them to the device itself
         self.waveform_generator(
-            self.waveform,
+            self.out,
             interp_coeffs_in,
-            m1,
-            a,
-            m2,
+            initial_params["M"],
+            initial_params["chi1"],
+            initial_params["mu"],
             qS,
             phiS,
             qK,
             phiK,
-            dist,
+            initial_params["distance"],
             nmodes,
             mich,
-            init_len,
-            self.num_pts,
-            dt,
-            interp_t,
+            len(t),
+            t,
+            knot_boundary_inds,
+            t0,
+            delta_t,
+            t_grid,
+            use_custom_t_grid,
         )
 
-        return
+        if unsorted:
+            self.out[:] = self.out[inverse_sort_order]

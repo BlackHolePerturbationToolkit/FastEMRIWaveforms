@@ -5,21 +5,21 @@ The `few` package can be tuned through the use of optional configuration options
 - A `few.ini` configuration file
 - Environment variables
 - Command-line arguments when using a compatible command-line utility
-- A Python object named the [`ConfigurationSetter`](few.utils.globals.ConfigurationSetter) which can be used right after importing the `few` module for the first time
+- A Python object named the [`ConfigurationSetter`](few.core.globals.ConfigurationSetter) which can be used right after importing the `few` module for the first time
 
 The `few.ini` file is searched, in priority order:
 
 - In your current working directory
 - In your [`platformdirs.user_config_path()`](https://github.com/tox-dev/platformdirs/) (e.g. `~/.config/few.ini`)
-- In your [`platformdirs.site_config_path()`](https://github.com/tox-dev/platformdirs/) (e.g. `/etc/xdg/few/v1.5/few.ini`)
+- In your [`platformdirs.site_config_path()`](https://github.com/tox-dev/platformdirs/) (e.g. `/etc/xdg/few/vX.Y/few.ini`, where `X.Y` is the major and minor version of FEW)
 
 The path to `few.ini` can be enforced by the `FEW_CONFIG_FILE` environment variable, or in command-line contexts, by the `-C` or `--config-file` argument.
 
-## Tunable utilities
+These options act on the logging of FEW, on its handling of unused keyword arguments, on the Numba JIT compilation of its Python kernels, on the selection of its
+[backends](backends.md) and on its [file manager](files.md). The options of the backends and of the file manager are
+described in their own pages, and all the options are listed in the [summary](#summary-of-configuration-options) below.
 
-These configuration options act on
-
-### Log level
+## Log level
 
 `few` handles logging of operations using the python `logging` standard module.
 Its logger can be accessed either directly through a call to
@@ -39,91 +39,27 @@ logger = few.get_logger()
 
 The default log level is `logging.WARNING` but this can be modified through the `log_level` configuration option.
 
-### Backends management
+## Unused keyword arguments
 
-Backends are plugin-like entities which can be used to delegate heavy computations to specific hardware like GPUs.
-By default, FEW will try to use the best available backend for each class that the user instantiates. It is however
-possible to enforce or prevent the use of specific backends through the `enabled_backends` options.
+Many `few` functions accept keyword arguments that they pass down to lower-level modules. A misspelt
+option (e.g. `rel_tool` instead of `rel_tol`) would then be passed along and silently ignored.
+Instead, `few` reports keyword arguments that reach the end of such a chain without being used,
+according to the `unused_kwargs` option:
 
-The list of available backends is:
+- `raise` (default): raise a `TypeError`, as Python does for an unexpected keyword argument
+- `warn`: log a warning through the `few` logger, once for each function and set of unused arguments
+- `ignore`: do nothing
 
-- `cpu`: Use the CPU itself for accelerated computations
-- `cuda12x`: Use a NVIDIA GPU with CUDA 12.x drivers
-- `cuda13x`: Use a NVIDIA GPU with CUDA 13.x drivers
+The same option applies to the names of the input parameters. The stages of a waveform each read
+the parameters they need from one dictionary, so a name that none of them understands (a typo, or
+a name from an earlier version such as `Phi_phi0` for `Phi_phi`) would also be ignored. With
+`raise`, such a name is a `ValueError` whose message suggests the name that replaces it.
 
-By default, all these backends can be used provided they are installed and have required software and hardware available.
-A class that supports only CPU will only attempt to use he `cpu` backend, whilst a class with hybrid GPU/CPU support will
-(usually) first attempt to use a CUDA backend (`cuda13x`, then `cuda12x`), in case of failure it will fallback to
-the `cpu` one.
+## Numba JIT cache
 
-When setting the `enabled_backends` option, all items present in that list will be loaded (and FEW will fail initializing
-if any in not loadable) while other items will be strictly disabled.
-
-Example:
-
-- On a computer with only a CPU, setting `enabled_backends = ['cpu']` will speed-up FEW loading process by disabling
-  the `cuda12x` and `cuda13x` backends and not even try loading them
-- On a computer with a NVIDIA GPU and CUDA 12.x drivers, setting `enabled_backends = ['cuda12x', 'cpu']` ensures that
-  the CUDA 12.x backend will be loaded and that CPU only classes are still supported. If for any reason, the CUDA 12.x backend
-  cannot be loaded, FEW will fail to run (and the message error should explain the failure and suggest mitigation strategies).
-
-
-(file-manager)=
-### File manager
-
-The `few` package requires external files of pre-computed coefficients which are too large to be bundled with the source code.
-These files are accessed through the `FileManager` global entity which takes care of locating these files, checking their integrity,
-and downloading missing files on request.
-
-The file manager is accessed through `few.get_file_manager()`
-
-This `FileManager` is highly tunable and propose the following options:
-
-(file-storage-path)=
-#### `file_storage_path`
-
-The *storage path* is the directory where the `FileManager` will first look for files.
-
-Its default value is built relative to [`platformdirs.user_data_dir()`](https://github.com/tox-dev/platformdirs/)
-(e.g. `~/.local/share/few/v1.5.1` on Linux systems)
-
-#### `file_download_path`
-
-The *download path* is the directory where the `FileManager` will download missing files.
-By default, it is a subdirectory of the *storage path* named `download`.
-
-#### `file_extra_paths`
-
-Extra paths are supplementary read-only directories where the file manager will search for requested files.
-They are provided as a ";"-separated list of paths.
-
-#### `file_registry_path`
-
-The *file registry* is a YAML file which lists known files which can be downloaded from FEW data repositories.
-It defines these data repositories and then, for each file, lists the repositories they can be found in, their tags and their checksums.
-
-A default `registry.yml` file is embedded with each version of `few` but one can provide a custom registry by setting its path
-through the `file_registry_path` option.
-
-#### `file_integrity_check`
-
-By default, the first time a file is requested to the `FileManager`, its integrity is checked and cached so that future request to that
-file are fast.
-
-This behaviour can be tuned to disable entirely integrity checks, or to perform these checks each and every time a given file is requested.
-
-The `file_integrity_check` option can thus take on the following values:
-
-- `always`: perform the integrity check each and every time
-- `once` (default): perform the integrity check once for the lifetime of the file manager
-- `never`: never check for integrity (even on download)
-
-#### `file_allow_download`
-
-If a file is requested but not found locally, the file manager can (and by default will) attempt to download it
-from data repositories defined in the file registry.
-
-This behavior can be switched off if FEW needs to run offline (for instance, on compute node with filtered network access).
+Some Python kernels of FEW are compiled at runtime with [Numba](https://numba.pydata.org/). By default, the compiled
+code is cached on disk so that it is not compiled again in later sessions. Set `numba_jit_cache` to False to
+disable the cache.
 
 ## Summary of configuration options
 
@@ -133,15 +69,19 @@ General configuration options:
 |---|---|---|---|---|---|
 | `log_level` | `log-level` | `FEW_LOG_LEVEL` | `--log-level` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |  |
 | `log_format` | `log-format` | `FEW_LOG_FORMAT` | `--log-format` | Any format string supported by [`logging.Formatter`](https://docs.python.org/3/library/logging.html#logging.Formatter) |  |
-| `enabled_backends` | `enabled-backends` | `FEW_ENABLED_BACKENDS` | `--enable-backend` | `cpu`, `cuda12x`, `cuda13x` | ";"-separated list of values. The CLI parameter can be used multiple time for each enabled backend. |
+| `unused_kwargs` | `unused-kwargs` | `FEW_UNUSED_KWARGS` | `--unused-kwargs` | `ignore`, `warn`, `raise` |  |
+| `enabled_backends` | `enabled-backends` | `FEW_ENABLED_BACKENDS` | `--enable-backend` | `cpu`, `cuda12x`, `cuda13x`, `metal` | ";"-separated list of values. The CLI parameter can be used multiple time for each enabled backend. |
 | `file_registry_path` | `file-registry` | `FEW_FILE_REGISTRY` | `--file-registry` | Path to a `registry.yml` file |  |
+| `file_extra_registry_paths` | `file-extra-registries` | `FEW_FILE_EXTRA_REGISTRIES` | `--extra-file-registry` | ";"-separated list of registry files | (1) |
 | `file_storage_path` | `file-storage-dir` | `FEW_FILE_STORAGE_DIR` | `--storage-dir` | Absolute path, or relative to current working directory | Directory must already exist |
 | `file_download_path` | `file-download-dir` | `FEW_FILE_DOWNLOAD_DIR` | `--download-dir` | Absolute path, or relative to the storage directory |  |
 | `file_allow_download` | `file-allow-download` | `FEW_FILE_ALLOW_DOWNLOAD` | `--(no-)file-download` | Truthy (`yes`, `true`, `on`, `1`) or Falsy (`no`, `false`, `off`, `0`) value |  |
 | `file_integrity_check` | `file-integrity-check` | `FEW_FILE_INTEGRITY_CHECK` | `--file-integrity-check` | `never`, `once`, `always`  |  |
 | `file_extra_paths` | `file-extra-paths` | `FEW_FILE_EXTRA_PATHS` | `--extra-path` | ";"-separated list of directories | (1) |
+| `file_disabled_tags` |  | `FEW_DISABLED_TAGS` |  | ";"-separated list of file tags | (1) |
+| `numba_jit_cache` | `numba-jit-cache` | `FEW_NUMBA_JIT_CACHE` | `--(no-)numba-jit-cache` | True or False | Default: True |
 
-(1) Extra paths are cumulated between option sources. *i.e.* the final options contains all paths from the config file, the environment variable and the CLI option.
+(1) Values are cumulated between option sources, *i.e.* the final option contains all the values from the config file, the environment variable and the CLI option.
 
 In command line contexts, the help message will usually only contain the options specific to the utility you are currently running.
 To check if a utility is compatible with the previous CLI options, use the `-H` or `--config-help` argument to obtain the help message
@@ -166,7 +106,7 @@ Unless stated otherwise, command-line arguments take precedence over environment
 ## Configuration setter
 
 If you need to update configuration settings in a given script, or in an interactive Python context (terminal, notebook),
-this can be done using the [*configuration setter*](few.utils.globals.ConfigurationSetter).
+this can be done using the [*configuration setter*](few.core.globals.ConfigurationSetter).
 
 ```{important}
 The Configuration Setter can only be used right after importing `few`.
@@ -193,7 +133,7 @@ customize configuration options. Note that these methods can be chained directly
     ).add_file_extra_paths("/tmp/few_data")
 ```
 
-Options defined in the [*configuration setter*](few.utils.globals.ConfigurationSetter) can be applied
+Options defined in the [*configuration setter*](few.core.globals.ConfigurationSetter) can be applied
 immediately by calling the `finalize()` method like:
 
 ```{eval-rst}
@@ -215,7 +155,7 @@ automatically at a latter stage:
     few.get_config_setter().set_log_level("debug")
 
     # Build a FEW object
-    amp = few.amplitude.romannet.RomanAmplitude()
+    amp = few.amplitude.models.SchwarzEccentricRomanAmplitude()
 
 .. testoutput:: cfg-implicit-finalized
 

@@ -1,9 +1,11 @@
 import dataclasses
 import enum
+import platform
+import sys
 import types
 import typing
 
-from ..utils.exceptions import FewException
+from ..core.exceptions import FewException
 
 
 class BackendUnavailableException(FewException):
@@ -62,10 +64,27 @@ class MissingHardware(BackendUnavailableException):
 @dataclasses.dataclass
 class BackendMethods:
     pyWaveform: typing.Callable[(...), None]
+    interp1D: typing.Callable[(...), None]
+    interp1D_mirror_uniform: typing.Callable[(...), None]
+    interp1D_nak_uniform: typing.Callable[(...), None]
+    interp1D_clamped_uniform: typing.Callable[(...), None]
     interp2D: typing.Callable[(...), None]
+    interp2D_mirror_uniform: typing.Callable[(...), None]
+    interp2D_nak_uniform: typing.Callable[(...), None]
+    interp2D_clamped_uniform: typing.Callable[(...), None]
+    interp3D_bivariate_linear: typing.Callable[(...), None]
+    interp3D_mirror_uniform: typing.Callable[(...), None]
+    interp3D_nak_uniform: typing.Callable[(...), None]
+    interp3D_clamped_uniform: typing.Callable[(...), None]
+    interp4D_quadvariate_bspline: typing.Callable[(...), None]
+    interp4D_mirror_uniform: typing.Callable[(...), None]
+    interp4D_nak_uniform: typing.Callable[(...), None]
+    interp4D_clamped_uniform: typing.Callable[(...), None]
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
-    get_waveform_generic_fd_wrap: typing.Callable[(...), None]
+    get_waveform_half_wrap: typing.Callable[(...), None]
+    get_fd_bin_ranges_wrap: typing.Callable[(...), None]
+    get_waveform_fd_wrap: typing.Callable[(...), None]
     neural_layer_wrap: typing.Callable[(...), None]
     transform_output_wrap: typing.Callable[(...), None]
     xp: types.ModuleType
@@ -78,10 +97,27 @@ class Backend:
     """Backend unique name"""
 
     pyWaveform: typing.Callable[(...), None]
+    interp1D: typing.Callable[(...), None]
+    interp1D_mirror_uniform: typing.Callable[(...), None]
+    interp1D_nak_uniform: typing.Callable[(...), None]
+    interp1D_clamped_uniform: typing.Callable[(...), None]
     interp2D: typing.Callable[(...), None]
+    interp2D_mirror_uniform: typing.Callable[(...), None]
+    interp2D_nak_uniform: typing.Callable[(...), None]
+    interp2D_clamped_uniform: typing.Callable[(...), None]
+    interp3D_bivariate_linear: typing.Callable[(...), None]
+    interp3D_mirror_uniform: typing.Callable[(...), None]
+    interp3D_nak_uniform: typing.Callable[(...), None]
+    interp3D_clamped_uniform: typing.Callable[(...), None]
+    interp4D_quadvariate_bspline: typing.Callable[(...), None]
+    interp4D_mirror_uniform: typing.Callable[(...), None]
+    interp4D_nak_uniform: typing.Callable[(...), None]
+    interp4D_clamped_uniform: typing.Callable[(...), None]
     interpolate_arrays_wrap: typing.Callable[(...), None]
     get_waveform_wrap: typing.Callable[(...), None]
-    get_waveform_generic_fd_wrap: typing.Callable[(...), None]
+    get_waveform_half_wrap: typing.Callable[(...), None]
+    get_fd_bin_ranges_wrap: typing.Callable[(...), None]
+    get_waveform_fd_wrap: typing.Callable[(...), None]
     neural_layer_wrap: typing.Callable[(...), None]
     transform_output_wrap: typing.Callable[(...), None]
 
@@ -101,6 +137,9 @@ class Backend:
         GPU = enum.auto()
         """Flag indicating that backend uses GPU hardware"""
 
+        METAL = enum.auto()
+        """Flag indicating that backend runs the time-domain mode summation with Apple Metal"""
+
         NONE = 0
         """Special flag representing no activated feature"""
 
@@ -111,10 +150,27 @@ class Backend:
         self.name = name
 
         self.pyWaveform = methods.pyWaveform
+        self.interp1D = methods.interp1D
+        self.interp1D_mirror_uniform = methods.interp1D_mirror_uniform
+        self.interp1D_nak_uniform = methods.interp1D_nak_uniform
+        self.interp1D_clamped_uniform = methods.interp1D_clamped_uniform
         self.interp2D = methods.interp2D
+        self.interp2D_mirror_uniform = methods.interp2D_mirror_uniform
+        self.interp2D_nak_uniform = methods.interp2D_nak_uniform
+        self.interp2D_clamped_uniform = methods.interp2D_clamped_uniform
+        self.interp3D_bivariate_linear = methods.interp3D_bivariate_linear
+        self.interp3D_mirror_uniform = methods.interp3D_mirror_uniform
+        self.interp3D_nak_uniform = methods.interp3D_nak_uniform
+        self.interp3D_clamped_uniform = methods.interp3D_clamped_uniform
+        self.interp4D_quadvariate_bspline = methods.interp4D_quadvariate_bspline
+        self.interp4D_mirror_uniform = methods.interp4D_mirror_uniform
+        self.interp4D_nak_uniform = methods.interp4D_nak_uniform
+        self.interp4D_clamped_uniform = methods.interp4D_clamped_uniform
         self.interpolate_arrays_wrap = methods.interpolate_arrays_wrap
         self.get_waveform_wrap = methods.get_waveform_wrap
-        self.get_waveform_generic_fd_wrap = methods.get_waveform_generic_fd_wrap
+        self.get_waveform_half_wrap = methods.get_waveform_half_wrap
+        self.get_fd_bin_ranges_wrap = methods.get_fd_bin_ranges_wrap
+        self.get_waveform_fd_wrap = methods.get_waveform_fd_wrap
         self.neural_layer_wrap = methods.neural_layer_wrap
         self.transform_output_wrap = methods.transform_output_wrap
         self.xp = methods.xp
@@ -157,6 +213,11 @@ class Backend:
         """Shortcut to check whether a backend uses CUDA devices"""
         return self.supports(feature=Backend.Feature.CUDA)
 
+    @property
+    def uses_metal(self) -> bool:
+        """Shortcut to check whether a backend runs the time-domain mode summation on Apple Metal"""
+        return self.supports(feature=Backend.Feature.METAL)
+
 
 class CpuBackend(Backend):
     """Implementation of the CPU backend"""
@@ -165,7 +226,7 @@ class CpuBackend(Backend):
     def cpu_methods_loader() -> BackendMethods:
         try:
             import few_backend_cpu.pyAAK
-            import few_backend_cpu.pyAmpInterp2D
+            import few_backend_cpu.pyAmpInterp
             import few_backend_cpu.pyinterp
             import few_backend_cpu.pymatmul
         except (ModuleNotFoundError, ImportError) as e:
@@ -182,10 +243,27 @@ class CpuBackend(Backend):
 
         return BackendMethods(
             pyWaveform=few_backend_cpu.pyAAK.pyWaveform,
-            interp2D=few_backend_cpu.pyAmpInterp2D.interp2D,
+            interp1D=few_backend_cpu.pyAmpInterp.interp1D,
+            interp2D=few_backend_cpu.pyAmpInterp.interp2D,
+            interp3D_bivariate_linear=few_backend_cpu.pyAmpInterp.interp3D_bivariate_bspline_plus_linear,
+            interp1D_mirror_uniform=few_backend_cpu.pyAmpInterp.interp1D_mirror_uniform,
+            interp1D_nak_uniform=few_backend_cpu.pyAmpInterp.interp1D_nak_uniform,
+            interp1D_clamped_uniform=few_backend_cpu.pyAmpInterp.interp1D_clamped_uniform,
+            interp2D_mirror_uniform=few_backend_cpu.pyAmpInterp.interp2D_mirror_uniform,
+            interp2D_nak_uniform=few_backend_cpu.pyAmpInterp.interp2D_nak_uniform,
+            interp2D_clamped_uniform=few_backend_cpu.pyAmpInterp.interp2D_clamped_uniform,
+            interp3D_mirror_uniform=few_backend_cpu.pyAmpInterp.interp3D_mirror_uniform,
+            interp3D_nak_uniform=few_backend_cpu.pyAmpInterp.interp3D_nak_uniform,
+            interp3D_clamped_uniform=few_backend_cpu.pyAmpInterp.interp3D_clamped_uniform,
+            interp4D_quadvariate_bspline=few_backend_cpu.pyAmpInterp.interp4D_quadvariate_bspline,
+            interp4D_mirror_uniform=few_backend_cpu.pyAmpInterp.interp4D_mirror_uniform,
+            interp4D_nak_uniform=few_backend_cpu.pyAmpInterp.interp4D_nak_uniform,
+            interp4D_clamped_uniform=few_backend_cpu.pyAmpInterp.interp4D_clamped_uniform,
             interpolate_arrays_wrap=few_backend_cpu.pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=few_backend_cpu.pyinterp.get_waveform_wrap,
-            get_waveform_generic_fd_wrap=few_backend_cpu.pyinterp.get_waveform_generic_fd_wrap,
+            get_waveform_half_wrap=few_backend_cpu.pyinterp.get_waveform_half_wrap,
+            get_fd_bin_ranges_wrap=few_backend_cpu.pyinterp.get_fd_bin_ranges_wrap,
+            get_waveform_fd_wrap=few_backend_cpu.pyinterp.get_waveform_fd_wrap,
             neural_layer_wrap=few_backend_cpu.pymatmul.neural_layer_wrap,
             transform_output_wrap=few_backend_cpu.pymatmul.transform_output_wrap,
             xp=numpy,
@@ -200,6 +278,61 @@ class CpuBackend(Backend):
             name="cpu",
             methods=self.cpu_methods_loader(),
             features=Backend.Feature.NUMPY,
+        )
+
+
+class MetalBackend(Backend):
+    """Apple Silicon hybrid backend: NumPy arrays and the CPU backend's compiled methods, with the
+    time-domain mode summation running on the GPU through Metal.
+
+    It is never selected automatically: request it with ``force_backend="metal"``.
+
+    Metal has no double-precision arithmetic. ``precision="single"`` sums as the other backends
+    do (base phases reduced in double precision on the CPU, the rest in single precision);
+    ``precision="double"`` uses double-single arithmetic (pairs of floats, ~48 significant bits),
+    which agrees with the CPU backend to ~1e-12. Summations with mode grouping run on the CPU.
+    """
+
+    def __init__(self):
+        name = "metal"
+        if sys.platform != "darwin" or platform.machine() != "arm64":
+            raise MissingHardware("The 'metal' backend requires an Apple Silicon Mac.")
+
+        try:
+            import few_backend_metal.pyinterp as metal_pyinterp
+        except (ModuleNotFoundError, ImportError) as error:
+            raise BackendNotInstalled(
+                "The 'metal' backend was not built into this FEW installation."
+            ) from error
+
+        methods = CpuBackend.cpu_methods_loader()
+        try:
+            self._metal_summation = metal_pyinterp.MetalSummation()
+        except RuntimeError as error:
+            raise SoftwareException(
+                "The 'metal' backend could not create its Metal pipeline."
+            ) from error
+
+        cpu_get_waveform_wrap = methods.get_waveform_wrap
+        metal_get_waveform_wrap = self._metal_summation.get_waveform_wrap
+        # position of `group_modes` in the arguments of get_waveform_wrap
+        group_modes_position = 14
+
+        def get_waveform_wrap(*args, time_derivative=False, **kwargs):
+            if args[group_modes_position]:
+                return cpu_get_waveform_wrap(
+                    *args, time_derivative=time_derivative, **kwargs
+                )
+            return metal_get_waveform_wrap(
+                *args, time_derivative=time_derivative, **kwargs
+            )
+
+        methods.get_waveform_wrap = get_waveform_wrap
+        Feature = Backend.Feature
+        super().__init__(
+            name=name,
+            methods=methods,
+            features=Feature.NUMPY | Feature.GPU | Feature.METAL,
         )
 
 
@@ -268,7 +401,7 @@ class _CudaBackend(Backend):
             ) from e
 
         try:
-            cupy_cuda_ver = cupy.cuda.get_local_runtime_version() // 1000
+            cupy_cuda_ver = cupy.cuda.runtime.runtimeGetVersion() // 1000
         except RuntimeError as e:
             raise SoftwareException("CuPy could not detect runtime version") from e
 
@@ -316,7 +449,7 @@ class _CudaBackend(Backend):
         import importlib
         import pathlib
 
-        from ..utils.exceptions import ExceptionGroup
+        from ..core.exceptions import ExceptionGroup
 
         try:
             nvidia_root = pathlib.Path(
@@ -493,7 +626,7 @@ class _CudaMajorBackend(_CudaBackend):
 
         try:
             pyAAK = importlib.import_module(module + ".pyAAK")
-            pyAmpInterp2D = importlib.import_module(module + ".pyAmpInterp2D")
+            pyAmpInterp = importlib.import_module(module + ".pyAmpInterp")
             pyinterp = importlib.import_module(module + ".pyinterp")
             pymatmul = importlib.import_module(module + ".pymatmul")
         except (ModuleNotFoundError, ImportError) as e:
@@ -511,10 +644,27 @@ class _CudaMajorBackend(_CudaBackend):
 
         return BackendMethods(
             pyWaveform=pyAAK.pyWaveform,
-            interp2D=pyAmpInterp2D.interp2D,
+            interp1D=pyAmpInterp.interp1D,
+            interp2D=pyAmpInterp.interp2D,
+            interp3D_bivariate_linear=pyAmpInterp.interp3D_bivariate_bspline_plus_linear,
+            interp1D_mirror_uniform=pyAmpInterp.interp1D_mirror_uniform,
+            interp1D_nak_uniform=pyAmpInterp.interp1D_nak_uniform,
+            interp1D_clamped_uniform=pyAmpInterp.interp1D_clamped_uniform,
+            interp2D_mirror_uniform=pyAmpInterp.interp2D_mirror_uniform,
+            interp2D_nak_uniform=pyAmpInterp.interp2D_nak_uniform,
+            interp2D_clamped_uniform=pyAmpInterp.interp2D_clamped_uniform,
+            interp3D_mirror_uniform=pyAmpInterp.interp3D_mirror_uniform,
+            interp3D_nak_uniform=pyAmpInterp.interp3D_nak_uniform,
+            interp3D_clamped_uniform=pyAmpInterp.interp3D_clamped_uniform,
+            interp4D_quadvariate_bspline=pyAmpInterp.interp4D_quadvariate_bspline,
+            interp4D_mirror_uniform=pyAmpInterp.interp4D_mirror_uniform,
+            interp4D_nak_uniform=pyAmpInterp.interp4D_nak_uniform,
+            interp4D_clamped_uniform=pyAmpInterp.interp4D_clamped_uniform,
             interpolate_arrays_wrap=pyinterp.interpolate_arrays_wrap,
             get_waveform_wrap=pyinterp.get_waveform_wrap,
-            get_waveform_generic_fd_wrap=pyinterp.get_waveform_generic_fd_wrap,
+            get_waveform_half_wrap=pyinterp.get_waveform_half_wrap,
+            get_fd_bin_ranges_wrap=pyinterp.get_fd_bin_ranges_wrap,
+            get_waveform_fd_wrap=pyinterp.get_waveform_fd_wrap,
             neural_layer_wrap=pymatmul.neural_layer_wrap,
             transform_output_wrap=pymatmul.transform_output_wrap,
             xp=cupy,
@@ -592,11 +742,14 @@ KNOWN_BACKENDS = {
     "cuda13x": Cuda13xBackend,
     "cuda12x": Cuda12xBackend,
     "cpu": CpuBackend,
+    "metal": MetalBackend,
 }
 """List of existing backends, per default order of preference."""
 
 CUDA_BACKENDS: typing.List[str] = [
-    name for name in KNOWN_BACKENDS if name != "cpu"
+    name
+    for name, backend in KNOWN_BACKENDS.items()
+    if issubclass(backend, _CudaBackend)
 ]
 """Names of CUDA backends, per default order of preference (newest CUDA major
 first). Single source of truth for CUDA-backend ordering; other modules
@@ -628,6 +781,28 @@ class BackendStatusUnavailable:
     """Backend could not be loaded due to exception"""
 
     reason: BackendUnavailableException
+
+
+def _without_tracebacks(exc: BaseException) -> BaseException:
+    """Drop the tracebacks along an exception's cause/context chain, in place, and return it.
+
+    A backend's load failure is stored for the life of the process. Its tracebacks reference
+    the frames of the failed attempt, which link back through their callers to whatever object
+    first requested a backend, keeping that object (for an amplitude model, ~10 GB) alive.
+    The exception types and messages are kept for re-raising, and on Python 3.11+ the formatted
+    traceback is attached as a note, so the failure can still be diagnosed.
+    """
+    if hasattr(exc, "add_note"):
+        import traceback
+
+        exc.add_note("".join(traceback.format_exception(exc)))
+    seen = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        current.with_traceback(None)
+        current = current.__cause__ or current.__context__
+    return exc
 
 
 class BackendAccessException(FewException):
@@ -692,7 +867,7 @@ class BackendsManager:
         try:
             new_status = BackendStatusLoaded(instance=KNOWN_BACKENDS[backend_name]())
         except BackendUnavailableException as e:
-            new_status = BackendStatusUnavailable(reason=e)
+            new_status = BackendStatusUnavailable(reason=_without_tracebacks(e))
 
         self._registry[backend_name] = new_status
         return new_status
@@ -742,7 +917,7 @@ class BackendsManager:
                     )
                 )
 
-        from ..utils.exceptions import ExceptionGroup
+        from ..core.exceptions import ExceptionGroup
 
         raise BackendAccessException(
             "Could not access any of the following backends which are either disabled or unavailable: {}".format(

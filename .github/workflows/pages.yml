@@ -4,6 +4,9 @@ on:
 jobs:
   select:
     runs-on: ubuntu-latest
+    # Skip all CI in repositories that opt out (e.g. private mirrors with
+    # no available runners): set repository variable FEW_CI_DISABLED=true.
+    if: vars.FEW_CI_DISABLED != 'true'
     outputs:
       build: ${{ steps.select.outputs.build }}
       publish: ${{ steps.select.outputs.publish }}
@@ -70,7 +73,7 @@ jobs:
         id: restore_cache
         with:
           path: local_cache
-          key: ${{ hashFiles('src/few/files/registry.yml') }}
+          key: ${{ hashFiles('src/few/core/files/registry.yml') }}
       - name: Export configuration options to force using prefetched cache of files
         if: steps.restore_cache.outputs.cache-hit == 'true'
         run: |
@@ -83,14 +86,16 @@ jobs:
       - name: Run notebook examples
         if: needs.select.outputs.notebooks == 'true'
         run: |
-          jupyter nbconvert --execute --clear-output examples/Trajectory_tutorial.ipynb
-          jupyter nbconvert --execute --clear-output examples/Amplitude_tutorial.ipynb
-          jupyter nbconvert --execute --clear-output examples/modeselect.ipynb
-          jupyter nbconvert --execute --clear-output examples/modesummation.ipynb
-          jupyter nbconvert --execute --clear-output examples/cubicspline.ipynb
-          jupyter nbconvert --execute --clear-output examples/swsh.ipynb
-          jupyter nbconvert --execute --clear-output examples/utility.ipynb
-          jupyter nbconvert --execute --clear-output examples/waveform.ipynb
+          jupyter nbconvert --execute --clear-output \
+            examples/Basic/Trajectories/generating_emri_trajectories.ipynb \
+            examples/Basic/Amplitudes/computing_mode_amplitudes.ipynb \
+            examples/Basic/Waveforms/generating_a_waveform.ipynb \
+            examples/Basic/Waveforms/time_vs_frequency_domain.ipynb \
+            examples/Tools/geodesic_utilities.ipynb \
+            examples/Tools/splines.ipynb \
+            examples/Tools/mode_selection.ipynb \
+            examples/Tools/mode_summation.ipynb \
+            examples/Tools/spin_weighted_spherical_harmonics.ipynb
       - name: Build documentation
         run: |
           sphinx-build -M html docs/source docs/build \

@@ -4,23 +4,9 @@
 Utilities
 ----------
 
-.. automodule:: few.utils
-
-Mode Filtering
-~~~~~~~~~~~~~~~
-
-.. automodule:: few.utils.modeselector
-    :show-inheritance:
-    :members:
-    :inherited-members:
-
-(-2) Spin-Weighted Spherical Harmonics
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. automodule:: few.utils.ylm
-    :show-inheritance:
-    :members:
-    :inherited-members:
+The ``few.utils`` package holds tools for working with the waveforms produced by FEW. Its other modules are
+deprecated aliases kept for backwards compatibility, whose contents have moved to ``few.core``,
+``few.numerics``, ``few.parameters`` and ``few.constants``.
 
 Frequency Domain Utilities
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -33,23 +19,65 @@ Frequency Domain Utilities
 Analysis and Other Tools
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. automodule:: few.utils.utility
+.. automodule:: few.utils.analysis
     :members:
     :show-inheritance:
     :inherited-members:
+
+Constants
+~~~~~~~~~
+
+.. automodule:: few.constants
+    :members:
+
+Numerical Tools
+----------------
+
+.. automodule:: few.numerics
 
 Elliptic integrals (Legendre and Carlson symmetric forms)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. automodule:: few.utils.elliptic
+.. automodule:: few.numerics.elliptic
     :members:
     :show-inheritance:
     :inherited-members:
 
-PN Parameter Mapping Utilities
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Spin-weighted spherical harmonics
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. automodule:: few.utils.mappings.pn
+.. automodule:: few.numerics.harmonics
     :members:
     :show-inheritance:
-    :inherited-members:
+
+Root finders
+~~~~~~~~~~~~~
+
+.. automodule:: few.numerics.roots
+    :members:
+    :private-members: _solveCubic, _brentq_jit
+
+Floating-point tolerances
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: few.numerics.tolerance
+    :members:
+
+Array helpers
+~~~~~~~~~~~~~~
+
+.. automodule:: few.numerics.arrays
+    :members:
+
+Spline evaluation kernels
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: few.numerics.splines
+    :members:
+
+Stacked cubic splines
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. autoclass:: few.interpolate.piecewise.StackedCubicSplineInterpolant
+    :members:
+    :show-inheritance:

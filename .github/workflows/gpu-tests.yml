@@ -1,0 +1,116 @@
+name: GPU tests (self-hosted)
+on:
+  push:
+    branches: [refactoring]
+  pull_request:
+  workflow_dispatch:
+  # The full suite, heavy tests included, every night. GitHub only starts scheduled
+  # workflows from the default branch, so this takes effect once this file is there.
+  schedule:
+    - cron: '0 2 * * *'
+# One run per branch/PR at a time; a new push cancels the stale run so the
+# single GPU node doesn't build up a queue.
+concurrency:
+  group: gpu-tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gpu_tests:
+    name: Build with CUDA ${{ matrix.cuda }} and run tests
+    runs-on: [self-hosted, linux, x64, gpu]
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cuda: '13'
+            cuda_home: ${{ vars.FEW_CUDA13_HOME || '/usr/local/cuda-13.4' }}
+    env:
+      # Both live on the runner and persist between runs; override with
+      # repository variables if the node layout changes.
+      FEW_CONDA_ROOT: ${{ vars.FEW_CONDA_ROOT }}
+      FEW_CI_CACHE: ${{ vars.FEW_CI_CACHE }}
+      PYTHON_VERSION: '3.12'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create a fresh conda environment
+        run: |
+          CONDA_ROOT="${FEW_CONDA_ROOT:-$HOME/miniforge3}"
+          ENV_PREFIX="$RUNNER_TEMP/few-env"
+          rm -rf "$ENV_PREFIX"
+          "$CONDA_ROOT/bin/conda" create -y -p "$ENV_PREFIX" \
+            -c conda-forge --override-channels \
+            python="$PYTHON_VERSION" cxx-compiler cmake ninja
+          # Every later bash step sources this file (via BASH_ENV), so the
+          # conda compilers and the selected CUDA toolkit are always active.
+          cat > "$RUNNER_TEMP/ci-env.sh" <<EOF
+          source "$CONDA_ROOT/etc/profile.d/conda.sh"
+          conda activate "$ENV_PREFIX"
+          export PATH="${{ matrix.cuda_home }}/bin:\$PATH"
+          export LD_LIBRARY_PATH="${{ matrix.cuda_home }}/lib64:\${LD_LIBRARY_PATH:-}"
+          EOF
+          echo "BASH_ENV=$RUNNER_TEMP/ci-env.sh" >> "$GITHUB_ENV"
+          echo "FEW_CI_CACHE=${FEW_CI_CACHE:-$HOME/few-ci-cache}" >> "$GITHUB_ENV"
+          # Keep Numba's compiled functions between runs (see "Stabilise source
+          # timestamps" below), rather than recompiling them all in every run.
+          echo "NUMBA_CACHE_DIR=${FEW_CI_CACHE:-$HOME/few-ci-cache}/numba" >> "$GITHUB_ENV"
+      - name: Show GPU and toolchain
+        run: |
+          nvidia-smi
+          which python nvcc
+          nvcc --version
+          $CXX --version | head -1
+      - name: Install package with GPU backend
+        run: |
+          python -m pip install \
+            "cupy-cuda${{ matrix.cuda }}x" "nvidia-cuda-runtime==${{ matrix.cuda }}.*" \
+            pytest pytest-cov pytest-xdist
+          python -m pip install '.[testing]' \
+            --config-settings=cmake.define.FEW_WITH_GPU=ON \
+            --config-settings=cmake.define.FEW_CUDA_ARCH=89 \
+            --config-settings=cmake.define.FEW_WARNINGS_AS_ERRORS=ON
+      - name: Stabilise source timestamps for the Numba cache
+        # Numba discards a cached function when its source file's (mtime, size)
+        # changes, and the checkout and install give every file a new mtime.
+        # Derive the mtime of each installed source file from its
+        # contents instead: unchanged files then reuse their cached compilations.
+        working-directory: ${{ runner.temp }}
+        run: |
+          python - <<'EOF'
+          import hashlib, importlib.util, os, pathlib
+          root = pathlib.Path(importlib.util.find_spec("few").origin).parent
+          for path in root.rglob("*.py"):
+              digest = hashlib.sha256(path.read_bytes()).digest()
+              # a deterministic time between 2001 and 2033
+              stamp = 1_000_000_000 + int.from_bytes(digest[:4], "big") % 1_000_000_000
+              os.utime(path, (stamp, stamp))
+          print(f"set content-derived mtimes under {root}")
+          EOF
+      - name: Check that the GPU backend is usable
+        # GPU tests are skipped (not failed) when no GPU backend is found, so
+        # fail loudly here rather than report a green run that tested nothing.
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -c "import few; few.get_backend('cuda${{ matrix.cuda }}x'); print('cuda${{ matrix.cuda }}x backend OK')"
+      - name: Fetch test data files into persistent cache
+        run: |
+          mkdir -p "$FEW_CI_CACHE"
+          few_files fetch --download-dir "$FEW_CI_CACHE" --tag testfile
+          echo "FEW_FILE_ALLOW_DOWNLOAD=no" >> "$GITHUB_ENV"
+          echo "FEW_FILE_EXTRA_PATHS=$FEW_CI_CACHE" >> "$GITHUB_ENV"
+      - name: Run tests
+        # Pushes and pull requests run the quick selection. Scheduled and manually
+        # started runs add the heavy tests, so they run everything.
+        # Four workers: each one that loads the Kerr amplitude grid takes over 5 GB
+        # of GPU memory, and eight exhausted a 40 GB card.
+        run: |
+          python -m pytest tests -n 4 \
+            ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--run-heavy' || '' }} \
+            --durations=20 \
+            --junitxml=test-results.xml --cov=few --cov-report=term
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpu-test-results-cuda${{ matrix.cuda }}
+          path: test-results.xml
+          retention-days: 7

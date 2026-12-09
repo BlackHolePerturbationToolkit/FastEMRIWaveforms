@@ -1,12 +1,19 @@
 # Contributors
-======
 
 Below is a list of those who have contributed code or data to the releases of FEW. Note this is not an exhaustive list of those who have contributed to FEW development for each version, as often people are also involved via extensive discussion and paper writing.
+
+- FEW v3.0 (Refactoring)
+	* [Yaxin Cui](https://github.com/YaxinCui) </br>
+		Development of the Apple Silicon Metal backend for the interpolated time-domain mode summation.
+	* [Abhishek Tiwari](https://github.com/Abhi210) </br>
+		Port of AAK code during refactor.
+	* Rohan Raha </br>
+		Tutorials / documentation
 
 - FEW v2.2 (Circular 1PA model added)
 	* [Sarp Akcay](https://github.com/akcays2)</br>
 		External reviewer of circular 1PA model.
-  	* [Christian Chapman-Bird](https://github.com/cchapmanbird)</br>
+	* [Christian Chapman-Bird](https://github.com/cchapmanbird)</br>
 		Internal reviewer of model, updates to build structure
 	* [Bert Depoorter](https://github.com/BertDepoorter) </br>
 		Internal reviewer of model, small fixes to GPU version of model.

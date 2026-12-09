@@ -12,40 +12,72 @@ Trajectory Package
     :show-inheritance:
     :inherited-members:
 
-Generic Inspiral Generator
+Generator Interface
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. automodule:: few.trajectory.inspiral
+.. automodule:: few.trajectory.interface
     :members:
     :show-inheritance:
     :inherited-members:
+
+Trajectory Result Object
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. automodule:: few.trajectory.result
+    :members:
+    :show-inheritance:
+    :inherited-members:
+
+In-built ODE Models
+~~~~~~~~~~~~~~~~~~~~~~
+.. automodule:: few.trajectory.models
+    :members:
+    :show-inheritance:
+    :inherited-members:
+
+Trajectory Events
+~~~~~~~~~~~~~~~~~~
+
+.. automodule:: few.trajectory.events
+
+Stopping Conditions
+^^^^^^^^^^^^^^^^^^^^
+
+.. automodule:: few.trajectory.events.defaults
+    :members:
+    :show-inheritance:
+
+Resonances
+^^^^^^^^^^^
+
+.. automodule:: few.trajectory.events.resonance
+    :members:
+    :show-inheritance:
 
 ODE Integrators
 ~~~~~~~~~~~~~~~~~
 
-.. automodule:: few.trajectory.integrate
+.. automodule:: few.odeint.integrate
     :members:
     :show-inheritance:
     :inherited-members:
 
-ODE Classes
-~~~~~~~~~~~~~~~
-.. automodule:: few.trajectory.ode.base
+ODE Base Classes
+~~~~~~~~~~~~~~~~~~
+.. automodule:: few.odeint.base
     :members:
     :show-inheritance:
     :inherited-members:
 
-.. automodule:: few.trajectory.ode.flux
+Geodesic Functions
+~~~~~~~~~~~~~~~~~~~
+.. automodule:: few.trajectory.geodesic
     :members:
     :show-inheritance:
-    :exclude-members: equatorial, background, separatrix_buffer_dist, convert_Y, supports_ELQ_integration
+    :inherited-members:
 
-.. autoclass:: few.trajectory.ode.circ1pat1r.TrajectoryCirc1PAT1R
+Angle Conversion Functions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. automodule:: few.trajectory.conversions
     :members:
     :show-inheritance:
-    :exclude-members: equatorial, separatrix_buffer_dist, convert_Y, supports_ELQ_integration
-
-.. automodule:: few.trajectory.ode.pn5
-    :members:
-    :show-inheritance:
-    :exclude-members: equatorial, background, separatrix_buffer_dist, convert_Y, supports_ELQ_integration
+    :inherited-members:

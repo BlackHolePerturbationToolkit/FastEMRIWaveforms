@@ -15,15 +15,12 @@ maintainers = [
   { name = "Christian Chapman-Bird", email = "c.chapmanbird@gmail.com" },
 ]
 
+# List of PyPI maintainers; see CONTRIBUTORS.md / the Zenodo deposit for the full author list.
 authors = [
-  { name = "Michael Katz" },
-  { name = "Lorenzo Speri" },
   { name = "Christian Chapman-Bird" },
-  { name = "Alvin J. K. Chua" },
-  { name = "Niels Warburton" },
-  { name = "Scott Hughes" },
-  { name = "Maxime Pigou" },
-  { name = "Zach Nasipak" }
+  { name = "Zachary Nasipak" },
+  { name = "Barry Wardell" },
+  { name = "Michael Katz" },
 ]
 requires-python = ">=3.12"
 
@@ -43,20 +40,21 @@ classifiers = [
 dynamic = [ "version" ]
 
 dependencies = [
-  "exceptiongroup; python_version<'3.11'", # To access ExceptionGroup with Python 3.9 and 3.10
+  "filelock",      # To download each file once when several processes need it
   "h5py",
-  "jsonschema",                            # To validate content of file registry
+  "jsonschema",    # To validate content of file registry
   "lisaconstants",
   "multispline",
   "numba",
   "numpy",
-  "nvidia-ml-py",                          # To detect CUDA version if any
-  "platformdirs",                          # To locate config and data dir on all platforms
-  "pydantic",                              # To handle citations and references with advanced dataclasses
-  "pyyaml",                                # To read file registry
-  "requests",                              # To download files automatically
-  "rich",                                  # To display downlaod progress bar
+  "nvidia-ml-py",  # To detect CUDA version if any
+  "platformdirs",  # To locate config and data dir on all platforms
+  "pydantic",      # To handle citations and references with advanced dataclasses
+  "pyyaml",        # To read file registry
+  "requests",      # To download files automatically
+  "rich",          # To display downlaod progress bar
   "scipy",
+  "spherical",     # To compute spin-weighted spherical harmonics
   "tqdm",
   "wrapt",
   #@DEPS_CUPYCUDA@,
@@ -84,9 +82,10 @@ optional-dependencies.sampling = [
 
 optional-dependencies.testing = [
   "matplotlib",
+  "pytest",
 ]
 
-urls.Documentation = "https://fastemriwaveforms.readthedocs.io/en/stable"
+urls.Documentation = "https://fastemriwaveforms.readthedocs.io/en/stable/"
 urls.Download = "https://pypi.org/project/fastemriwaveforms/#files"
 urls.Homepage = "https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms"
 urls.Source = "https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms"
@@ -100,10 +99,6 @@ version_scheme = "no-guess-dev"
 local_scheme = "node-and-date"
 version_file = "src/few/_version.py"
 #@FALLBACK_VERSION@
-
-[[tool.dynamic-metadata]]
-provider = "scikit_build_core.metadata.setuptools_scm"
-field = "version"
 
 [tool.scikit-build]
 sdist.include = [
@@ -123,13 +118,13 @@ sdist.exclude = [
   ".gitignore",
   ".pre-commit-config.yaml",
   "src/few/_editable.py",
-  "src/few/tests/base.py",
   "src/few/git_version.py.in",
 ]
 
 wheel.exclude = [
   "**.pyx",
   "**.cu",
+  "**.mm",
   "**.cxx",
   "**.hh",
   "**.h",
@@ -149,12 +144,12 @@ few = "src/few"       #@SKIP_PLUGIN@
 
 extend-include = [
   "!*.py",
+  "!src/few/core/config.py",
+  "!src/few/core/exceptions.py",
   # Enable Ruff on a white-list approach for now
-  "!src/few/files/manager.py",
-  "!src/few/files/registry.py",
-  "!src/few/utils/config.py",
-  "!src/few/utils/exceptions.py",
-  "!src/few/utils/globals.py",
+  "!src/few/core/files/manager.py",
+  "!src/few/core/files/registry.py",
+  "!src/few/core/globals.py",
 ]
 
 lint.extend-select = [
@@ -164,10 +159,15 @@ lint.extend-select = [
 
 lint.ignore = [ "E741" ]
 
-lint.extend-per-file-ignores."*.ipynb" = [ "T201" ] # Allow "print" statements in notebooks
+lint.extend-per-file-ignores."*.ipynb" = [ "T201" ]              # Allow "print" statements in notebooks
+lint.extend-per-file-ignores.".github/scripts/*.py" = [ "T201" ] # CLI scripts: printing is their output
 
 [tool.pyproject-fmt]
 max_supported_python = "3.14"
+
+[tool.pytest.ini_options]
+testpaths = [ "tests" ]
+addopts = "-ra"
 
 [tool.coverage]
 paths.source = [
@@ -181,3 +181,7 @@ report.omit = [
   "*/few/git_version.py",
   "*/few_backend_*/git_version.py",
 ]
+
+[[tool.dynamic-metadata]]
+provider = "scikit_build_core.metadata.setuptools_scm"
+field = "version"

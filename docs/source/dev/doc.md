@@ -4,13 +4,14 @@ To update the documentation, add or edit pages in `.rst`(reStructuredText) or `*
 within the `docs/source` directory. Remember to add those new files in the table of content in `docs/source/index.rst`.
 
 Note that whenever you open a Pull Request on the project [main repository](https://github.com/BlackHolePerturbationToolkit/FastEMRIWaveforms),
-the documentation will be automatically built and deployed to `org.readthedocs.build` (see the exact link automatically defined at the end of your PR descreiption).
+the documentation will be automatically built and deployed to `org.readthedocs.build` (see the exact link automatically added at the end of your PR description).
 This lets you check
 that your updates are taken into account as expected.
 
 ## Build documentation
 
-To build the documentation locally, you first need to install the project with its documentation dependencies:
+To build the documentation locally, you first need to install the project with its documentation dependencies,
+and [pandoc](https://pandoc.org/) (with `conda`: `conda install -c conda-forge pandoc`):
 
 ```bash
 $ pip install -e '.[doc, testing]'
@@ -37,12 +38,12 @@ You may then open the documentation in your browser at `http://localhost:8000/in
 
 ### Tutorials
 
-By default, when building the documentation locally, notebook tutorials are executed if you have `ipykernel` installed, and errors on execution are ignored.
+By default, when building the documentation locally, only the notebook tutorials with no stored outputs are executed, and errors on execution are ignored.
 
 You may force their execution by adding the option `--define nbsphinx_execute=always` to the `sphinx-build` command.
 You may also require the tutorials to run without error by adding the option `--define nbsphinx_allow_errors=0`.
 
-When ReadTheDocs build the documentation, tutorials are always executed and documentation fails to build on errors.
+When ReadTheDocs builds the documentation, tutorials are never executed: the outputs stored in the notebooks are rendered as they are. Run the notebooks and commit their outputs before adding them to the documentation.
 
 ### Code examples
 
@@ -80,7 +81,7 @@ $ sphinx-build -M doctest docs/source docs/build
 ...
 Doctest summary
 ===============
-    7 tests
+    N tests
     0 failures in tests
     0 failures in setup code
     0 failures in cleanup code
@@ -89,6 +90,6 @@ build succeeded.
 
 ## Add a tutorial
 
-Tutorials (and example notebooks in general) are added to the `docs/source/tutorial` directory in the `-- Copy example notebook --` section of `docs/source/conf.py`. Adapt it to your needs to add supplementary tutorials and example notebooks.
+Tutorials are the example notebooks of the `examples/` directory (`Basic/`, `Advanced/` and `Tools/`). Every notebook in it is linked automatically into `docs/source/tutorial/` when the documentation is built, keeping the same sub-directories, so there is no need to copy notebooks or edit `docs/source/conf.py`.
 
-Remember to also declare these new notebooks in the documentation index (`index.rst`).
+To add a tutorial, add the notebook to `examples/` and declare it in the relevant table of contents of the documentation index (`docs/source/index.rst`), e.g. `tutorial/Advanced/Trajectories/my_notebook`.
