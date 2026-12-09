@@ -133,7 +133,7 @@ jobs:
             cuda_image_tag: '13_1'
             cuda_pkg_tag: '13-1'
           - release: cpu
-            os: macos-14
+            os: macos-15
             kind: core
             arch: arm64
             macos_ver: 14.0
@@ -187,6 +187,8 @@ jobs:
           CIBW_ARCHS_MACOS: ${{ matrix.arch }}
           CIBW_CONFIG_SETTINGS: >
             cmake.define.FEW_WITH_GPU=OFF
+            cmake.define.FEW_MARCH=armv8.4-a
+          CIBW_TEST_REQUIRES: pytest
           CIBW_TEST_COMMAND: python -m few.tests --disable testfile
           CIBW_ENVIRONMENT: >
             SETUPTOOLS_SCM_PRETEND_VERSION="${{ needs.version.outputs.version }}"
@@ -201,8 +203,19 @@ jobs:
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
           CIBW_CONFIG_SETTINGS: >
             cmake.define.FEW_WITH_GPU=OFF
+            cmake.define.FEW_MARCH=${{ matrix.arch == 'x86_64' && 'x86-64-v2' || 'armv8-a' }}
           CIBW_ENVIRONMENT: >
             SETUPTOOLS_SCM_PRETEND_VERSION="${{ needs.version.outputs.version }}"
+          # TODO(v3.0.0): decide how to handle spinsfast before the full release.
+          # spinsfast (a dependency of spherical, which few.numerics.harmonics uses
+          # for its Wigner functions) has no Linux aarch64 wheels, so pip builds it
+          # from source, which needs FFTW. We install FFTW here to make the test
+          # install in this container work: Linux aarch64 users still need FFTW on
+          # their system to pip install FEW.
+          # We will probably vendor the Wigner functions FEW uses and drop spherical.
+          CIBW_BEFORE_ALL_LINUX: >-
+            ${{ matrix.arch == 'aarch64' && 'yum install -y fftw fftw-devel' || '' }}
+          CIBW_TEST_REQUIRES: pytest
           CIBW_TEST_COMMAND: python -m few.tests --disable testfile
       - name: Build cuda plugin wheels (Linux)
         if: runner.os == 'Linux' && matrix.kind == 'cuda_plugin'
