@@ -109,6 +109,8 @@ linkcheck_ignore = [
     r"https://dx.doi.org/",
     r"https://hpc.pages.cnes.fr/.*",
     r"https://jupyterhub.cnes.fr/.*",
+    # IOP Science answers automated requests with 403 Forbidden
+    r"https://iopscience.iop.org/.*",
 ]
 
 myst_enable_extensions = [
