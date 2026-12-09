@@ -15,13 +15,12 @@ maintainers = [
   { name = "Christian Chapman-Bird", email = "c.chapmanbird@gmail.com" },
 ]
 
+# List of PyPI maintainers; see CONTRIBUTORS.md / the Zenodo deposit for the full author list.
 authors = [
-  { name = "Michael Katz" },
-  { name = "Lorenzo Speri" },
   { name = "Christian Chapman-Bird" },
-  { name = "Alvin J. K. Chua" },
-  { name = "Niels Warburton" },
-  { name = "Scott Hughes" },
+  { name = "Zachary Nasipak" },
+  { name = "Barry Wardell" },
+  { name = "Michael Katz" },
 ]
 requires-python = ">=3.12"
 
