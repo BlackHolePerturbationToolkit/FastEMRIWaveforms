@@ -956,7 +956,6 @@ class Integrate:
         integrate_backwards: bool = False,
         max_step_size: Optional[float] = None,
         predictive_step_size: bool = DEFAULT_PREDICTIVE_STEP_SIZE,
-        **kwargs,
     ):
         """Setup the integrator.
 
@@ -972,7 +971,6 @@ class Integrate:
             predictive_step_size: If ``True`` (default), the step-size controller also uses
                 the Gustafsson predictive step-size estimate, based on the previous accepted
                 step. If ``False``, only the standard error-based controller is used.
-            **kwargs: For future interoperability.
 
         """
         self.dopr.initialise_integrator(

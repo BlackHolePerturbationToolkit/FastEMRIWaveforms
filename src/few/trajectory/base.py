@@ -62,7 +62,6 @@ class TrajectoryBase(Citable, abc.ABC):
         t0: float = 0.0,
         max_step_size: float = np.inf,
         predictive_step_size: bool = DEFAULT_PREDICTIVE_STEP_SIZE,
-        buffer_length: int = 200,
         output_forwards_result: bool = False,
         **kwargs,
     ) -> TrajectoryResult:
@@ -123,12 +122,6 @@ class TrajectoryBase(Citable, abc.ABC):
                 reduces the number of rejected steps. If False, only the standard error-based
                 controller is used. This is only used when `fix_step_size` is False.
                 Default is True.
-            buffer_length: Sets the allocation of memory for
-                trajectory parameters. This should be the maximum length
-                expected for a trajectory. If it is reached, output arrays will be
-                extended, but this is more expensive than allocating a larger array
-                initially. Trajectories with default settings
-                will be ~100 points. Default is 1000.
             output_forwards_result: If True, when `integration_direction` is "backwards",
                 the returned `TrajectoryResult` will be converted to a forward-integration result
                 (i.e., the initial conditions specified will be at the end of the trajectory, and
@@ -147,7 +140,6 @@ class TrajectoryBase(Citable, abc.ABC):
             )
 
         common_kwargs = dict(
-            buffer_length=buffer_length,
             abs_tol=abs_tol,
             rel_tol=rel_tol,
             fix_step_size=fix_step_size,
@@ -156,7 +148,6 @@ class TrajectoryBase(Citable, abc.ABC):
             t0=t0,
             max_step_size=max_step_size,
             predictive_step_size=predictive_step_size,
-            new_t=new_t,
         )
 
         forwards_result = backwards_result = None

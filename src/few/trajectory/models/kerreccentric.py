@@ -582,7 +582,6 @@ class _KerrEccentric0PAFluxBase(InspiralPEXBase):
             downsample=downsample,
             flux_convention=self.flux_convention,
             model_parameters=self.model_parameters,
-            **kwargs,
         )
 
     def set_parameters(self, parameters: dict):

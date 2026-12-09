@@ -1,6 +1,7 @@
 # B-spline evaluation classes
 
 from typing import List, Optional, Union
+
 import numpy as np
 
 # Cython/C++ imports
@@ -12,7 +13,9 @@ from ..core.modules import (
 )
 
 
-def _contiguous_with_flat_view(xp, coeff: xp_ndarray) -> "tuple[xp_ndarray, xp_ndarray]":
+def _contiguous_with_flat_view(
+    xp, coeff: xp_ndarray
+) -> "tuple[xp_ndarray, xp_ndarray]":
     """Return `coeff` as a C-contiguous array together with a flat view of it.
 
     The kernels read the coefficients as one flat array. Taking a view instead of
@@ -34,7 +37,9 @@ def _broadcast_eval_points(xp, *xs) -> "tuple[tuple, list[xp_ndarray]]":
     Returns:
         (shape, flat): the broadcast shape, and a list of flat contiguous arrays.
     """
-    xs = xp.broadcast_arrays(*(xp.atleast_1d(xp.asarray(x, dtype=xp.float64)) for x in xs))
+    xs = xp.broadcast_arrays(
+        *(xp.atleast_1d(xp.asarray(x, dtype=xp.float64)) for x in xs)
+    )
     return xs[0].shape, [xp.ascontiguousarray(x.ravel()) for x in xs]
 
 
@@ -55,7 +60,9 @@ def _grid_index_arrays(evaluator, grid_indices) -> "tuple[xp_ndarray, xp_ndarray
     else:
         mode_gi = xp.asarray(grid_indices, dtype=xp.int32)
     if evaluator.complex_output:
-        flat_gi = xp.stack([2 * mode_gi, 2 * mode_gi + 1], axis=1).ravel().astype(xp.int32)
+        flat_gi = (
+            xp.stack([2 * mode_gi, 2 * mode_gi + 1], axis=1).ravel().astype(xp.int32)
+        )
     else:
         flat_gi = mode_gi
     if grid_indices is None or hasattr(grid_indices, "shape"):
@@ -71,6 +78,7 @@ def _complex_from_parts(xp, real, imag) -> xp_ndarray:
     out.imag[...] = imag
     return out
 
+
 class StackedCubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of cubic B-splines coefficients to interpolate many complex functions sampled on the same 1D grids.
 
@@ -78,7 +86,7 @@ class StackedCubicBSplineEvaluator(ParallelModuleBase):
     where :math:`Ns` is the number of functions to be interpolated, and :math:`Nx1` is the number of
     spline coefficients in the :math:`x1` direction. The dimension of size 2 holds the real and imaginary
     parts of the coefficients.
-    
+
     These coefficients can be computed for user-supplied data with the TODO METHOD method of this class.
 
     When called with arguments :math:`(x1)`, the cubic spline interpolant is evaluated at these coordinates for
@@ -151,7 +159,6 @@ class StackedCubicBSplineEvaluator(ParallelModuleBase):
         x1: Union[float, xp_ndarray],
         *args,
         grid_indices: Optional[xp_ndarray] = None,
-        **kwargs,
     ) -> xp_ndarray:
         """
         Evaluate the spline at given positions.
@@ -165,7 +172,6 @@ class StackedCubicBSplineEvaluator(ParallelModuleBase):
         x1 = self.xp.asarray(x1)
 
         tx1 = self.knots
-        c = self.coeff
         kx1 = 3
 
         shape = x1.shape
@@ -189,10 +195,13 @@ class StackedCubicBSplineEvaluator(ParallelModuleBase):
         )
 
         if self.complex_output:
-            z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
+            z = z.reshape(len(mode_gi), 2, mx1).transpose(
+                2, 1, 0
+            )  # (mx1, 2, len(mode_gi))
             return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
+
 
 class StackedUniformCubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of cubic B-splines coefficients to interpolate many complex functions sampled on the same uniform 1D grid.
@@ -247,15 +256,17 @@ class StackedUniformCubicBSplineEvaluator(ParallelModuleBase):
         self,
         x1_knots: xp_ndarray,
         coefficients: xp_ndarray,
-        bc: str = 'not-a-knot',
+        bc: str = "not-a-knot",
         extrapolate: bool = False,
         complex_output: bool = True,
         force_backend: BackendLike = None,
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-        if bc not in ('mirror', 'not-a-knot', 'clamped'):
-            raise ValueError(f"bc={bc!r} is not valid; choose from ('mirror', 'not-a-knot', 'clamped').")
+        if bc not in ("mirror", "not-a-knot", "clamped"):
+            raise ValueError(
+                f"bc={bc!r} is not valid; choose from ('mirror', 'not-a-knot', 'clamped')."
+            )
         self.bc = bc
         self.extrapolate = extrapolate
         self.complex_output = complex_output
@@ -265,10 +276,12 @@ class StackedUniformCubicBSplineEvaluator(ParallelModuleBase):
         self.dx1 = x1_knots[1] - x1_knots[0]
         self.nx1 = nx1
 
-        assert np.allclose(np.diff(x1_knots), self.dx1), "x1_knots must be uniformly spaced."
+        assert np.allclose(np.diff(x1_knots), self.dx1), (
+            "x1_knots must be uniformly spaced."
+        )
 
         # For k=3: clamped needs n + (k-1) = n + 2 coefficients; mirror/nak need n.
-        nc1 = (nx1 + 2) if bc == 'clamped' else nx1
+        nc1 = (nx1 + 2) if bc == "clamped" else nx1
 
         if complex_output:
             assert coefficients.ndim == 3, "Coefficients must be a 3D array."
@@ -298,9 +311,9 @@ class StackedUniformCubicBSplineEvaluator(ParallelModuleBase):
     @property
     def interp1D(self) -> callable:
         """Backend interpolation function selected by ``bc``."""
-        if self.bc == 'not-a-knot':
+        if self.bc == "not-a-knot":
             return self.backend.interp1D_nak_uniform
-        elif self.bc == 'clamped':
+        elif self.bc == "clamped":
             return self.backend.interp1D_clamped_uniform
         else:  # 'mirror'
             return self.backend.interp1D_mirror_uniform
@@ -314,7 +327,6 @@ class StackedUniformCubicBSplineEvaluator(ParallelModuleBase):
         x1: Union[float, xp_ndarray],
         *args,
         grid_indices: Optional[xp_ndarray] = None,
-        **kwargs,
     ) -> xp_ndarray:
         """
         Evaluate the cubic spline at the given coordinates.
@@ -351,22 +363,44 @@ class StackedUniformCubicBSplineEvaluator(ParallelModuleBase):
 
         z = self.xp.zeros(len(flat_gi) * mx1)
 
-        if self.bc in ('not-a-knot', 'clamped'):
+        if self.bc in ("not-a-knot", "clamped"):
             self.interp1D(
-                z, nx1, c_in, flat_gi, len(flat_gi), kx1, x1, mx1,
-                len_indiv_c, x1_min, dx1, self.extrapolate
+                z,
+                nx1,
+                c_in,
+                flat_gi,
+                len(flat_gi),
+                kx1,
+                x1,
+                mx1,
+                len_indiv_c,
+                x1_min,
+                dx1,
+                self.extrapolate,
             )
         else:
             self.interp1D(
-                z, nx1, c_in, flat_gi, len(flat_gi), kx1, x1, mx1,
-                len_indiv_c, x1_min, dx1
+                z,
+                nx1,
+                c_in,
+                flat_gi,
+                len(flat_gi),
+                kx1,
+                x1,
+                mx1,
+                len_indiv_c,
+                x1_min,
+                dx1,
             )
 
         if self.complex_output:
-            z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
+            z = z.reshape(len(mode_gi), 2, mx1).transpose(
+                2, 1, 0
+            )  # (mx1, 2, len(mode_gi))
             return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
+
 
 class StackedBicubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of bicubic B-splines coefficients to interpolate many complex functions sampled on the same 2D grids.
@@ -375,7 +409,7 @@ class StackedBicubicBSplineEvaluator(ParallelModuleBase):
     where :math:`Ns` is the number of functions to be interpolated, and :math:`Nx1` and :math:`Nx2` are the number of
     spline coefficients in the :math:`x1` and :math:`x2` directions, respectively. The dimension of size 2 holds the real and imaginary
     parts of the coefficients.
-    
+
     These coefficients can be computed for user-supplied data with the TODO METHOD method of this class.
 
     When called with arguments :math:`(x1, x2)`, the bicubic spline interpolant is evaluated at these coordinates for
@@ -456,7 +490,6 @@ class StackedBicubicBSplineEvaluator(ParallelModuleBase):
         x2: Union[float, xp_ndarray],
         *args,
         grid_indices: Optional[xp_ndarray] = None,
-        **kwargs,
     ) -> xp_ndarray:
         """
         Evaluate the spline at given positions.
@@ -472,7 +505,6 @@ class StackedBicubicBSplineEvaluator(ParallelModuleBase):
         x2 = self.xp.asarray(x2)
 
         tx1, tx2 = self.knots
-        c = self.coeff
         kx1 = kx2 = 3
 
         # standard Numpy broadcasting
@@ -501,14 +533,31 @@ class StackedBicubicBSplineEvaluator(ParallelModuleBase):
         z = self.xp.zeros(len(flat_gi) * mx1)
 
         self.interp2D(
-            z, tx1, nx1, tx2, nx2, c_in, flat_gi, len(flat_gi), kx1, kx2, x1, mx1, x2, mx2, len_indiv_c
+            z,
+            tx1,
+            nx1,
+            tx2,
+            nx2,
+            c_in,
+            flat_gi,
+            len(flat_gi),
+            kx1,
+            kx2,
+            x1,
+            mx1,
+            x2,
+            mx2,
+            len_indiv_c,
         )
 
         if self.complex_output:
-            z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
+            z = z.reshape(len(mode_gi), 2, mx1).transpose(
+                2, 1, 0
+            )  # (mx1, 2, len(mode_gi))
             return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
+
 
 class StackedUniformBicubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of bicubic B-splines coefficients to interpolate many complex functions sampled on the same uniform 2D grid.
@@ -566,15 +615,17 @@ class StackedUniformBicubicBSplineEvaluator(ParallelModuleBase):
         x1_knots: xp_ndarray,
         x2_knots: xp_ndarray,
         coefficients: xp_ndarray,
-        bc: str = 'not-a-knot',
+        bc: str = "not-a-knot",
         extrapolate: bool = False,
         complex_output: bool = True,
         force_backend: BackendLike = None,
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-        if bc not in ('mirror', 'not-a-knot', 'clamped'):
-            raise ValueError(f"bc={bc!r} is not valid; choose from ('mirror', 'not-a-knot', 'clamped').")
+        if bc not in ("mirror", "not-a-knot", "clamped"):
+            raise ValueError(
+                f"bc={bc!r} is not valid; choose from ('mirror', 'not-a-knot', 'clamped')."
+            )
         self.bc = bc
         self.extrapolate = extrapolate
         self.complex_output = complex_output
@@ -588,12 +639,16 @@ class StackedUniformBicubicBSplineEvaluator(ParallelModuleBase):
         self.x2_min = x2_knots[0]
         self.dx2 = x2_knots[1] - x2_knots[0]
         self.nx2 = nx2
-        assert np.allclose(np.diff(x1_knots), self.dx1), "x1_knots must be uniformly spaced."
-        assert np.allclose(np.diff(x2_knots), self.dx2), "x2_knots must be uniformly spaced."
+        assert np.allclose(np.diff(x1_knots), self.dx1), (
+            "x1_knots must be uniformly spaced."
+        )
+        assert np.allclose(np.diff(x2_knots), self.dx2), (
+            "x2_knots must be uniformly spaced."
+        )
 
         # For k=3: clamped needs n + (k-1) = n + 2 coefficients per axis.
-        nc1 = (nx1 + 2) if bc == 'clamped' else nx1
-        nc2 = (nx2 + 2) if bc == 'clamped' else nx2
+        nc1 = (nx1 + 2) if bc == "clamped" else nx1
+        nc2 = (nx2 + 2) if bc == "clamped" else nx2
         nc = nc1 * nc2
 
         if complex_output:
@@ -625,9 +680,9 @@ class StackedUniformBicubicBSplineEvaluator(ParallelModuleBase):
     @property
     def interp2D(self) -> callable:
         """Backend interpolation function selected by ``bc``."""
-        if self.bc == 'not-a-knot':
+        if self.bc == "not-a-knot":
             return self.backend.interp2D_nak_uniform
-        elif self.bc == 'clamped':
+        elif self.bc == "clamped":
             return self.backend.interp2D_clamped_uniform
         else:  # 'mirror'
             return self.backend.interp2D_mirror_uniform
@@ -642,7 +697,6 @@ class StackedUniformBicubicBSplineEvaluator(ParallelModuleBase):
         x2: Union[float, xp_ndarray],
         *args,
         grid_indices: Optional[xp_ndarray] = None,
-        **kwargs,
     ) -> xp_ndarray:
         """
         Evaluate the bicubic spline at the given coordinates.
@@ -694,22 +748,56 @@ class StackedUniformBicubicBSplineEvaluator(ParallelModuleBase):
 
         z = self.xp.zeros(len(flat_gi) * mx1)
 
-        if self.bc in ('not-a-knot', 'clamped'):
+        if self.bc in ("not-a-knot", "clamped"):
             self.interp2D(
-                z, nx1, nx2, c_in, flat_gi, len(flat_gi), kx1, kx2, x1, mx1, x2, mx2,
-                len_indiv_c, x1_min, dx1, x2_min, dx2, self.extrapolate
+                z,
+                nx1,
+                nx2,
+                c_in,
+                flat_gi,
+                len(flat_gi),
+                kx1,
+                kx2,
+                x1,
+                mx1,
+                x2,
+                mx2,
+                len_indiv_c,
+                x1_min,
+                dx1,
+                x2_min,
+                dx2,
+                self.extrapolate,
             )
         else:
             self.interp2D(
-                z, nx1, nx2, c_in, flat_gi, len(flat_gi), kx1, kx2, x1, mx1, x2, mx2,
-                len_indiv_c, x1_min, dx1, x2_min, dx2
+                z,
+                nx1,
+                nx2,
+                c_in,
+                flat_gi,
+                len(flat_gi),
+                kx1,
+                kx2,
+                x1,
+                mx1,
+                x2,
+                mx2,
+                len_indiv_c,
+                x1_min,
+                dx1,
+                x2_min,
+                dx2,
             )
 
         if self.complex_output:
-            z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
+            z = z.reshape(len(mode_gi), 2, mx1).transpose(
+                2, 1, 0
+            )  # (mx1, 2, len(mode_gi))
             return _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             return z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
+
 
 class StackedLinearBicubicBSplineEvaluatorLegacy(ParallelModuleBase):
     r"""Evaluate a stack of linear + bicubic B-splines coefficients to interpolate many functions sampled on the same 3D grids.
@@ -730,7 +818,7 @@ class StackedLinearBicubicBSplineEvaluatorLegacy(ParallelModuleBase):
         x1_knots: The knots in the x1 direction.
         x2_knots: The knots in the x2 direction.
         x3_knots: The knots in the x3 direction.
-        coefficients: The stacked grid of bicubic spline coefficients to be interpolated. The dimension of size 0 should 
+        coefficients: The stacked grid of bicubic spline coefficients to be interpolated. The dimension of size 0 should
         correspond to the x3 direction, and the dimension of size 1 should correspond to the different mode amplitude grids.
         **kwargs: Optional keyword arguments for the base class:
             :class:`few.core.modules.ParallelModuleBase`.
@@ -772,7 +860,9 @@ class StackedLinearBicubicBSplineEvaluatorLegacy(ParallelModuleBase):
 
         nc2d = (self.knots[0].shape[0] - 4) * (self.knots[1].shape[0] - 4)
         if complex_output:
-            assert self.coeff.ndim == 4, "Coefficients must be a 4D array with shape (Nx3, Ns, 2, Nc2d)."
+            assert self.coeff.ndim == 4, (
+                "Coefficients must be a 4D array with shape (Nx3, Ns, 2, Nc2d)."
+            )
             assert self.coeff.shape[0] == self.knots[2].shape[0]
             assert self.coeff.shape[2] == 2
             assert self.coeff.shape[3] == nc2d
@@ -791,7 +881,7 @@ class StackedLinearBicubicBSplineEvaluatorLegacy(ParallelModuleBase):
                     self.knots[1],
                     self.coeff[i],
                 ],
-                kwargs={'complex_output': complex_output},
+                kwargs={"complex_output": complex_output},
             )
             for i in range(self.knots[2].size)
         ]
@@ -801,54 +891,49 @@ class StackedLinearBicubicBSplineEvaluatorLegacy(ParallelModuleBase):
         return cls.GPU_RECOMMENDED()
 
     def _evaluate_bicubic_interpolant_at_index(
-            self, 
-            index: int, 
-            x1: Union[float, xp_ndarray],
-            x2: Union[float, xp_ndarray],
-            grid_indices: Optional[xp_ndarray] = None
-        ) -> xp_ndarray:
-        z_out = self.xp.zeros(
-            (x1.size, self.num_grids), dtype=self.xp.complex128
-        )
+        self,
+        index: int,
+        x1: Union[float, xp_ndarray],
+        x2: Union[float, xp_ndarray],
+        grid_indices: Optional[xp_ndarray] = None,
+    ) -> xp_ndarray:
+        z_out = self.xp.zeros((x1.size, self.num_grids), dtype=self.xp.complex128)
 
-        z_out = self.bicubic_interpolators[index](
-            x1, x2, grid_indices=grid_indices
-        )
+        z_out = self.bicubic_interpolators[index](x1, x2, grid_indices=grid_indices)
 
         return z_out
-    
+
     def _evaluate_bicubic_interpolant_at_indices(
-            self, 
-            indices: List[int], 
-            x1: Union[float, xp_ndarray],
-            x2: Union[float, xp_ndarray],
-            grid_indices: Optional[xp_ndarray] = None
-        ) -> xp_ndarray:
+        self,
+        indices: List[int],
+        x1: Union[float, xp_ndarray],
+        x2: Union[float, xp_ndarray],
+        grid_indices: Optional[xp_ndarray] = None,
+    ) -> xp_ndarray:
         z_out = self.xp.zeros(
             (len(indices), x1.size, self.num_grids), dtype=self.xp.complex128
         )
 
         # TODO: perform this in the kernel
-        z_out = [self.bicubic_interpolators[index](
-            x1, x2, grid_indices=grid_indices
-        ) for index in indices]
+        z_out = [
+            self.bicubic_interpolators[index](x1, x2, grid_indices=grid_indices)
+            for index in indices
+        ]
 
         return z_out
-    
+
     def _evaluate_linear_interpolant_at_x3(
-            self, 
-            z_below: Union[float, xp_ndarray], 
-            z_above: Union[float, xp_ndarray], 
-            x3_below: Union[float, xp_ndarray], 
-            x3_above: Union[float, xp_ndarray], 
-            x3: Union[float, xp_ndarray]
-        ) -> xp_ndarray:
-        z = ((z_above - z_below) / (x3_above - x3_below)) * (
-            x3 - x3_below
-        ) + z_below
+        self,
+        z_below: Union[float, xp_ndarray],
+        z_above: Union[float, xp_ndarray],
+        x3_below: Union[float, xp_ndarray],
+        x3_above: Union[float, xp_ndarray],
+        x3: Union[float, xp_ndarray],
+    ) -> xp_ndarray:
+        z = ((z_above - z_below) / (x3_above - x3_below)) * (x3 - x3_below) + z_below
 
         return z
-    
+
     def _evaluate_interpolant_at_x3(
         self,
         x1: Union[float, xp_ndarray],
@@ -856,7 +941,6 @@ class StackedLinearBicubicBSplineEvaluatorLegacy(ParallelModuleBase):
         x3: float,
         *args,
         grid_indices: Optional[xp_ndarray] = None,
-        **kwargs,
     ) -> xp_ndarray:
         """
         Evaluate the spline at given positions (x1, x2) for a single value of x3.
@@ -901,7 +985,9 @@ class StackedLinearBicubicBSplineEvaluatorLegacy(ParallelModuleBase):
                 ind_below, x1, x2, grid_indices=grid_indices
             )
 
-            z = self._evaluate_linear_interpolant_at_x3(z_below, z_above, x3_below, x3_above, x3)
+            z = self._evaluate_linear_interpolant_at_x3(
+                z_below, z_above, x3_below, x3_above, x3
+            )
 
         return z
 
@@ -912,7 +998,6 @@ class StackedLinearBicubicBSplineEvaluatorLegacy(ParallelModuleBase):
         x3: float,
         *args,
         grid_indices: Optional[xp_ndarray] = None,
-        **kwargs,
     ) -> xp_ndarray:
         """
         Evaluate the spline at given positions (x1, x2) for single value of x3.
@@ -925,8 +1010,11 @@ class StackedLinearBicubicBSplineEvaluatorLegacy(ParallelModuleBase):
         Returns:
             Complex interpolated values at the requested points.
         """
-        return self._evaluate_interpolant_at_x3(x1, x2, x3, *args, grid_indices=grid_indices, **kwargs)
-    
+        return self._evaluate_interpolant_at_x3(
+            x1, x2, x3, *args, grid_indices=grid_indices
+        )
+
+
 class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of linear + bicubic B-splines coefficients to interpolate many functions sampled on the same 3D grids.
 
@@ -946,11 +1034,12 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
         x1_knots: The knots in the x1 direction.
         x2_knots: The knots in the x2 direction.
         x3_knots: The knots in the x3 direction.
-        coefficients: The stacked grid of bicubic spline coefficients to be interpolated. The dimension of size 0 should 
+        coefficients: The stacked grid of bicubic spline coefficients to be interpolated. The dimension of size 0 should
         correspond to the x3 direction, and the dimension of size 1 should correspond to the different mode amplitude grids.
         **kwargs: Optional keyword arguments for the base class:
             :class:`few.core.modules.ParallelModuleBase`.
     """
+
     num_grids: int
     """Total number of mode amplitude grids this interpolant stores."""
 
@@ -986,7 +1075,9 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
 
         if complex_output:
             _c = self.xp.asarray(coefficients)
-            assert _c.ndim == 4, "Coefficients must be a 4D array with shape (Nx3, Ns, 2, Nc2d)."
+            assert _c.ndim == 4, (
+                "Coefficients must be a 4D array with shape (Nx3, Ns, 2, Nc2d)."
+            )
             assert _c.shape[0] == self.knots[2].shape[0]
             assert _c.shape[2] == 2
             assert _c.shape[3] == nc2d
@@ -1025,7 +1116,6 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
         x3: Union[float, xp_ndarray],
         *args,
         grid_indices: Optional[xp_ndarray] = None,
-        **kwargs,
     ) -> xp_ndarray:
         """
         Evaluate the spline at the given positions (x1, x2, x3).
@@ -1061,23 +1151,45 @@ class StackedLinearBicubicBSplineEvaluator(ParallelModuleBase):
         len_indiv_c = self.len_indiv_c
 
         mode_gi, flat_gi = _grid_index_arrays(self, grid_indices)
-        total_num_grid_modes = 2 * self.num_grids if self.complex_output else self.num_grids
+        total_num_grid_modes = (
+            2 * self.num_grids if self.complex_output else self.num_grids
+        )
 
         # the kernel writes every element, so the output need not be zeroed first
         z = self.xp.empty(len(flat_gi) * mx1)
 
         self.interp3D(
-            z, tx1, nx1, tx2, nx2, tx3, nx3, c_in,
-            flat_gi, len(flat_gi),
-            kx1, kx2, x1, mx1, x2, mx2, x3, mx3, total_num_grid_modes, len_indiv_c
+            z,
+            tx1,
+            nx1,
+            tx2,
+            nx2,
+            tx3,
+            nx3,
+            c_in,
+            flat_gi,
+            len(flat_gi),
+            kx1,
+            kx2,
+            x1,
+            mx1,
+            x2,
+            mx2,
+            x3,
+            mx3,
+            total_num_grid_modes,
+            len_indiv_c,
         )
 
         if self.complex_output:
-            z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
+            z = z.reshape(len(mode_gi), 2, mx1).transpose(
+                2, 1, 0
+            )  # (mx1, 2, len(mode_gi))
             out = _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
         return out.reshape(shape + (len(mode_gi),))
+
 
 class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of tricubic B-splines coefficients to interpolate many functions sampled on the same uniform 3D grid.
@@ -1139,15 +1251,17 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
         x2_knots: xp_ndarray,
         x3_knots: xp_ndarray,
         coefficients: xp_ndarray,
-        bc: str = 'not-a-knot',
+        bc: str = "not-a-knot",
         extrapolate: bool = False,
         complex_output: bool = True,
         force_backend: BackendLike = None,
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-        if bc not in ('mirror', 'not-a-knot', 'clamped'):
-            raise ValueError(f"bc={bc!r} is not valid; choose from ('mirror', 'not-a-knot', 'clamped').")
+        if bc not in ("mirror", "not-a-knot", "clamped"):
+            raise ValueError(
+                f"bc={bc!r} is not valid; choose from ('mirror', 'not-a-knot', 'clamped')."
+            )
         self.bc = bc
         self.extrapolate = extrapolate
         self.complex_output = complex_output
@@ -1168,19 +1282,27 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
         self.dx3 = x3_knots[1] - x3_knots[0]
         self.nx3 = nx3
 
-        assert np.allclose(np.diff(x1_knots), self.dx1), "x1_knots must be uniformly spaced."
-        assert np.allclose(np.diff(x2_knots), self.dx2), "x2_knots must be uniformly spaced."
-        assert np.allclose(np.diff(x3_knots), self.dx3), "x3_knots must be uniformly spaced."
+        assert np.allclose(np.diff(x1_knots), self.dx1), (
+            "x1_knots must be uniformly spaced."
+        )
+        assert np.allclose(np.diff(x2_knots), self.dx2), (
+            "x2_knots must be uniformly spaced."
+        )
+        assert np.allclose(np.diff(x3_knots), self.dx3), (
+            "x3_knots must be uniformly spaced."
+        )
 
         # For k=3: clamped needs n + (k-1) = n + 2 coefficients per axis.
-        nc1 = (nx1 + 2) if bc == 'clamped' else nx1
-        nc2 = (nx2 + 2) if bc == 'clamped' else nx2
-        nc3 = (nx3 + 2) if bc == 'clamped' else nx3
+        nc1 = (nx1 + 2) if bc == "clamped" else nx1
+        nc2 = (nx2 + 2) if bc == "clamped" else nx2
+        nc3 = (nx3 + 2) if bc == "clamped" else nx3
         nc = nc1 * nc2 * nc3
 
         if complex_output:
             _c = self.xp.asarray(coefficients)
-            assert _c.ndim == 3, "Coefficients must be a 3D array with shape (Ns, 2, Nc1*Nc2*Nc3)."
+            assert _c.ndim == 3, (
+                "Coefficients must be a 3D array with shape (Ns, 2, Nc1*Nc2*Nc3)."
+            )
             assert _c.shape[1] == 2
             assert _c.shape[2] == nc, (
                 f"For bc={bc!r} with nx1={nx1}, nx2={nx2}, nx3={nx3}, expected {nc} "
@@ -1210,9 +1332,9 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
     @property
     def interp3D(self) -> callable:
         """Backend interpolation function selected by ``bc``."""
-        if self.bc == 'not-a-knot':
+        if self.bc == "not-a-knot":
             return self.backend.interp3D_nak_uniform
-        elif self.bc == 'clamped':
+        elif self.bc == "clamped":
             return self.backend.interp3D_clamped_uniform
         else:  # 'mirror'
             return self.backend.interp3D_mirror_uniform
@@ -1228,7 +1350,6 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
         x3: Union[float, xp_ndarray],
         *args,
         grid_indices: Optional[xp_ndarray] = None,
-        **kwargs,
     ) -> xp_ndarray:
         """
         Evaluate the tricubic spline at the given coordinates.
@@ -1274,27 +1395,69 @@ class StackedUniformTricubicBSplineEvaluator(ParallelModuleBase):
 
         z = self.xp.zeros(len(flat_gi) * mx1)
 
-        if self.bc in ('not-a-knot', 'clamped'):
+        if self.bc in ("not-a-knot", "clamped"):
             self.interp3D(
-                z, nx1, nx2, nx3, c_in,
-                flat_gi, len(flat_gi),
-                kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3, len_indiv_c,
-                x1_min, dx1, x2_min, dx2, x3_min, dx3, self.extrapolate
+                z,
+                nx1,
+                nx2,
+                nx3,
+                c_in,
+                flat_gi,
+                len(flat_gi),
+                kx1,
+                kx2,
+                kx3,
+                x1,
+                mx1,
+                x2,
+                mx2,
+                x3,
+                mx3,
+                len_indiv_c,
+                x1_min,
+                dx1,
+                x2_min,
+                dx2,
+                x3_min,
+                dx3,
+                self.extrapolate,
             )
         else:
             self.interp3D(
-                z, nx1, nx2, nx3, c_in,
-                flat_gi, len(flat_gi),
-                kx1, kx2, kx3, x1, mx1, x2, mx2, x3, mx3, len_indiv_c,
-                x1_min, dx1, x2_min, dx2, x3_min, dx3
+                z,
+                nx1,
+                nx2,
+                nx3,
+                c_in,
+                flat_gi,
+                len(flat_gi),
+                kx1,
+                kx2,
+                kx3,
+                x1,
+                mx1,
+                x2,
+                mx2,
+                x3,
+                mx3,
+                len_indiv_c,
+                x1_min,
+                dx1,
+                x2_min,
+                dx2,
+                x3_min,
+                dx3,
             )
 
         if self.complex_output:
-            z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
+            z = z.reshape(len(mode_gi), 2, mx1).transpose(
+                2, 1, 0
+            )  # (mx1, 2, len(mode_gi))
             out = _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
         return out.reshape(shape + (len(mode_gi),))
+
 
 class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
     r"""Evaluate a stack of quadcubic B-splines coefficients to interpolate many functions sampled on the same uniform 4D grid.
@@ -1359,15 +1522,17 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
         x3_knots: xp_ndarray,
         x4_knots: xp_ndarray,
         coefficients: xp_ndarray,
-        bc: str = 'not-a-knot',
+        bc: str = "not-a-knot",
         extrapolate: bool = False,
         complex_output: bool = True,
         force_backend: BackendLike = None,
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
-        if bc not in ('mirror', 'not-a-knot', 'clamped'):
-            raise ValueError(f"bc={bc!r} is not valid; choose from ('mirror', 'not-a-knot', 'clamped').")
+        if bc not in ("mirror", "not-a-knot", "clamped"):
+            raise ValueError(
+                f"bc={bc!r} is not valid; choose from ('mirror', 'not-a-knot', 'clamped')."
+            )
         self.bc = bc
         self.extrapolate = extrapolate
         self.complex_output = complex_output
@@ -1393,21 +1558,31 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
         self.dx4 = x4_knots[1] - x4_knots[0]
         self.nx4 = nx4
 
-        assert np.allclose(np.diff(x1_knots), self.dx1), "x1_knots must be uniformly spaced."
-        assert np.allclose(np.diff(x2_knots), self.dx2), "x2_knots must be uniformly spaced."
-        assert np.allclose(np.diff(x3_knots), self.dx3), "x3_knots must be uniformly spaced."
-        assert np.allclose(np.diff(x4_knots), self.dx4), "x4_knots must be uniformly spaced."
+        assert np.allclose(np.diff(x1_knots), self.dx1), (
+            "x1_knots must be uniformly spaced."
+        )
+        assert np.allclose(np.diff(x2_knots), self.dx2), (
+            "x2_knots must be uniformly spaced."
+        )
+        assert np.allclose(np.diff(x3_knots), self.dx3), (
+            "x3_knots must be uniformly spaced."
+        )
+        assert np.allclose(np.diff(x4_knots), self.dx4), (
+            "x4_knots must be uniformly spaced."
+        )
 
         # For k=3: clamped needs n + (k-1) = n + 2 coefficients per axis.
-        nc1 = (nx1 + 2) if bc == 'clamped' else nx1
-        nc2 = (nx2 + 2) if bc == 'clamped' else nx2
-        nc3 = (nx3 + 2) if bc == 'clamped' else nx3
-        nc4 = (nx4 + 2) if bc == 'clamped' else nx4
+        nc1 = (nx1 + 2) if bc == "clamped" else nx1
+        nc2 = (nx2 + 2) if bc == "clamped" else nx2
+        nc3 = (nx3 + 2) if bc == "clamped" else nx3
+        nc4 = (nx4 + 2) if bc == "clamped" else nx4
         nc = nc1 * nc2 * nc3 * nc4
 
         if complex_output:
             _c = self.xp.asarray(coefficients)
-            assert _c.ndim == 3, "Coefficients must be a 3D array with shape (Ns, 2, Nc1*Nc2*Nc3*Nc4)."
+            assert _c.ndim == 3, (
+                "Coefficients must be a 3D array with shape (Ns, 2, Nc1*Nc2*Nc3*Nc4)."
+            )
             assert _c.shape[1] == 2
             assert _c.shape[2] == nc, (
                 f"For bc={bc!r} with nx1={nx1}, nx2={nx2}, nx3={nx3}, nx4={nx4}, expected {nc} "
@@ -1437,9 +1612,9 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
     @property
     def interp4D(self) -> callable:
         """Backend interpolation function selected by ``bc``."""
-        if self.bc == 'not-a-knot':
+        if self.bc == "not-a-knot":
             return self.backend.interp4D_nak_uniform
-        elif self.bc == 'clamped':
+        elif self.bc == "clamped":
             return self.backend.interp4D_clamped_uniform
         else:  # 'mirror'
             return self.backend.interp4D_mirror_uniform
@@ -1456,7 +1631,6 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
         x4: Union[float, xp_ndarray],
         *args,
         grid_indices: Optional[xp_ndarray] = None,
-        **kwargs,
     ) -> xp_ndarray:
         """
         Evaluate the quadcubic spline at the given coordinates.
@@ -1506,35 +1680,88 @@ class StackedUniformQuadcubicBSplineEvaluator(ParallelModuleBase):
 
         z = self.xp.zeros(len(flat_gi) * mx1)
 
-        if self.bc in ('not-a-knot', 'clamped'):
+        if self.bc in ("not-a-knot", "clamped"):
             self.interp4D(
-                z, nx1, nx2, nx3, nx4, c_in,
-                flat_gi, len(flat_gi),
-                kx1, kx2, kx3, kx4,  x1, mx1, x2, mx2, x3, mx3, x4, mx4, len_indiv_c,
-                x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4, self.extrapolate
+                z,
+                nx1,
+                nx2,
+                nx3,
+                nx4,
+                c_in,
+                flat_gi,
+                len(flat_gi),
+                kx1,
+                kx2,
+                kx3,
+                kx4,
+                x1,
+                mx1,
+                x2,
+                mx2,
+                x3,
+                mx3,
+                x4,
+                mx4,
+                len_indiv_c,
+                x1_min,
+                dx1,
+                x2_min,
+                dx2,
+                x3_min,
+                dx3,
+                x4_min,
+                dx4,
+                self.extrapolate,
             )
         else:
             self.interp4D(
-                z, nx1, nx2, nx3, nx4, c_in,
-                flat_gi, len(flat_gi),
-                kx1, kx2, kx3, kx4, x1, mx1, x2, mx2, x3, mx3, x4, mx4, len_indiv_c,
-                x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4
+                z,
+                nx1,
+                nx2,
+                nx3,
+                nx4,
+                c_in,
+                flat_gi,
+                len(flat_gi),
+                kx1,
+                kx2,
+                kx3,
+                kx4,
+                x1,
+                mx1,
+                x2,
+                mx2,
+                x3,
+                mx3,
+                x4,
+                mx4,
+                len_indiv_c,
+                x1_min,
+                dx1,
+                x2_min,
+                dx2,
+                x3_min,
+                dx3,
+                x4_min,
+                dx4,
             )
 
         if self.complex_output:
-            z = z.reshape(len(mode_gi), 2, mx1).transpose(2, 1, 0)  # (mx1, 2, len(mode_gi))
+            z = z.reshape(len(mode_gi), 2, mx1).transpose(
+                2, 1, 0
+            )  # (mx1, 2, len(mode_gi))
             out = _complex_from_parts(self.xp, z[:, 0], z[:, 1])
         else:
             out = z.reshape(len(mode_gi), mx1).T  # (mx1, len(mode_gi))
         return out.reshape(shape + (len(mode_gi),))
 
 
-
 # ==================================================================================
 # B-SPLINE COEFFICIENT COMPUTATION
 # ==================================================================================
 
-def compute_bspline_coeffs_1d(x, y, bc='not-a-knot', dy_left=0.0, dy_right=0.0):
+
+def compute_bspline_coeffs_1d(x, y, bc="not-a-knot", dy_left=0.0, dy_right=0.0):
     r"""Compute cubic B-spline coefficients for a (batch of) real-valued function(s)
     on a uniform 1D grid.
 
@@ -1574,30 +1801,40 @@ def compute_bspline_coeffs_1d(x, y, bc='not-a-knot', dy_left=0.0, dy_right=0.0):
         ValueError: if ``bc`` is not one of ``'not-a-knot'``, ``'mirror'``,
             ``'clamped'``.
     """
-    if bc not in ('not-a-knot', 'mirror', 'clamped'):
+    if bc not in ("not-a-knot", "mirror", "clamped"):
         raise ValueError(
             f"bc={bc!r} is not valid; choose from ('not-a-knot', 'mirror', 'clamped')."
         )
 
     y = np.asarray(y, dtype=np.float64)
 
-    if bc == 'mirror':
+    if bc == "mirror":
         from scipy.ndimage import spline_filter1d
+
         return spline_filter1d(y, order=3, axis=0)
 
-    if bc == 'not-a-knot':
+    if bc == "not-a-knot":
         from scipy.interpolate import make_interp_spline
+
         return make_interp_spline(x, y, k=3).c
 
     # clamped
     from scipy.interpolate import make_interp_spline
+
     return make_interp_spline(x, y, k=3, bc_type=((1, dy_left), (1, dy_right))).c
 
 
-def compute_bspline_coeffs_2d(x1, x2, y, bc='not-a-knot',
-                               dy_dx1_left=None, dy_dx1_right=None,
-                               dy_dx2_left=None, dy_dx2_right=None,
-                               d2f_dx1dx2=None):
+def compute_bspline_coeffs_2d(
+    x1,
+    x2,
+    y,
+    bc="not-a-knot",
+    dy_dx1_left=None,
+    dy_dx1_right=None,
+    dy_dx2_left=None,
+    dy_dx2_right=None,
+    d2f_dx1dx2=None,
+):
     r"""Compute cubic tensor-product B-spline coefficients for a real-valued function
     on a uniform 2D grid.
 
@@ -1679,20 +1916,22 @@ def compute_bspline_coeffs_2d(x1, x2, y, bc='not-a-knot',
     raises:
         ValueError: if ``bc`` is not valid.
     """
-    if bc not in ('not-a-knot', 'mirror', 'clamped'):
+    if bc not in ("not-a-knot", "mirror", "clamped"):
         raise ValueError(
             f"bc={bc!r} is not valid; choose from ('not-a-knot', 'mirror', 'clamped')."
         )
 
     y = np.asarray(y, dtype=np.float64)
 
-    if bc == 'mirror':
+    if bc == "mirror":
         from scipy.ndimage import spline_filter
+
         return spline_filter(y, order=3).ravel()
 
-    if bc == 'not-a-knot':
+    if bc == "not-a-knot":
         from scipy.interpolate import RegularGridInterpolator
-        rgi = RegularGridInterpolator([x1, x2], y, method='cubic')
+
+        rgi = RegularGridInterpolator([x1, x2], y, method="cubic")
         return rgi._spline.c.ravel()
 
     # clamped — two-pass tensor-product construction
@@ -1703,7 +1942,7 @@ def compute_bspline_coeffs_2d(x1, x2, y, bc='not-a-knot',
 
     # Broadcast x1 boundary derivative arrays to length-nx2
     d1l = np.broadcast_to(
-        np.asarray(dy_dx1_left  if dy_dx1_left  is not None else 0.0, dtype=np.float64),
+        np.asarray(dy_dx1_left if dy_dx1_left is not None else 0.0, dtype=np.float64),
         (nx2_n,),
     ).copy()
     d1r = np.broadcast_to(
@@ -1713,7 +1952,7 @@ def compute_bspline_coeffs_2d(x1, x2, y, bc='not-a-knot',
 
     # Broadcast x2 boundary derivative arrays to length-nx1
     d2l = np.broadcast_to(
-        np.asarray(dy_dx2_left  if dy_dx2_left  is not None else 0.0, dtype=np.float64),
+        np.asarray(dy_dx2_left if dy_dx2_left is not None else 0.0, dtype=np.float64),
         (nx1_n,),
     ).copy()
     d2r = np.broadcast_to(
@@ -1744,7 +1983,7 @@ def compute_bspline_coeffs_2d(x1, x2, y, bc='not-a-knot',
     # x1-clamped-spline coefficients fitted to the values dy_dx2_bdy[i], with
     # the corner mixed derivatives d²f/dx1dx2(x1[0], x2_bdy) and
     # d²f/dx1dx2(x1[-1], x2_bdy) as the endpoint derivative BCs.
-    bc_left  = make_interp_spline(
+    bc_left = make_interp_spline(
         x1, d2l, k=3, bc_type=((1, d2[0, 0]), (1, d2[1, 0]))
     ).c  # shape (nc1,)
     bc_right = make_interp_spline(
@@ -1763,7 +2002,7 @@ def compute_bspline_coeffs_2d(x1, x2, y, bc='not-a-knot',
     return c2.ravel()
 
 
-def build_1d_interp_coeffs(x, y_stack, bc='not-a-knot', dy_left=0.0, dy_right=0.0):
+def build_1d_interp_coeffs(x, y_stack, bc="not-a-knot", dy_left=0.0, dy_right=0.0):
     r"""Build the ``(Ns, 2, Nc1)`` coefficient array for
     :class:`StackedUniformCubicInterpolator`.
 
@@ -1790,21 +2029,23 @@ def build_1d_interp_coeffs(x, y_stack, bc='not-a-knot', dy_left=0.0, dy_right=0.
     y_stack = np.asarray(y_stack)
     Ns = y_stack.shape[0]
 
-    dy_left  = np.broadcast_to(np.asarray(dy_left,  dtype=np.float64), (Ns,)).copy()
+    dy_left = np.broadcast_to(np.asarray(dy_left, dtype=np.float64), (Ns,)).copy()
     dy_right = np.broadcast_to(np.asarray(dy_right, dtype=np.float64), (Ns,)).copy()
 
     def _coeffs_for_part(y_real):
         # y_real: shape (Ns, nx), real-valued float64
-        if bc in ('not-a-knot', 'mirror'):
+        if bc in ("not-a-knot", "mirror"):
             # Vectorised path: transpose to (nx, Ns), compute, transpose back
             return compute_bspline_coeffs_1d(x, y_real.T, bc=bc).T  # (Ns, nc1)
         # Clamped: per-mode derivatives require a loop
-        return np.stack([
-            compute_bspline_coeffs_1d(
-                x, y_real[i], bc=bc, dy_left=dy_left[i], dy_right=dy_right[i]
-            )
-            for i in range(Ns)
-        ])  # (Ns, nc1)
+        return np.stack(
+            [
+                compute_bspline_coeffs_1d(
+                    x, y_real[i], bc=bc, dy_left=dy_left[i], dy_right=dy_right[i]
+                )
+                for i in range(Ns)
+            ]
+        )  # (Ns, nc1)
 
     if np.iscomplexobj(y_stack):
         c_re = _coeffs_for_part(np.asarray(y_stack.real, dtype=np.float64))
@@ -1816,10 +2057,17 @@ def build_1d_interp_coeffs(x, y_stack, bc='not-a-knot', dy_left=0.0, dy_right=0.
     return np.stack([c_re, c_im], axis=1)  # (Ns, 2, nc1)
 
 
-def build_2d_interp_coeffs(x1, x2, y_stack, bc='not-a-knot',
-                            dy_dx1_left=None, dy_dx1_right=None,
-                            dy_dx2_left=None, dy_dx2_right=None,
-                            d2f_dx1dx2=None):
+def build_2d_interp_coeffs(
+    x1,
+    x2,
+    y_stack,
+    bc="not-a-knot",
+    dy_dx1_left=None,
+    dy_dx1_right=None,
+    dy_dx2_left=None,
+    dy_dx2_right=None,
+    d2f_dx1dx2=None,
+):
     r"""Build the ``(Ns, 2, Nc1*Nc2)`` coefficient array for
     :class:`StackedUniformBicubicInterpolator`.
 
@@ -1866,27 +2114,32 @@ def build_2d_interp_coeffs(x1, x2, y_stack, bc='not-a-knot',
     def _bcast(d, shape):
         if d is None:
             return np.zeros((Ns,) + shape)
-        return np.broadcast_to(
-            np.asarray(d, dtype=np.float64), (Ns,) + shape
-        ).copy()
+        return np.broadcast_to(np.asarray(d, dtype=np.float64), (Ns,) + shape).copy()
 
-    d1l    = _bcast(dy_dx1_left,  (nx2_data,))
-    d1r    = _bcast(dy_dx1_right, (nx2_data,))
-    d2l    = _bcast(dy_dx2_left,  (nx1_data,))
-    d2r    = _bcast(dy_dx2_right, (nx1_data,))
-    d2_mix = _bcast(d2f_dx1dx2,   (2, 2))
+    d1l = _bcast(dy_dx1_left, (nx2_data,))
+    d1r = _bcast(dy_dx1_right, (nx2_data,))
+    d2l = _bcast(dy_dx2_left, (nx1_data,))
+    d2r = _bcast(dy_dx2_right, (nx1_data,))
+    d2_mix = _bcast(d2f_dx1dx2, (2, 2))
 
     def _coeffs_for_part(y_real):
         # y_real: shape (Ns, nx1, nx2), real-valued float64
-        return np.stack([
-            compute_bspline_coeffs_2d(
-                x1, x2, y_real[i], bc=bc,
-                dy_dx1_left=d1l[i], dy_dx1_right=d1r[i],
-                dy_dx2_left=d2l[i], dy_dx2_right=d2r[i],
-                d2f_dx1dx2=d2_mix[i],
-            )
-            for i in range(Ns)
-        ])  # (Ns, nc1*nc2)
+        return np.stack(
+            [
+                compute_bspline_coeffs_2d(
+                    x1,
+                    x2,
+                    y_real[i],
+                    bc=bc,
+                    dy_dx1_left=d1l[i],
+                    dy_dx1_right=d1r[i],
+                    dy_dx2_left=d2l[i],
+                    dy_dx2_right=d2r[i],
+                    d2f_dx1dx2=d2_mix[i],
+                )
+                for i in range(Ns)
+            ]
+        )  # (Ns, nc1*nc2)
 
     if np.iscomplexobj(y_stack):
         c_re = _coeffs_for_part(np.asarray(y_stack.real, dtype=np.float64))

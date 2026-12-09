@@ -76,7 +76,12 @@ def dEdOmega_1PA_chit1(p):
     """Coefficient of the reduced primary spin ``chit1`` in the 1PA expansion of
     ``dE/dOmega_phi``, at fixed symmetric mass ratio and total mass: the derivative of the
     binding energy of Eq. (108c) of arXiv:2510.16113."""
-    return -2.0 / p * (10.0 - 33.0 / p + 36.0 / p**2.0) / (9.0 * (1.0 - 3.0 / p) ** (5.0 / 2.0))
+    return (
+        -2.0
+        / p
+        * (10.0 - 33.0 / p + 36.0 / p**2.0)
+        / (9.0 * (1.0 - 3.0 / p) ** (5.0 / 2.0))
+    )
 
 
 @jit
@@ -147,7 +152,9 @@ def _circular_1pat1r_grid_point(p, p_min, p_max, outer_margin):
 
 
 @jit
-def _circular_1pat1r_balance_law_numerator(p, nu, chit1, chit2, deltaM, powers, splines):
+def _circular_1pat1r_balance_law_numerator(
+    p, nu, chit1, chit2, deltaM, powers, splines
+):
     """Total 1PA numerator of the flux-balance law, Eq. (84) of arXiv:2510.16113, plus a
     correction to the ``deltaM`` term that is missing from that equation.
 
@@ -216,14 +223,19 @@ def _circular_1pat1r_balance_law_numerator(p, nu, chit1, chit2, deltaM, powers, 
     flux_0PA = c * p**-k_0PA_inf * F0_inf + horizon_flux
     flux_1PA_inf = c * (
         p**-k_d2G * cubic_eval(s_d2G, x)
-        + (p**-k_E1h1 * cubic_eval(s_E1h1, x) + p**-k_slowtime * cubic_eval(s_slowtime, x))
+        + (
+            p**-k_E1h1 * cubic_eval(s_E1h1, x)
+            + p**-k_slowtime * cubic_eval(s_slowtime, x)
+        )
         / (p - P_ISCO_SCHW)
     )
     flux_chi1 = c * (
-        p**-k_chi1_inf * cubic_eval(s_chi1_inf, x) + p**-k_chi1_hor * cubic_eval(s_chi1_hor, x)
+        p**-k_chi1_inf * cubic_eval(s_chi1_inf, x)
+        + p**-k_chi1_hor * cubic_eval(s_chi1_hor, x)
     )
     flux_chi2 = c * (
-        p**-k_chi2_inf * cubic_eval(s_chi2_inf, x) + p**-k_chi2_hor * cubic_eval(s_chi2_hor, x)
+        p**-k_chi2_inf * cubic_eval(s_chi2_inf, x)
+        + p**-k_chi2_hor * cubic_eval(s_chi2_hor, x)
     )
 
     numerator = (
@@ -238,7 +250,10 @@ def _circular_1pat1r_balance_law_numerator(p, nu, chit1, chit2, deltaM, powers, 
             - deltaM
             * (2.0 / 3.0 * p)
             * c
-            * (-k_0PA_inf * p ** -(k_0PA_inf + 1.0) * F0_norm - p ** -(k_0PA_inf + 2.0) * dF0_norm)
+            * (
+                -k_0PA_inf * p ** -(k_0PA_inf + 1.0) * F0_norm
+                - p ** -(k_0PA_inf + 2.0) * dF0_norm
+            )
             + EdeltaM(p) * horizon_flux
             # horizon angular momentum flux = horizon energy flux / Omega_phi (circular orbits)
             + Echi1(p) * p**1.5 * horizon_flux
@@ -268,14 +283,18 @@ def _circular_1pat1r_p_flux_cancel(nu, chit1, chit2, p_min, powers, splines):
     p_hi = P_ISCO_SCHW + P_FLUX_CANCEL_BRACKET[1]
     if (
         p_lo >= p_hi
-        or _circular_1pat1r_balance_law_numerator(p_lo, nu, chit1, chit2, 0.0, powers, splines)[0]
+        or _circular_1pat1r_balance_law_numerator(
+            p_lo, nu, chit1, chit2, 0.0, powers, splines
+        )[0]
         > 0.0
     ):
         return p_min
     while p_hi - p_lo > P_FLUX_CANCEL_TOL:
         p_mid = 0.5 * (p_lo + p_hi)
         if (
-            _circular_1pat1r_balance_law_numerator(p_mid, nu, chit1, chit2, 0.0, powers, splines)[0]
+            _circular_1pat1r_balance_law_numerator(
+                p_mid, nu, chit1, chit2, 0.0, powers, splines
+            )[0]
             > 0.0
         ):
             p_hi = p_mid
@@ -285,7 +304,9 @@ def _circular_1pat1r_p_flux_cancel(nu, chit1, chit2, p_min, powers, splines):
 
 
 @jit
-def _circular_1pat1r_core(p, nu, chit1, chit2, deltaM, outer_margin, p_min, p_max, powers, splines):
+def _circular_1pat1r_core(
+    p, nu, chit1, chit2, deltaM, outer_margin, p_min, p_max, powers, splines
+):
     """The 1PAT1R evolution equations, written once for both the Python interpolant and the
     jitted RHS kernel: grid-bounds -> flux-balance law.
 
@@ -403,7 +424,9 @@ class Circular1PAT1RFluxInterpolant(FluxInterpolantBase):
                     f"{list(self.default_downsample)}."
                 )
             downsample = {**self.default_downsample, **downsample}
-        if not all(isinstance(v, (int, np.integer)) and v > 0 for v in downsample.values()):
+        if not all(
+            isinstance(v, (int, np.integer)) and v > 0 for v in downsample.values()
+        ):
             raise ValueError(
                 "(Circular1PAT1RFluxInterpolant) All downsample values must be positive integers."
             )
@@ -557,7 +580,6 @@ class Circular1PAT1R(InspiralPEXBase):
         self.flux_interpolant = Circular1PAT1RFluxInterpolant(
             downsample=downsample,
             model_parameters=self.model_parameters,
-            **kwargs,
         )
         domain = self.model_parameters.domain
         if domain is None:
@@ -589,7 +611,9 @@ class Circular1PAT1R(InspiralPEXBase):
         chit1, chit2 = chi_to_chit(chi1, float(self.parameters["chi2"]), nu)
         self.chit1 = float(chit1)
         self.chit2 = float(chit2)
-        self.p_flux_cancel = float(self.flux_interpolant.p_flux_cancel(nu, self.chit1, self.chit2))
+        self.p_flux_cancel = float(
+            self.flux_interpolant.p_flux_cancel(nu, self.chit1, self.chit2)
+        )
         # the inner edge of the domain depends on the masses and spins through this radius
         self.model_parameters.domain.p_flux_cancel = self.p_flux_cancel
 

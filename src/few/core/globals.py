@@ -117,6 +117,10 @@ class ConfigurationSetter:
         """Define when integrity checks should be performed (never, once, always)"""
         return self._convert_and_set("file_integrity_check", when)
 
+    def set_unused_kwargs(self, action: str) -> ConfigurationSetter:
+        """Define what to do with unused keyword arguments (ignore, warn, raise)"""
+        return self._convert_and_set("unused_kwargs", action)
+
     def disable_file_tags(self, *tags: str) -> ConfigurationSetter:
         """Disable files associated to given tags"""
         return self._convert_and_set("file_disabled_tags", tags)

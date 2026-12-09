@@ -7,6 +7,7 @@ from ..amplitude.generator import ModeGenerator
 from ..amplitude.ylm import ModeHarmonicGenerator
 from ..core.modules import BackendLike, ParallelModuleBase
 from ..core.sharing import get_shared_module
+from ..parameters.inputs import check_input_names
 from ..parameters.masses import populate_dict_with_mass_parameters
 from ..summation.lmkn import LMKNInterpolatedFDModeSum, LMKNInterpolatedTDModeSum
 from ..trajectory import EvolveTrajectory
@@ -179,8 +180,9 @@ class WaveformModelBase(ParallelModuleBase):
                 options.setdefault("force_backend", force_backend)
             return options
 
+        # trajectories run on the CPU only, so they are not given the backend
         self.trajectory_generator = self.trajectory_interface(
-            model=self.trajectory_model, **with_backend(trajectory_model_kwargs)
+            model=self.trajectory_model, **(trajectory_model_kwargs or {})
         )
 
         amplitude_kwargs = with_backend(amplitude_model_kwargs)
@@ -219,6 +221,32 @@ class WaveformModelBase(ParallelModuleBase):
             else None
         )
 
+    extra_input_parameters: tuple[str, ...] = ()
+    """Names accepted in the input parameters besides those declared by the trajectory and
+    amplitude models, the mass parameters, the viewing angles and the distance. Set it on a
+    model whose stages read other parameters."""
+
+    def _names_read_after_the_trajectory(self) -> set[str]:
+        names = set(self.extra_input_parameters)
+        model_parameters = getattr(self.amplitude_generator, "model_parameters", None)
+        if model_parameters is not None:
+            names |= model_parameters.known_input_names
+        angle_parameters = getattr(self.harmonic_generator, "angle_params", None)
+        if angle_parameters is not None:
+            names |= set(angle_parameters.source_angles)
+            names |= set(angle_parameters.observer_angles)
+        return names
+
+    @property
+    def known_input_parameters(self) -> "set[str] | None":
+        """Names understood in the dictionary of input parameters, or ``None`` if they cannot
+        be listed (the trajectory model does not declare its parameters). A dictionary with any
+        other key is rejected when the model is called, as the key would be ignored."""
+        known = getattr(self.trajectory_generator, "known_input_parameters", None)
+        if known is None:
+            return None
+        return set(known) | self._names_read_after_the_trajectory()
+
     def __call__(
         self,
         /,
@@ -236,6 +264,9 @@ class WaveformModelBase(ParallelModuleBase):
             input_parameters: A dictionary mapping input parameter names to their values. The required keys will depend on
                 the constituent trajectory and amplitude models. Users should refer to the documentation for this waveform
                 model for details on the required parameters.
+                A key which no stage of the model understands (see `known_input_parameters`) is
+                reported according to the ``unused_kwargs`` configuration option (by default a
+                `ValueError`), as it would otherwise be ignored.
             output_domain: The output domain for the waveform generator. This selects the mode summation method to be used in the `WaveformGenerator` object. If
                 set to None, no summation method will be selected (i.e., only the trajectory and amplitudes are generated).
             output_frame: The frame in which the waveform is to be output. Must be "source" or "detector". Defaults to "detector".
@@ -243,6 +274,16 @@ class WaveformModelBase(ParallelModuleBase):
             amplitude_kwargs: A dictionary of keyword arguments to be passed to the amplitude generator.
             **kwargs: Additional keyword arguments to be passed to the `WaveformGenerator` constructor.
         """
+        # the trajectory generator is handed the whole parameter dictionary: tell it the names
+        # read by the other stages, so that it only rejects those no stage understands
+        if hasattr(self.trajectory_generator, "extra_input_parameters"):
+            self.trajectory_generator.extra_input_parameters |= (
+                self._names_read_after_the_trajectory()
+            )
+        known = self.known_input_parameters
+        if known is not None:
+            check_input_names(input_parameters, known, type(self).__name__)
+
         # work on a copy: the derived masses are added to it, not to the caller's dict
         input_parameters = dict(input_parameters)
         populate_dict_with_mass_parameters(input_parameters)

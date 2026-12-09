@@ -1,12 +1,14 @@
 # AAK summation module for Fast EMRI Waveforms
 
+from typing import Any, Mapping
+
 import numpy as np
 
 # Python imports
 from ..core.modules import BackendLike
-from .base import InterpolatedTDSummationBase, SummationBase
-from typing import Mapping, Any
 from ..parameters.angles import OBSERVER_ANGLES, SOURCE_ANGLES
+from .base import InterpolatedTDSummationBase, SummationBase
+
 
 class AAKSummation(InterpolatedTDSummationBase):
     """Calculate an AAK waveform from an input trajectory.
@@ -35,12 +37,16 @@ class AAKSummation(InterpolatedTDSummationBase):
         force_backend: BackendLike = None,
         **kwargs,
     ):
-
         if output_frame != "detector":
             raise NotImplementedError("AAK only produces detector-frame waveforms.")
 
         SummationBase.__init__(
-            self, trajectory_result, mode_result, output_frame, **kwargs, force_backend=force_backend
+            self,
+            trajectory_result,
+            mode_result,
+            output_frame,
+            **kwargs,
+            force_backend=force_backend,
         )
         self._check_observer_angles(trajectory_result.initial_conditions)
 
@@ -53,13 +59,13 @@ class AAKSummation(InterpolatedTDSummationBase):
         doesn't have a dedicated amplitude module.
         """
         observer = tuple(p.name for p in OBSERVER_ANGLES)
-        missing = [
-            name for name in observer if name not in initial_conditions
-        ]
+        missing = [name for name in observer if name not in initial_conditions]
         given_source = [p.name for p in SOURCE_ANGLES if p.name in initial_conditions]
         if not missing and not given_source:
             return
-        message = f"The AAK waveform needs the observer-frame angles ({', '.join(observer)})"
+        message = (
+            f"The AAK waveform needs the observer-frame angles ({', '.join(observer)})"
+        )
         if missing:
             message += f"; missing: {', '.join(missing)}"
         message += "."
@@ -95,12 +101,13 @@ class AAKSummation(InterpolatedTDSummationBase):
 
         Note that the optional argument time_derivative is not supported by this summation module.
         """
-    
+        self._check_unused_sum_kwargs(kwargs)
+
         if time_derivative:
             raise NotImplementedError(
                 "time_derivative is not supported by AAKSummation; use LMKNInterpolatedTDModeSum."
             )
-        
+
         # pull trajectory data off self.trajectory_result rather than taking it positionally
         res = self.trajectory_result
         t = np.ascontiguousarray(res.t, dtype=np.float64)
@@ -135,7 +142,9 @@ class AAKSummation(InterpolatedTDSummationBase):
         ) = self._setup_kernel_args(t0=t0, dt=dt, t_out=t_out)
         # get_waveform reads the segment boundaries on the host to size its launch
         knot_boundary_inds = np.asarray(
-            knot_boundary_inds.get() if hasattr(knot_boundary_inds, "get") else knot_boundary_inds,
+            knot_boundary_inds.get()
+            if hasattr(knot_boundary_inds, "get")
+            else knot_boundary_inds,
             dtype=np.int32,
         )
 

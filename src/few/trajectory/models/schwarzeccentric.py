@@ -270,7 +270,7 @@ class _SchwarzEccentric0PAFluxBase(InspiralPEXBase):
         super().__init__(*args, **kwargs)
         # construct the BicubicSpline object from the expected file
         self.flux_interpolant = SchwarzEccentric0PAFluxInterpolant(
-            model_parameters=self.model_parameters, **kwargs
+            model_parameters=self.model_parameters
         )
 
     @property

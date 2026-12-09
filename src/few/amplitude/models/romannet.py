@@ -90,6 +90,7 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
             mode_numbers=mode_numbers,
             model_parameters=SchwarzEccentricModelParameters(kind="amplitude"),
             force_backend=force_backend,
+            **kwargs,
         )
         # check if user has the necessary data
         # if not, the data will automatically download
@@ -193,7 +194,6 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
         *args,
         mode_indices: Optional[xp_ndarray] = None,
         renormalize_amps: Optional[bool] = True,
-        **kwargs,
     ) -> xp_ndarray:
         """Calculate waveform mode amplitudes for Schwarzschild eccentric.
 
@@ -213,8 +213,6 @@ class SchwarzEccentricRomanAmplitude(AmplitudeLMKNPEXBase):
                 renormalized with respect to the flux interpolated by a
                 bicubic spline. This should slightly improve the accuracy
                 of the mode amplitudes. Default is True.
-            **kwargs (dict, placeholder): Added to create flexibility when calling different
-                amplitude modules. It is not used.
 
         returns:
             An array of complex mode amplitudes.

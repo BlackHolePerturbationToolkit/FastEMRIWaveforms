@@ -156,7 +156,6 @@ class ResonanceBase(EventGroupBase, ABC):
         /,
         resonance_indices: np.ndarray[tuple[int, int], np.dtype[np.int64]],
         frequency_derivative_method: str = "finite_difference",
-        **kwargs,
     ):
         """
         Initialise the resonance handler with a set of resonance indices to track.

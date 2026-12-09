@@ -8,6 +8,7 @@ from typing import Callable, Optional, Union
 import numpy as np
 
 from ...core.exceptions import InterpolantOutOfBoundsException
+from ...core.kwargs import check_unused_kwargs
 from ...core.modules import PicklesByReconstruction
 from ...odeint.base import ODEBase
 from ...parameters.base import ModelParameters
@@ -449,8 +450,9 @@ class FluxInterpolantBase(PicklesByReconstruction, ABC):
 
         Arguments:
             model_parameters: The model parameters and their associated mapping, which describe the domain of validity and the physical meaning of the parameters.
-            **kwargs: Additional keyword arguments, for flexibility.
+            **kwargs: Unused; reported by :func:`~few.core.kwargs.check_unused_kwargs`.
         """
+        check_unused_kwargs(kwargs, type(self).__name__)
         self.model_parameters = model_parameters
         """The model parameters and their associated mapping, which describe the domain of validity and the physical meaning of the parameters."""
 

@@ -15,7 +15,7 @@ The `few.ini` file is searched, in priority order:
 
 The path to `few.ini` can be enforced by the `FEW_CONFIG_FILE` environment variable, or in command-line contexts, by the `-C` or `--config-file` argument.
 
-These options act on the logging of FEW, on the Numba JIT compilation of its Python kernels, on the selection of its
+These options act on the logging of FEW, on its handling of unused keyword arguments, on the Numba JIT compilation of its Python kernels, on the selection of its
 [backends](backends.md) and on its [file manager](files.md). The options of the backends and of the file manager are
 described in their own pages, and all the options are listed in the [summary](#summary-of-configuration-options) below.
 
@@ -39,6 +39,22 @@ logger = few.get_logger()
 
 The default log level is `logging.WARNING` but this can be modified through the `log_level` configuration option.
 
+## Unused keyword arguments
+
+Many `few` functions accept keyword arguments that they pass down to lower-level modules. A misspelt
+option (e.g. `rel_tool` instead of `rel_tol`) would then be passed along and silently ignored.
+Instead, `few` reports keyword arguments that reach the end of such a chain without being used,
+according to the `unused_kwargs` option:
+
+- `raise` (default): raise a `TypeError`, as Python does for an unexpected keyword argument
+- `warn`: log a warning through the `few` logger, once for each function and set of unused arguments
+- `ignore`: do nothing
+
+The same option applies to the names of the input parameters. The stages of a waveform each read
+the parameters they need from one dictionary, so a name that none of them understands (a typo, or
+a name from an earlier version such as `Phi_phi0` for `Phi_phi`) would also be ignored. With
+`raise`, such a name is a `ValueError` whose message suggests the name that replaces it.
+
 ## Numba JIT cache
 
 Some Python kernels of FEW are compiled at runtime with [Numba](https://numba.pydata.org/). By default, the compiled
@@ -53,6 +69,7 @@ General configuration options:
 |---|---|---|---|---|---|
 | `log_level` | `log-level` | `FEW_LOG_LEVEL` | `--log-level` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |  |
 | `log_format` | `log-format` | `FEW_LOG_FORMAT` | `--log-format` | Any format string supported by [`logging.Formatter`](https://docs.python.org/3/library/logging.html#logging.Formatter) |  |
+| `unused_kwargs` | `unused-kwargs` | `FEW_UNUSED_KWARGS` | `--unused-kwargs` | `ignore`, `warn`, `raise` |  |
 | `enabled_backends` | `enabled-backends` | `FEW_ENABLED_BACKENDS` | `--enable-backend` | `cpu`, `cuda12x`, `cuda13x`, `metal` | ";"-separated list of values. The CLI parameter can be used multiple time for each enabled backend. |
 | `file_registry_path` | `file-registry` | `FEW_FILE_REGISTRY` | `--file-registry` | Path to a `registry.yml` file |  |
 | `file_extra_registry_paths` | `file-extra-registries` | `FEW_FILE_EXTRA_REGISTRIES` | `--extra-file-registry` | ";"-separated list of registry files | (1) |
