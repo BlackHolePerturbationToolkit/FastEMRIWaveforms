@@ -454,4 +454,7 @@ def test_rescale_scalar_path_matches_array_path():
             array = rescale_spline_coefficients_to_new_interval(coefficients[None], s)[
                 0
             ]
-            np.testing.assert_array_equal(fast, array)
+            # The scalar path is compiled by numba and the array path runs in numpy: they
+            # evaluate the same polynomials but may round differently (e.g. when LLVM fuses
+            # multiply-adds on some CPUs), so compare to a few ulps rather than bitwise.
+            np.testing.assert_allclose(fast, array, rtol=1e-14, atol=1e-15)
