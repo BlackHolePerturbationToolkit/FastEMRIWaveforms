@@ -14,10 +14,13 @@
 # import sys
 # sys.path.insert(0, os.path.abspath('.'))
 
+import datetime
 import os
 import pathlib
 import typing
 from textwrap import dedent
+
+import yaml
 
 import few
 
@@ -26,9 +29,15 @@ if typing.TYPE_CHECKING:
 
 # -- Project information -----------------------------------------------------
 
+# Authors come from CITATION.cff, which also enters the Zenodo deposit
+with open(pathlib.Path(__file__).parents[2] / "CITATION.cff") as citation_file:
+    _citation = yaml.safe_load(citation_file)
+
 project = "few: Fast EMRI Waveforms"
-copyright = "2020, Michael Katz, Alvin Chua, Niels Warburton"
-author = "Michael Katz, Alvin Chua, Niels Warburton"
+author = ", ".join(
+    f"{a['given-names']} {a['family-names']}" for a in _citation["authors"]
+)
+copyright = f"2019-{datetime.date.today().year}, the FastEMRIWaveforms developers"
 
 # The full version, including alpha/beta/rc tags
 release = few.__version__
@@ -93,7 +102,7 @@ few.core.globals.reset(True)
 """
 
 intersphinx_mapping = {
-    "python": ("https://docs.python.org/3.11", None),
+    "python": ("https://docs.python.org/3", None),
 }
 
 linkcheck_ignore = [
