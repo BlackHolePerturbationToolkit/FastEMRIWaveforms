@@ -428,6 +428,13 @@ class ModelParameters(Citable):
             parameter.name: parameter.implicit for parameter in self.implicit_parameters
         }
 
+    @property
+    def known_input_names(self) -> set[str]:
+        """Names this model understands in a dictionary of inputs: the parameters it declares,
+        and those of its ``template`` (which it either checks against the value it implicitly
+        assumes, or has no use for)."""
+        return {parameter.name for parameter in self.template} | set(self.names)
+
     # -- input handling --------------------------------------------------------------
 
     def check_implicit_parameters(self, inputs: Mapping[str, float]) -> None:

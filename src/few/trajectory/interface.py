@@ -12,6 +12,10 @@ from ..core.kwargs import check_unused_kwargs
 # Python imports
 from ..odeint.base import EventGroupBase, ODEBase
 from ..odeint.integrate import Integrate
+from ..parameters.inputs import (
+    COMMON_INPUT_NAMES,
+    check_input_names,
+)
 from ..parameters.masses import populate_dict_with_mass_parameters
 from .base import TrajectoryBase
 from .events import BoundaryStoppingCondition
@@ -124,6 +128,28 @@ class EvolveTrajectory(TrajectoryBase):
             "predictive_step_size",
         ]
         """dict: Specific keywords that need to transferred to the trajectory function that can be adjusted with each call."""
+
+        self.extra_input_parameters: set[str] = set()
+        """Names accepted in the input parameters besides those of the model, of its events
+        (their ``input_parameters``) and :data:`~few.parameters.inputs.COMMON_INPUT_NAMES`. A
+        waveform model adds the names its other stages read; add to it for a model reading
+        parameters it does not declare."""
+
+    @property
+    def known_input_parameters(self) -> Optional[set[str]]:
+        """Names understood in the input parameters, or ``None`` if the model does not declare
+        its parameters (the names are then not checked)."""
+        model_parameters = getattr(self.model, "model_parameters", None)
+        if model_parameters is None:
+            return None
+        known = (
+            set(model_parameters.known_input_names)
+            | COMMON_INPUT_NAMES
+            | set(self.extra_input_parameters)
+        )
+        for event in self.integrator.events or ():
+            known |= set(getattr(event, "input_parameters", ()))
+        return known
 
     @classmethod
     def module_references(cls) -> list[REFERENCE]:
@@ -285,9 +311,21 @@ class EvolveTrajectory(TrajectoryBase):
 
         """
 
+        known = self.known_input_parameters
+        if known is not None:
+            check_input_names(
+                input_parameters,
+                known,
+                f"The trajectory model {type(self.model).__name__}",
+            )
+
         # transfer kwargs from parent class
         temp_kwargs = {key: kwargs.pop(key) for key in self.specific_kwarg_keys}
-        check_unused_kwargs(kwargs, f"{type(self).__name__}.get_trajectory")
+        check_unused_kwargs(
+            kwargs,
+            f"{type(self).__name__}.get_trajectory",
+            known=self.specific_kwarg_keys,
+        )
 
         # pass all input parameters to the ODE model for flexibility
         const_args = populate_dict_with_mass_parameters(input_parameters.copy())

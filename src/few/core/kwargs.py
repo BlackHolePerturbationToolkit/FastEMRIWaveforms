@@ -26,8 +26,50 @@ def _action() -> str:
     return get_config().unused_kwargs
 
 
+def report_ignored(
+    where: str,
+    names: Iterable[str],
+    error: str,
+    warning: str,
+    exception: type[Exception] = TypeError,
+) -> None:
+    """Apply the ``unused_kwargs`` configuration option to inputs that would be ignored.
+
+    Arguments:
+        where: What the inputs were passed to. A warning is given once per ``where`` and set
+            of ``names``.
+        names: The names of the inputs that would be ignored.
+        error: Message of the exception raised if the option is ``"raise"``.
+        warning: Message logged if the option is ``"warn"``.
+        exception: Type of the exception raised.
+    """
+    action = _action()
+    if action == "ignore":
+        return
+    if action == "raise":
+        raise exception(
+            f"{error} (Set the 'unused_kwargs' configuration option to 'warn' or 'ignore' "
+            "to allow them.)"
+        )
+
+    key = (where, frozenset(names))
+    if key in _reported:
+        return
+    _reported.add(key)
+
+    from .globals import get_logger
+
+    get_logger().warning(
+        f"{warning} (Set the 'unused_kwargs' configuration option to 'raise' to make this "
+        "an error, or 'ignore' to silence it.)"
+    )
+
+
 def check_unused_kwargs(
-    kwargs: Mapping[str, Any], where: str, ignore: Iterable[str] = ()
+    kwargs: Mapping[str, Any],
+    where: str,
+    ignore: Iterable[str] = (),
+    known: Iterable[str] | None = None,
 ) -> None:
     """Report keyword arguments that were passed to ``where`` but are not used.
 
@@ -36,33 +78,26 @@ def check_unused_kwargs(
         where: Name of the function or method the arguments were passed to, used in the message.
         ignore: Keys that are passed on purpose although they are not used (for example options
             common to all implementations of an interface), which are not reported.
+        known: The keyword arguments that ``where`` does use, if they can be listed. The message
+            then suggests the one a misspelt key resembles.
     """
     ignore = set(ignore)
     unused = sorted(key for key in kwargs if key not in ignore)
     if not unused:
         return
 
-    action = _action()
-    if action == "ignore":
-        return
+    if known is None:
+        names = ", ".join(map(repr, unused))
+    else:
+        from ..parameters.inputs import describe_unknown_names
 
-    names = ", ".join(map(repr, unused))
-    if action == "raise":
-        raise TypeError(
-            f"{where} got unexpected keyword argument(s) {names}. "
-            "(Set the 'unused_kwargs' configuration option to 'warn' or 'ignore' to allow them.)"
-        )
-    message = (
-        f"{where} got unused keyword argument(s) {names}, which are ignored. "
-        "Check them for typos. (Set the 'unused_kwargs' configuration option to 'raise' "
-        "to make this an error, or 'ignore' to silence it.)"
+        names = describe_unknown_names(unused, known)
+    report_ignored(
+        where,
+        unused,
+        error=f"{where} got unexpected keyword argument(s) {names}.",
+        warning=(
+            f"{where} got unused keyword argument(s) {names}, which are ignored. "
+            "Check them for typos."
+        ),
     )
-
-    key = (where, frozenset(unused))
-    if key in _reported:
-        return
-    _reported.add(key)
-
-    from .globals import get_logger
-
-    get_logger().warning(message)

@@ -666,6 +666,11 @@ class EventGroupBase(Citable):
         """
         return self.__class__.__name__
 
+    input_parameters: tuple[str, ...] = ()
+    """Names of the input parameters this event group reads (e.g. from
+    ``integrator.model.parameters``) which the model does not declare. The trajectory interface
+    rejects input parameters that nothing declares, as they would otherwise be ignored."""
+
     @abstractmethod
     def event_distance_functions(
         self, t: float, y: np.ndarray, spline_info: tuple | None, integrator: object

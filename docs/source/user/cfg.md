@@ -50,6 +50,11 @@ according to the `unused_kwargs` option:
 - `warn`: log a warning through the `few` logger, once for each function and set of unused arguments
 - `ignore`: do nothing
 
+The same option applies to the names of the input parameters. The stages of a waveform each read
+the parameters they need from one dictionary, so a name that none of them understands (a typo, or
+a name from an earlier version such as `Phi_phi0` for `Phi_phi`) would also be ignored. With
+`raise`, such a name is a `ValueError` whose message suggests the name that replaces it.
+
 ## Numba JIT cache
 
 Some Python kernels of FEW are compiled at runtime with [Numba](https://numba.pydata.org/). By default, the compiled

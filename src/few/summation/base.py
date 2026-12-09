@@ -1,4 +1,5 @@
 import dataclasses
+import inspect
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Tuple
 
@@ -311,6 +312,26 @@ class SummationBase(ParallelModuleBase):
                 output[key] = out[row]
         return output
 
+    def _check_sum_keywords(self, kwargs: dict) -> None:
+        """Report the keyword arguments which `sum` does not name (see
+        :func:`~few.core.kwargs.check_unused_kwargs`).
+
+        `sum` methods take ``**kwargs`` so that they can leave aside the output settings they
+        have no use for (e.g. ``f_out`` in the time domain), which would otherwise also swallow
+        a misspelt or unsupported option. Reading the signature covers every implementation,
+        including those which do not call :meth:`_check_unused_sum_kwargs` themselves.
+        """
+        parameters = inspect.signature(self.sum).parameters
+        named = {
+            name
+            for name, parameter in parameters.items()
+            if parameter.kind
+            in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY)
+        }
+        check_unused_kwargs(
+            kwargs, f"{type(self).__name__}.sum", ignore=named, known=named
+        )
+
     def __call__(
         self,
         *args,
@@ -363,6 +384,8 @@ class SummationBase(ParallelModuleBase):
                 dependence on the viewing angles. Default is True.
             **kwargs: Additional keyword arguments to pass to the `sum` method.
         """
+        self._check_sum_keywords(kwargs)
+
         self.apply_harmonics = apply_harmonics
 
         self._set_number_of_input_points(
