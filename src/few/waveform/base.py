@@ -179,8 +179,9 @@ class WaveformModelBase(ParallelModuleBase):
                 options.setdefault("force_backend", force_backend)
             return options
 
+        # trajectories run on the CPU only, so they are not given the backend
         self.trajectory_generator = self.trajectory_interface(
-            model=self.trajectory_model, **with_backend(trajectory_model_kwargs)
+            model=self.trajectory_model, **(trajectory_model_kwargs or {})
         )
 
         amplitude_kwargs = with_backend(amplitude_model_kwargs)

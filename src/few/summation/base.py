@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Tuple
 import numpy as np
 
 from ..core.globals import get_logger
+from ..core.kwargs import check_unused_kwargs
 from ..core.modules import BackendLike, ParallelModuleBase, xp_ndarray
 
 if TYPE_CHECKING:
@@ -85,6 +86,17 @@ class SummationBase(ParallelModuleBase):
     @abstractmethod
     def sum(self, *args, **kwargs) -> None:
         raise NotImplementedError
+
+    SUM_COMMON_KWARGS = ("t0", "dt", "t_out", "f_out", "duration")
+    """Keyword arguments that :meth:`__call__` passes to every :meth:`sum`, used or not."""
+
+    def _check_unused_sum_kwargs(self, kwargs: dict) -> None:
+        """Report the keyword arguments of :meth:`sum` that it does not use (see
+        :func:`~few.core.kwargs.check_unused_kwargs`), except the ones passed to every
+        implementation."""
+        check_unused_kwargs(
+            kwargs, f"{type(self).__name__}.sum", ignore=self.SUM_COMMON_KWARGS
+        )
 
     def _set_number_of_input_points(
         self,

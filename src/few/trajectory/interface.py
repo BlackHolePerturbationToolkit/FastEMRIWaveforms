@@ -7,6 +7,7 @@ from scipy.optimize import brentq
 
 from ..constants import MTSUN_SI
 from ..core.citations import REFERENCE
+from ..core.kwargs import check_unused_kwargs
 
 # Python imports
 from ..odeint.base import EventGroupBase, ODEBase
@@ -86,7 +87,8 @@ class EvolveTrajectory(TrajectoryBase):
         error_on_backward_boundary: bool = True,
         **kwargs,
     ):
-        TrajectoryBase.__init__(self, *args, **kwargs)
+        # the keyword arguments are for the integrator and model, not the base class
+        TrajectoryBase.__init__(self, *args)
 
         if events is None:
             events = []
@@ -116,7 +118,6 @@ class EvolveTrajectory(TrajectoryBase):
             "abs_tol",
             "rel_tol",
             "fix_step_size",
-            "buffer_length",
             "integrate_backwards",
             "in_coordinate_time",
             "max_step_size",
@@ -285,7 +286,8 @@ class EvolveTrajectory(TrajectoryBase):
         """
 
         # transfer kwargs from parent class
-        temp_kwargs = {key: kwargs[key] for key in self.specific_kwarg_keys}
+        temp_kwargs = {key: kwargs.pop(key) for key in self.specific_kwarg_keys}
+        check_unused_kwargs(kwargs, f"{type(self).__name__}.get_trajectory")
 
         # pass all input parameters to the ODE model for flexibility
         const_args = populate_dict_with_mass_parameters(input_parameters.copy())
@@ -314,6 +316,8 @@ class EvolveTrajectory(TrajectoryBase):
 
         t0 = temp_kwargs.pop("t0")
         t0 /= self.t_conversion_factor
+        # used above; not a setting of the integration
+        del temp_kwargs["in_coordinate_time"]
 
         # unpack initial conditions into evolution variables
         y0 = self.model.state_vector_dict_to_array(input_parameters)

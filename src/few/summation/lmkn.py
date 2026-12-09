@@ -62,7 +62,9 @@ class LMKNInterpolatedModeSumBase(SummationBase):
         self._amplitude_knot_values: "xp_ndarray | None" = y_all
         self._amplitude_splines: dict[str, StackedCubicSplineInterpolant] = {}
 
-    def amplitude_spline(self, precision: str = "double") -> StackedCubicSplineInterpolant:
+    def amplitude_spline(
+        self, precision: str = "double"
+    ) -> StackedCubicSplineInterpolant:
         """Mode amplitude splines fitted in `precision`, "double" or "single" (see
         :class:`~few.interpolate.piecewise.StackedCubicSplineInterpolant`). The fit is made on
         first use and kept."""
@@ -274,6 +276,7 @@ class LMKNInterpolatedTDModeSum(
                 waveform itself. Default is False.
             **kwargs: For flexibility, not used in this module.
         """
+        self._check_unused_sum_kwargs(kwargs)
         if precision not in ("single", "double", "half"):
             raise ValueError(
                 f"precision must be 'single', 'double' or 'half', got {precision!r}."
@@ -353,7 +356,6 @@ class LMKNInterpolatedTDModeSum(
                 self.out[:] = self.out[:, inverse_sort_order]
             else:
                 self.out[:] = self.out[inverse_sort_order]
-
 
     def _sum_half(
         self,
@@ -549,6 +551,7 @@ class LMKNInterpolatedFDModeSum(
                 waveform instead of that of the waveform itself. Default is False.
             **kwargs: For flexibility, not used in this module.
         """
+        self._check_unused_sum_kwargs(kwargs)
         if isinstance(polish_steps, bool) or not isinstance(
             polish_steps, (int, np.integer)
         ):
@@ -729,6 +732,7 @@ class LMKNDirectTDModeSum(SummationBase):
             **kwargs: For flexibility, not used in this module.
 
         """
+        self._check_unused_sum_kwargs(kwargs)
         if time_derivative:
             raise NotImplementedError(
                 "time_derivative is not supported by LMKNDirectTDModeSum; use LMKNInterpolatedTDModeSum."

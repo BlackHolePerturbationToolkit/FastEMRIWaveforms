@@ -8,6 +8,7 @@ from typing import Callable, Optional, overload
 import numpy as np
 
 from ..core.citations import Citable
+from ..core.kwargs import check_unused_kwargs
 from ..numerics.tolerance import EDGE_ATOL
 from ..parameters.base import ModelParameters, ParameterRole
 from ..parameters.definitions import COMMON_DEFINITIONS
@@ -56,7 +57,10 @@ class ODEBase(ABC):
                 validity, and the integrator evaluates slightly beyond it on the step that
                 crosses it. This is expensive and disables the jitted right-hand side, so it is
                 intended for debugging. Defaults to False.
+            **kwargs: Options not used by any class in the model's hierarchy; reported by
+                :func:`~few.core.kwargs.check_unused_kwargs`.
         """
+        check_unused_kwargs(kwargs, type(self).__name__)
         self.check_initial_bounds = check_initial_bounds
         self.check_bounds_every_step = check_bounds_every_step
 

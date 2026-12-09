@@ -54,7 +54,10 @@ class PicklesByReconstruction:
 
     def __reduce__(self):
         args, kwargs = self._init_args
-        by_name = lambda value: value.name if isinstance(value, Backend) else value
+
+        def by_name(value):
+            return value.name if isinstance(value, Backend) else value
+
         args = tuple(by_name(value) for value in args)
         kwargs = {key: by_name(value) for key, value in kwargs.items()}
         return (_reconstruct, (type(self), args, kwargs))
@@ -180,7 +183,7 @@ class ParametrizationAPEXBase(ParallelModuleBase):
     this model. This method can be overwritten if necessary.
     """
 
-    def __init__(self, force_backend: Optional[BackendLike] = None, *args, **kwargs):
+    def __init__(self, force_backend: Optional[BackendLike] = None, *args):
         ParallelModuleBase.__init__(self, force_backend=force_backend)
 
     def sanity_check_parameters(

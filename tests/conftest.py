@@ -1,6 +1,12 @@
 import collections
 import hashlib
 import importlib
+import os
+
+# Unused keyword arguments are errors in the tests (as by default), so that misspelt options in
+# FEW and in the tests themselves are caught even if a local config relaxes the option. Set
+# before FEW reads its config.
+os.environ.setdefault("FEW_UNUSED_KWARGS", "raise")
 
 import numpy as np
 import pytest
@@ -12,7 +18,11 @@ from few.core.exceptions import (
 )
 
 # Ensure that tests depending on unavailable files are skipped rather than erroring out
-DATA_UNAVAILABLE = (FileManagerDisabledAccess, FileDownloadException, FileNotFoundLocally)
+DATA_UNAVAILABLE = (
+    FileManagerDisabledAccess,
+    FileDownloadException,
+    FileNotFoundLocally,
+)
 
 # Opt-in test groups: tests carrying one of these markers are skipped unless the matching
 # ``--run-<marker>`` option is given.
@@ -85,7 +95,9 @@ def pytest_collection_modifyitems(config, items):
                 f"run_{marker}"
             ):
                 item.add_marker(
-                    pytest.mark.skip(reason=f"{marker} test: enable with --run-{marker}")
+                    pytest.mark.skip(
+                        reason=f"{marker} test: enable with --run-{marker}"
+                    )
                 )
 
 
@@ -128,7 +140,9 @@ class _SharedSplines:
     def constructor(self, spline_class):
         def construct(*args, **kwargs):
             if kwargs:
-                return spline_class(*args, **kwargs)  # not a form the models use: do not cache
+                return spline_class(
+                    *args, **kwargs
+                )  # not a form the models use: do not cache
             key = (spline_class.__name__, *(self._digest(arg) for arg in args))
             spline = self._splines.get(key)
             if spline is None:

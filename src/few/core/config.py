@@ -50,6 +50,9 @@ T = TypeVar("T")
 
 ENVVAR_PREFIX: str = "FEW_"
 
+UNUSED_KWARGS_ACTIONS = ("ignore", "warn", "raise")
+"""Allowed values of the ``unused_kwargs`` option (see :func:`few.core.kwargs.check_unused_kwargs`)."""
+
 
 @dataclasses.dataclass
 class ConfigEntry(Generic[T]):
@@ -556,6 +559,7 @@ class Configuration(ConfigConsumer):
     file_disabled_tags: Optional[List[str]]
     enabled_backends: Optional[List[str]]
     numba_jit_cache: bool
+    unused_kwargs: str
 
     @staticmethod
     def config_entries() -> List[ConfigEntry]:
@@ -704,6 +708,19 @@ class Configuration(ConfigConsumer):
                 env_var="NUMBA_JIT_CACHE",
                 cfg_entry="numba-jit-cache",
                 convert=lambda x: userstr_to_bool(x) if isinstance(x, str) else bool(x),
+            ),
+            ConfigEntry(
+                label="unused_kwargs",
+                description="What to do with keyword arguments that are passed but not used, "
+                "e.g. misspelt options (ignore, warn, raise)",
+                type=str,
+                default="raise",
+                cli_flags="--unused-kwargs",
+                cli_kwargs={"choices": UNUSED_KWARGS_ACTIONS},
+                env_var="UNUSED_KWARGS",
+                cfg_entry="unused-kwargs",
+                convert=lambda x: str(x).lower(),
+                validate=lambda x: x in UNUSED_KWARGS_ACTIONS,
             ),
         ]
 
