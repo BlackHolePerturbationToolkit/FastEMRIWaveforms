@@ -5,12 +5,16 @@ user supplied.
 """
 
 from enum import Enum
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from ..core.globals import get_logger
-from .containers import parameter_getter
 from .base import Parameter
+from .containers import parameter_getter
+
+if TYPE_CHECKING:
+    from ..core.modules import xp_ndarray
 
 _MISSING = object()
 """Sentinel for absent parameter keys (distinguishes missing from a real None / 0.0)."""
@@ -39,27 +43,33 @@ class AngleParameters:
         self,
         source_angles=tuple(p.name for p in SOURCE_ANGLES),
         observer_angles=tuple(p.name for p in OBSERVER_ANGLES),
-        defaults=None,          # {key: value} used when key absent
-        locked=None,            # {key: convention_value} error if user supplies
+        defaults=None,  # {key: value} used when key absent
+        locked=None,  # {key: convention_value} error if user supplies
     ):
         self.source_angles = tuple(source_angles)
         self.observer_angles = tuple(observer_angles)
         self.defaults = dict(defaults or {})
         self.locked = dict(locked or {})
         # locked keys imply a default too
-        self.defaults.update({k: v for k, v in self.locked.items() if k not in self.defaults})
+        self.defaults.update(
+            {k: v for k, v in self.locked.items() if k not in self.defaults}
+        )
 
     def extract(self, params, override_angle_conventions=False):
         get = parameter_getter(params)
 
-        present = lambda names: {n for n in names if get(n, _MISSING) is not _MISSING}
+        def present(names):
+            return {n for n in names if get(n, _MISSING) is not _MISSING}
+
         src = present(self.source_angles)
         obs = present(self.observer_angles)
 
         supplied_locked = (src | obs) & self.locked.keys()
         # a supplied locked key that already equals the convention value is harmless;
         # only a *differing* value conflicts with the fixed convention.
-        conflicting_locked = {k for k in supplied_locked if get(k, _MISSING) != self.locked[k]}
+        conflicting_locked = {
+            k for k in supplied_locked if get(k, _MISSING) != self.locked[k]
+        }
 
         # locked keys carry no frame signal (they would just be filled from the default)
         # unless a differing value was explicitly supplied, which still counts toward its
@@ -68,11 +78,17 @@ class AngleParameters:
         src_real = src - ignore
         obs_real = obs - ignore
         if src_real and obs_real:
-            raise ValueError(f"Both frames: source={sorted(src_real)}, observer={sorted(obs_real)}")
+            raise ValueError(
+                f"Both frames: source={sorted(src_real)}, observer={sorted(obs_real)}"
+            )
         if not src_real and not obs_real:
             raise ValueError("No angle keys given")
 
-        frame, names = (Frame.SOURCE, self.source_angles) if src_real else (Frame.OBSERVER, self.observer_angles)
+        frame, names = (
+            (Frame.SOURCE, self.source_angles)
+            if src_real
+            else (Frame.OBSERVER, self.observer_angles)
+        )
 
         # enforce locked convention
         if conflicting_locked and not override_angle_conventions:
@@ -82,7 +98,9 @@ class AngleParameters:
                 "pass override_angle_conventions=True to set them."
             )
         if conflicting_locked:
-            get_logger().warning(f"Overriding fixed angle convention for {sorted(conflicting_locked)}.")
+            get_logger().warning(
+                f"Overriding fixed angle convention for {sorted(conflicting_locked)}."
+            )
 
         out = {}
         missing = []

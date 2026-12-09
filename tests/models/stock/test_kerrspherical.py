@@ -10,8 +10,13 @@ def test_kerrspherical_needs_no_spin_flip():
     from few.parameters.models import KerrSphericalModelParameters
 
     # Checked on the class and its parameters: the model itself is not available (no data).
-    assert isinstance(KerrSphericalInterpAmplitude.mode_transform, SignedInclinationModeTransform)
-    assert KerrSphericalInterpAmplitude.model_parameters_class is KerrSphericalModelParameters
+    assert isinstance(
+        KerrSphericalInterpAmplitude.mode_transform, SignedInclinationModeTransform
+    )
+    assert (
+        KerrSphericalInterpAmplitude.model_parameters_class
+        is KerrSphericalModelParameters
+    )
     parameters = KerrSphericalModelParameters(kind="amplitude")
     assert parameters["chi1"].bounds[0] == 0
     with pytest.raises(ValueError, match="chi1"):

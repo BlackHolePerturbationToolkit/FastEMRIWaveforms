@@ -119,7 +119,12 @@ PEX = _PEXCoordinates()
 ELQ = _ELQCoordinates()
 PEXY = _PEXYCoordinates()
 
-COORDINATE_SYSTEMS: dict[str, StateCoordinates] = {"pex": PEX, "elq": ELQ, "pey": PEXY, "pexy": PEXY}
+COORDINATE_SYSTEMS: dict[str, StateCoordinates] = {
+    "pex": PEX,
+    "elq": ELQ,
+    "pey": PEXY,
+    "pexy": PEXY,
+}
 """Lookup of the coordinate adapters by (case-insensitive) name."""
 
 

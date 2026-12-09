@@ -43,7 +43,7 @@ void interp3D_bivariate_bspline_plus_linear_wrap(
     int total_num_grid_modes, size_t len_indiv_c, void *stream);
 
 void interp3D_trivariate_fp_bspline_wrap(
-    double* z, const double* tx1, int nx1, const double* tx2, int nx2, 
+    double* z, const double* tx1, int nx1, const double* tx2, int nx2,
     const double* tx3, int nx3, double* c,
     const int* grid_indices, int num_grid_indices,
     int kx1, int kx2, int kx3, const double* x1, int mx1,
@@ -69,13 +69,13 @@ void interp3D_mirror_uniform_bspline_wrap(
        double x1_min, double dx1, double x2_min, double dx2, double x3_min, double dx3, void *stream);
 
 void interp4D_mirror_uniform_bspline_wrap(
-       double* z, int nx1, int nx2, int nx3, int nx4, 
+       double* z, int nx1, int nx2, int nx3, int nx4,
        const double* c, const int* grid_indices, int num_grid_indices,
        int kx1, int kx2, int kx3, int kx4,
-       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x1, int mx1, const double* x2, int mx2,
        const double* x3, int mx3, const double* x4, int mx4,
        size_t len_indiv_c,
-       double x1_min, double dx1, double x2_min, double dx2, 
+       double x1_min, double dx1, double x2_min, double dx2,
        double x3_min, double dx3, double x4_min, double dx4, void *stream);
 
 // Not-a-knot uniform B-spline wrappers (scipy NdBSpline / RegularGridInterpolator).
@@ -110,11 +110,11 @@ void interp3D_nak_uniform_bspline_wrap(
 void interp4D_nak_uniform_bspline_wrap(
        double* z, int nx1, int nx2, int nx3, int nx4,
        const double* c, const int* grid_indices, int num_grid_indices,
-       int kx1, int kx2, int kx3, int kx4, 
-       const double* x1, int mx1, const double* x2, int mx2, 
+       int kx1, int kx2, int kx3, int kx4,
+       const double* x1, int mx1, const double* x2, int mx2,
        const double* x3, int mx3, const double* x4, int mx4,
        size_t len_indiv_c,
-       double x1_min, double dx1, double x2_min, double dx2, 
+       double x1_min, double dx1, double x2_min, double dx2,
        double x3_min, double dx3, double x4_min, double dx4,
        bool extrapolate, void *stream);
 
@@ -150,10 +150,10 @@ void interp4D_clamped_uniform_bspline_wrap(
        double* z, int nx1, int nx2, int nx3, int nx4,
        const double* c, const int* grid_indices, int num_grid_indices,
        int kx1, int kx2, int kx3, int kx4,
-       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x1, int mx1, const double* x2, int mx2,
        const double* x3, int mx3, const double* x4, int mx4,
        size_t len_indiv_c,
-       double x1_min, double dx1, double x2_min, double dx2, 
+       double x1_min, double dx1, double x2_min, double dx2,
        double x3_min, double dx3, double x4_min, double dx4,
        bool extrapolate, void *stream);
 

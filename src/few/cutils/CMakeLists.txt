@@ -42,7 +42,8 @@ function(few_cythonize name module_name)
 endfunction()
 
 # Flags that make warnings fail the compilation, for each language. They are
-# only known for GCC and Clang. With any other compiler, warnings stay as warnings.
+# only known for GCC and Clang. With any other compiler, warnings stay as
+# warnings.
 set(FEW_WERROR_CXX_FLAGS "")
 set(FEW_WERROR_OBJCXX_FLAGS "")
 set(FEW_WERROR_CUDA_FLAGS "")
@@ -52,8 +53,9 @@ if(FEW_WARNINGS_AS_ERRORS)
     set(FEW_WERROR_CXX_FLAGS -Wall -Werror)
   else()
     message(
-      WARNING "FEW_WARNINGS_AS_ERRORS: no warning flags known for the "
-              "${CMAKE_CXX_COMPILER_ID} C++ compiler, its warnings stay warnings")
+      WARNING
+        "FEW_WARNINGS_AS_ERRORS: no warning flags known for the "
+        "${CMAKE_CXX_COMPILER_ID} C++ compiler, its warnings stay warnings")
   endif()
   if(CMAKE_OBJCXX_COMPILER_ID MATCHES "${_few_gcc_like}")
     set(FEW_WERROR_OBJCXX_FLAGS -Wall -Werror)
@@ -95,10 +97,8 @@ function(apply_warnings_as_errors target_name)
     else()
       set(source_path "${CMAKE_CURRENT_BINARY_DIR}/${source}")
     endif()
-    set_property(
-      SOURCE "${source_path}"
-      APPEND
-      PROPERTY COMPILE_OPTIONS ${flags})
+    set_property(SOURCE "${source_path}" APPEND PROPERTY COMPILE_OPTIONS
+                                                         ${flags})
   endforeach()
 endfunction()
 
@@ -248,8 +248,8 @@ if(FEW_WITH_GPU)
                             interpolate.hh)
 endif()
 
-# IV. Declare the Metal backend: the time-domain mode summation on Apple GPUs. Its
-# other methods are those of the CPU backend (see few.cutils.MetalBackend).
+# IV. Declare the Metal backend: the time-domain mode summation on Apple GPUs.
+# Its other methods are those of the CPU backend (see few.cutils.MetalBackend).
 if(FEW_WITH_METAL)
   few_cythonize(pymetal pyinterp)
 
@@ -266,8 +266,7 @@ if(FEW_WITH_METAL)
                CXX_STANDARD_REQUIRED ON
                OBJCXX_STANDARD 17
                OBJCXX_STANDARD_REQUIRED ON)
-  set_source_files_properties(metal_sum.mm PROPERTIES COMPILE_OPTIONS
-                                                      "-fobjc-arc")
+  set_property(SOURCE metal_sum.mm PROPERTY COMPILE_OPTIONS "-fobjc-arc")
   target_include_directories(few_metal_pyinterp
                              PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(few_metal_pyinterp PRIVATE "-framework Metal"

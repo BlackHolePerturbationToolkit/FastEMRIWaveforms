@@ -70,9 +70,7 @@ def _physically_scaled_values(seed=3):
     float32's smallest normal number (~1.2e-38)."""
     rng = np.random.default_rng(seed)
     duration = 4 * 3.15581e7
-    t = np.sort(
-        np.concatenate([[0.0, duration], rng.uniform(0.0, duration, 48)])
-    )
+    t = np.sort(np.concatenate([[0.0, duration], rng.uniform(0.0, duration, 48)]))
     s = t / duration
     n = 64
     peak = 10.0 ** rng.uniform(-27, -21, (n, 1))
@@ -100,7 +98,9 @@ def test_single_precision_fit_matches_double_on_physical_scales(backend):
     # the knot values are stored unchanged
     np.testing.assert_array_equal(to_host(fits["single"].y), y)
 
-    tn = np.sort(np.concatenate([t, 0.5 * (t[1:] + t[:-1]), np.linspace(t[0], t[-1], 997)]))
+    tn = np.sort(
+        np.concatenate([t, 0.5 * (t[1:] + t[:-1]), np.linspace(t[0], t[-1], 997)])
+    )
     values = {p: to_host(f(xp.asarray(tn))) for p, f in fits.items()}
     peak = np.abs(y).max(axis=1, keepdims=True)
     error = np.abs(values["single"] - values["double"])
@@ -118,7 +118,10 @@ def test_no_interpolants(backend, precision):
 
     xp = get_backend(backend).xp
     spl = StackedCubicSplineInterpolant(
-        xp.linspace(0, 1, 10), xp.zeros((0, 10)), precision=precision, force_backend=backend
+        xp.linspace(0, 1, 10),
+        xp.zeros((0, 10)),
+        precision=precision,
+        force_backend=backend,
     )
     assert spl.ninterps == 0 and spl.interp_array.size == 0
 
@@ -126,7 +129,9 @@ def test_no_interpolants(backend, precision):
 def test_single_precision_fit_of_short_input_is_double():
     t = np.linspace(0, 1e7, MIN_SPLINE_KNOTS - 1)
     y = 1e-22 * np.vstack([np.sin(t / 3e6), np.cos(t / 3e6)])
-    single = StackedCubicSplineInterpolant(t, y, precision="single", force_backend="cpu")
+    single = StackedCubicSplineInterpolant(
+        t, y, precision="single", force_backend="cpu"
+    )
     np.testing.assert_array_equal(single.interp_array, _spline(t, y).interp_array)
 
 

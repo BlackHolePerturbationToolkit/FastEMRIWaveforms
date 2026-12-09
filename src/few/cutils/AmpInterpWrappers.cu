@@ -469,13 +469,13 @@ void interp4D_quadvariate_fp_bspline_wrap(
 
 
 void interp4D_mirror_uniform_bspline_wrap(
-       double* z, int nx1, int nx2, int nx3, int nx4, 
+       double* z, int nx1, int nx2, int nx3, int nx4,
        const double* c, const int* grid_indices, int num_grid_indices,
-       int kx1, int kx2, int kx3, int kx4, 
-       const double* x1, int mx1, const double* x2, int mx2, 
-       const double* x3, int mx3, const double* x4, int mx4, 
+       int kx1, int kx2, int kx3, int kx4,
+       const double* x1, int mx1, const double* x2, int mx2,
+       const double* x3, int mx3, const double* x4, int mx4,
        size_t len_indiv_c,
-       double x1_min, double dx1, double x2_min, double dx2, 
+       double x1_min, double dx1, double x2_min, double dx2,
        double x3_min, double dx3, double x4_min, double dx4, void *stream)
 {
   if (mx1 != mx2 || mx1 != mx3 || mx1 != mx4)
@@ -503,7 +503,7 @@ void interp4D_mirror_uniform_bspline_wrap(
   interp4D_mirror_uniform_bspline<<<grid, num_threads, 0, (cudaStream_t)stream>>>(
     z, nx1, nx2, nx3, nx4, c,
     grid_indices, num_grid_indices,
-    kx1, kx2, kx3, kx4, 
+    kx1, kx2, kx3, kx4,
     x1, mx1, x2, mx2, x3, mx3, x4, mx4,
     len_indiv_c,
     x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4
@@ -514,7 +514,7 @@ void interp4D_mirror_uniform_bspline_wrap(
   interp4D_mirror_uniform_bspline(
     z, nx1, nx2, nx3, nx4, c,
     grid_indices, num_grid_indices,
-    kx1, kx2, kx3, kx4, 
+    kx1, kx2, kx3, kx4,
     x1, mx1, x2, mx2, x3, mx3, x4, mx4,
     len_indiv_c,
     x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4
@@ -642,11 +642,11 @@ void interp3D_nak_uniform_bspline_wrap(
 void interp4D_nak_uniform_bspline_wrap(
        double* z, int nx1, int nx2, int nx3, int nx4,
        const double* c, const int* grid_indices, int num_grid_indices,
-       int kx1, int kx2, int kx3, int kx4, 
-       const double* x1, int mx1, const double* x2, int mx2, 
+       int kx1, int kx2, int kx3, int kx4,
+       const double* x1, int mx1, const double* x2, int mx2,
        const double* x3, int mx3, const double* x4, int mx4,
        size_t len_indiv_c,
-       double x1_min, double dx1, double x2_min, double dx2, 
+       double x1_min, double dx1, double x2_min, double dx2,
        double x3_min, double dx3, double x4_min, double dx4,
        bool extrapolate, void *stream)
 {
@@ -674,7 +674,7 @@ void interp4D_nak_uniform_bspline_wrap(
   #else
   interp4D_nak_uniform_bspline(
     z, nx1, nx2, nx3, nx4, c, grid_indices, num_grid_indices,
-    kx1, kx2, kx3, kx4, 
+    kx1, kx2, kx3, kx4,
     x1, mx1, x2, mx2, x3, mx3, x4, mx4,
     len_indiv_c,
     x1_min, dx1, x2_min, dx2, x3_min, dx3, x4_min, dx4, extrapolate
@@ -803,10 +803,10 @@ void interp4D_clamped_uniform_bspline_wrap(
        double* z, int nx1, int nx2, int nx3, int nx4,
        const double* c, const int* grid_indices, int num_grid_indices,
        int kx1, int kx2, int kx3, int kx4,
-       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x1, int mx1, const double* x2, int mx2,
        const double* x3, int mx3, const double* x4, int mx4,
        size_t len_indiv_c,
-       double x1_min, double dx1, double x2_min, double dx2, 
+       double x1_min, double dx1, double x2_min, double dx2,
        double x3_min, double dx3, double x4_min, double dx4,
        bool extrapolate, void *stream)
 {

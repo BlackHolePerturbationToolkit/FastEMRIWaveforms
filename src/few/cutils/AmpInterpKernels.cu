@@ -1,6 +1,6 @@
 // Precision note (checked on an NVIDIA L40S for 1-4 yr eccentric equatorial inspirals):
 //
-// These kernels compute in double precision right now. Amplitude interpolation is not 
+// These kernels compute in double precision right now. Amplitude interpolation is not
 // currently a bottleneck in time-domain waveform generation: it takes ~1% of the GPU
 // time per waveform when the modes are fixed, and at most ~35% when all ~7000 modes are evaluated
 // for mode selection (the share is that high only for the cheapest, near-circular systems).
@@ -539,10 +539,10 @@ FEW_INLINE CUDA_CALLABLE_MEMBER void clamped_uniform_trivariate_bspline_evaluati
 
 FEW_INLINE CUDA_CALLABLE_MEMBER void nak_uniform_quadvariate_bspline_evaluation_subroutine(
     double* z, const double* c,
-    int nx1, int nx2, int nx3, int nx4, 
+    int nx1, int nx2, int nx3, int nx4,
     int k1, int k2, int k3, int k4,
     double x1, double x2, double x3, double x4,
-    double x1_min, double dx1, double x2_min, double dx2, 
+    double x1_min, double dx1, double x2_min, double dx2,
     double x3_min, double dx3, double x4_min, double dx4,
     bool extrapolate)
 {
@@ -577,7 +577,7 @@ FEW_INLINE CUDA_CALLABLE_MEMBER void clamped_uniform_quadvariate_bspline_evaluat
     double* z, const double* c,
     int nx1, int nx2, int nx3, int nx4, int k1, int k2, int k3, int k4,
     double x1, double x2, double x3, double x4,
-    double x1_min, double dx1, double x2_min, double dx2, 
+    double x1_min, double dx1, double x2_min, double dx2,
     double x3_min, double dx3, double x4_min, double dx4,
     bool extrapolate)
 {
@@ -1040,7 +1040,7 @@ void trivariate_bspline_evaluation_subroutine(
 }
 
 // Only supports uniform knots, but allows for arbitrary degree up to 5. Uses mirror boundary conditions for out-of-bounds access.
-// To go to higher order, one needs to increase the max size allocated to wx1, wx2, wx3 
+// To go to higher order, one needs to increase the max size allocated to wx1, wx2, wx3
 CUDA_CALLABLE_MEMBER
 void uniform_trivariate_bspline_evaluation_subroutine(
     double* z, // output array
@@ -1091,7 +1091,7 @@ void uniform_trivariate_bspline_evaluation_subroutine(
         for (int j = 0; j <= kx2; j++) {
             int sx2 = mirror_boundary(start_idx2 + j, nx2);
             double w2 = wx2[j];
-            
+
             size_t slice_offset = ((size_t)sx1 * nx2 + sx2) * nx3;
 
             for (int k = 0; k <= kx3; k++) {
@@ -1362,7 +1362,7 @@ void interp3D_trivariate_fp_bspline(
         x2[i],
         &lx2,
         wy);
-      
+
       precompute_domain_idx_and_basis_values_subroutine(
         tx3_shared,
         nx3,
@@ -1538,7 +1538,7 @@ void interp3D_clamped_uniform_bspline(
 
 // ============================================================================
 // 9. CLAMPED UNIFORM B-SPLINE 4D
-// Coefficient layout: c[(((i1)*nc2 + i2)*nc3 + i3)*nc4 + i4] 
+// Coefficient layout: c[(((i1)*nc2 + i2)*nc3 + i3)*nc4 + i4]
 // where nc_d = nx_d + k_d - 1.
 // len_indiv_c = (nx1+kx1-1)*(nx2+kx2-1)*(nx3+kx3-1)*(nx4+kx4-1).
 // ============================================================================
@@ -1547,12 +1547,12 @@ CUDA_KERNEL
 void interp4D_clamped_uniform_bspline(
        double* z, int nx1, int nx2, int nx3, int nx4,
        const double* c, const int* grid_indices, int num_grid_indices,
-       int kx1, int kx2, int kx3, int kx4, 
-       const double* x1, int mx1, const double* x2, int mx2, 
-       const double* x3, int mx3, const double* x4, int mx4, 
+       int kx1, int kx2, int kx3, int kx4,
+       const double* x1, int mx1, const double* x2, int mx2,
+       const double* x3, int mx3, const double* x4, int mx4,
        size_t len_indiv_c,
-       double x1_min, double dx1, double x2_min, double dx2, 
-       double x3_min, double dx3, double x4_min, double dx4, 
+       double x1_min, double dx1, double x2_min, double dx2,
+       double x3_min, double dx3, double x4_min, double dx4,
        bool extrapolate)
 {
 #ifdef __CUDACC__
@@ -1592,13 +1592,13 @@ void interp4D_clamped_uniform_bspline(
 
 CUDA_KERNEL
 void interp4D_nak_uniform_bspline(
-       double* z, int nx1, int nx2, int nx3, int nx4, 
+       double* z, int nx1, int nx2, int nx3, int nx4,
        const double* c, const int* grid_indices, int num_grid_indices,
        int kx1, int kx2, int kx3, int kx4,
-       const double* x1, int mx1, const double* x2, int mx2, 
+       const double* x1, int mx1, const double* x2, int mx2,
        const double* x3, int mx3, const double* x4, int mx4,
        size_t len_indiv_c,
-       double x1_min, double dx1, double x2_min, double dx2, 
+       double x1_min, double dx1, double x2_min, double dx2,
        double x3_min, double dx3, double x4_min, double dx4,
        bool extrapolate)
 {
@@ -1641,7 +1641,7 @@ void interp4D_nak_uniform_bspline(
 // ===========================================================================
 
 // Only supports uniform knots, but allows for arbitrary degree up to 5. Uses mirror boundary conditions for out-of-bounds access.
-// To go to higher order, one needs to increase the max size allocated to wx1, wx2, wx3, wx4 
+// To go to higher order, one needs to increase the max size allocated to wx1, wx2, wx3, wx4
 CUDA_CALLABLE_MEMBER
 void uniform_quadvariate_bspline_evaluation_subroutine(
     double* z, // output array
@@ -1789,12 +1789,12 @@ void quadvariate_bspline_evaluation_subroutine(
 
 CUDA_KERNEL
 void interp4D_quadvariate_fp_bspline(
-  double* z, 
+  double* z,
   const double* tx1, int nx1, const double* tx2, int nx2,
-  const double* tx3, int nx3, const double* tx4, int nx4, 
+  const double* tx3, int nx3, const double* tx4, int nx4,
   double* c, const int* grid_indices, int num_grid_indices,
   int kx1, int kx2, int kx3, int kx4,
-  const double* x1, int mx1, const double* x2, int mx2, 
+  const double* x1, int mx1, const double* x2, int mx2,
   const double* x3, int mx3, const double* x4, int mx4,
   size_t len_indiv_c)
 {
@@ -1908,7 +1908,7 @@ void interp4D_quadvariate_fp_bspline(
         x2[i],
         &lx2,
         wy);
-      
+
       precompute_domain_idx_and_basis_values_subroutine(
         tx3_shared,
         nx3,
@@ -1958,13 +1958,13 @@ void interp4D_quadvariate_fp_bspline(
 
 CUDA_KERNEL
 void interp4D_mirror_uniform_bspline(
-       double* z, int nx1, int nx2, int nx3, int nx4, 
+       double* z, int nx1, int nx2, int nx3, int nx4,
        const double* c, const int* grid_indices, int num_grid_indices,
-       int kx1, int kx2, int kx3, int kx4, 
-       const double* x1, int mx1, const double* x2, int mx2, 
+       int kx1, int kx2, int kx3, int kx4,
+       const double* x1, int mx1, const double* x2, int mx2,
        const double* x3, int mx3, const double* x4, int mx4,
        size_t len_indiv_c,
-       double x1_min, double dx1, double x2_min, double dx2, 
+       double x1_min, double dx1, double x2_min, double dx2,
        double x3_min, double dx3, double x4_min, double dx4)
 {
   #ifdef __CUDACC__
@@ -1990,7 +1990,7 @@ void interp4D_mirror_uniform_bspline(
           &z_i,
           c_mode,
           nx1, nx2, nx3, nx4,
-          kx1, kx2, kx3, kx4, 
+          kx1, kx2, kx3, kx4,
           x1[i], x2[i], x3[i], x4[i],
           x1_min, dx1,
           x2_min, dx2,

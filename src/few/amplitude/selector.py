@@ -2,12 +2,11 @@
 
 from typing import Optional
 
-from ..amplitude.result import AmplitudeResult, ModeHarmonicResult
 from ..amplitude.library import ModeLibrary
-from ..core.modules import ParallelModuleBase
-from ..core.modules import BackendLike, xp_ndarray
+from ..amplitude.result import AmplitudeResult, ModeHarmonicResult
 from ..core.lazy import Lazy, peek_lazy
-from .result import ModeResult, LazyModeQuantity
+from ..core.modules import BackendLike, ParallelModuleBase, xp_ndarray
+from .result import LazyModeQuantity, ModeResult
 
 
 class _DeferredModeSNR:
@@ -120,7 +119,7 @@ class ModeSelector(ParallelModuleBase):
     @classmethod
     def supported_backends(cls):
         return cls.GPU_RECOMMENDED()
-    
+
     def __getattr__(self, name):
         if not (name.startswith("__") and name.endswith("__")):
             mode_library = self.__dict__.get("mode_library")
@@ -128,17 +127,19 @@ class ModeSelector(ParallelModuleBase):
                 return getattr(mode_library, name)
         raise AttributeError(f"'{type(self).__name__}' has no attribute '{name}'")
 
-    def _mode_snr2_estimates(self, amplitude_result, ylms, include_minus_modes, node_times):
+    def _mode_snr2_estimates(
+        self, amplitude_result, ylms, include_minus_modes, node_times
+    ):
         """Estimated SNR^2 contribution of each mode: its power along the trajectory, weighted by
         the sensitivity if one is set, summed over the trajectory segments."""
         amplitudes = amplitude_result.amplitudes
         num_amplitudes = amplitudes.shape[1]
         # create a mask for m = 0 modes that have no negative counterparts
-        amp_m_zero_filter_mask = (~amplitude_result.m_zero_mask)
+        amp_m_zero_filter_mask = ~amplitude_result.m_zero_mask
 
         power = self.xp.abs(amplitudes * ylms[:num_amplitudes]) ** 2
 
-        # if including minus m modes, add the power from the minus m modes to the power from the plus m modes. 
+        # if including minus m modes, add the power from the minus m modes to the power from the plus m modes.
         # Note that the ylms are ordered such that the first num_amplitudes are the +m modes, and the next num_amplitudes are the -m modes for m !=0, in the same order as the +m modes. So we can just take ylms[num_amplitudes:] to get the -m modes in the correct order to add to the +m modes.
         if include_minus_modes:
             # filter out m = 0 modes to avoid double counting them
@@ -162,15 +163,24 @@ class ModeSelector(ParallelModuleBase):
             )
 
             zero_modes = self.xp.where(power == 0.0)
-            mode_psds[zero_modes] = 1.0  # avoid division by zero for modes that have no power
+            mode_psds[zero_modes] = (
+                1.0  # avoid division by zero for modes that have no power
+            )
 
         # estimate the SNR^2 contribution of each mode in each time segment, then sum over time segments to get total SNR^2 contribution of each mode
         mode_snr2_ests = ((power / mode_psds)[:-1] * node_times[:, None]).sum(0)
 
         return mode_snr2_ests
 
-    def _keep_fixed_modes(self, amplitude_result, harmonic_result, t, include_minus_modes,
-                          sky_average, plan) -> ModeResult:
+    def _keep_fixed_modes(
+        self,
+        amplitude_result,
+        harmonic_result,
+        t,
+        include_minus_modes,
+        sky_average,
+        plan,
+    ) -> ModeResult:
         """Mode result keeping every mode of a fixed list (no threshold): the selection is the
         identity, so the amplitudes are passed through and the harmonics are laid out with the
         index precomputed in `plan`. The mode SNR estimates, which no selection needs, are
@@ -181,11 +191,15 @@ class ModeSelector(ParallelModuleBase):
         else:
             ylms = harmonic_result.harmonics
         if ylms.shape[0] != plan.num_harmonics or amplitudes.shape[1] != plan.num_modes:
-            raise ValueError("Inconsistent number of modes in amplitude result and harmonic result. ")
+            raise ValueError(
+                "Inconsistent number of modes in amplitude result and harmonic result. "
+            )
 
-        ylms_out = self.xp.ascontiguousarray(ylms[plan.harmonic_keep], dtype=self.xp.complex128)
+        ylms_out = self.xp.ascontiguousarray(
+            ylms[plan.harmonic_keep], dtype=self.xp.complex128
+        )
         if not include_minus_modes:
-            ylms_out[plan.num_modes:] = 0.0 + 0.0j
+            ylms_out[plan.num_modes :] = 0.0 + 0.0j
 
         snr = _DeferredModeSNR(self, amplitude_result, ylms, include_minus_modes, t)
         return ModeResult(
@@ -194,7 +208,9 @@ class ModeSelector(ParallelModuleBase):
             frame=amplitude_result.frame,
             mass_distance_amplitude_scale_factor=amplitude_result.mass_distance_amplitude_scale_factor,
             harmonics=ylms_out,
-            polarization_angle=self._polarization_angle(amplitude_result, harmonic_result),
+            polarization_angle=self._polarization_angle(
+                amplitude_result, harmonic_result
+            ),
             backend=self.backend,
             estimated_mode_snr=Lazy(_deferred_mode_snr, snr),
             sort_by_snr_indices=Lazy(_deferred_sort_by_snr, snr),
@@ -209,7 +225,7 @@ class ModeSelector(ParallelModuleBase):
     @staticmethod
     def _polarization_angle(amplitude_result, harmonic_result):
         polarization_angle = harmonic_result.polarization_angle
-        if amplitude_result.frame == 'detector' and polarization_angle is not None:
+        if amplitude_result.frame == "detector" and polarization_angle is not None:
             # polarization_angle rotates source -> detector. When the amplitudes are already in
             # the detector frame, negate it so it rotates detector -> source instead.
             polarization_angle = -polarization_angle
@@ -235,7 +251,7 @@ class ModeSelector(ParallelModuleBase):
 
         args:
             include_minus_modes: If True, then include minus frequency modes with plus frequency
-                modes, e.g., :math:`(-m, -k, -n)` mode when computing a :math:`(m, k, n)` mode. 
+                modes, e.g., :math:`(-m, -k, -n)` mode when computing a :math:`(m, k, n)` mode.
                 This only affects modes if :code:`mode_selection`
                 is a list of specific modes. Default is True.
             mode_selection_threshold: Target waveform mismatch used
@@ -275,14 +291,24 @@ class ModeSelector(ParallelModuleBase):
         if t is None:
             t = amplitude_result.t
             if t is None:
-                raise ValueError("Time samples 't' must be provided either in the amplitude result or as an argument to the call method.")
+                raise ValueError(
+                    "Time samples 't' must be provided either in the amplitude result or as an argument to the call method."
+                )
 
         if sky_average is None:
             sky_average = self.sky_average
 
-        if fixed_mode_plan is not None and specific_modes_requested and mode_selection_threshold == 0.0:
+        if (
+            fixed_mode_plan is not None
+            and specific_modes_requested
+            and mode_selection_threshold == 0.0
+        ):
             return self._keep_fixed_modes(
-                amplitude_result, harmonic_result, t, include_minus_modes, sky_average,
+                amplitude_result,
+                harmonic_result,
+                t,
+                include_minus_modes,
+                sky_average,
                 fixed_mode_plan,
             )
 
@@ -293,7 +319,9 @@ class ModeSelector(ParallelModuleBase):
 
         num_amplitudes = amplitudes.shape[1]
         num_m_zero_amplitudes = amplitude_result.m_zero_mask.sum()
-        total_num_amplitudes = 2 * num_amplitudes - num_m_zero_amplitudes  # consider +m and -m, then remove m=0 modes that have no negative counterparts
+        total_num_amplitudes = (
+            2 * num_amplitudes - num_m_zero_amplitudes
+        )  # consider +m and -m, then remove m=0 modes that have no negative counterparts
 
         # get ylms
         # if sky_average is True, then we don't need to compute the ylms, as they will be averaged over the sky. So we just set them to 1.0 for all modes.
@@ -304,16 +332,24 @@ class ModeSelector(ParallelModuleBase):
 
         num_ylms = ylms.shape[0]
         if total_num_amplitudes != num_ylms:
-            raise ValueError("Inconsistent number of modes in amplitude result and harmonic result. ")
+            raise ValueError(
+                "Inconsistent number of modes in amplitude result and harmonic result. "
+            )
 
         mode_snr2_ests = self._mode_snr2_estimates(
             amplitude_result, ylms, include_minus_modes, node_times
         )
 
         # sort the power for a cumulative summation
-        inds_sort = self.xp.argsort(mode_snr2_ests)[::-1] # sort in descending order of SNR^2 contribution
-        sorted_mode_snr2_ests = mode_snr2_ests[inds_sort]  # sort the SNR^2 estimates in descending order of contribution
-        cumsum = self.xp.cumsum(sorted_mode_snr2_ests) # cumulative sum of the SNR^2 contributions of the modes in descending order
+        inds_sort = self.xp.argsort(mode_snr2_ests)[
+            ::-1
+        ]  # sort in descending order of SNR^2 contribution
+        sorted_mode_snr2_ests = mode_snr2_ests[
+            inds_sort
+        ]  # sort the SNR^2 estimates in descending order of contribution
+        cumsum = self.xp.cumsum(
+            sorted_mode_snr2_ests
+        )  # cumulative sum of the SNR^2 contributions of the modes in descending order
 
         # initialize and indices array for keeping modes
         inds_keep = self.xp.full(cumsum.shape, True)
@@ -331,18 +367,18 @@ class ModeSelector(ParallelModuleBase):
         # provides the inverse indices to undo the sorting.
         keep_modes, inv_inds = self.xp.unique(
             keep_modes_temp,
-            return_index = False,
-            return_counts = False,
-            return_inverse = True,
+            return_index=False,
+            return_counts=False,
+            return_inverse=True,
         )
 
         # set ylms
         # adust temp arrays specific to ylm setup
         # first make copy of all m = 0 modes we are keeping
-        keep_minus_m_modes = keep_modes * (keep_modes < num_m_zero_amplitudes) 
-        
+        keep_minus_m_modes = keep_modes * (keep_modes < num_m_zero_amplitudes)
+
         # now add all m > 0 modes we are keeping, but adjust their position to be the corresponding -m modes.
-        # Note that the -m modes are ordered such that they come immediately after the +m modes, so we can just 
+        # Note that the -m modes are ordered such that they come immediately after the +m modes, so we can just
         # add (num_amplitudes - num_m_zero_amplitudes) to the indices of the +m modes to get the corresponding -m modes.
         keep_minus_m_modes += (
             keep_modes + (num_amplitudes - num_m_zero_amplitudes)
@@ -360,7 +396,9 @@ class ModeSelector(ParallelModuleBase):
             selection_weights_out[num_kept:] = 0.0 + 0.0j
 
         # setup up mode values that have been kept
-        modes_out = {key: val[keep_modes] for key, val in amplitude_result.modes.items()}
+        modes_out = {
+            key: val[keep_modes] for key, val in amplitude_result.modes.items()
+        }
 
         amplitudes_out = amplitudes[:, keep_modes]
 
@@ -378,17 +416,17 @@ class ModeSelector(ParallelModuleBase):
 
         # setup up teuk mode and ylm returns
         mode_data = ModeResult(
-            modes = modes_out,
-            amplitudes = amplitudes_out,
-            frame = amplitude_result.frame,
-            mass_distance_amplitude_scale_factor = amplitude_result.mass_distance_amplitude_scale_factor,
-            harmonics = ylms_out,
-            polarization_angle = polarization_angle,
-            backend = self.backend,
-            estimated_mode_snr = estimated_mode_snr_out,
-            sort_by_snr_indices = inv_inds,
-            mode_frequencies = mode_frequencies_out,
-            selection_weights = selection_weights_out,
+            modes=modes_out,
+            amplitudes=amplitudes_out,
+            frame=amplitude_result.frame,
+            mass_distance_amplitude_scale_factor=amplitude_result.mass_distance_amplitude_scale_factor,
+            harmonics=ylms_out,
+            polarization_angle=polarization_angle,
+            backend=self.backend,
+            estimated_mode_snr=estimated_mode_snr_out,
+            sort_by_snr_indices=inv_inds,
+            mode_frequencies=mode_frequencies_out,
+            selection_weights=selection_weights_out,
         )
 
         return mode_data

@@ -1,12 +1,14 @@
 from cmath import exp
 from math import cos, sin
-import numpy as np
-from ..core.jit import jit
 from typing import Union
 
+import numpy as np
+
+from ..core.jit import jit
 from ..core.modules import xp_ndarray
 
 I = 1j
+
 
 def check_shape(*arrays: np.ndarray) -> None:
     """Check if all input arrays have the same shape.
@@ -16,6 +18,7 @@ def check_shape(*arrays: np.ndarray) -> None:
     """
     if not all(arr.shape == arrays[0].shape for arr in arrays):
         raise ValueError("All input arrays must have the same shape.")
+
 
 def check_array_flag(*arrays: np.ndarray) -> bool:
     """Check if all input arrays are numpy arrays.
@@ -29,6 +32,7 @@ def check_array_flag(*arrays: np.ndarray) -> bool:
         raise TypeError("All inputs must be numpy arrays or none.")
     return all_flag
 
+
 def flatten_arrays(*arrays: np.ndarray) -> tuple[np.ndarray, ...]:
     """Flatten all input arrays.
 
@@ -39,6 +43,7 @@ def flatten_arrays(*arrays: np.ndarray) -> tuple[np.ndarray, ...]:
         A tuple of flattened numpy arrays.
     """
     return tuple(arr.flatten() for arr in arrays)
+
 
 def shape_input_output(*arrays: np.ndarray, func: callable) -> tuple[np.ndarray, ...]:
     """Reshape output arrays to match the shape of the first input array.
@@ -55,8 +60,11 @@ def shape_input_output(*arrays: np.ndarray, func: callable) -> tuple[np.ndarray,
     else:
         return func(*arrays)
 
+
 @jit
-def _observer_angles_to_source_angles_kernel(alpha: float, delta: float, thetazS: float, phizS: float) -> tuple[float, float]:
+def _observer_angles_to_source_angles_kernel(
+    alpha: float, delta: float, thetazS: float, phizS: float
+) -> tuple[float, float]:
     # sky location vector
     sdelta = np.sin(delta)
     cdelta = np.cos(delta)
@@ -84,25 +92,22 @@ def _observer_angles_to_source_angles_kernel(alpha: float, delta: float, thetazS
 
     return (theta, phi)
 
+
 @jit
 def _observer_angles_to_source_angles(
-        alpha: np.ndarray, 
-        delta: np.ndarray, 
-        thetazS: np.ndarray, 
-        phizS: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray]:
+    alpha: np.ndarray, delta: np.ndarray, thetazS: np.ndarray, phizS: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     theta_phi_out = np.empty((len(alpha), 2))
     for i in range(len(alpha)):
-        theta_phi_out[i] = _observer_angles_to_source_angles_kernel(alpha[i], delta[i], thetazS[i], phizS[i])
+        theta_phi_out[i] = _observer_angles_to_source_angles_kernel(
+            alpha[i], delta[i], thetazS[i], phizS[i]
+        )
     return theta_phi_out[:, 0], theta_phi_out[:, 1]
 
 
 def observer_angles_to_source_angles(
-        alpha: np.ndarray, 
-        delta: np.ndarray, 
-        thetazS: np.ndarray, 
-        phizS: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray]:
+    alpha: np.ndarray, delta: np.ndarray, thetazS: np.ndarray, phizS: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     """Convert observer frame angles to source frame angles.
 
     Args:
@@ -123,8 +128,11 @@ def observer_angles_to_source_angles(
     else:
         return _observer_angles_to_source_angles_kernel(alpha, delta, thetazS, phizS)
 
+
 @jit
-def _source_frame_wave_vectors_in_source_frame_basis_kernel(theta: float, phi: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _source_frame_wave_vectors_in_source_frame_basis_kernel(
+    theta: float, phi: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the source frame.
 
     Args:
@@ -141,15 +149,17 @@ def _source_frame_wave_vectors_in_source_frame_basis_kernel(theta: float, phi: f
 
     k = np.array([sinth * cosphi, sinth * sinphi, costh])
     q = np.array([-sinphi, cosphi, 0])
-    p = np.array([costh * cosphi, costh * sinphi, -sinth]) # np.cross(q, k) but simplified
+    p = np.array(
+        [costh * cosphi, costh * sinphi, -sinth]
+    )  # np.cross(q, k) but simplified
 
     return p, q, k
 
+
 @jit
 def _source_frame_wave_vectors_in_source_frame_basis(
-        theta: np.ndarray, 
-        phi: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    theta: np.ndarray, phi: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the source frame.
 
     Args:
@@ -160,13 +170,15 @@ def _source_frame_wave_vectors_in_source_frame_basis(
     """
     vectors_out = np.empty((len(theta), 3, 3))
     for i in range(len(theta)):
-        vectors_out[i] = _source_frame_wave_vectors_in_source_frame_basis_kernel(theta[i], phi[i])
+        vectors_out[i] = _source_frame_wave_vectors_in_source_frame_basis_kernel(
+            theta[i], phi[i]
+        )
     return vectors_out[:, 0], vectors_out[:, 1], vectors_out[:, 2]
 
+
 def source_frame_wave_vectors_in_source_frame_basis(
-        theta: Union[np.ndarray, float], 
-        phi: Union[np.ndarray, float]
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    theta: Union[np.ndarray, float], phi: Union[np.ndarray, float]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the source frame.
 
     Args:
@@ -182,10 +194,13 @@ def source_frame_wave_vectors_in_source_frame_basis(
             raise ValueError("Input arrays must be 1D or scalars.")
         return _source_frame_wave_vectors_in_source_frame_basis(theta, phi)
     else:
-        return _source_frame_wave_vectors_in_source_frame_basis_kernel(theta, phi) 
+        return _source_frame_wave_vectors_in_source_frame_basis_kernel(theta, phi)
+
 
 @jit
-def _observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha: float, delta: float, thetazS: float, phizS: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _observer_frame_wave_vectors_in_observer_frame_basis_kernel(
+    alpha: float, delta: float, thetazS: float, phizS: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the observer frame.
 
     Args:
@@ -205,17 +220,15 @@ def _observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha: float, de
 
     k = np.array([-cosd * cosa, -cosd * sina, -sind])
     u = np.array([sina, -cosa, 0])
-    v = np.array([-cosa * sind, -sina * sind, cosd]) # np.cross(k, u)
+    v = np.array([-cosa * sind, -sina * sind, cosd])  # np.cross(k, u)
 
     return u, v, k
 
+
 @jit
 def _observer_frame_wave_vectors_in_observer_frame_basis(
-        alpha: np.ndarray, 
-        delta: np.ndarray, 
-        thetazS: np.ndarray, 
-        phizS: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    alpha: np.ndarray, delta: np.ndarray, thetazS: np.ndarray, phizS: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the observer frame.
 
     Args:
@@ -229,15 +242,18 @@ def _observer_frame_wave_vectors_in_observer_frame_basis(
     """
     vectors_out = np.empty((len(alpha), 3, 3))
     for i in range(len(alpha)):
-        vectors_out[i] = _observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha[i], delta[i], thetazS[i], phizS[i])
+        vectors_out[i] = _observer_frame_wave_vectors_in_observer_frame_basis_kernel(
+            alpha[i], delta[i], thetazS[i], phizS[i]
+        )
     return vectors_out[:, 0], vectors_out[:, 1], vectors_out[:, 2]
 
+
 def observer_frame_wave_vectors_in_observer_frame_basis(
-        alpha: Union[np.ndarray, float], 
-        delta: Union[np.ndarray, float], 
-        thetazS: Union[np.ndarray, float], 
-        phizS: Union[np.ndarray, float]
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    alpha: Union[np.ndarray, float],
+    delta: Union[np.ndarray, float],
+    thetazS: Union[np.ndarray, float],
+    phizS: Union[np.ndarray, float],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the observer frame.
 
     Args:
@@ -248,18 +264,25 @@ def observer_frame_wave_vectors_in_observer_frame_basis(
 
     Returns:
         A tuple of (u, v, k) wave vectors in the observer frame.
-    """ 
+    """
     array_flag = check_array_flag(alpha, delta, thetazS, phizS)
     if array_flag:
         check_shape(alpha, delta, thetazS, phizS)
         if alpha.ndim > 1:
             raise ValueError("Input arrays must be 1D or scalars.")
-        return _observer_frame_wave_vectors_in_observer_frame_basis(alpha, delta, thetazS, phizS)
+        return _observer_frame_wave_vectors_in_observer_frame_basis(
+            alpha, delta, thetazS, phizS
+        )
     else:
-        return _observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha, delta, thetazS, phizS)
+        return _observer_frame_wave_vectors_in_observer_frame_basis_kernel(
+            alpha, delta, thetazS, phizS
+        )
+
 
 @jit
-def _source_frame_wave_vectors_in_observer_frame_basis_kernel(alpha: float, delta: float, thetazS: float, phizS: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _source_frame_wave_vectors_in_observer_frame_basis_kernel(
+    alpha: float, delta: float, thetazS: float, phizS: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the observer frame.
 
     Args:
@@ -271,7 +294,9 @@ def _source_frame_wave_vectors_in_observer_frame_basis_kernel(alpha: float, delt
     Returns:
         A tuple of (p, q, k) wave vectors in the observer frame.
     """
-    u, v, k = _observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha, delta, thetazS, phizS)
+    u, v, k = _observer_frame_wave_vectors_in_observer_frame_basis_kernel(
+        alpha, delta, thetazS, phizS
+    )
     costh = cos(thetazS)
     sinth = sin(thetazS)
     cosphi = cos(phizS)
@@ -285,13 +310,11 @@ def _source_frame_wave_vectors_in_observer_frame_basis_kernel(alpha: float, delt
 
     return p, q, k
 
+
 @jit
 def _source_frame_wave_vectors_in_observer_frame_basis(
-        alpha: np.ndarray, 
-        delta: np.ndarray, 
-        thetazS: np.ndarray, 
-        phizS: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    alpha: np.ndarray, delta: np.ndarray, thetazS: np.ndarray, phizS: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the observer frame.
 
     Args:
@@ -305,15 +328,18 @@ def _source_frame_wave_vectors_in_observer_frame_basis(
     """
     vectors_out = np.empty((len(alpha), 3, 3))
     for i in range(len(alpha)):
-        vectors_out[i] = _source_frame_wave_vectors_in_observer_frame_basis_kernel(alpha[i], delta[i], thetazS[i], phizS[i])
+        vectors_out[i] = _source_frame_wave_vectors_in_observer_frame_basis_kernel(
+            alpha[i], delta[i], thetazS[i], phizS[i]
+        )
     return vectors_out[:, 0], vectors_out[:, 1], vectors_out[:, 2]
 
+
 def source_frame_wave_vectors_in_observer_frame_basis(
-        alpha: Union[np.ndarray, float], 
-        delta: Union[np.ndarray, float], 
-        thetazS: Union[np.ndarray, float], 
-        phizS: Union[np.ndarray, float]
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    alpha: Union[np.ndarray, float],
+    delta: Union[np.ndarray, float],
+    thetazS: Union[np.ndarray, float],
+    phizS: Union[np.ndarray, float],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the observer frame.
 
     Args:
@@ -330,12 +356,19 @@ def source_frame_wave_vectors_in_observer_frame_basis(
         check_shape(alpha, delta, thetazS, phizS)
         if alpha.ndim > 1:
             raise ValueError("Input arrays must be 1D or scalars.")
-        return _source_frame_wave_vectors_in_observer_frame_basis(alpha, delta, thetazS, phizS)
+        return _source_frame_wave_vectors_in_observer_frame_basis(
+            alpha, delta, thetazS, phizS
+        )
     else:
-        return _source_frame_wave_vectors_in_observer_frame_basis_kernel(alpha, delta, thetazS, phizS)
+        return _source_frame_wave_vectors_in_observer_frame_basis_kernel(
+            alpha, delta, thetazS, phizS
+        )
 
-@jit 
-def _source_and_observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha: float, delta: float, thetazS: float, phizS: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+
+@jit
+def _source_and_observer_frame_wave_vectors_in_observer_frame_basis_kernel(
+    alpha: float, delta: float, thetazS: float, phizS: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the observer frame.
 
     Args:
@@ -347,7 +380,9 @@ def _source_and_observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha
     Returns:
         A tuple of (p, q, k, u, v) wave vectors in the observer frame.
     """
-    u, v, k = _observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha, delta, thetazS, phizS)
+    u, v, k = _observer_frame_wave_vectors_in_observer_frame_basis_kernel(
+        alpha, delta, thetazS, phizS
+    )
     costh = cos(thetazS)
     sinth = sin(thetazS)
     cosphi = cos(phizS)
@@ -361,13 +396,11 @@ def _source_and_observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha
 
     return p, q, k, u, v
 
+
 @jit
 def _source_and_observer_frame_wave_vectors_in_observer_frame_basis(
-        alpha: np.ndarray, 
-        delta: np.ndarray, 
-        thetazS: np.ndarray, 
-        phizS: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    alpha: np.ndarray, delta: np.ndarray, thetazS: np.ndarray, phizS: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the observer frame.
 
     Args:
@@ -381,15 +414,26 @@ def _source_and_observer_frame_wave_vectors_in_observer_frame_basis(
     """
     vectors_out = np.empty((len(alpha), 5, 3))
     for i in range(len(alpha)):
-        vectors_out[i] = _source_and_observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha[i], delta[i], thetazS[i], phizS[i])
-    return vectors_out[:, 0], vectors_out[:, 1], vectors_out[:, 2], vectors_out[:, 3], vectors_out[:, 4]
+        vectors_out[i] = (
+            _source_and_observer_frame_wave_vectors_in_observer_frame_basis_kernel(
+                alpha[i], delta[i], thetazS[i], phizS[i]
+            )
+        )
+    return (
+        vectors_out[:, 0],
+        vectors_out[:, 1],
+        vectors_out[:, 2],
+        vectors_out[:, 3],
+        vectors_out[:, 4],
+    )
+
 
 def source_and_observer_frame_wave_vectors_in_observer_frame_basis(
-        alpha: Union[np.ndarray, float],
-        delta: Union[np.ndarray, float], 
-        thetazS: Union[np.ndarray, float], 
-        phizS: Union[np.ndarray, float]
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    alpha: Union[np.ndarray, float],
+    delta: Union[np.ndarray, float],
+    thetazS: Union[np.ndarray, float],
+    phizS: Union[np.ndarray, float],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Calculate the wave vectors in the observer frame.
 
     Args:
@@ -406,12 +450,19 @@ def source_and_observer_frame_wave_vectors_in_observer_frame_basis(
         check_shape(alpha, delta, thetazS, phizS)
         if alpha.ndim > 1:
             raise ValueError("Input arrays must be 1D or scalars.")
-        return _source_and_observer_frame_wave_vectors_in_observer_frame_basis(alpha, delta, thetazS, phizS)
+        return _source_and_observer_frame_wave_vectors_in_observer_frame_basis(
+            alpha, delta, thetazS, phizS
+        )
     else:
-        return _source_and_observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha, delta, thetazS, phizS)
+        return _source_and_observer_frame_wave_vectors_in_observer_frame_basis_kernel(
+            alpha, delta, thetazS, phizS
+        )
+
 
 @jit
-def _polarization_angle_between_source_and_observer_frames_kernel(alpha: float, delta: float, thetazS: float, phizS: float) -> tuple[float, float]:
+def _polarization_angle_between_source_and_observer_frames_kernel(
+    alpha: float, delta: float, thetazS: float, phizS: float
+) -> tuple[float, float]:
     """Calculate the polarization angle between the source and observer frames.
 
     Args:
@@ -424,7 +475,11 @@ def _polarization_angle_between_source_and_observer_frames_kernel(alpha: float, 
         A tuple of (polarization_angle, phase_angle) in the observer frame.
     """
 
-    p, q, k, u, v = _source_and_observer_frame_wave_vectors_in_observer_frame_basis_kernel(alpha, delta, thetazS, phizS)
+    p, q, k, u, v = (
+        _source_and_observer_frame_wave_vectors_in_observer_frame_basis_kernel(
+            alpha, delta, thetazS, phizS
+        )
+    )
 
     psi = np.arctan2(np.dot(p, v), np.dot(p, u))
     return psi
@@ -432,11 +487,8 @@ def _polarization_angle_between_source_and_observer_frames_kernel(alpha: float, 
 
 @jit
 def _polarization_angle_between_source_and_observer_frames(
-        alpha: np.ndarray, 
-        delta: np.ndarray, 
-        thetazS: np.ndarray, 
-        phizS: np.ndarray
-    ) -> np.ndarray:
+    alpha: np.ndarray, delta: np.ndarray, thetazS: np.ndarray, phizS: np.ndarray
+) -> np.ndarray:
     """Calculate the polarization angle between the source and observer frames.
 
     Args:
@@ -450,15 +502,18 @@ def _polarization_angle_between_source_and_observer_frames(
     """
     psi = np.empty_like(alpha)
     for i in range(len(alpha)):
-        psi[i] = _polarization_angle_between_source_and_observer_frames_kernel(alpha[i], delta[i], thetazS[i], phizS[i])
+        psi[i] = _polarization_angle_between_source_and_observer_frames_kernel(
+            alpha[i], delta[i], thetazS[i], phizS[i]
+        )
     return psi
 
+
 def polarization_angle_between_source_and_observer_frames(
-        alpha: Union[np.ndarray, float],
-        delta: Union[np.ndarray, float], 
-        thetazS: Union[np.ndarray, float], 
-        phizS: Union[np.ndarray, float]
-    ) -> Union[np.ndarray, float]:
+    alpha: Union[np.ndarray, float],
+    delta: Union[np.ndarray, float],
+    thetazS: Union[np.ndarray, float],
+    phizS: Union[np.ndarray, float],
+) -> Union[np.ndarray, float]:
     """Calculate the polarization angle between the source and observer frames.
 
     Args:
@@ -472,12 +527,23 @@ def polarization_angle_between_source_and_observer_frames(
 
     array_flag = check_array_flag(alpha, delta, thetazS, phizS)
     if array_flag:
-        return shape_input_output(alpha, delta, thetazS, phizS, func=_polarization_angle_between_source_and_observer_frames)
+        return shape_input_output(
+            alpha,
+            delta,
+            thetazS,
+            phizS,
+            func=_polarization_angle_between_source_and_observer_frames,
+        )
     else:
-        return _polarization_angle_between_source_and_observer_frames_kernel(alpha, delta, thetazS, phizS)
+        return _polarization_angle_between_source_and_observer_frames_kernel(
+            alpha, delta, thetazS, phizS
+        )
+
 
 @jit
-def _source_frame_to_observer_frame_strain_kernel(h: xp_ndarray, alpha: float, delta: float, thetazS: float, phizS: float) -> xp_ndarray:
+def _source_frame_to_observer_frame_strain_kernel(
+    h: xp_ndarray, alpha: float, delta: float, thetazS: float, phizS: float
+) -> xp_ndarray:
     """Transform strain from source frame to observer frame.
 
     Args:
@@ -490,17 +556,16 @@ def _source_frame_to_observer_frame_strain_kernel(h: xp_ndarray, alpha: float, d
     Returns:
         Strain in the observer frame.
     """
-    psi = _polarization_angle_between_source_and_observer_frames_kernel(alpha, delta, thetazS, phizS)
+    psi = _polarization_angle_between_source_and_observer_frames_kernel(
+        alpha, delta, thetazS, phizS
+    )
     h_observer = h * exp(-2 * I * psi)
     return h_observer
 
+
 def source_frame_to_observer_frame_strain(
-        h: xp_ndarray, 
-        alpha: float,
-        delta: float,
-        thetazS: float,
-        phizS: float
-    ) -> xp_ndarray:
+    h: xp_ndarray, alpha: float, delta: float, thetazS: float, phizS: float
+) -> xp_ndarray:
     """Transform strain from source frame to observer frame.
 
     Args:
@@ -513,4 +578,6 @@ def source_frame_to_observer_frame_strain(
     Returns:
         Strain in the observer frame.
     """
-    return _source_frame_to_observer_frame_strain_kernel(h, alpha, delta, thetazS, phizS)
+    return _source_frame_to_observer_frame_strain_kernel(
+        h, alpha, delta, thetazS, phizS
+    )

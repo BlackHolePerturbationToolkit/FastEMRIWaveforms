@@ -320,16 +320,18 @@ class TrajectoryResult[Citable]:
         if t_new.ndim != 1 or not np.all(np.isfinite(t_new)):
             raise ValueError("New spline knots must be a finite one-dimensional array.")
         if np.any((t_new < self.t.min()) | (t_new > self.t.max())):
-            raise ValueError("New spline knots must lie within the trajectory interval.")
+            raise ValueError(
+                "New spline knots must lie within the trajectory interval."
+            )
 
         # Remove existing knots and duplicates
         new_times = np.sort(np.setdiff1d(t_new, self.t))
         if direction < 0:
             new_times = new_times[::-1]
 
-        interval_indices = np.searchsorted(
-            direction * self.t, direction * new_times, side="right"
-        ) - 1
+        interval_indices = (
+            np.searchsorted(direction * self.t, direction * new_times, side="right") - 1
+        )
         new_times_by_interval = np.split(
             new_times,
             np.searchsorted(interval_indices, np.arange(1, self.t.size - 1)),
@@ -337,17 +339,14 @@ class TrajectoryResult[Citable]:
 
         fractions_by_interval = [
             (times - start) / (end - start)
-            for times, start, end in zip(
-                new_times_by_interval, self.t[:-1], self.t[1:]
-            )
+            for times, start, end in zip(new_times_by_interval, self.t[:-1], self.t[1:])
         ]
 
         coefficients_by_interval = [
             split_spline_coefficients(coeffs, fractions)
-            if fractions.size else coeffs[None, ...].copy()
-            for coeffs, fractions in zip(
-                self.spline_coeffs[:-1], fractions_by_interval
-            )
+            if fractions.size
+            else coeffs[None, ...].copy()
+            for coeffs, fractions in zip(self.spline_coeffs[:-1], fractions_by_interval)
         ]
 
         new_t = np.sort(np.concatenate((self.t, new_times)))

@@ -1,11 +1,12 @@
 from math import sqrt
 
+import numpy as np
+
+from ...core.jit import jit
 from ...trajectory.geodesic import (
     _KerrGeoAngularMomentum,
     _KerrGeoEnergy,
 )
-from ...core.jit import jit
-import numpy as np
 
 
 @jit
@@ -130,9 +131,15 @@ def ELdot_to_PEdot_Jacobian_inner(
 
     return pdot, eccdot
 
+
 @jit
 def ELdot_to_PEdot_Jacobian(
-    a: np.ndarray, p: np.ndarray, ecc: np.ndarray, x: np.ndarray, Edot: np.ndarray, Lzdot: np.ndarray
+    a: np.ndarray,
+    p: np.ndarray,
+    ecc: np.ndarray,
+    x: np.ndarray,
+    Edot: np.ndarray,
+    Lzdot: np.ndarray,
 ):
     """
     Jacobian transformation of fluxes from (E, Lz) to (p, ecc) coordinates.

@@ -1,22 +1,21 @@
 # Function for ylm generation for FastEMRIWaveforms Packages
 
-from typing import Optional, Union
 from dataclasses import dataclass
+from typing import Optional, Union
 
 import numpy as np
 
 from few.amplitude.library import ModeLibrary
-from ..numerics.harmonics import Wigner
 
 # base classes
 from ..core.modules import ParallelModuleBase, xp_ndarray
-from ..core.jit import jit
-from .result import ModeHarmonicResult
+from ..numerics.harmonics import Wigner
+from ..parameters.angles import AngleParameters, Frame
 from ..parameters.frame import (
     _observer_angles_to_source_angles_kernel,
-    _polarization_angle_between_source_and_observer_frames_kernel
+    _polarization_angle_between_source_and_observer_frames_kernel,
 )
-from ..parameters.angles import Frame, AngleParameters
+from .result import ModeHarmonicResult
 
 I = 1j
 
@@ -41,6 +40,7 @@ class SpecificModeHarmonics:
     unit_harmonics: xp_ndarray
     """All-ones harmonics in the same layout, returned when sky averaging."""
 
+
 class SpinWeightedSphericalHarmonics(ParallelModuleBase):
     r"""Spin-weighted Spherical Harmonics
 
@@ -58,12 +58,13 @@ class SpinWeightedSphericalHarmonics(ParallelModuleBase):
             :class:`few.core.modules.ParallelModuleBase`.
     """
 
-    def __init__(self, 
-        spin_weight: int = -2, 
-        include_minus_m: bool = False, 
-        lmax: int = 10, 
+    def __init__(
+        self,
+        spin_weight: int = -2,
+        include_minus_m: bool = False,
+        lmax: int = 10,
         force_backend: Optional[str] = None,
-        **kwargs: Optional[dict]
+        **kwargs: Optional[dict],
     ):
         ParallelModuleBase.__init__(self, force_backend=force_backend, **kwargs)
         self.spin_weight = spin_weight
@@ -108,9 +109,13 @@ class SpinWeightedSphericalHarmonics(ParallelModuleBase):
 
         if isinstance(l_in, int) or isinstance(m_in, int):
             assert isinstance(l_in, int) and isinstance(m_in, int)
-            ylm_pos = self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, np.array([l_in]), np.array([m_in]), theta, phi)[0]
+            ylm_pos = self.wigner.sYlms_from_spherical_coordinates(
+                self.spin_weight, np.array([l_in]), np.array([m_in]), theta, phi
+            )[0]
             if include_minus_m:
-                return ylm_pos, self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, np.array([l_in]), np.array([-m_in]), theta, phi)[0]
+                return ylm_pos, self.wigner.sYlms_from_spherical_coordinates(
+                    self.spin_weight, np.array([l_in]), np.array([-m_in]), theta, phi
+                )[0]
             else:
                 return ylm_pos
 
@@ -142,21 +147,26 @@ class SpinWeightedSphericalHarmonics(ParallelModuleBase):
 
         # out = np.zeros(len(l), dtype=np.complex128)
         # get ylm arrays and cast back to cupy if using cupy/GPUs
-        ylms = self.wigner.sYlms_from_spherical_coordinates(self.spin_weight, l, m, theta, phi)
+        ylms = self.wigner.sYlms_from_spherical_coordinates(
+            self.spin_weight, l, m, theta, phi
+        )
         return self.xp.asarray(ylms) if to_device else ylms
+
+
 class ModeHarmonicGenerator(ParallelModuleBase):
     r"""Class for generating spherical harmonics for the waveform modes.
 
     This class generates the spherical harmonics based on a given set of mode values and viewing angles."""
 
-    def __init__(self,
-            mode_library: ModeLibrary,
-            s: int = -2,
-            generator: Optional[SpinWeightedSphericalHarmonics] = None,
-            apply_polarization_angle: bool = False,
-            force_backend: Optional[str] = None,
-            **kwargs):
-
+    def __init__(
+        self,
+        mode_library: ModeLibrary,
+        s: int = -2,
+        generator: Optional[SpinWeightedSphericalHarmonics] = None,
+        apply_polarization_angle: bool = False,
+        force_backend: Optional[str] = None,
+        **kwargs,
+    ):
         ParallelModuleBase.__init__(self, force_backend=force_backend, **kwargs)
 
         self.mode_library = mode_library
@@ -184,7 +194,9 @@ class ModeHarmonicGenerator(ParallelModuleBase):
         self._unique_m_host = _host(self.mode_library.unique_m)
         self._inverse_lm_host = _host(self.mode_library.inverse_lm)
         # the harmonics of every mode when sky averaging (all ones)
-        self._unit_harmonics = self.xp.ones(self._inverse_lm_host.size, dtype=self.xp.complex128)
+        self._unit_harmonics = self.xp.ones(
+            self._inverse_lm_host.size, dtype=self.xp.complex128
+        )
 
     @classmethod
     def supported_backends(cls):
@@ -198,10 +210,10 @@ class ModeHarmonicGenerator(ParallelModuleBase):
         raise AttributeError(f"'{type(self).__name__}' has no attribute '{name}'")
 
     def _extract_source_angles(
-            self, 
-            parameters: Union[dict, dataclass],
-            override_angle_conventions: Optional[bool] = False
-        ) -> tuple:
+        self,
+        parameters: Union[dict, dataclass],
+        override_angle_conventions: Optional[bool] = False,
+    ) -> tuple:
         """Extract the source frame angle parameters from the given parameters.
 
         Args:
@@ -210,14 +222,23 @@ class ModeHarmonicGenerator(ParallelModuleBase):
         Returns:
             A tuple containing the theta, phi, and polarization angle values.
         """
-        frame, angles = self.angle_params.extract(parameters, override_angle_conventions=override_angle_conventions)
+        frame, angles = self.angle_params.extract(
+            parameters, override_angle_conventions=override_angle_conventions
+        )
         if frame is Frame.SOURCE:
             return angles["theta"], angles["phi"], 0.0
         else:  # Frame.OBSERVER
-            polarization_angle = _polarization_angle_between_source_and_observer_frames_kernel(
-                angles["alpha"], angles["delta"], angles["thetazS"], angles["phizS"]
+            polarization_angle = (
+                _polarization_angle_between_source_and_observer_frames_kernel(
+                    angles["alpha"], angles["delta"], angles["thetazS"], angles["phizS"]
+                )
             )
-            return (*_observer_angles_to_source_angles_kernel(angles["alpha"], angles["delta"], angles["thetazS"], angles["phizS"]), polarization_angle)
+            return (
+                *_observer_angles_to_source_angles_kernel(
+                    angles["alpha"], angles["delta"], angles["thetazS"], angles["phizS"]
+                ),
+                polarization_angle,
+            )
 
     def prepare_specific_modes(self, specific_modes) -> "SpecificModeHarmonics":
         """Do the per-call bookkeeping of a fixed list of modes (m >= 0) once: the result can be
@@ -228,11 +249,15 @@ class ModeHarmonicGenerator(ParallelModuleBase):
         negative[:, 1:] *= -1
         full = np.concatenate([modes, negative], axis=0)
         indices = _host(
-            self.mode_library.get_mode_indices(self.xp.asarray(full), shift_negative_m=True)
+            self.mode_library.get_mode_indices(
+                self.xp.asarray(full), shift_negative_m=True
+            )
         )
         l_arr = _host(self.mode_library.l_arr)[indices]
         m_arr = _host(self.mode_library.m_arr)[indices]
-        unique_lm, inverse = np.unique(np.stack([l_arr, m_arr], axis=1), axis=0, return_inverse=True)
+        unique_lm, inverse = np.unique(
+            np.stack([l_arr, m_arr], axis=1), axis=0, return_inverse=True
+        )
         return SpecificModeHarmonics(
             unique_l=unique_lm[:, 0],
             unique_m=unique_lm[:, 1],
@@ -242,13 +267,14 @@ class ModeHarmonicGenerator(ParallelModuleBase):
             unit_harmonics=self.xp.ones(inverse.size, dtype=self.xp.complex128),
         )
 
-    def __call__(self,
-            parameters: Union[dict, dataclass],
-            specific_modes: Optional[xp_ndarray] = None,
-            override_angle_conventions: Optional[bool] = False,
-            prepared: Optional["SpecificModeHarmonics"] = None,
-            sky_average: bool = False,
-        ) -> ModeHarmonicResult:
+    def __call__(
+        self,
+        parameters: Union[dict, dataclass],
+        specific_modes: Optional[xp_ndarray] = None,
+        override_angle_conventions: Optional[bool] = False,
+        prepared: Optional["SpecificModeHarmonics"] = None,
+        sky_average: bool = False,
+    ) -> ModeHarmonicResult:
         """
         Call method for generating the spherical harmonics for the waveform modes.
 
@@ -264,14 +290,20 @@ class ModeHarmonicGenerator(ParallelModuleBase):
                 (as the mode selector uses when sky averaging); the angles and polarization angle
                 are still returned. Defaults to False.
         """
-        theta, phi, polarization_angle = self._extract_source_angles(parameters, override_angle_conventions=override_angle_conventions)
+        theta, phi, polarization_angle = self._extract_source_angles(
+            parameters, override_angle_conventions=override_angle_conventions
+        )
         if prepared is not None:
             if sky_average:
                 harmonics = prepared.unit_harmonics
             else:
                 harmonics = self.xp.asarray(
                     self.generator(
-                        prepared.unique_l, prepared.unique_m, theta, phi, to_device=False
+                        prepared.unique_l,
+                        prepared.unique_m,
+                        theta,
+                        phi,
+                        to_device=False,
                     )[prepared.inverse]
                 )
             return ModeHarmonicResult(
@@ -288,11 +320,15 @@ class ModeHarmonicGenerator(ParallelModuleBase):
             # laid out on the host, then copied to the device once
             ylms = self.xp.asarray(
                 self.generator(
-                    self._unique_l_host, self._unique_m_host, theta, phi, to_device=False
+                    self._unique_l_host,
+                    self._unique_m_host,
+                    theta,
+                    phi,
+                    to_device=False,
                 )[self._inverse_lm_host]
             )
 
-        # TODO: this is a bit inefficient since it generates all the ylms and then filters, but it is simpler to implement and 
+        # TODO: this is a bit inefficient since it generates all the ylms and then filters, but it is simpler to implement and
         # the number of modes is not huge, so should be fine for now. Can optimize later if needed.
         if specific_modes is not None:
             # accept lists / host arrays on any backend
@@ -305,8 +341,12 @@ class ModeHarmonicGenerator(ParallelModuleBase):
 
             # flip the sign of the m, k, n values for the negative m modes (note k and n are not used in the ylm generation, but we flip them for consistency)
             specific_negative_m_modes[:, 1:] *= -1
-            specific_modes_full = self.xp.concatenate([specific_modes, specific_negative_m_modes], axis=0)
-            specific_mode_indices = self.mode_library.get_mode_indices(specific_modes_full, shift_negative_m=True)
+            specific_modes_full = self.xp.concatenate(
+                [specific_modes, specific_negative_m_modes], axis=0
+            )
+            specific_mode_indices = self.mode_library.get_mode_indices(
+                specific_modes_full, shift_negative_m=True
+            )
             ylms = ylms[specific_mode_indices]
             l_arr = self.mode_library.l_arr[specific_mode_indices]
             m_arr = self.mode_library.m_arr[specific_mode_indices]
@@ -315,12 +355,12 @@ class ModeHarmonicGenerator(ParallelModuleBase):
             m_arr = self.mode_library.m_arr
 
         ylm_result = ModeHarmonicResult(
-            harmonics = ylms,
-            l_arr = l_arr,
-            m_arr = m_arr,
-            theta = theta,
-            phi = phi,
-            polarization_angle = polarization_angle,
+            harmonics=ylms,
+            l_arr=l_arr,
+            m_arr=m_arr,
+            theta=theta,
+            phi=phi,
+            polarization_angle=polarization_angle,
         )
 
         return ylm_result

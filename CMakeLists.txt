@@ -40,20 +40,20 @@ set(FEW_MARCH "native"
 
 # FEW_WITH_METAL controls the compilation of the Apple Metal backend, which runs
 # the time-domain mode summation on the GPU of Apple Silicon Macs and uses the
-# CPU backend for everything else. It defaults to ON on Apple Silicon and to
-# OFF elsewhere, and requires the CPU backend.
-set(_FEW_APPLE_SILICON OFF)
+# CPU backend for everything else. It defaults to ON on Apple Silicon and to OFF
+# elsewhere, and requires the CPU backend.
+set(_few_apple_silicon OFF)
 if(APPLE)
   if(CMAKE_OSX_ARCHITECTURES)
     if(CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
-      set(_FEW_APPLE_SILICON ON)
+      set(_few_apple_silicon ON)
     endif()
   elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
-    set(_FEW_APPLE_SILICON ON)
+    set(_few_apple_silicon ON)
   endif()
 endif()
 option(FEW_WITH_METAL "Whether to compile the Apple Metal backend"
-       ${_FEW_APPLE_SILICON})
+       ${_few_apple_silicon})
 
 # FEW_WARNINGS_AS_ERRORS compiles the hand-written sources of the backends with
 # -Wall and makes their warnings fail the build (see apply_warnings_as_errors in
@@ -141,7 +141,7 @@ if(FEW_WITH_METAL AND DEFINED ENV{READTHEDOCS})
     STATUS
       "FEW Metal backend generation is disabled in ReadTheDocs build context.")
   set_target_properties(fastemriwaveforms PROPERTIES WITH_METAL OFF)
-elseif(FEW_WITH_METAL AND NOT _FEW_APPLE_SILICON)
+elseif(FEW_WITH_METAL AND NOT _few_apple_silicon)
   message(FATAL_ERROR "FEW_WITH_METAL=ON requires an Apple Silicon Mac.")
 elseif(FEW_WITH_METAL AND NOT _FEW_WITH_CPU_FOR_METAL)
   message(

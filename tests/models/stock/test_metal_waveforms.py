@@ -11,7 +11,17 @@ requires_metal = pytest.mark.skipif(
     reason="Metal backend unavailable (not built, or no Metal device)",
 )
 
-PARAMS = dict(m1=1e5, m2=10.0, chi1=0.5, p=7.0, e=0.4, x=1.0, distance=1.0, theta=0.7, phi=-np.pi / 2)
+PARAMS = dict(
+    m1=1e5,
+    m2=10.0,
+    chi1=0.5,
+    p=7.0,
+    e=0.4,
+    x=1.0,
+    distance=1.0,
+    theta=0.7,
+    phi=-np.pi / 2,
+)
 DT = 4.0
 
 
@@ -43,7 +53,11 @@ def test_waveform_modules_use_metal(generators):
 @requires_metal
 @pytest.mark.parametrize(
     "kwargs",
-    [dict(), dict(t0=3e4, duration=3e5), dict(t_out=np.linspace(-1e3, 1.5e5, 4001)[::-1])],
+    [
+        dict(),
+        dict(t0=3e4, duration=3e5),
+        dict(t_out=np.linspace(-1e3, 1.5e5, 4001)[::-1]),
+    ],
     ids=["default", "window", "t_out"],
 )
 def test_waveform_matches_cpu(generators, kwargs):
@@ -60,22 +74,35 @@ def test_waveform_matches_cpu(generators, kwargs):
 
 @requires_metal
 def test_waveform_time_derivative_matches_cpu(generators):
-    reference = generators["cpu"].get_polarisations(dt=DT, precision="double", time_derivative=True)
+    reference = generators["cpu"].get_polarisations(
+        dt=DT, precision="double", time_derivative=True
+    )
     waveform = generators["cpu"].get_polarisations(dt=DT, precision="double")
     assert relative_difference(reference, waveform) > 0.5  # not the waveform itself
-    double = generators["metal"].get_polarisations(dt=DT, precision="double", time_derivative=True)
+    double = generators["metal"].get_polarisations(
+        dt=DT, precision="double", time_derivative=True
+    )
     assert relative_difference(double, reference) < 1e-12
-    single = generators["metal"].get_polarisations(dt=DT, precision="single", time_derivative=True)
+    single = generators["metal"].get_polarisations(
+        dt=DT, precision="single", time_derivative=True
+    )
     assert relative_difference(single, reference) < 1e-5
     assert not np.array_equal(single, double)
 
 
 @requires_metal
 def test_grouped_sums_fall_back_to_the_cpu_kernel(generators):
-    for kwargs in (dict(group_modes_by="m"), dict(group_modes_by="m", time_derivative=True)):
+    for kwargs in (
+        dict(group_modes_by="m"),
+        dict(group_modes_by="m", time_derivative=True),
+    ):
         for precision in ("single", "double"):
-            cpu = generators["cpu"].get_polarisations(dt=DT, precision=precision, **kwargs)
-            metal = generators["metal"].get_polarisations(dt=DT, precision=precision, **kwargs)
+            cpu = generators["cpu"].get_polarisations(
+                dt=DT, precision=precision, **kwargs
+            )
+            metal = generators["metal"].get_polarisations(
+                dt=DT, precision=precision, **kwargs
+            )
             assert np.count_nonzero(cpu) > 1000
             np.testing.assert_array_equal(metal, cpu)
 

@@ -68,8 +68,20 @@ class RetrogradeSpinFlip(ParameterSymmetry):
 
     odd = frozenset({"x", "xdot", "L", "Ldot", "Omega_phi", "Phi_phi"})
     even = frozenset(
-        {"p", "pdot", "e", "edot", "E", "Edot", "Q", "Qdot", "Omega_r", "Omega_theta",
-         "Phi_r", "Phi_theta"}
+        {
+            "p",
+            "pdot",
+            "e",
+            "edot",
+            "E",
+            "Edot",
+            "Q",
+            "Qdot",
+            "Omega_r",
+            "Omega_theta",
+            "Phi_r",
+            "Phi_theta",
+        }
     )
 
     def apply(self, chi1, p, e, x, s):

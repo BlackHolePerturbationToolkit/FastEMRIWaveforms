@@ -334,9 +334,7 @@ class FileManager:
             for attempt in range(self._options.download_max_attempts):
                 for repository_name in repository_names:
                     try:
-                        return self._download_file_from_repo(
-                            file_name, repository_name
-                        )
+                        return self._download_file_from_repo(file_name, repository_name)
                     except exceptions.FileDownloadException as e:
                         new_exception = exceptions.FileDownloadException(
                             "Error while downloading {} from {} (attempt #{})".format(

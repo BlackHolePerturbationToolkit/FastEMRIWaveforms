@@ -27,7 +27,9 @@ class _Shareable(PicklesByReconstruction):
     def __init__(self):
         rng = np.random.default_rng(0)
         self.coeff = rng.normal(size=(8, 16, 32))
-        self.coeff_flatten = self.coeff.reshape(-1)  # a view, as in the spline evaluators
+        self.coeff_flatten = self.coeff.reshape(
+            -1
+        )  # a view, as in the spline evaluators
         self.fortran = np.asfortranarray(rng.normal(size=(16, 64)))
         self.strided = self.coeff[::2, :, ::4]
         self.small = np.arange(4.0)  # below the size threshold: copied
@@ -59,7 +61,9 @@ def _inspect(data):
             or model.coeff_flatten.flags.writeable
             or model.fortran.flags.writeable
         ),
-        private_writeable=bool(model.small.flags.writeable and model.work.buffer.flags.writeable),
+        private_writeable=bool(
+            model.small.flags.writeable and model.work.buffer.flags.writeable
+        ),
         segments=len(sharing._attached_segments),
     )
 

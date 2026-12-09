@@ -8,7 +8,7 @@ KerrSpherical grid map: ``contains`` is the exact unit-cube test, ``min_p`` the 
 
 from typing import Optional
 
-from ..base import VacuumGRModelParameters, ParameterRole
+from ..base import ParameterRole, VacuumGRModelParameters
 from ..coordinates import PEX
 from ..domains import TwoRegionGridDomain
 from ..mappings import kerrspherical as kerrspherical_map
@@ -56,7 +56,9 @@ class KerrSphericalModelParameters(VacuumGRModelParameters):
         tuning = "amplitude" if kind == "amplitude" else "flux"
         self.state = PEX
         self.domain = (
-            KerrSphericalDomain(tuning=tuning, edge_buffer=edge_buffer) if bounded else None
+            KerrSphericalDomain(tuning=tuning, edge_buffer=edge_buffer)
+            if bounded
+            else None
         )
         super().__init__(self._declare(kind))
 
@@ -69,7 +71,9 @@ class KerrSphericalModelParameters(VacuumGRModelParameters):
             self.from_template("x", role=STATE, bounds=(kerrspherical_map.XMIN, 1.0)),
         ]
         if kind == "amplitude":
-            e_pinned = self.from_template("e", role=STATIC, default=0.0, restricted_to=(0.0,))
+            e_pinned = self.from_template(
+                "e", role=STATIC, default=0.0, restricted_to=(0.0,)
+            )
             return [spin, orbital[0], e_pinned, orbital[1]]
         return [
             self.from_template("m1"),

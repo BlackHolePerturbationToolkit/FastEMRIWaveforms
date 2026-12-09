@@ -24,6 +24,7 @@ def parameter_getter(params: Any) -> Callable[[str, Any], Any]:
 
     getter = getattr(params, "get", None)
     if callable(getter):
+
         def _get(key: str, default: Any = None) -> Any:
             try:
                 return getter(key, default=default)
@@ -32,6 +33,7 @@ def parameter_getter(params: Any) -> Callable[[str, Any], Any]:
                 return getter(key, default)
             except (KeyError, ValueError):
                 return default
+
         return _get
 
     return lambda key, default=None: getattr(params, key, default)

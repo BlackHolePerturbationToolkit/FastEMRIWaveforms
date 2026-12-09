@@ -365,8 +365,7 @@ def _rescale_spline_coefficients_scalar(spline_coeffs, s_new, out):
             + (-1 + s)
             * (
                 rcont4
-                - (-1 + s)
-                * (rcont5 + s * (rcont6 - (-1 + s) * (rcont7 + rcont8 * s)))
+                - (-1 + s) * (rcont5 + s * (rcont6 - (-1 + s) * (rcont7 + rcont8 * s)))
             )
         )
         o[2] = s3 * (
@@ -381,7 +380,8 @@ def _rescale_spline_coefficients_scalar(spline_coeffs, s_new, out):
         )
         o[3] = s4 * (
             rcont5
-            - (-1 + s) * (-2 * rcont6 + (-1 + s) * (3 * rcont7 - rcont8 + 4 * rcont8 * s))
+            - (-1 + s)
+            * (-2 * rcont6 + (-1 + s) * (3 * rcont7 - rcont8 + 4 * rcont8 * s))
         )
         o[4] = s5 * (rcont6 - 3 * (-1 + s) * (rcont7 + rcont8 * (-1 + 2 * s)))
         o[5] = (rcont7 + 3 * rcont8 * (-1 + s)) * s6
@@ -392,7 +392,7 @@ def _rescale_spline_coefficients_scalar(spline_coeffs, s_new, out):
 def rescale_spline_coefficients_to_new_interval(
     spline_coeffs: np.ndarray, s_new: float | np.ndarray
 ):
-    assert spline_coeffs.ndim in (2,3)
+    assert spline_coeffs.ndim in (2, 3)
 
     if (
         spline_coeffs.ndim == 2
@@ -500,6 +500,7 @@ def extend_spline_coefficients_to_final_interval(spline_coeffs: np.ndarray) -> N
         - spline_coeffs[-2, :, 7]
     )
 
+
 def reverse_spline_coefficients(spline_coeffs: np.ndarray) -> np.ndarray:
     """TODO: add docstring"""
     new_spline_coeffs = (
@@ -516,26 +517,28 @@ def reverse_spline_coefficients(spline_coeffs: np.ndarray) -> np.ndarray:
 
     return new_spline_coeffs
 
+
 def split_spline_coefficients(spline_coeffs, frac):
     """TODO: add docstring"""
     frac = np.atleast_1d(np.asarray(frac, dtype=float))
     if not np.all((0 < frac) & (frac < 1)):
         raise ValueError("New spline knots must be between 0 and 1")
 
-    edges = np.concatenate(([0.], frac, [1.]))
+    edges = np.concatenate(([0.0], frac, [1.0]))
     a, b = edges[:-1], edges[1:]
 
-    coeffs_batch = np.broadcast_to(
-        spline_coeffs, (len(a), *spline_coeffs.shape)
-    )
+    coeffs_batch = np.broadcast_to(spline_coeffs, (len(a), *spline_coeffs.shape))
 
-    #For a subinterval [a,b], the polynomial P(a+(b-a)*u)
+    # For a subinterval [a,b], the polynomial P(a+(b-a)*u)
     new_spline_coefs = rescale_spline_coefficients_to_new_interval(coeffs_batch, b)
     new_spline_coefs = reverse_spline_coefficients(new_spline_coefs)
-    new_spline_coefs = rescale_spline_coefficients_to_new_interval(new_spline_coefs, (b - a) / b)
+    new_spline_coefs = rescale_spline_coefficients_to_new_interval(
+        new_spline_coefs, (b - a) / b
+    )
     new_spline_coefs = reverse_spline_coefficients(new_spline_coefs)
 
     return new_spline_coefs
+
 
 class DOPR853:
     """
@@ -993,8 +996,8 @@ class DOPR853Batched:
 
     def _per_component(self, tol):
         """A tolerance broadcastable against states of shape ``(nODE, numSys)``: a scalar is
-        returned as it is, and one value per state component becomes a broadcasted column, 
-        so that it applies along the state axis """
+        returned as it is, and one value per state component becomes a broadcasted column,
+        so that it applies along the state axis"""
         tol = self.xp.asarray(tol, dtype=np.float64)
         return tol[:, None] if tol.ndim == 1 else tol
 
@@ -1044,11 +1047,9 @@ class DOPR853Batched:
         solNew,
         h,
     ):
-        scale = (
-            self._per_component(self.abs_tol)
-            + self.xp.maximum(self.xp.abs(solOld), self.xp.abs(solNew))
-            * self._per_component(self.rel_tol)
-        )
+        scale = self._per_component(self.abs_tol) + self.xp.maximum(
+            self.xp.abs(solOld), self.xp.abs(solNew)
+        ) * self._per_component(self.rel_tol)
 
         err53 = (
             self.xp.dot(self.K.T, self.E53arr).T / scale
@@ -1511,7 +1512,7 @@ def _build_step_loop(rhs, boundary):
     The loop reproduces the per-step work of `few.odeint.integrate.Integrate.integrate` when
     the only event is the model-boundary stopping condition: it takes steps with the jitted
     stepper, builds the dense output, checks the distance to the boundary with the model's
-    boundary kernel, and saves each step into the trajectory buffers. When required, 
+    boundary kernel, and saves each step into the trajectory buffers. When required,
     it returns before committing the step and the Python loop takes it
     instead, so event location and the finishing logic stay in one place.
 
@@ -1656,7 +1657,17 @@ def _build_step_loop(rhs, boundary):
                     return FAST_LOOP_BOUNDARY
 
             prep_evaluate(
-                rhs_args, t, y, h_try, y_work, K_extended, F, A_EXTRA, C_EXTRA, D_T, n_stages
+                rhs_args,
+                t,
+                y,
+                h_try,
+                y_work,
+                K_extended,
+                F,
+                A_EXTRA,
+                C_EXTRA,
+                D_T,
+                n_stages,
             )
 
             # commit the step, as `Integrate.save_point` would
@@ -1862,7 +1873,10 @@ class DOPR853Jitted(DOPR853):
         assert not self.fix_step
         num_elements = y.shape[0]
         self._ensure_buffers(num_elements)
-        if getattr(self, "_y_work", None) is None or self._y_work.shape[0] != num_elements:
+        if (
+            getattr(self, "_y_work", None) is None
+            or self._y_work.shape[0] != num_elements
+        ):
             self._y_work = np.empty(num_elements)
 
         check_boundary = boundary_kernel is not None

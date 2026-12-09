@@ -493,10 +493,7 @@ def EllipPiSqrt1MinusN(
             + 0.25 * pi * x * sqrt_delta / sqy**3
             - ((1.0 + x) * EE - (1.0 - x) * EK) / (3.0 * y * y) * delta
             - 0.0625 * pi * x * (x - 4.0) * sqrt_delta**3 / sqy**5
-            - (
-                (2.0 * x * x - 7.0 * x - 3.0) * EE
-                - (x * x + 2.0 * x - 3.0) * EK
-            )
+            - ((2.0 * x * x - 7.0 * x - 3.0) * EE - (x * x + 2.0 * x - 3.0) * EK)
             / (15.0 * y * y * y)
             * delta**2
         )

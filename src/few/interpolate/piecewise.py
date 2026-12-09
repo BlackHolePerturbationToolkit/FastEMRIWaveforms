@@ -35,8 +35,8 @@ class StackedCubicSplineInterpolant(ParallelModuleBase):
         y_all: y values for the spline; shape is (length,) or (ninterps, length).
         precision: Floating-point precision of the fit, "double" (default) or "single". The
             knots, the values and the stored coefficients are double precision either way, but
-            "single" solves the spline equations in single precision. The interpolated values differ 
-            from the double-precision fit by up to ~4e-7 of each interpolant's peak magnitude. 
+            "single" solves the spline equations in single precision. The interpolated values differ
+            from the double-precision fit by up to ~4e-7 of each interpolant's peak magnitude.
             Inputs with fewer than :data:`MIN_SPLINE_KNOTS` knots are always fitted in double precision.
         **kwargs: Optional keyword arguments for the base class:
             :class:`few.core.modules.ParallelModuleBase`.

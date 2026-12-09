@@ -1,12 +1,18 @@
-from typing import Optional, Union
+from typing import Union
+
 import numpy as np
+import quaternionic
+from spherical import Wigner as WignerSpherical
+from spherical.wigner import (
+    WignerHindex,
+    _complex_powers,
+    inverse_4pi,
+    to_euler_phases,
+    ε,
+)
 
 from ..core.jit import jit
 
-import quaternionic
-import spherical
-from spherical import Wigner as WignerSpherical
-from spherical.wigner import WignerHindex, _complex_powers, to_euler_phases, inverse_4pi, ε
 
 class Wigner(WignerSpherical):
     def sYlms(self, s, l, m, R, out=None, workspace=None):
@@ -57,7 +63,7 @@ class Wigner(WignerSpherical):
                 Y(s, ell, m, R)
                 for ell, m in zip(l, m)
             ]
-        
+
         with first dimension, N, corresponding to the dimension of R.
 
         """
@@ -74,13 +80,20 @@ class Wigner(WignerSpherical):
                 f"Given output array has size {out.size}; it should be {Ysize * R.size // 4}"
             )
         if out is not None and out.dtype != complex:
-            raise ValueError(f"Given output array has dtype {out.dtype}; it should be complex")
+            raise ValueError(
+                f"Given output array has dtype {out.dtype}; it should be complex"
+            )
 
         if workspace is not None:
-            Hwedge, Hv, Hextra, zₐpowers, zᵧpowers, z = self._split_workspace(workspace)
+            Hwedge, Hv, Hextra, zₐpowers, _, z = self._split_workspace(workspace)
         else:
-            Hwedge, Hv, Hextra, zₐpowers, zᵧpowers, z = (
-                self.Hwedge, self.Hv, self.Hextra, self.zₐpowers, self.zᵧpowers, self.z
+            Hwedge, Hv, Hextra, zₐpowers, _, z = (
+                self.Hwedge,
+                self.Hv,
+                self.Hextra,
+                self.zₐpowers,
+                self.zᵧpowers,
+                self.z,
             )
 
         quaternions = quaternionic.array(R).ndarray.reshape((-1, 4))
@@ -96,12 +109,14 @@ class Wigner(WignerSpherical):
             Hwedge = self.H(z[1], Hwedge, Hv, Hextra)
             Y = function_values[i_R]
             _complex_powers(z[0:1], self.ell_max, zₐpowers)
-            zᵧpower = z[2]**abs(s)
+            zᵧpower = z[2] ** abs(s)
             _fill_sYlms(self.mp_max, s, l, m, Y, Hwedge, zₐpowers[0], zᵧpower)
 
         return function_values.reshape(R.shape[:-1] + (Ysize,))
 
-    def sYlms_from_spherical_coordinates(self, s, l, m, theta, phi, out=None, workspace=None):
+    def sYlms_from_spherical_coordinates(
+        self, s, l, m, theta, phi, out=None, workspace=None
+    ):
         """Evaluate (possibly spin-weighted) spherical harmonic
 
         Parameters
@@ -149,12 +164,13 @@ class Wigner(WignerSpherical):
                 Y(s, ell, m, R)
                 for ell, m in zip(l, m)
             ]
-        
+
         with first dimension, N, corresponding to the dimension of R.
 
         """
         R = quaternionic.array.from_spherical_coordinates(theta, phi)
         return self.sYlms(s, l, m, R, out=out, workspace=workspace)
+
 
 @jit
 def _fill_sYlms(mp_max, s, ell_arr, m_arr, Y, Hwedge, zₐpowers, zᵧpower):
@@ -172,7 +188,7 @@ def _fill_sYlms(mp_max, s, ell_arr, m_arr, Y, Hwedge, zₐpowers, zᵧpower):
                 Y[i_Y] = c2 * ϵ(m) * Hwedge[i_H] * zₐpowers[m]
             i_Y += 1
     else:  # s < 0
-        c1 = (-1)**s * zᵧpower
+        c1 = (-1) ** s * zᵧpower
         for ell, m in zip(ell_arr, m_arr):
             c2 = c1 * np.sqrt((2 * ell + 1) * inverse_4pi)
             i_H = WignerHindex(ell, m, -s, mp_max)
@@ -184,12 +200,12 @@ def _fill_sYlms(mp_max, s, ell_arr, m_arr, Y, Hwedge, zₐpowers, zᵧpower):
 
 
 def Yslm(
-    s: int, 
-    l: Union[int, np.ndarray], 
-    m: Union[int, np.ndarray], 
-    theta: Union[float, np.ndarray], 
-    phi: Union[float, np.ndarray]
-    ) -> Union[complex, np.ndarray]:
+    s: int,
+    l: Union[int, np.ndarray],
+    m: Union[int, np.ndarray],
+    theta: Union[float, np.ndarray],
+    phi: Union[float, np.ndarray],
+) -> Union[complex, np.ndarray]:
     """Evaluate spin-weighted spherical harmonic
 
     Parameters
@@ -203,7 +219,7 @@ def Yslm(
     theta : float or array_like
         Polar angle (in radians) for the point at which the sYlm should be evaluated.
     phi : float or array_like
-        Azimuthal angle (in radians) for the point at which the sYlm should be evaluated.   
+        Azimuthal angle (in radians) for the point at which the sYlm should be evaluated.
 
     Returns
     -------
@@ -213,7 +229,11 @@ def Yslm(
     """
     wigner = Wigner(max(l, abs(s)), abs(s))
     if isinstance(l, int) or isinstance(m, int):
-        assert isinstance(l, int) and isinstance(m, int), "l and m must both be integers or both be arrays"
-        return wigner.sYlms_from_spherical_coordinates(s, np.array([l]), np.array([m]), theta, phi)[0]
+        assert isinstance(l, int) and isinstance(m, int), (
+            "l and m must both be integers or both be arrays"
+        )
+        return wigner.sYlms_from_spherical_coordinates(
+            s, np.array([l]), np.array([m]), theta, phi
+        )[0]
     else:
         return wigner.sYlms_from_spherical_coordinates(s, l, m, theta, phi)

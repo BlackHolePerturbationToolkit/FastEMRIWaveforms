@@ -79,7 +79,9 @@ def test_waveform_matches_reference(waveform, waveform_case, domain, request):
         output_frame=waveform_case.frame,
         trajectory_kwargs=dict(duration=WAVEFORM_DURATION),
     )
-    kwargs = _double(generator, dt=WAVEFORM_DT) if domain == "td" else dict(dt=WAVEFORM_DT)
+    kwargs = (
+        _double(generator, dt=WAVEFORM_DT) if domain == "td" else dict(dt=WAVEFORM_DT)
+    )
     h = to_host(generator.get_polarisations(output_frame=waveform_case.frame, **kwargs))
 
     name = f"waveform_{domain}_{waveform_case.name}"
@@ -98,6 +100,11 @@ def test_waveform_matches_reference(waveform, waveform_case, domain, request):
     compare_with_reference(
         request,
         name,
-        {"index": index, "h": h[index], "norm": np.linalg.norm(h), "size": np.array(h.size)},
+        {
+            "index": index,
+            "h": h[index],
+            "norm": np.linalg.norm(h),
+            "size": np.array(h.size),
+        },
         rtol=WAVEFORM_RTOL,
     )

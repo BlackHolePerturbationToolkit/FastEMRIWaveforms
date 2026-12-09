@@ -7,7 +7,7 @@ Two mechanisms are provided:
 * A process-wide cache of built modules (:func:`get_shared_module`). Waveform models fetch their
   amplitude generator from it, so every model in a process built with the same amplitude model,
   options, backend and GPU uses the same amplitude generator and its data. This is what lets
-  several host threads generate waveforms on one GPU without duplicating the data. 
+  several host threads generate waveforms on one GPU without duplicating the data.
   The cache holds weak references: the data is freed once no model uses it any more.
 
 * :func:`export_model` / :func:`import_model`, which hand a model to other processes (e.g.
@@ -53,7 +53,9 @@ class _SharedModuleCache:
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._modules: "weakref.WeakValueDictionary[Hashable, Any]" = weakref.WeakValueDictionary()
+        self._modules: "weakref.WeakValueDictionary[Hashable, Any]" = (
+            weakref.WeakValueDictionary()
+        )
         self._build_locks: dict[Hashable, threading.Lock] = {}
 
     def get_or_build(self, key: Hashable, build: Callable[[], Any]) -> Any:
@@ -125,7 +127,9 @@ def shared_module_key(cls: type, kwargs: Optional[dict] = None) -> Optional[Hash
     kwargs = dict(kwargs or {})
     force_backend = kwargs.get("force_backend")
     if force_backend is not None:
-        backend = get_backend(force_backend.name if isinstance(force_backend, Backend) else force_backend)
+        backend = get_backend(
+            force_backend.name if isinstance(force_backend, Backend) else force_backend
+        )
     else:
         backend = get_first_backend(cls.supported_backends())
     kwargs["force_backend"] = backend.name
@@ -181,16 +185,24 @@ def _allocation_range(ptr: int) -> tuple[int, int]:
     if _libcuda is None:
         _libcuda = ctypes.CDLL("libcuda.so.1")
         _libcuda.cuMemGetAddressRange_v2.argtypes = [
-            ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_size_t), ctypes.c_uint64,
+            ctypes.POINTER(ctypes.c_uint64),
+            ctypes.POINTER(ctypes.c_size_t),
+            ctypes.c_uint64,
         ]
     base, size = ctypes.c_uint64(), ctypes.c_size_t()
-    status = _libcuda.cuMemGetAddressRange_v2(ctypes.byref(base), ctypes.byref(size), ptr)
+    status = _libcuda.cuMemGetAddressRange_v2(
+        ctypes.byref(base), ctypes.byref(size), ptr
+    )
     if status != 0:
-        raise RuntimeError(f"cuMemGetAddressRange failed with CUDA driver error {status}")
+        raise RuntimeError(
+            f"cuMemGetAddressRange failed with CUDA driver error {status}"
+        )
     return base.value, size.value
 
 
-def _open_ipc_array(handle, alloc_size, offset, shape, strides, dtype, device_id, owner_pid):
+def _open_ipc_array(
+    handle, alloc_size, offset, shape, strides, dtype, device_id, owner_pid
+):
     """Unpickle an exported array as a view of the exporting process's device memory."""
     import cupy as cp
 
@@ -200,7 +212,10 @@ def _open_ipc_array(handle, alloc_size, offset, shape, strides, dtype, device_id
             "process, models already share their data through the module cache."
         )
     if cp.cuda.Device().pci_bus_id != device_id:
-        visible = [cp.cuda.Device(i).pci_bus_id for i in range(cp.cuda.runtime.getDeviceCount())]
+        visible = [
+            cp.cuda.Device(i).pci_bus_id
+            for i in range(cp.cuda.runtime.getDeviceCount())
+        ]
         hint = (
             f"select device {visible.index(device_id)} with cupy.cuda.Device({visible.index(device_id)}).use() "
             if device_id in visible
@@ -223,7 +238,9 @@ _segments_lock = threading.RLock()
 # reference to this process's array over the segment). Both the array the data was copied from
 # and this process's array over the segment are entered, the latter referring to itself.
 _exported_segments: dict[int, tuple[Any, int, Any]] = {}
-_attached_segments: dict[str, Any] = {}  # segment name -> mapping, per importing process
+_attached_segments: dict[
+    str, Any
+] = {}  # segment name -> mapping, per importing process
 
 
 def _buffer_owner(array: np.ndarray) -> np.ndarray:
@@ -239,12 +256,16 @@ def _release_segment(owner_id: int) -> None:
     this process refers to it any more. Processes that have already mapped it keep their mapping."""
     with _segments_lock:
         entry = _exported_segments.pop(owner_id, None)
-        if entry is None or any(other[0] is entry[0] for other in _exported_segments.values()):
+        if entry is None or any(
+            other[0] is entry[0] for other in _exported_segments.values()
+        ):
             return
     segment = entry[0]
     try:
         segment.close()
-    except BufferError:  # still viewed by an array that is being torn down: freed with it
+    except (
+        BufferError
+    ):  # still viewed by an array that is being torn down: freed with it
         pass
     try:
         segment.unlink()
@@ -272,16 +293,22 @@ def _export_host_array(array: np.ndarray) -> tuple[str, int, int, bool]:
             segment = shared_memory.SharedMemory(create=True, size=max(owner.nbytes, 1))
             # same memory layout as the owner, so that the strides of its views stay valid
             order = "C" if standalone or owner.flags.c_contiguous else "F"
-            local = np.ndarray(owner.shape, owner.dtype, buffer=segment.buf, order=order)
+            local = np.ndarray(
+                owner.shape, owner.dtype, buffer=segment.buf, order=order
+            )
             local[...] = owner
             entry = (segment, owner.__array_interface__["data"][0], weakref.ref(local))
             _exported_segments[id(owner)] = entry
             _exported_segments[id(local)] = (
-                segment, local.__array_interface__["data"][0], entry[2],
+                segment,
+                local.__array_interface__["data"][0],
+                entry[2],
             )
             weakref.finalize(owner, _release_segment, id(owner))
             weakref.finalize(local, _release_segment, id(local))
-            _pending_locals.append(local)  # kept until the export has rebound (or not) its arrays
+            _pending_locals.append(
+                local
+            )  # kept until the export has rebound (or not) its arrays
         segment, low, _ = entry
     offset = 0 if standalone else array.__array_interface__["data"][0] - low
     return segment.name, owner.nbytes, offset, standalone
@@ -312,13 +339,19 @@ def _local_view(array: np.ndarray) -> Optional[np.ndarray]:
         reference = weakref.ref(local)
         with _segments_lock:
             _exported_segments[id(owner)] = (segment, entry[1], reference)
-            _exported_segments[id(local)] = (segment, local.__array_interface__["data"][0], reference)
+            _exported_segments[id(local)] = (
+                segment,
+                local.__array_interface__["data"][0],
+                reference,
+            )
         weakref.finalize(local, _release_segment, id(local))
     if standalone:
         view = local.view()
     else:
         offset = array.__array_interface__["data"][0] - entry[1]
-        view = np.ndarray(array.shape, array.dtype, buffer=local, offset=offset, strides=array.strides)
+        view = np.ndarray(
+            array.shape, array.dtype, buffer=local, offset=offset, strides=array.strides
+        )
     view.flags.writeable = array.flags.writeable
     return view
 
@@ -363,7 +396,11 @@ def _rebind_host_arrays(root: Any, shared: dict[int, Any]) -> None:
                 attrs = None
             container = attrs if isinstance(attrs, dict) else None
         if container is not None:
-            items = list(container.items()) if isinstance(container, dict) else list(enumerate(container))
+            items = (
+                list(container.items())
+                if isinstance(container, dict)
+                else list(enumerate(container))
+            )
             for key, value in items:
                 new = replacement(value)
                 if new is not None:
@@ -444,7 +481,9 @@ def _array_types() -> tuple[type, ...]:
 def _children(obj, array_types: tuple[type, ...]) -> list:
     """The objects the export search descends into from `obj`: container items, and the instance
     attributes of FEW objects (not those of other libraries, e.g. compiled kernels)."""
-    cls = type(obj)  # not isinstance(), which even a dead weak proxy answers with an error
+    cls = type(
+        obj
+    )  # not isinstance(), which even a dead weak proxy answers with an error
     if issubclass(cls, array_types):
         return []
     if issubclass(cls, dict):
@@ -514,7 +553,9 @@ def _shared_array_holders(root: Any, shared: dict[int, Any]) -> set[int]:
         if key in found:
             return found[key]
         found[key] = False  # also breaks cycles
-        holds = key in shared or any([visit(child) for child in _children(obj, array_types)])
+        holds = key in shared or any(
+            [visit(child) for child in _children(obj, array_types)]
+        )
         found[key] = holds
         return holds
 
@@ -534,7 +575,9 @@ class _ExportPickler(pickle.Pickler):
         self.shared = shared  # id -> array, of the arrays to share rather than copy
         self.holders = holders
         self.cp = cp  # None without CuPy: only host arrays are shared
-        self.handles: dict[int, tuple[bytes, int]] = {}  # allocation base -> (handle, size)
+        self.handles: dict[
+            int, tuple[bytes, int]
+        ] = {}  # allocation base -> (handle, size)
         self.devices: set[int] = set()
         self.shared_bytes = 0
 
@@ -547,8 +590,13 @@ class _ExportPickler(pickle.Pickler):
         if id(obj) in self.shared and type(obj) is np.ndarray:
             name, size, offset, standalone = _export_host_array(obj)
             return _open_host_array, (
-                name, size, offset, obj.shape, None if standalone else obj.strides,
-                obj.dtype.str, os.getpid(),
+                name,
+                size,
+                offset,
+                obj.shape,
+                None if standalone else obj.strides,
+                obj.dtype.str,
+                os.getpid(),
             )
         if cp is not None and id(obj) in self.shared and isinstance(obj, cp.ndarray):
             if not sys.platform.startswith("linux"):
@@ -576,8 +624,14 @@ class _ExportPickler(pickle.Pickler):
                     self.shared_bytes += size
                 handle, size = self.handles[base]
                 return _open_ipc_array, (
-                    handle, size, obj.data.ptr - base, obj.shape, obj.strides, obj.dtype.str,
-                    device.pci_bus_id, os.getpid(),
+                    handle,
+                    size,
+                    obj.data.ptr - base,
+                    obj.shape,
+                    obj.strides,
+                    obj.dtype.str,
+                    device.pci_bus_id,
+                    os.getpid(),
                 )
         if isinstance(obj, PicklesByReconstruction) and id(obj) in self.holders:
             # by state, rather than by running the constructor again (which would reload the
@@ -589,7 +643,9 @@ class _ExportPickler(pickle.Pickler):
         return NotImplemented
 
 
-def export_model(model: Any, min_bytes: int = 1 << 20, move_host_arrays: bool = True) -> bytes:
+def export_model(
+    model: Any, min_bytes: int = 1 << 20, move_host_arrays: bool = True
+) -> bytes:
     """Serialise `model` (e.g. a waveform model) for :func:`import_model` in other processes,
     without each of them holding a copy of its large, read-only arrays.
 

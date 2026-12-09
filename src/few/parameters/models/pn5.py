@@ -8,7 +8,7 @@ alternative inclination ``Y``, so its state adapter maps ``Y -> x`` (:data:`PEXY
 
 from typing import Optional
 
-from ..base import VacuumGRModelParameters, ParameterRole
+from ..base import ParameterRole, VacuumGRModelParameters
 from ..coordinates import PEXY
 from ..domains import SeparatrixDomain
 

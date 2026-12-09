@@ -95,5 +95,8 @@ class KerrEccentricInterpAmplitude(GridRegionAmplitudeBase):
         # evaluated at the spin coordinate of the first point (a trajectory has a single spin)
         z = np.full(u.shape, z[0])
         return self._evaluate_regions(
-            region_mask, (w, u, z), (self.interp_dict["A"], self.interp_dict["B"]), mode_indices
+            region_mask,
+            (w, u, z),
+            (self.interp_dict["A"], self.interp_dict["B"]),
+            mode_indices,
         )

@@ -98,7 +98,9 @@ def _manager(registry: pathlib.Path, storage: pathlib.Path) -> FileManager:
         storage_path=storage, download_path=storage / "download"
     )
     manager._cache = {}
-    manager.download_dir.mkdir(parents=True, exist_ok=True)  # as FileManagerOptions.from_config
+    manager.download_dir.mkdir(
+        parents=True, exist_ok=True
+    )  # as FileManagerOptions.from_config
     return manager
 
 

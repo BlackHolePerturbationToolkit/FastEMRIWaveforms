@@ -1008,9 +1008,9 @@ void get_waveform(cmplx *d_waveform, double *t_knots, double *interp_array, doub
 //   C[(n', p), q]  = sum over modes of a_p Y+ (at n' = n, q = (m, k)) and conj(a_p) Y- (at n' = -n, q = (-m, -k))
 //   F2[t, q]       = exp(-i (m' Phi_phi + k' Phi_theta))
 // with a_p the amplitude cubic coefficients of the knot interval in s. C has one column q per distinct
-// (m', k') and one row per (n', p), scaled per column by a power of two so its entries fit in fp16, and 
-// rearranged into mma.sync B fragments by td_half_prep_frag. td_half_sum then constructs F1 
-// (in fp32, by recurrence in n', rounded to fp16), runs the product with m16n8k16 fp16 mma (fp32 accumulation), 
+// (m', k') and one row per (n', p), scaled per column by a power of two so its entries fit in fp16, and
+// rearranged into mma.sync B fragments by td_half_prep_frag. td_half_sum then constructs F1
+// (in fp32, by recurrence in n', rounded to fp16), runs the product with m16n8k16 fp16 mma (fp32 accumulation),
 // and contracts with F2 in fp32.
 
 // The fp16 rounding of F1 and C gives relative errors of ~5e-4 per term, i.e. mismatches of ~3e-8

@@ -62,7 +62,9 @@ def kernel_args(
     else:
         grid = np.ascontiguousarray(t_out, dtype=np.float64)
         bounds = np.searchsorted(direction * grid, direction * knots, side="right")
-        bounds[0] = np.searchsorted(direction * grid, direction * knots[:1], side="left")[0]
+        bounds[0] = np.searchsorted(
+            direction * grid, direction * knots[:1], side="left"
+        )[0]
     bounds = np.clip(bounds, 0, n_out).astype(np.int32)
     return [
         wave,
@@ -132,7 +134,9 @@ def test_kernel_matches_cpu(single, n_modes, time_derivative):
     interp, phases, ylms, modes = random_problem(rng, n_modes, knots)
     # the output starts before the first knot and ends after the last: those samples are skipped
     seed = np.full(60, 2 - 3j)
-    args = kernel_args(seed, knots, interp, phases, ylms, modes, dt=0.5, t0=-2.0, single=single)
+    args = kernel_args(
+        seed, knots, interp, phases, ylms, modes, dt=0.5, t0=-2.0, single=single
+    )
     cpu, metal = run_both(args, time_derivative=time_derivative)
     assert not np.array_equal(cpu, seed)
     # the phases change by several radians per unit time, which scales the derivative
@@ -158,8 +162,15 @@ def test_kernel_custom_time_grid_and_backward_knots(single):
             direction * np.r_[rng.uniform(-1.0, 10.0, 80), knots]
         )
         args = kernel_args(
-            np.zeros(len(t_out), dtype=np.complex128), knots, interp, phases, ylms, modes,
-            dt=0.0, single=single, t_out=t_out,
+            np.zeros(len(t_out), dtype=np.complex128),
+            knots,
+            interp,
+            phases,
+            ylms,
+            modes,
+            dt=0.0,
+            single=single,
+            t_out=t_out,
         )
         cpu, metal = run_both(args)
         assert np.count_nonzero(cpu) > 60
@@ -168,8 +179,15 @@ def test_kernel_custom_time_grid_and_backward_knots(single):
 
         # a uniform grid along a backward trajectory
         args = kernel_args(
-            np.zeros(40, dtype=np.complex128), knots, interp, phases, ylms, modes,
-            dt=0.25, t0=knots[0], single=single,
+            np.zeros(40, dtype=np.complex128),
+            knots,
+            interp,
+            phases,
+            ylms,
+            modes,
+            dt=0.25,
+            t0=knots[0],
+            single=single,
         )
         cpu, metal = run_both(args)
         np.testing.assert_allclose(metal, cpu, rtol=0, atol=1e-3 if single else 3e-11)
@@ -197,7 +215,13 @@ def constant_mode(wave, value=1.0):
     interp[0, :, 0] = value
     phases = np.zeros((8, 4, 3))
     return kernel_args(
-        wave, knots, interp, phases, np.array([1, 0], dtype=np.complex128), [[2, 2, 0, 0]], dt=1.0
+        wave,
+        knots,
+        interp,
+        phases,
+        np.array([1, 0], dtype=np.complex128),
+        [[2, 2, 0, 0]],
+        dt=1.0,
     )
 
 
@@ -231,8 +255,16 @@ def test_invalid_buffers_are_rejected_before_accumulating():
         (2, np.zeros(31), ValueError),  # amplitude spline too short
         (5, np.zeros(4, dtype=np.int64), TypeError),  # wrong mode index type
         (6, np.array([0, 3, 2, 4], dtype=np.int32), RuntimeError),  # decreasing bounds
-        (6, np.array([0, 1, 2, 9], dtype=np.int32), RuntimeError),  # bounds beyond the output
-        (1, np.array([0.0, 1.0, 1.0, 3.0]), RuntimeError),  # empty knot interval with samples
+        (
+            6,
+            np.array([0, 1, 2, 9], dtype=np.int32),
+            RuntimeError,
+        ),  # bounds beyond the output
+        (
+            1,
+            np.array([0.0, 1.0, 1.0, 3.0]),
+            RuntimeError,
+        ),  # empty knot interval with samples
         (13, float("nan"), ValueError),
     ):
         args = constant_mode(wave)
@@ -282,8 +314,13 @@ def test_long_segments_with_tiny_cubic_terms():
     interp[0, :, 0] = amplitude
     interp[3, :, 0] = amplitude / width**3
     args = kernel_args(
-        wave, width * np.arange(4.0), interp, np.zeros((8, 4, 3)),
-        np.array([1, 0], dtype=np.complex128), [[2, 2, 0, 0]], dt=width / 10,
+        wave,
+        width * np.arange(4.0),
+        interp,
+        np.zeros((8, 4, 3)),
+        np.array([1, 0], dtype=np.complex128),
+        [[2, 2, 0, 0]],
+        dt=width / 10,
     )
     get_backend("metal").get_waveform_wrap(*args)
     s = np.r_[np.tile(np.arange(10) / 10, 3), 1.0]
@@ -302,8 +339,13 @@ def test_small_evolution_on_large_phase():
         phases[0, 0, 0] = offset
         phases[1, 0, 0] = 0.5
         args = kernel_args(
-            wave, knots, interp, phases, np.array([1, 0], dtype=np.complex128),
-            [[2, 1, 0, 0]], dt=1.0,
+            wave,
+            knots,
+            interp,
+            phases,
+            np.array([1, 0], dtype=np.complex128),
+            [[2, 1, 0, 0]],
+            dt=1.0,
         )
         cpu, metal = run_both(args)
         expected = np.exp(-1j * (offset + np.arange(4) / 8))

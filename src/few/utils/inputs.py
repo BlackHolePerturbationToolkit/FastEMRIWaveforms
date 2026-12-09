@@ -6,18 +6,6 @@
 
 import warnings
 
-from ..parameters.angles import (
-    get_source_frame_viewing_angles,
-    polarisation_angle,
-    populate_dict_with_angular_parameters,
-    to_SSB_frame,
-)
-from ..parameters.masses import (
-    MASS_PARAMETERS_LABELS,
-    MASS_RATIO_LABELS,
-    populate_dict_with_mass_parameters,
-)
-
 warnings.warn(
     "few.utils.inputs is deprecated and will be removed in a future release; import from "
     "few.parameters.masses or few.parameters.angles instead.",

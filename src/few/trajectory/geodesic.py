@@ -662,7 +662,9 @@ def get_fundamental_frequencies_spin_corrections(
 
     """
 
-    assert np.all(is_close(np.abs(x), 1.0)), "Currently only supported for equatorial orbits."
+    assert np.all(is_close(np.abs(x), 1.0)), (
+        "Currently only supported for equatorial orbits."
+    )
 
     # check if inputs are scalar or array
     if not hasattr(p, "__len__"):

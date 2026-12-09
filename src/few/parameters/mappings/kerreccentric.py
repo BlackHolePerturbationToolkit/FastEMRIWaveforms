@@ -3,9 +3,9 @@ from typing import Optional, Union
 
 import numpy as np
 
-from ...trajectory.geodesic import get_separatrix
 from ...core.jit import jit
 from ...numerics.tolerance import EDGE_ATOL, EDGE_RTOL, is_close, snap_to_zero
+from ...trajectory.geodesic import get_separatrix
 
 XMIN = 0.05
 AMAX = 0.999

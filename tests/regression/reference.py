@@ -124,11 +124,15 @@ def compare_with_reference(request, name: str, arrays: dict, rtol: float) -> Non
     problems = []
     worst = 0.0
     if set(arrays) != set(expected):
-        problems.append(f"arrays {sorted(arrays)} do not match the stored {sorted(expected)}")
+        problems.append(
+            f"arrays {sorted(arrays)} do not match the stored {sorted(expected)}"
+        )
     for label in sorted(set(arrays) & set(expected)):
         actual, reference = arrays[label], expected[label]
         if actual.shape != reference.shape:
-            problems.append(f"`{label}` has shape {actual.shape}, reference {reference.shape}")
+            problems.append(
+                f"`{label}` has shape {actual.shape}, reference {reference.shape}"
+            )
             continue
         difference = max_relative_difference(actual, reference)
         worst = max(worst, difference)
