@@ -176,7 +176,7 @@ paths.source = [
 
 report.omit = [
   "*/few/_version.py",
-  "*/few/tests/*.py",
+  "*/few/tests/*",
   "*/few/git_version.py",
   "*/few_backend_*/git_version.py",
 ]
