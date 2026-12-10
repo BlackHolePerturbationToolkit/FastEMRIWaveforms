@@ -1,20 +1,26 @@
+"""Spin-weighted spherical harmonics evaluated with the Wigner H recursion.
+
+The recursion is vendored from Michael Boyle's MIT-licensed ``spherical`` package; see
+:mod:`few.numerics._wigner` for the attribution and license.
+"""
+
 from typing import Union
 
 import numpy as np
-import quaternionic
-from spherical import Wigner as WignerSpherical
-from spherical.wigner import (
-    WignerHindex,
-    _complex_powers,
-    inverse_4pi,
-    to_euler_phases,
-    ε,
-)
 
 from ..core.jit import jit
+from ._wigner import (
+    WignerBase,
+    WignerHindex,
+    _complex_powers,
+    _to_euler_phases,
+    from_spherical_coordinates,
+    inverse_4pi,
+    ϵ,
+)
 
 
-class Wigner(WignerSpherical):
+class Wigner(WignerBase):
     def sYlms(self, s, l, m, R, out=None, workspace=None):
         """Evaluate (possibly spin-weighted) spherical harmonic
 
@@ -27,9 +33,9 @@ class Wigner(WignerSpherical):
         m : array_like
             Array of integers representing the m values for which the sYlm should be evaluated.
         R : array_like
-            Array to be interpreted as a quaternionic array (thus its final dimension
-            must have size 4), representing the rotations on which the sYlm will be
-            evaluated.
+            Array of quaternions (thus its final dimension must have size 4, with the
+            scalar component first), representing the rotations on which the sYlm will
+            be evaluated.
         out : array_like, optional
             Array into which the d values should be written.  It should be an array of
             complex, with size `self.Ysize`.  If not present, the array will be
@@ -96,7 +102,8 @@ class Wigner(WignerSpherical):
                 self.z,
             )
 
-        quaternions = quaternionic.array(R).ndarray.reshape((-1, 4))
+        R = np.asarray(R, dtype=float)
+        quaternions = R.reshape((-1, 4))
         function_values = (
             out.reshape(quaternions.shape[0], Ysize)
             if out is not None
@@ -105,7 +112,7 @@ class Wigner(WignerSpherical):
 
         # Loop over all input quaternions
         for i_R in range(quaternions.shape[0]):
-            to_euler_phases(quaternions[i_R], z)
+            _to_euler_phases(quaternions[i_R], z)
             Hwedge = self.H(z[1], Hwedge, Hv, Hextra)
             Y = function_values[i_R]
             _complex_powers(z[0:1], self.ell_max, zₐpowers)
@@ -168,7 +175,7 @@ class Wigner(WignerSpherical):
         with first dimension, N, corresponding to the dimension of R.
 
         """
-        R = quaternionic.array.from_spherical_coordinates(theta, phi)
+        R = from_spherical_coordinates(theta, phi)
         return self.sYlms(s, l, m, R, out=out, workspace=workspace)
 
 
@@ -227,7 +234,7 @@ def Yslm(
         The value of the spin-weighted spherical harmonic at the given angles.
 
     """
-    wigner = Wigner(max(l, abs(s)), abs(s))
+    wigner = Wigner(max(int(np.max(l)), abs(s)), abs(s))
     if isinstance(l, int) or isinstance(m, int):
         assert isinstance(l, int) and isinstance(m, int), (
             "l and m must both be integers or both be arrays"

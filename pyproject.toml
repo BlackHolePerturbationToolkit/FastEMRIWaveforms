@@ -54,7 +54,6 @@ dependencies = [
   "requests",      # To download files automatically
   "rich",          # To display downlaod progress bar
   "scipy",
-  "spherical",     # To compute spin-weighted spherical harmonics
   "tqdm",
   "wrapt",
   #@DEPS_CUPYCUDA@,
@@ -177,7 +176,7 @@ paths.source = [
 
 report.omit = [
   "*/few/_version.py",
-  "*/few/tests/*.py",
+  "*/few/tests/*",
   "*/few/git_version.py",
   "*/few_backend_*/git_version.py",
 ]
