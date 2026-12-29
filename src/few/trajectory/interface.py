@@ -371,7 +371,7 @@ class EvolveTrajectory(TrajectoryBase):
             t_out,
             y_out,
             duration * self.t_conversion_factor,
-            spline_coeffs=self.integrator.spline_coeffs,
+            spline_coeffs=self.integrator.spline_coeffs.copy(),
             event_trigger_locations=self.integrator.event_trigger_locations,
         )
 

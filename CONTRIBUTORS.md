@@ -9,6 +9,8 @@ Below is a list of those who have contributed code or data to the releases of FE
 		Port of AAK code during refactor.
 	* Rohan Raha </br>
 		Tutorials / documentation
+	* [Junhao Chen](https://github.com/yisuanwang) </br>
+		Fix unbounded pre-init logger buffering, integrator buffer retention on failed trajectories, and standalone PN5 compiled step-loop initialization.
 
 - FEW v2.2 (Circular 1PA model added)
 	* [Sarp Akcay](https://github.com/akcays2)</br>
