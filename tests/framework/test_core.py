@@ -89,6 +89,78 @@ def test_invalid_configuration_value_is_rejected():
     assert "FILE_INTEGRITY_CHECK" in result.stderr or "integrity" in result.stderr
 
 
+def test_preinit_logger_buffer_is_bounded_and_reset_removes_all_handlers():
+    """Before globals are initialized, the temporary memory handler must cap its buffer
+    at its capacity (instead of growing without bound) and reset must not leave stale
+    handlers attached."""
+    out = _run(
+        """
+        import few
+        from few.core.globals import Globals
+
+        logger = few.get_logger()
+        handler_names = [h.get_name() for h in logger.handlers]
+        assert not Globals().is_initialized
+        assert handler_names == ["_few_initial_handler"], handler_names
+
+        handler = logger.handlers[0]
+        for i in range(2500):
+            logger.debug("preinit message %d", i)
+        buf_len = len(handler.buffer)
+        last_msg = handler.buffer[-1].getMessage()
+        assert buf_len == handler.capacity == 1024, buf_len
+        assert last_msg == "preinit message 2499", last_msg
+
+        # Initializing globals flushes and replaces the initial handler.
+        few.get_config()
+        assert len(handler.buffer) == 0
+        assert all(h.get_name() != "_few_initial_handler" for h in logger.handlers)
+
+        # Resetting globals removes every handler before re-attaching the initial one.
+        Globals().reset()
+        assert [h.get_name() for h in few.get_logger().handlers] == [
+            "_few_initial_handler"
+        ]
+        print("ok")
+        """
+    )
+    assert out == "ok"
+
+
+def test_standalone_pn5_initializes_logger_and_uses_compiled_step_loop():
+    """Analytic models like PN5 do not touch FileManager or BackendsManager, so the
+    integrator must initialize FEW's logger/config itself rather than remaining on the
+    uninitialized DEBUG pre-init handler."""
+    out = _run(
+        """
+        import logging
+        import few
+        from few.core.globals import Globals
+        from few.trajectory.interface import EvolveTrajectory
+        from few.trajectory.models import PN5
+
+        traj = EvolveTrajectory(model=PN5, max_iter=50)
+        assert Globals().is_initialized
+        assert few.get_logger().getEffectiveLevel() == logging.WARNING
+        assert all(h.get_name() != "_few_initial_handler" for h in few.get_logger().handlers)
+        assert traj.integrator._step_loop_supported()
+
+        params = dict(
+            m1=1e6, m2=10.0, chi1=0.9, p=12.0, e=0.5, Y=0.7,
+            Phi_phi=0.0, Phi_theta=0.0, Phi_r=0.0,
+        )
+        try:
+            traj(dict(params), duration=1e7, max_step_size=1e2)
+        except ValueError as exc:
+            assert "max_iter" in str(exc)
+        else:
+            raise AssertionError("expected max_iter ValueError")
+        print("ok")
+        """
+    )
+    assert out == "ok"
+
+
 # --- file manager -------------------------------------------------------------------------
 
 

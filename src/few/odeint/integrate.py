@@ -7,7 +7,7 @@ import numpy as np
 from scipy.optimize import brentq
 
 # Python imports
-from ..core.globals import get_logger
+from ..core.globals import get_config, get_logger
 from ..numerics.tolerance import OUTER_EDGE_MARGIN
 from .base import ODEBase
 from .dopr853 import (
@@ -100,12 +100,18 @@ class Integrate:
         use_rhs_kernel: Optional[bool] = None,
         **kwargs,
     ):
+        # Ensure FEW's configuration and logger are initialized before checking
+        # log levels (e.g. analytic models like PN5 do not trigger FileManager or
+        # BackendsManager initialization on their own).
+        get_config()
         get_logger().debug(
             "Initializing integrator with model=%s, buffer_length=%s",
             model,
             buffer_length,
         )
+        self._initial_buffer_length = buffer_length
         self.buffer_length = buffer_length
+        self.last_error: Optional[Exception] = None
 
         self.direction = 1.0
         """Sign of the integration direction: ``+1.0`` forwards, ``-1.0`` backwards."""
@@ -436,6 +442,7 @@ class Integrate:
 
             # if it made it here, reset bad num
             self.bad_num = 0
+            self.last_error = None
 
             get_logger().debug(
                 "Integrator step %d: t = %.5g, h = %.5g, y = %s",
@@ -1003,12 +1010,14 @@ class Integrate:
         else:
             self.max_step_size = max_step_size
 
+        self.buffer_length = self._initial_buffer_length
         self.t_cache = np.zeros((self.buffer_length,))
         self.spline_cache = np.zeros((self.buffer_length, self.nparams, 8))
 
         self.integrator_step = 0
         self.bad_num = 0
         self.bad_num_total = 0
+        self.last_error = None
 
         # check the initial state against the domain before anything evaluates the model there
         # (tuning the step size does), so that an invalid start is reported as such
@@ -1154,6 +1163,17 @@ class Integrate:
         # update final spline coefficients to be consistent with previous point, for pointwise derivative evaluations
         extend_spline_coefficients_to_final_interval(self.spline_coeffs)
 
+    def _release_buffers(self) -> None:
+        """Release trajectory scratch buffers and restore the initial buffer length."""
+        self.t_cache = np.empty((0,), dtype=np.float64)
+        self.spline_cache = np.empty((0, self.nparams, 8), dtype=np.float64)
+        self.integrator_step = 0
+        self.buffer_length = self._initial_buffer_length
+        self.last_error = None
+        if self.events is not None:
+            for ev in self.events:
+                ev.trigger_locations = {k: [] for k in range(ev.num_events)}
+
     def __call__(
         self,
         t0: float,
@@ -1191,6 +1211,9 @@ class Integrate:
 
             # run integration
             self.integrate(t0, y0)
+        except Exception:
+            self._release_buffers()
+            raise
         finally:
             self.model.outer_edge_margin = 0.0
             self.refresh_rhs_kernel_args()

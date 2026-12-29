@@ -56,6 +56,24 @@ class MultiHandlerTarget:
                 handler.handle(record)
 
 
+class _BoundedMemoryHandler(logging.handlers.MemoryHandler):
+    """MemoryHandler that caps its buffer at ``capacity`` while it has no target.
+
+    The standard ``MemoryHandler.flush`` only clears ``self.buffer`` once a target is set,
+    so without a target the buffer grows without bound.
+    """
+
+    def flush(self):
+        self.acquire()
+        try:
+            if self.target:
+                super().flush()
+            elif len(self.buffer) > self.capacity:
+                del self.buffer[: len(self.buffer) - self.capacity]
+        finally:
+            self.release()
+
+
 class ConfigurationSetter:
     """Helper class to define configuration options."""
 
@@ -263,11 +281,13 @@ class Globals(metaclass=Singleton):
         """Pre-initialize logger."""
         logger = logging.getLogger("few")
         logger.setLevel(logging.DEBUG)
-        for handler in logger.handlers:
+        for handler in list(logger.handlers):
             logger.removeHandler(handler)
+            if isinstance(handler, logging.handlers.MemoryHandler):
+                handler.buffer.clear()
 
         INITIAL_CAPACITY = 1024  # Log up to 1024 messages until globals are initialized
-        handler = logging.handlers.MemoryHandler(capacity=INITIAL_CAPACITY)
+        handler = _BoundedMemoryHandler(capacity=INITIAL_CAPACITY)
         handler.set_name("_few_initial_handler")
         logger.addHandler(handler)
         super().__setattr__("_logger", logger)
